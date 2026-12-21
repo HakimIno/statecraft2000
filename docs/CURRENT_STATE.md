@@ -68,7 +68,7 @@ awaiting review.** Commerce opens jobs [ahead of workers](adr/0025-growth-engine
 and arrivals fill homes faster, so AI nations roughly double in a term.
 **Step 19 (location) is awaiting review.** Home lots have a
 [land value](adr/0026-land-value.md) from jobs, clinics and industry nearby;
-developers build on the best land first.
+developers build on the best land first. V shows a land value map.
 
 ## Working assumptions
 

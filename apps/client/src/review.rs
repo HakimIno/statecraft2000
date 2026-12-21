@@ -49,6 +49,18 @@ impl Review {
         }
     }
 
+    pub fn land_value(&self) -> bool {
+        self.land.land_value
+    }
+
+    /// Show or hide the land value map in place of zone tints.
+    pub fn set_land_value(&mut self, on: bool) {
+        if on != self.land.land_value {
+            self.land.land_value = on;
+            self.rebuild();
+        }
+    }
+
     pub fn set_plan(&mut self, plan: Option<Area>) {
         if plan != self.plan {
             self.plan = plan;

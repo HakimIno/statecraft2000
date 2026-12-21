@@ -5,12 +5,27 @@ use std::collections::HashMap;
 
 pub type Rgba = [f32; 4];
 
+/// Land value map, poorest to best: red through yellow to green.
+pub const VALUE_RAMP: [u32; crate::land::VALUE_BANDS as usize] = [
+    0xd73027, 0xf46d43, 0xfdae61, 0xfee08b, 0xd9ef8b, 0xa6d96a, 0x66bd63, 0x1a9850,
+];
+
 /// Loud magenta so a missing key is obvious in review captures.
 pub const FALLBACK: Rgba = [0.8, 0.0, 0.8, 1.0];
 
 fn srgb(hex: u32, alpha: f32) -> Rgba {
     let c = |shift: u32| ((((hex >> shift) & 0xff) as f32) / 255.0).powf(2.2);
     [c(16), c(8), c(0), alpha]
+}
+
+/// A map colour softened toward the ground, so an opaque tint stays calm.
+pub fn muted(hex: u32) -> u32 {
+    let ground = 0x8c917c;
+    let mix = |shift: u32| {
+        let (a, b) = ((hex >> shift) & 0xff, (ground >> shift) & 0xff);
+        ((a * 55 + b * 45) / 100) << shift
+    };
+    mix(16) | mix(8) | mix(0)
 }
 
 pub struct Palette(HashMap<VisualKey, Rgba>);
@@ -76,6 +91,9 @@ impl Palette {
         map.insert(VisualKey::Commercial, srgb(0x4a8fe0, 0.17));
         map.insert(VisualKey::Industrial, srgb(0xa05ad0, 0.17));
         map.insert(VisualKey::NoRoad, srgb(0xd9503f, 0.3));
+        for (band, hex) in VALUE_RAMP.into_iter().enumerate() {
+            map.insert(VisualKey::LandValue(band as u8), srgb(muted(hex), 1.0));
+        }
         map.insert(VisualKey::Factory, srgb(0x8f6b5a, 1.0));
         map.insert(VisualKey::Preview, srgb(0xffffff, 0.4));
         // Base colours. The shader varies paint and clothing per mover.

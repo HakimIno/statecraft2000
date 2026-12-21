@@ -101,7 +101,8 @@ cargo run --release -p client
 
 The start screen lists the four nations. Pick one and play from 1 January
 2000 to 1 January 2021 while AI governors run the other three. Space pauses
-and opens the game menu, and keys 1, 2 and 3 set 1×, 2× and 4×. Three save
+and opens the game menu, and keys 1, 2 and 3 set 1×, 2× and 4×. V shows the
+land value map: where homes would be worth the most. Three save
 slots live in `saves/`. See [game frame](docs/systems/game-frame.md).
 
 ## The 20-year term

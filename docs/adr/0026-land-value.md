@@ -35,6 +35,6 @@ with nothing near, at 0.8, builds only below a fee of 1,800.
   there. Industry zoned beside homes lowers their value.
 - AI governors zone near their towns, so AI terms barely change: final residents
   and scores are within 0.5% of step 18.
-- The value shows only in the lot panel. A map overlay would make it easier to
-  see.
+- The lot panel and the client's [land value map](../systems/client.md) show
+  the value.
 - Saves of `term_2000.toml` from step 18 are refused: the scenario text changed.

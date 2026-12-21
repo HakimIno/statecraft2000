@@ -40,4 +40,7 @@ valuable eligible lot is the developer's site, so if it misses the margin every
 other lot does too.
 
 The client's lot panel shows a vacant or home-zoned lot's value, its weighted
-jobs within reach, and whether a clinic or industry is near.
+jobs within reach, and whether a clinic or industry is near. Its
+[land value map](client.md) colours all buildable land.
+`Snapshot::land_value_field(area)` values a whole rectangle, gathering each
+nation's sources within reach once; it equals `land_value` at every cell.

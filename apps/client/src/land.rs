@@ -5,13 +5,15 @@
 use crate::scene::{Instance, Layer, VisualKey, boxed};
 use game_core::{
     NationId,
-    grid::{CELL_METRES, CHUNK_COUNT, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse},
+    grid::{Area, CELL_METRES, CHUNK_COUNT, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse},
 };
-use simulation::{LandChunk, LandUse, WorldMap};
+use simulation::{LandChunk, LandUse, LandValueRules, Snapshot, WorldMap};
 use std::sync::Arc;
 
 const ROAD_TOP: f32 = 0.06;
 const ZONE_TINT: (f32, f32) = (0.004, 0.02);
+/// Colour steps of the land value map.
+pub const VALUE_BANDS: u8 = 8;
 
 const LAND_DEPTH: f32 = 0.5;
 const SIDE: usize = CHUNK_SIDE as usize;
@@ -155,6 +157,117 @@ fn plan_instances(
         .collect()
 }
 
+/// The lowest and highest home value the rules allow.
+pub fn value_range(r: &LandValueRules) -> (u64, u64) {
+    (
+        r.base_ppm - r.industry_ppm,
+        r.base_ppm + r.jobs_ppm + r.clinic_ppm,
+    )
+}
+
+pub fn value_band(r: &LandValueRules, value_ppm: u64) -> u8 {
+    let (lo, hi) = value_range(r);
+    let step = value_ppm.saturating_sub(lo) * u64::from(VALUE_BANDS) / (hi - lo + 1);
+    step.min(u64::from(VALUE_BANDS - 1)) as u8
+}
+
+fn chunk_area(chunk: usize) -> Area {
+    let (ox, oz) = chunk_origin(chunk);
+    let last = CHUNK_SIDE - 1;
+    let cell = |x, z| Cell::new(x, z).expect("chunk inside map");
+    Area::new(cell(ox, oz), cell(ox + last, oz + last)).expect("ordered corners")
+}
+
+/// Buildable land by home value band, merged like territory.
+fn value_rectangles(snapshot: &Snapshot, chunk: usize) -> Vec<Rect> {
+    let (Some(rules), Some(field)) = (
+        snapshot.land_value_rules(),
+        snapshot.land_value_field(chunk_area(chunk)),
+    ) else {
+        return Vec::new();
+    };
+    let (ox, oz) = chunk_origin(chunk);
+    let map = snapshot.map();
+    let keys: Vec<Option<VisualKey>> = field
+        .iter()
+        .enumerate()
+        .map(|(offset, v)| {
+            let cell = Cell::new(ox + (offset % SIDE) as u32, oz + (offset / SIDE) as u32)
+                .expect("chunk inside map");
+            map.land(cell)
+                .buildable
+                .then(|| VisualKey::LandValue(value_band(rules, v.value_ppm)))
+        })
+        .collect();
+    merge(&keys)
+}
+
+/// Buildable land tinted by its home value, under roads and buildings.
+fn value_instances(snapshot: &Snapshot, chunk: usize) -> Arc<[Instance]> {
+    let (ox, oz) = chunk_origin(chunk);
+    let m = CELL_METRES as f32;
+    value_rectangles(snapshot, chunk)
+        .into_iter()
+        .map(|r| {
+            let x = |c: u32| (ox + c) as f32 * m;
+            let z = |c: u32| (oz + c) as f32 * m;
+            // Flat and opaque, overlapping a little, so neighbouring
+            // rectangles leave no seams at a distance.
+            const SEAM: f32 = 0.05;
+            boxed(
+                [x(r.x0) - SEAM, ZONE_TINT.1, z(r.z0) - SEAM],
+                [x(r.x1) + SEAM, ZONE_TINT.1, z(r.z1) + SEAM],
+                r.key,
+                Layer::Overlay,
+            )
+        })
+        .collect()
+}
+
+/// Workplaces and clinics per nation: the only state a value depends on that
+/// changes during a term.
+type Sources = Vec<(usize, usize)>;
+
+fn sources(snapshot: &Snapshot) -> Sources {
+    snapshot
+        .nations()
+        .iter()
+        .map(|&id| {
+            let n = snapshot.nation(id).expect("listed nation");
+            (n.workplaces.len(), n.clinics.len())
+        })
+        .collect()
+}
+
+/// Whether a workplace or clinic added since `held` reaches the chunk. Any
+/// removal, as when review steps back, counts as reaching it.
+fn reached(snapshot: &Snapshot, held: &Sources, now: &Sources, chunk: usize) -> bool {
+    let Some(r) = snapshot.land_value_rules() else {
+        return false;
+    };
+    let reach = r
+        .jobs_radius_cells
+        .max(r.clinic_radius_cells)
+        .max(r.industry_radius_cells);
+    let area = chunk_area(chunk);
+    let ((x0, z0), (x1, z1)) = (area.min().coordinates(), area.max().coordinates());
+    let near = |c: Cell| {
+        let (x, z) = c.coordinates();
+        x + reach > x0 && x < x1 + reach && z + reach > z0 && z < z1 + reach
+    };
+    snapshot
+        .nations()
+        .iter()
+        .zip(held.iter().zip(now))
+        .any(|(&id, (&(w0, c0), &(w1, c1)))| {
+            let n = snapshot.nation(id).expect("listed nation");
+            w1 < w0
+                || c1 < c0
+                || n.workplaces[w0..w1].iter().any(|w| near(w.cell))
+                || n.clinics[c0..c1].iter().any(|c| near(c.cell))
+        })
+}
+
 /// A chunk and its four neighbours, whose roads decide which lots are reached.
 type Neighbourhood = [Option<Arc<LandChunk>>; 5];
 type PlanEntry = (Neighbourhood, Arc<[Instance]>);
@@ -187,6 +300,10 @@ pub struct LandCache {
     territory: Vec<Option<Arc<[Instance]>>>,
     /// Keyed by the snapshot's shared chunk, so a changed chunk remeshes once.
     plan: Vec<Option<PlanEntry>>,
+    /// Land value tint, remeshed only when a new workplace or clinic reaches it.
+    value: Vec<Option<(Sources, Arc<[Instance]>)>>,
+    /// Draw the land value map in place of zone tints.
+    pub land_value: bool,
 }
 
 impl Default for LandCache {
@@ -194,6 +311,8 @@ impl Default for LandCache {
         Self {
             territory: vec![None; CHUNK_COUNT],
             plan: vec![None; CHUNK_COUNT],
+            value: vec![None; CHUNK_COUNT],
+            land_value: false,
         }
     }
 }
@@ -213,6 +332,18 @@ impl LandCache {
         let entry = &mut self.plan[chunk];
         if entry.as_ref().is_none_or(|(held, _)| !same(held, &around)) {
             *entry = Some((around, plan_instances(land, map, data, chunk)));
+        }
+        &entry.as_ref().expect("filled above").1
+    }
+
+    /// The land value tint of one chunk. Empty without land value rules.
+    pub fn value(&mut self, snapshot: &Snapshot, chunk: usize) -> &[Instance] {
+        let now = sources(snapshot);
+        let entry = &mut self.value[chunk];
+        match entry {
+            Some((held, _)) if *held == now => {}
+            Some((held, _)) if !reached(snapshot, held, &now, chunk) => *held = now,
+            _ => *entry = Some((now, value_instances(snapshot, chunk))),
         }
         &entry.as_ref().expect("filled above").1
     }
@@ -331,6 +462,75 @@ mod tests {
             cache.plan(before.land_use(), before.map(), changed).len() + 1,
             n
         );
+    }
+
+    #[test]
+    fn value_bands_span_the_rules() {
+        let s = Simulation::from_toml(simulation::TERM_SCENARIO, None)
+            .unwrap()
+            .snapshot();
+        let r = s.land_value_rules().unwrap();
+        let (lo, hi) = value_range(r);
+        assert_eq!(value_band(r, lo), 0);
+        assert_eq!(value_band(r, hi), VALUE_BANDS - 1);
+        assert!(value_band(r, r.base_ppm) < value_band(r, r.base_ppm + r.jobs_ppm));
+    }
+
+    #[test]
+    fn the_value_map_tints_each_buildable_cell_once_by_its_band() {
+        let mut sim = Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        while sim.snapshot().tick().get() < 3653 {
+            sim.step().unwrap();
+        }
+        let s = sim.snapshot();
+        let r = s.land_value_rules().unwrap();
+        let mut bands = BTreeSet::new();
+        // The town's chunk and the one beyond its eastern edge.
+        for chunk in [52, 53] {
+            let (ox, oz) = chunk_origin(chunk);
+            let mut covered = vec![0_u8; SIDE * SIDE];
+            for rect in value_rectangles(&s, chunk) {
+                for z in rect.z0..rect.z1 {
+                    for x in rect.x0..rect.x1 {
+                        covered[z as usize * SIDE + x as usize] += 1;
+                        let cell = Cell::new(ox + x, oz + z).unwrap();
+                        let band = value_band(r, s.land_value(cell).unwrap().value_ppm);
+                        assert_eq!(rect.key, VisualKey::LandValue(band));
+                        bands.insert(band);
+                    }
+                }
+            }
+            for (i, &c) in covered.iter().enumerate() {
+                let cell = Cell::new(ox + (i % SIDE) as u32, oz + (i / SIDE) as u32).unwrap();
+                assert_eq!(c, u8::from(s.map().land(cell).buildable), "chunk {chunk}");
+            }
+        }
+        assert!(bands.len() > 2, "{bands:?}");
+
+        let plain = Simulation::new(42).snapshot();
+        assert!(value_rectangles(&plain, 52).is_empty());
+    }
+
+    #[test]
+    fn the_value_map_remeshes_only_when_a_new_workplace_reaches_it() {
+        let mut sim = Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let mut cache = LandCache::default();
+        let near = Cell::new(80, 100).unwrap().chunk_address().0;
+        let far = Cell::new(900, 100).unwrap().chunk_address().0;
+        let s = sim.snapshot();
+        let (a, b) = (
+            cache.value(&s, near).as_ptr(),
+            cache.value(&s, far).as_ptr(),
+        );
+        let count = |s: &Snapshot| s.nation(s.nations()[0]).unwrap().workplaces.len();
+        while count(&sim.snapshot()) == 0 {
+            sim.step().unwrap();
+        }
+        let s = sim.snapshot();
+        assert_ne!(cache.value(&s, near).as_ptr(), a, "a new firm in town");
+        assert_eq!(cache.value(&s, far).as_ptr(), b, "too far to matter");
+        let again = cache.value(&s, near).as_ptr();
+        assert_eq!(cache.value(&s, near).as_ptr(), again);
     }
 
     #[test]

@@ -24,6 +24,7 @@ pub enum Action {
     Repay(u64),
     TogglePause,
     ToggleFollow,
+    ToggleLandValue,
     /// 1, 2 or 4 times the normal pace.
     SetSpeed(u32),
     /// Save slots are numbered from 1.
@@ -78,6 +79,8 @@ pub struct LiveState<'a> {
     pub zoning_costs: Option<(u64, u64)>,
     /// Public works rules and the material price, when roads are projects.
     pub works: Option<(&'a simulation::PublicWorksRules, u64)>,
+    /// Land value rules and whether the map shows them.
+    pub land_value: Option<(&'a simulation::LandValueRules, bool)>,
 }
 
 pub const PANEL_WIDTH: f32 = 380.0;
@@ -506,6 +509,26 @@ pub fn start_screen(ui: &mut egui::Ui, input: &MenuInput) -> Vec<Action> {
 const DEMAND_BAR_BUILDINGS: f32 = 5.0;
 
 /// The zone tints of the map, brighter for bars.
+/// The land value map's colour steps, with the values at both ends.
+fn value_legend(ui: &mut egui::Ui, rules: &simulation::LandValueRules) {
+    let (lo, hi) = crate::land::value_range(rules);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.label(format!("{}% ", lo / 10_000));
+        for hex in crate::palette::VALUE_RAMP.map(crate::palette::muted) {
+            let [r, g, b] = [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8];
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 12.0), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(rect, 0.0, egui::Color32::from_rgb(r, g, b));
+        }
+        ui.label(format!(" {}%", hi / 10_000));
+    });
+    ui.weak(
+        "Homes are worth more near jobs and clinics, less beside industry. \
+         Developers build on the best land first.",
+    );
+}
+
 fn zone_color(kind: governor::Kind) -> egui::Color32 {
     match kind {
         governor::Kind::Homes => egui::Color32::from_rgb(0xe0, 0xb8, 0x4a),
@@ -856,6 +879,18 @@ impl Panel {
                         }
                     }
                 });
+                if let Some((rules, on)) = live.land_value {
+                    if ui
+                        .selectable_label(on, "Land value map (V)")
+                        .on_hover_text("Where homes would be worth the most")
+                        .clicked()
+                    {
+                        actions.push(Action::ToggleLandValue);
+                    }
+                    if on {
+                        value_legend(ui, rules);
+                    }
+                }
                 egui::Grid::new("costs")
                     .num_columns(2)
                     .show(ui, |ui| match live.works {

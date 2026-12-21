@@ -4,7 +4,10 @@
 //! with a `[land_value]` table: without one every lot is worth the scenario
 //! price and sites rank by distance to the town centre, as before.
 use crate::{Nation, Simulation, town::Use};
-use game_core::{commands::Sector, grid::Cell};
+use game_core::{
+    commands::Sector,
+    grid::{Area, Cell},
+};
 use serde::Deserialize;
 
 const PPM: u64 = 1_000_000;
@@ -82,7 +85,48 @@ pub(crate) fn within(a: Cell, b: Cell, radius: u32) -> bool {
     distance_sq(a, b) < u64::from(radius).pow(2)
 }
 
+/// The structures that can reach some lot in an area, for one nation.
+struct Sources {
+    /// Workplace cells and their jobs, opening and firm.
+    jobs: Vec<(Cell, u32)>,
+    clinics: Vec<Cell>,
+    industry: Vec<Cell>,
+}
+
 impl crate::Scenario {
+    /// Nation slot `i`'s structures within reach of the rectangle `min..=max`.
+    fn sources(&self, r: &LandValueRules, i: usize, n: &Nation, min: Cell, max: Cell) -> Sources {
+        let ((x0, z0), (x1, z1)) = (min.coordinates(), max.coordinates());
+        let near = |c: Cell, radius: u32| {
+            let (x, z) = c.coordinates();
+            x + radius > x0 && x < x1 + radius && z + radius > z0 && z < z1 + radius
+        };
+        let opening = self.towns[i].iter().filter_map(|o| match o.use_ {
+            Use::Work { jobs } => Some((o.cell, jobs)),
+            Use::Housing { .. } => None,
+        });
+        let firms = n.workplaces.iter().map(|w| (w.cell, w.jobs));
+        Sources {
+            jobs: opening
+                .chain(firms)
+                .filter(|&(c, _)| near(c, r.jobs_radius_cells))
+                .collect(),
+            clinics: n
+                .clinics
+                .iter()
+                .map(|c| c.cell)
+                .filter(|&c| near(c, r.clinic_radius_cells))
+                .collect(),
+            industry: n
+                .workplaces
+                .iter()
+                .filter(|w| w.sector == Sector::Industry)
+                .map(|w| w.cell)
+                .filter(|&c| near(c, r.industry_radius_cells))
+                .collect(),
+        }
+    }
+
     /// The value of a home lot on nation slot `i`'s land. Only the nation's
     /// own opening workplaces, firms and clinics count.
     pub(crate) fn land_value(&self, i: usize, n: &Nation, cell: Cell) -> LandValue {
@@ -92,30 +136,32 @@ impl crate::Scenario {
                 ..LandValue::default()
             };
         };
-        let r2 = u64::from(r.jobs_radius_cells).pow(2);
-        let weigh =
-            |at: Cell, jobs: u32| r2.saturating_sub(distance_sq(at, cell)) * u64::from(jobs);
-        let opening: u64 = self.towns[i]
+        r.value(&self.sources(r, i, n, cell, cell), cell)
+    }
+}
+
+impl LandValueRules {
+    fn value(&self, s: &Sources, cell: Cell) -> LandValue {
+        let r2 = u64::from(self.jobs_radius_cells).pow(2);
+        let weighted: u64 = s
+            .jobs
             .iter()
-            .map(|o| match o.use_ {
-                Use::Work { jobs } => weigh(o.cell, jobs),
-                Use::Housing { .. } => 0,
-            })
+            .map(|&(at, jobs)| r2.saturating_sub(distance_sq(at, cell)) * u64::from(jobs))
             .sum();
-        let firms: u64 = n.workplaces.iter().map(|w| weigh(w.cell, w.jobs)).sum();
-        let jobs = ((opening + firms) / r2).min(u32::MAX.into()) as u32;
-        let clinic = n
+        let jobs = (weighted / r2).min(u32::MAX.into()) as u32;
+        let clinic = s
             .clinics
             .iter()
-            .any(|c| within(c.cell, cell, r.clinic_radius_cells));
-        let industry = n
-            .workplaces
+            .any(|&c| within(c, cell, self.clinic_radius_cells));
+        let industry = s
+            .industry
             .iter()
-            .any(|w| w.sector == Sector::Industry && within(w.cell, cell, r.industry_radius_cells));
-        let value_ppm = r.base_ppm
-            + r.jobs_ppm * u64::from(jobs.min(r.jobs_for_full)) / u64::from(r.jobs_for_full)
-            + if clinic { r.clinic_ppm } else { 0 }
-            - if industry { r.industry_ppm } else { 0 };
+            .any(|&c| within(c, cell, self.industry_radius_cells));
+        let value_ppm = self.base_ppm
+            + self.jobs_ppm * u64::from(jobs.min(self.jobs_for_full))
+                / u64::from(self.jobs_for_full)
+            + if clinic { self.clinic_ppm } else { 0 }
+            - if industry { self.industry_ppm } else { 0 };
         LandValue {
             jobs,
             clinic,
@@ -153,6 +199,26 @@ impl crate::Snapshot {
 
     pub fn land_value_rules(&self) -> Option<&LandValueRules> {
         self.scenario.land_value.as_ref()
+    }
+
+    /// Home value of every cell of `area`, row-major, each for its owner.
+    /// Equal to `land_value` per cell, with sources gathered once per nation.
+    pub fn land_value_field(&self, area: Area) -> Option<Vec<LandValue>> {
+        let r = self.scenario.land_value.as_ref()?;
+        let map = &self.scenario.map;
+        let mut sources: [Option<Sources>; 4] = Default::default();
+        Some(
+            area.cells()
+                .map(|cell| {
+                    let i = map.slot(map.land(cell).owner);
+                    let s = sources[i].get_or_insert_with(|| {
+                        self.scenario
+                            .sources(r, i, &self.nations[i], area.min(), area.max())
+                    });
+                    r.value(s, cell)
+                })
+                .collect(),
+        )
     }
 }
 

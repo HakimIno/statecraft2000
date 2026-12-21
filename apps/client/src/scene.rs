@@ -59,6 +59,8 @@ pub enum VisualKey {
     Industrial,
     /// Translucent tint over zoned lots that no road reaches.
     NoRoad,
+    /// Land value map band, from 0, the poorest, to `VALUE_BANDS - 1`.
+    LandValue(u8),
     /// The rectangle a map tool would change.
     Preview,
     /// A car body on a lane. Moves with the presentation clock; `spacing`
@@ -647,8 +649,19 @@ pub fn build_with(
     {
         let tiles = land.chunk(snapshot.map(), snapshot.nations(), chunk);
         scene.instances.extend_from_slice(tiles);
+        let show_value = land.land_value;
         let plan = land.plan(snapshot.land_use(), snapshot.map(), chunk);
-        scene.instances.extend_from_slice(plan);
+        if show_value {
+            // The value map replaces zone tints; roads stay.
+            let roads = plan
+                .iter()
+                .filter(|i| matches!(i.key, VisualKey::Road | VisualKey::RoadWorks));
+            scene.instances.extend(roads);
+            let value = land.value(snapshot, chunk);
+            scene.instances.extend_from_slice(value);
+        } else {
+            scene.instances.extend_from_slice(plan);
+        }
         if detail == Detail::Near {
             // Busier blocks draw more traffic. Presentation only.
             let activity = view.structures_in_chunk(chunk).count();
@@ -933,6 +946,37 @@ mod tests {
             |v| v.key == VisualKey::Tree && cell_at(v.center[0], v.center[2]) == Some(selected)
         ));
         assert_eq!(original, build(&snapshot, &mut cache, &params, None));
+    }
+
+    #[test]
+    fn the_land_value_map_replaces_zone_tints_and_keeps_roads() {
+        let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let snapshot = sim.snapshot();
+        let c = Camera::new(terrain::point(1280.0, 1650.0), 220.0, 1600, 900);
+        let params = ViewParams::from_camera(&c);
+        let mut cache = LandCache::default();
+        let count = |scene: &Scene, f: fn(VisualKey) -> bool| {
+            scene.instances.iter().filter(|i| f(i.key)).count()
+        };
+        let zone = |k| {
+            matches!(
+                k,
+                VisualKey::Residential
+                    | VisualKey::Commercial
+                    | VisualKey::Industrial
+                    | VisualKey::NoRoad
+            )
+        };
+        let road = |k| k == VisualKey::Road;
+        let value = |k| matches!(k, VisualKey::LandValue(_));
+        let zones = build(&snapshot, &mut cache, &params, None);
+        assert!(count(&zones, zone) > 0);
+        assert_eq!(count(&zones, value), 0);
+        cache.land_value = true;
+        let values = build(&snapshot, &mut cache, &params, None);
+        assert_eq!(count(&values, zone), 0);
+        assert!(count(&values, value) > 0);
+        assert_eq!(count(&values, road), count(&zones, road));
     }
 
     #[test]

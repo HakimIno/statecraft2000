@@ -57,6 +57,16 @@ captures and logs keep the technical record. A vacant or home-zoned lot also
 shows its [land value](land-value.md), jobs within reach, and any clinic or
 industry nearby.
 
+**Land value map.** V, or the toggle under Map tools, tints buildable land by
+home value in eight steps from red to green, with a legend at the rules'
+lowest and highest values. It replaces zone tints; roads, buildings and trees
+stay. The colours are opaque and softened toward the ground, and neighbouring
+rectangles overlap by 5 cm, so no seams show at a distance. Each chunk is valued
+once with `Snapshot::land_value_field` and remeshed only when a new workplace
+or clinic of any nation lies within reach of it; a removal, as when review
+steps back, remeshes it. The whole map takes about 50 ms at the end of a
+four-AI term. `--land-value` opens a capture with the map shown.
+
 ## Live pacing
 
 [Pacer](../../apps/client/src/pacer.rs) turns wall time into whole 50 ms

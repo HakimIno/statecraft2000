@@ -143,6 +143,18 @@ fn industry_next_door_takes_off_its_penalty() {
         })
         .unwrap();
     assert!(!s.land_value(away).unwrap().industry);
+
+    // The area field gathers sources once and agrees with every lot.
+    let area = game_core::grid::Area::new(
+        cell(x.saturating_sub(30), z.saturating_sub(30)),
+        cell(x + 30, z + 30),
+    )
+    .unwrap();
+    let field = s.land_value_field(area).unwrap();
+    assert_eq!(field.len() as u64, area.cells_len());
+    for (c, v) in area.cells().zip(&field) {
+        assert_eq!(*v, s.land_value(c).unwrap(), "{:?}", c.coordinates());
+    }
 }
 
 #[test]

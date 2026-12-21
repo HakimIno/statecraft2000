@@ -58,7 +58,7 @@ use winit::{
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--panel]] [--size WxH] [--no-assets] [--profile]\n\
+[--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--panel]] [--land-value] [--size WxH] [--no-assets] [--profile]\n\
 Without a development flag the client opens the start screen.";
 const HOME_HALF_HEIGHT: f32 = 28.0;
 /// The dense riverside town, for review and the client profile.
@@ -115,6 +115,8 @@ struct Options {
     tilt: f32,
     capture: Option<PathBuf>,
     panel: bool,
+    /// Open with the land value map shown.
+    land_value: bool,
     no_assets: bool,
     profile: bool,
     size: (u32, u32),
@@ -136,6 +138,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         tilt: 0.0,
         capture: None,
         panel: false,
+        land_value: false,
         no_assets: false,
         profile: false,
         size: (1600, 900),
@@ -206,6 +209,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             "--turn" => options.turn = next("rotation in degrees")?.parse()?,
             "--tilt" => options.tilt = next("tilt in degrees")?.parse()?,
             "--panel" => options.panel = true,
+            "--land-value" => options.land_value = true,
             "--no-assets" => options.no_assets = true,
             "--profile" => options.profile = true,
             "--capture" => options.capture = Some(next("capture directory")?.into()),
@@ -290,11 +294,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     let (w, h) = options.size;
     let mut camera = Camera::new(focus_point(options.focus), options.half_height, w, h);
     camera.orbit(options.turn.to_radians(), options.tilt.to_radians());
-    let review = Review::new(
+    let mut review = Review::new(
         snapshots,
         ViewParams::from_camera(&camera),
         Some(options.focus),
     );
+    review.set_land_value(options.land_value);
     match options.capture {
         Some(dir) => capture_all(
             review,
@@ -564,6 +569,10 @@ impl PanelData {
                 recent: &l.events()[l.events().len().saturating_sub(8)..],
                 tool,
                 zoning_costs: review.snapshot().zoning_costs(),
+                land_value: review
+                    .snapshot()
+                    .land_value_rules()
+                    .map(|r| (r, review.land_value())),
                 works: review.snapshot().public_works_rules().map(|w| {
                     let s = review.snapshot();
                     let home = self.home.unwrap_or(s.nations()[0]);
@@ -962,6 +971,14 @@ impl App {
     }
 
     /// Follow the selected parcel, or the home nation's newest project.
+    fn toggle_land_value(&mut self) {
+        if self.review.snapshot().land_value_rules().is_some() {
+            let on = !self.review.land_value();
+            self.review.set_land_value(on);
+            self.changed(true);
+        }
+    }
+
     fn toggle_follow(&mut self) {
         if self.follow {
             self.follow = false;
@@ -1098,6 +1115,7 @@ impl App {
                     self.changed(false);
                 }
                 ui::Action::ToggleFollow => self.toggle_follow(),
+                ui::Action::ToggleLandValue => self.toggle_land_value(),
                 ui::Action::SetSpeed(speed) => self.set_speed(speed),
                 ui::Action::Save(slot) => self.save(slot),
                 ui::Action::Choose(nation) => {
@@ -1216,6 +1234,7 @@ impl App {
             }
             KeyCode::Space => self.toggle_pause(),
             KeyCode::KeyF => self.toggle_follow(),
+            KeyCode::KeyV => self.toggle_land_value(),
             KeyCode::KeyM => {
                 self.follow = false;
                 self.camera.overview();
