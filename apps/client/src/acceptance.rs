@@ -198,7 +198,17 @@ fn first_playable_scenario_through_the_client() {
         ViewParams::from_camera(&camera),
         None,
     );
-    let (px, py) = camera.project([1608.0, crate::focus_point(site())[1] + 15.0, 1608.0]);
+    // Aim just under the site's roof: the street-level camera looks low, so
+    // a point above the roof would pass over it.
+    let roof = review
+        .scene()
+        .pickables
+        .iter()
+        .find(|p| p.cell == site())
+        .expect("the site has a building")
+        .bounds
+        .max[1];
+    let (px, py) = camera.project([1608.0, roof - 1.0, 1608.0]);
     let picked = scene::pick(
         review.scene(),
         &camera.ray(px, py),
