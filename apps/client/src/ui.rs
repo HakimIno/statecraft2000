@@ -14,7 +14,20 @@ pub enum Action {
     ToggleFollow,
 }
 
+/// Client measurements for the debug section. Never read by the simulation.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DebugStats {
+    /// Smoothed wall-clock frame time. Zero in captures, which have no frame rate.
+    pub frame_ms: f32,
+    pub draw_calls: u32,
+    pub instances: u32,
+    pub chunks: usize,
+    pub far_detail: bool,
+    pub gpu_bytes: u64,
+}
+
 pub struct PanelInput<'a> {
+    pub debug: DebugStats,
     /// None in review mode: no controls, no comparison.
     pub live: Option<LiveState<'a>>,
     pub summary: Option<&'a NationSummary>,
@@ -41,6 +54,26 @@ fn row(ui: &mut egui::Ui, label: &str, value: impl ToString) {
     ui.label(label);
     ui.label(value.to_string());
     ui.end_row();
+}
+
+fn debug(ui: &mut egui::Ui, d: &DebugStats) {
+    egui::Grid::new("debug").num_columns(2).show(ui, |ui| {
+        let frame = if d.frame_ms > 0.0 {
+            format!("{:.2} ms", d.frame_ms)
+        } else {
+            "–".to_owned()
+        };
+        row(ui, "Frame", frame);
+        row(ui, "Draw calls", d.draw_calls);
+        row(ui, "Box instances", d.instances);
+        row(ui, "Visible chunks", d.chunks);
+        row(ui, "Detail", if d.far_detail { "far" } else { "near" });
+        row(
+            ui,
+            "Scene GPU memory",
+            format!("{:.2} MiB", d.gpu_bytes as f64 / 1_048_576.0),
+        );
+    });
 }
 
 fn fact_text(fact: &Fact) -> String {
@@ -93,7 +126,15 @@ impl Panel {
                     self.contents(ui, input, &mut actions);
                 });
             });
-        (actions, response.response.rect.width())
+        let width = response.response.rect.width();
+        egui::Area::new(egui::Id::unique("debug overlay"))
+            .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
+            .interactable(false)
+            .fade_in(false)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| debug(ui, &input.debug));
+            });
+        (actions, width)
     }
 
     fn contents(&mut self, ui: &mut egui::Ui, input: &PanelInput, actions: &mut Vec<Action>) {
@@ -138,6 +179,19 @@ impl Panel {
             ui.end_row();
             row(ui, "Balance", s.treasury_minor);
             row(ui, "Administration spent", s.administration_minor);
+            ui.strong("Land and materials");
+            ui.end_row();
+            row(
+                ui,
+                "Buildable cells",
+                format!("{} of {}", s.land_buildable, s.land_total),
+            );
+            row(
+                ui,
+                "Material stock",
+                format!("{} {}", s.material_units, s.material_key),
+            );
+            row(ui, "Material price", s.material_price_minor);
         });
         ui.separator();
 

@@ -3,6 +3,7 @@
 [apps/client](../../apps/client/src/main.rs) is the Phase 7 review client. 7A
 follows one parcel through construction. 7B adds navigation of the whole map.
 7C runs the session live at 20 ticks per second. 7D adds the governor panel.
+7E repeats the playable scenario through the client and profiles it.
 Dependencies are recorded in [ADR 0011](../adr/0011-client-dependencies.md)
 and [ADR 0012](../adr/0012-governor-panel-ui.md).
 Buildings are placeholder boxes. Detail comes after the systems are reviewed.
@@ -76,6 +77,49 @@ columns, a core and scaffold. Built floors come from the view tick and the
 project's start and finish ticks. Only `StructureState::Completed` draws the
 finished block. Every structure stays inside its 16 × 16 m lot.
 
+## Validation and profile
+
+[The acceptance test](../../apps/client/src/acceptance.rs) repeats the
+[first playable scenario](../ROADMAP.md) through the client's own paths. It
+uses the live host and the panel summaries, the whole-map scene, camera pan,
+zoom and picking, inspection text, and the placeholder and empty palettes.
+Save and resume is covered by the review tests on restored snapshots.
+
+A debug overlay in the top-right corner shows the smoothed frame time, draw
+calls, box instances, visible chunks, detail level and estimated scene GPU
+memory. These are client measurements only. `--no-assets` draws everything
+with the fallback colour and runs the same scenario.
+
+```sh
+cargo run --release -p client -- --permit-fee 1 2000 --profile [--no-assets] [--size WxH]
+```
+
+The profile renders offscreen with the panel at 60 frames per second, so it
+covers 200 ticks in four views. It times the host step (played and baseline
+sessions), scene rebuild and render with the panel, waiting for the GPU each
+frame. It measures the small policy fixture, not the loaded
+[headless benchmark](../PHASE_6_5.md).
+
+Measured on 21 December 2026 at commit `d13586f` plus the 7E changes, on an
+Intel i7-9750H with an AMD Radeon Pro 5300M (Metal) and 4x MSAA, in a release
+build:
+
+| View | Chunks | Boxes | Draws | Frame p50 / p95 ms at 1600×900 | at 2560×1440 |
+| --- | ---: | ---: | ---: | --- | --- |
+| Close-up (28 m) | 1 | 52 | 6 | 1.17 / 1.43 | 1.46 / 1.68 |
+| District (250 m) | 9 | 15 | 6 | 1.22 / 1.85 | 1.56 / 2.15 |
+| Border, chunk 312 | 25 | 46 | 6 | 1.25 / 1.52 | 1.55 / 1.93 |
+| Whole map | 625 | 734 | 6 | 1.27 / 1.75 | 1.47 / 2.00 |
+
+The scene uses two draws. The other four are egui primitives. Host steps took
+under 0.05 ms, and scene rebuilds at most 0.72 ms on the whole map. Estimated
+scene GPU memory is 44 MiB at 1600×900 and 112.5 MiB at 2560×1440, mostly
+multisampled targets. Peak process memory footprint was 14 to 17 MiB.
+`--no-assets` gave the same counts and timings within noise. Single frames of
+58 to 64 ms appeared once in two of the three runs, each in a different view,
+and did not repeat. Treat them as OS or GPU scheduling until a longer
+on-screen run says otherwise.
+
 ## Camera and picking
 
 [Camera](../../apps/client/src/camera.rs) is orthographic at 45° yaw and
@@ -103,5 +147,5 @@ the host. For 7D it checks summaries at the review ticks, a panel fee
 reduction against the baseline (190 against 200 unmet households, one
 building against none, the same snapshot as the command-line flag), refused
 and rejected panel requests that leave the session running, and the camera
-inset. GPU output
+inset. For 7E the acceptance test repeats the playable scenario end to end. GPU output
 and window input are checked manually.

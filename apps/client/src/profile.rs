@@ -1,0 +1,195 @@
+//! Offscreen client profile, separate from the headless simulation benchmark.
+//! Each view runs a fresh live session for the same number of 60 Hz frames.
+use crate::{
+    PanelData,
+    camera::{Camera, Vec3},
+    host::{FeeChange, Live},
+    overlay::{self, Overlay},
+    palette, render,
+    render::Renderer,
+    review::Review,
+    scene::{Detail, ViewParams},
+    ui,
+};
+use game_core::grid::Cell;
+use simulation::Simulation;
+use std::{
+    error::Error,
+    time::{Duration, Instant},
+};
+
+const FRAMES: usize = 600;
+const WARM_UP: usize = 30;
+const FRAME_STEP: Duration = Duration::from_micros(16_667);
+const PIXELS_PER_POINT: f32 = 1.25;
+
+struct View {
+    name: &'static str,
+    cell: (u32, u32),
+    half_height: f32,
+}
+
+const VIEWS: [View; 4] = [
+    View {
+        name: "close-up",
+        cell: (100, 100),
+        half_height: 28.0,
+    },
+    View {
+        name: "district",
+        cell: (100, 100),
+        half_height: 250.0,
+    },
+    View {
+        name: "border 312",
+        cell: (500, 500),
+        half_height: 450.0,
+    },
+    View {
+        name: "whole map",
+        cell: (500, 500),
+        half_height: 7000.0,
+    },
+];
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    let i = ((sorted.len() - 1) as f64 * p).round() as usize;
+    sorted[i]
+}
+
+fn summary(mut ms: Vec<f64>) -> String {
+    ms.sort_by(f64::total_cmp);
+    format!(
+        "{:>6.2} {:>6.2} {:>6.2}",
+        percentile(&ms, 0.5),
+        percentile(&ms, 0.95),
+        ms[ms.len() - 1]
+    )
+}
+
+fn focus(cell: Cell) -> Vec3 {
+    let (x, z) = cell.origin().centimetres();
+    [x as f32 / 100.0 + 8.0, 0.0, z as f32 / 100.0 + 8.0]
+}
+
+pub fn run(
+    change: Option<FeeChange>,
+    (width, height): (u32, u32),
+    no_assets: bool,
+) -> Result<(), Box<dyn Error>> {
+    let (adapter, device, queue) = render::headless_device()?;
+    let info = adapter.get_info();
+    let samples = render::sample_count(&adapter, render::CAPTURE_FORMAT);
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("profile target"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: render::CAPTURE_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let target = target.create_view(&Default::default());
+    let palette = palette(no_assets);
+    println!(
+        "Client profile | {} ({:?}) | {width}x{height}, {samples}x MSAA | {} build | {FRAMES} frames at 60 Hz, first {WARM_UP} skipped",
+        info.name,
+        info.backend,
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+    );
+    println!(
+        "{:<11} {:>6} {:>6} {:>5} {:>6} {:>8} | ms p50 p95 max: {:<20} {:<20} {:<20} {:<20}",
+        "view",
+        "chunks",
+        "boxes",
+        "draws",
+        "detail",
+        "GPU MiB",
+        "sim",
+        "scene",
+        "render+panel",
+        "frame"
+    );
+    for view in VIEWS {
+        let cell = Cell::new(view.cell.0, view.cell.1).ok_or("view outside map")?;
+        let mut live = Live::new(|| Simulation::new(42), change)?;
+        let mut camera = Camera::new(focus(cell), view.half_height, width, height);
+        camera.set_left_inset(ui::PANEL_WIDTH * PIXELS_PER_POINT);
+        let mut review = Review::new(
+            vec![live.snapshot()],
+            ViewParams::from_camera(&camera),
+            Some(cell),
+        );
+        let mut renderer = Renderer::new(&device, render::CAPTURE_FORMAT, samples);
+        let mut overlay = Overlay::new(&device, render::CAPTURE_FORMAT);
+        let mut panel = ui::Panel::default();
+        renderer.upload(&device, &queue, review.scene(), &palette);
+        let (mut sim, mut scene, mut draw, mut frame) = (vec![], vec![], vec![], vec![]);
+        let (mut draws, mut max_boxes) = (0, 0);
+        for i in 0..FRAMES {
+            let t0 = Instant::now();
+            let stepped = live.frame(FRAME_STEP)?;
+            let t1 = Instant::now();
+            if let Some((snapshot, _)) = stepped {
+                review.replace_current(snapshot);
+                renderer.upload(&device, &queue, review.scene(), &palette);
+            }
+            let t2 = Instant::now();
+            renderer.render(&device, &queue, &target, &camera);
+            let data = PanelData::new(review.snapshot(), Some(&live));
+            let input = data.input(&review, Some(&live), false, ui::DebugStats::default());
+            let painted = overlay.paint(
+                &device,
+                &queue,
+                &target,
+                [width, height],
+                || overlay::headless_input([width, height], PIXELS_PER_POINT),
+                1,
+                &mut panel,
+                &input,
+            );
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|e| format!("GPU poll failed: {e}"))?;
+            let t3 = Instant::now();
+            if i >= WARM_UP {
+                let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1000.0;
+                sim.push(ms(t0, t1));
+                scene.push(ms(t1, t2));
+                draw.push(ms(t2, t3));
+                frame.push(ms(t0, t3));
+                draws = draws.max(Renderer::DRAW_CALLS + painted.draw_calls);
+                max_boxes = max_boxes.max(renderer.instances());
+            }
+        }
+        let params = review.params();
+        println!(
+            "{:<11} {:>6} {:>6} {:>5} {:>6} {:>8.1} | {} | {} | {} | {}",
+            view.name,
+            params.chunks.len(),
+            max_boxes,
+            draws,
+            if params.detail == Detail::Far {
+                "far"
+            } else {
+                "near"
+            },
+            renderer.gpu_bytes() as f64 / 1_048_576.0,
+            summary(sim),
+            summary(scene),
+            summary(draw),
+            summary(frame),
+        );
+        println!("{:<11} final tick {}", "", review.snapshot().tick().get());
+    }
+    Ok(())
+}

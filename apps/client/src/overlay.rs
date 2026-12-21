@@ -12,6 +12,8 @@ pub struct Painted {
     pub panel_pixels: f32,
     pub platform: egui::PlatformOutput,
     pub repaint: bool,
+    /// One draw per clipped egui primitive.
+    pub draw_calls: u32,
 }
 
 impl Overlay {
@@ -103,6 +105,7 @@ impl Overlay {
             .get(&egui::ViewportId::ROOT)
             .is_some_and(|v| v.repaint_delay.is_zero());
         Painted {
+            draw_calls: jobs.len() as u32,
             actions,
             panel_pixels: width * output.pixels_per_point,
             platform: output.platform_output,

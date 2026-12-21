@@ -245,6 +245,25 @@ impl Renderer {
         }
     }
 
+    /// Scene draw calls per frame: opaque boxes, then blended overlays.
+    pub const DRAW_CALLS: u32 = 2;
+
+    pub fn instances(&self) -> u32 {
+        self.total
+    }
+
+    /// Estimated GPU memory owned by the scene renderer, in bytes.
+    pub fn gpu_bytes(&self) -> u64 {
+        let instances = (self.capacity * size_of::<GpuBox>()) as u64;
+        let mesh = (24 * size_of::<Vertex>() + 36 * 2 + size_of::<Globals>()) as u64;
+        let targets = self.targets.as_ref().map_or(0, |t| {
+            let pixels = u64::from(t.size.0) * u64::from(t.size.1) * u64::from(self.samples);
+            // Depth32Float plus an optional multisampled colour target, 4 bytes each.
+            pixels * 4 * if t.msaa.is_some() { 2 } else { 1 }
+        });
+        instances + mesh + targets
+    }
+
     fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("instances"),

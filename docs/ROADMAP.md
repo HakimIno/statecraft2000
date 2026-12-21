@@ -23,7 +23,8 @@ political systems until the civilian loop works.
 
 Use the same seeded fixture for the headless assertions and client demonstration.
 The first six checks have headless coverage in the [housing tests](../crates/simulation/tests/housing.rs)
-and [resume tests](../apps/sandbox/tests/resume.rs). Repeat them in the client when it exists.
+and [resume tests](../apps/sandbox/tests/resume.rs). The [client acceptance
+test](../apps/client/src/acceptance.rs) repeats them in the client.
 
 - [x] Start with exactly four sovereign nations sharing a map. Inspect distinct
   territories, population and government balances. Show material definitions,
@@ -43,6 +44,6 @@ and [resume tests](../apps/sandbox/tests/resume.rs). Repeat them in the client w
   stocks and population across the run.
 - [x] Save with work in progress. Restore, replay remaining input and compare
   outcomes, pending actions, completed state and subsequent IDs to the control.
-- [ ] In a primitive client, pan and zoom over a grid with nation colors, select
+- [x] In a primitive client, pan and zoom over a grid with nation colors, select
   the site and inspect the constraint, progress and final capacity. Use instanced
   placeholders and a debug overlay. The same scenario runs with no visual assets.

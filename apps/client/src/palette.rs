@@ -16,7 +16,7 @@ fn srgb(hex: u32, alpha: f32) -> Rgba {
 pub struct Palette(HashMap<VisualKey, Rgba>);
 
 impl Palette {
-    #[cfg(test)]
+    /// No visual assets at all. Everything draws with the fallback colour.
     pub fn empty() -> Self {
         Self(HashMap::new())
     }

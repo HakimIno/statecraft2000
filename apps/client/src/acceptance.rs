@@ -1,0 +1,197 @@
+//! The roadmap's first playable scenario, repeated through the client's own
+//! paths: live host, panel summaries, scene, camera picking and palette.
+//! Save and resume is covered by `review::tests::restored_snapshot_*`.
+use crate::{
+    camera::Camera,
+    governor::{self, NationSummary},
+    host::{FeeChange, Live, Status},
+    land::LandCache,
+    palette::{FALLBACK, Palette},
+    render,
+    review::Review,
+    scene::{self, ViewParams, VisualKey},
+    ui,
+};
+use game_core::{Tick, commands::Rejection, grid::Cell};
+use simulation::{DeveloperDecision, Simulation, StructureState};
+use std::{collections::BTreeSet, time::Duration};
+
+fn site() -> Cell {
+    Cell::new(100, 100).unwrap()
+}
+
+fn run_to(live: &mut Live, tick: u64) {
+    while live.snapshot().tick().get() < tick {
+        live.frame(Duration::from_micros(16_667)).unwrap();
+    }
+}
+
+fn home_summary(live: &Live) -> NationSummary {
+    let s = live.snapshot();
+    governor::summarize(&s, s.nations()[0]).unwrap()
+}
+
+#[test]
+fn first_playable_scenario_through_the_client() {
+    let mut live = Live::new(|| Simulation::new(42), None).unwrap();
+    let start = live.snapshot();
+    let home = start.nations()[0];
+
+    // 1. Four sovereign nations on one map, each with its own land, people and money.
+    assert_eq!(start.nations().len(), 4);
+    let summaries: Vec<_> = start
+        .nations()
+        .iter()
+        .map(|&n| governor::summarize(&start, n).unwrap())
+        .collect();
+    for s in &summaries {
+        assert!(s.land_buildable > 0 && s.land_buildable < s.land_total);
+        assert!(s.material_units > 0 && s.housing_slots > 0 && s.regular_jobs > 0);
+        assert_eq!(s.material_key, "construction_material");
+    }
+    let treasuries: BTreeSet<_> = summaries.iter().map(|s| s.treasury_minor).collect();
+    assert_eq!(treasuries.len(), 4);
+    let mut overview = Camera::new([8000.0, 0.0, 8000.0], 28.0, 1600, 900);
+    overview.overview();
+    let map = scene::build(
+        &start,
+        &mut LandCache::default(),
+        &ViewParams::from_camera(&overview),
+        None,
+    );
+    let land: BTreeSet<_> = map
+        .instances
+        .iter()
+        .filter_map(|i| match i.key {
+            VisualKey::Land { palette, buildable } => Some((palette, buildable)),
+            _ => None,
+        })
+        .collect();
+    for palette in 0..4 {
+        assert!(land.contains(&(palette, true)) && land.contains(&(palette, false)));
+    }
+
+    // 2. Baseline: unmet demand and idle workers, but the developer waits on margin.
+    run_to(&mut live, 20);
+    let s = home_summary(&live);
+    assert_eq!((s.unmet_households, s.available_workers), (200, 400));
+    assert_eq!(
+        live.snapshot().developer_decision(home),
+        Some(DeveloperDecision::Wait(Rejection::BelowMargin))
+    );
+
+    // 3. The governor lowers the fee from the panel. Another nation is refused.
+    let other = live.snapshot().nations()[1];
+    let refused = live
+        .submit_fee(FeeChange {
+            nation: other,
+            fee_minor: 2000,
+        })
+        .unwrap();
+    assert_eq!(refused, Status::Refused(Rejection::Unauthorized));
+    let queued = live
+        .submit_fee(FeeChange {
+            nation: home,
+            fee_minor: 2000,
+        })
+        .unwrap();
+    assert_eq!(queued, Status::Queued);
+    run_to(&mut live, 40);
+    let s = home_summary(&live);
+    assert_eq!(s.administration_minor, 5000);
+    assert_eq!(
+        s.active_fee_minor,
+        Some(10_000),
+        "unchanged during the delay"
+    );
+    assert_eq!(
+        s.pending_fee,
+        Some((2000, Tick::ZERO.checked_add(61).unwrap()))
+    );
+    run_to(&mut live, 61);
+    assert_eq!(home_summary(&live).active_fee_minor, Some(2000));
+
+    // 4. The developer chooses a feasible site without player placement.
+    run_to(&mut live, 80);
+    let proposed = match live.snapshot().developer_decision(home) {
+        Some(DeveloperDecision::Propose { cell, .. }) => cell,
+        other => panic!("expected a proposal, got {other:?}"),
+    };
+    assert_eq!(proposed, site());
+
+    // 5. Reserved labour, materials and wages, then completion with more capacity.
+    run_to(&mut live, 100);
+    let s = home_summary(&live);
+    let p = s.project.expect("construction under way");
+    assert_eq!(
+        (p.cell, p.workers, p.material_units, p.wages_held_minor),
+        ((100, 100), 8, 16, 8000)
+    );
+    assert_eq!(s.construction_jobs, 8);
+    let finish = match live
+        .snapshot()
+        .world_view()
+        .parcel(site())
+        .occupant
+        .unwrap()
+        .state
+    {
+        StructureState::UnderConstruction { finish_at, .. } => finish_at.get(),
+        other => panic!("{other:?}"),
+    };
+    run_to(&mut live, finish);
+    let s = home_summary(&live);
+    assert_eq!(
+        (s.housing_slots, s.unmet_households, s.buildings),
+        (3810, 190, 1)
+    );
+    assert!(s.project.is_none());
+    let base = governor::summarize(&live.baseline(), home).unwrap();
+    assert_eq!((base.unmet_households, base.buildings), (200, 0));
+
+    // 7. Pan and zoom over nation colours, pick the site and inspect it.
+    let mut camera = Camera::new([1608.0, 0.0, 1608.0], 400.0, 1600, 900);
+    camera.set_left_inset(ui::PANEL_WIDTH * 1.25);
+    camera.pan((900.0, 450.0), (1000.0, 400.0));
+    let (px, py) = camera.project([1608.0, 0.0, 1608.0]);
+    camera.zoom_at(px, py, 28.0 / 400.0);
+    let mut review = Review::new(
+        vec![live.snapshot()],
+        ViewParams::from_camera(&camera),
+        None,
+    );
+    let (px, py) = camera.project([1608.0, 15.0, 1608.0]);
+    let picked = scene::pick(
+        review.scene(),
+        &camera.ray(px, py),
+        camera.ground_point(px, py),
+    );
+    assert_eq!(picked, Some(site()));
+    review.select(picked);
+    let text = review.describe().unwrap();
+    assert!(
+        text.contains("buildable") && text.contains("10 slots"),
+        "{text}"
+    );
+
+    // The protected strip next to the four-way border reports its constraint.
+    let protected = Cell::new(495, 495).unwrap();
+    let text = crate::inspect::describe(&live.snapshot(), protected);
+    assert!(text.contains("nation 1 | not buildable"), "{text}");
+
+    // Instanced placeholders, and the same scenario with no visual assets.
+    let (boxes, _) = render::gpu_instances(review.scene(), &Palette::placeholder());
+    let (bare, _) = render::gpu_instances(review.scene(), &Palette::empty());
+    assert_eq!(boxes.len(), review.scene().instances.len());
+    for (a, b) in boxes.iter().zip(&bare) {
+        assert_eq!((a.center, a.half), (b.center, b.half));
+        assert_eq!(b.color, FALLBACK);
+    }
+}
+
+#[test]
+fn debug_overlay_reports_constant_scene_draw_calls() {
+    assert_eq!(render::Renderer::DRAW_CALLS, 2);
+    let stats = ui::DebugStats::default();
+    assert_eq!((stats.instances, stats.chunks), (0, 0));
+}

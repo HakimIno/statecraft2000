@@ -29,6 +29,8 @@ budget on a reference machine. Track p99, maximum and missed intervals separatel
 especially ticks divisible by 200. The [Phase 6.5 report](PHASE_6_5.md)
 records the first headless measurements and benchmark commands. Compare
 equivalent workloads and retain the correctness checks in the benchmark.
+The [client profile](systems/client.md#validation-and-profile) measures
+rendering separately and never counts toward the simulation budget.
 
 Begin with four active nations. Scale cohort counts, thousands of buildings,
 competing proposals, economic transactions, AI decisions and snapshot size

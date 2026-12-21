@@ -1,5 +1,7 @@
 //! Phase 7 client: an in-process host, held review snapshots or a live paced session,
 //! and a fixed isometric view.
+#[cfg(test)]
+mod acceptance;
 mod camera;
 mod governor;
 mod host;
@@ -9,6 +11,7 @@ mod overlay;
 mod pacer;
 mod palette;
 mod png;
+mod profile;
 mod render;
 mod review;
 mod scene;
@@ -40,7 +43,7 @@ use winit::{
 };
 
 const USAGE: &str = "usage: client [--permit-fee NATION AMOUNT] [--live | --hold T1,T2,..] \
-[--focus X Z] [--zoom METRES] [--capture DIR [--panel]] [--size WxH]";
+[--focus X Z] [--zoom METRES] [--capture DIR [--panel]] [--size WxH] [--no-assets] [--profile]";
 const HOME_HALF_HEIGHT: f32 = 28.0;
 const DRAG_THRESHOLD: f32 = 4.0;
 const CAPTURE_PIXELS_PER_POINT: f32 = 1.25;
@@ -53,6 +56,8 @@ struct Options {
     half_height: f32,
     capture: Option<PathBuf>,
     panel: bool,
+    no_assets: bool,
+    profile: bool,
     size: (u32, u32),
 }
 
@@ -65,6 +70,8 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         half_height: HOME_HALF_HEIGHT,
         capture: None,
         panel: false,
+        no_assets: false,
+        profile: false,
         size: (1600, 900),
     };
     let mut args = std::env::args().skip(1);
@@ -93,6 +100,8 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             }
             "--zoom" => options.half_height = next("half view height in metres")?.parse()?,
             "--panel" => options.panel = true,
+            "--no-assets" => options.no_assets = true,
+            "--profile" => options.profile = true,
             "--capture" => options.capture = Some(next("capture directory")?.into()),
             "--size" => {
                 let text = next("size")?;
@@ -114,6 +123,14 @@ fn focus_point(cell: Cell) -> camera::Vec3 {
     [x as f32 / 100.0 + half, 0.0, z as f32 / 100.0 + half]
 }
 
+fn palette(no_assets: bool) -> Palette {
+    if no_assets {
+        Palette::empty()
+    } else {
+        Palette::placeholder()
+    }
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -126,6 +143,9 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let options = parse()?;
+    if options.profile {
+        return profile::run(options.change, options.size, options.no_assets);
+    }
     let live = if options.live {
         Some(Live::new(|| Simulation::new(42), options.change)?)
     } else {
@@ -143,14 +163,22 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some(options.focus),
     );
     match options.capture {
-        Some(dir) => capture_all(review, live, &options.holds, camera, &dir, options.panel),
+        Some(dir) => capture_all(
+            review,
+            live,
+            &options.holds,
+            camera,
+            &dir,
+            options.panel,
+            options.no_assets,
+        ),
         None => {
             let event_loop = EventLoop::new()?;
             event_loop.set_control_flow(ControlFlow::Wait);
             let mut app = App {
                 review,
                 camera,
-                palette: Palette::placeholder(),
+                palette: palette(options.no_assets),
                 gfx: None,
                 cursor: (0.0, 0.0),
                 press: None,
@@ -159,6 +187,8 @@ fn run() -> Result<(), Box<dyn Error>> {
                 last_frame: None,
                 follow: false,
                 panel: ui::Panel::default(),
+                debug: ui::DebugStats::default(),
+                last_draw: None,
             };
             event_loop.run_app(&mut app)?;
             app.error.map_or(Ok(()), |e| Err(e.into()))
@@ -175,6 +205,7 @@ fn capture_all(
     mut camera: Camera,
     dir: &std::path::Path,
     panel: bool,
+    no_assets: bool,
 ) -> Result<(), Box<dyn Error>> {
     if panel {
         camera.set_left_inset(ui::PANEL_WIDTH * CAPTURE_PIXELS_PER_POINT);
@@ -185,7 +216,7 @@ fn capture_all(
     let mut renderer = Renderer::new(&device, render::CAPTURE_FORMAT, samples);
     let mut overlay = Overlay::new(&device, render::CAPTURE_FORMAT);
     let mut governor_panel = ui::Panel::default();
-    let palette = Palette::placeholder();
+    let palette = palette(no_assets);
     std::fs::create_dir_all(dir)?;
     let (w, h) = camera.viewport();
     let mut holds = holds.to_vec();
@@ -208,7 +239,16 @@ fn capture_all(
         }
         renderer.upload(&device, &queue, review.scene(), &palette);
         let data = PanelData::new(review.snapshot(), live.as_ref());
-        let input = data.input(&review, live.as_ref(), false);
+        let debug = ui::DebugStats {
+            frame_ms: 0.0,
+            // The panel's own draws are known only after painting.
+            draw_calls: Renderer::DRAW_CALLS,
+            instances: renderer.instances(),
+            chunks: review.params().chunks.len(),
+            far_detail: review.params().detail == scene::Detail::Far,
+            gpu_bytes: renderer.gpu_bytes(),
+        };
+        let input = data.input(&review, live.as_ref(), false, debug);
         let pixels = render::capture(&device, &queue, &mut renderer, &camera, |view| {
             if panel {
                 overlay.paint(
@@ -254,8 +294,10 @@ impl PanelData {
         review: &'a Review,
         live: Option<&'a Live>,
         following: bool,
+        debug: ui::DebugStats,
     ) -> ui::PanelInput<'a> {
         ui::PanelInput {
+            debug,
             live: live.map(|l| ui::LiveState {
                 paused: l.paused(),
                 following,
@@ -356,6 +398,9 @@ struct App {
     /// Keep the selected parcel at the centre of the view.
     follow: bool,
     panel: ui::Panel,
+    debug: ui::DebugStats,
+    /// Wall time of the previous drawn frame, for the debug frame time.
+    last_draw: Option<Instant>,
 }
 
 impl App {
@@ -468,6 +513,8 @@ impl App {
             panel,
             follow,
             camera,
+            debug,
+            last_draw,
             ..
         } = self;
         let Some(gfx) = gfx else { return Vec::new() };
@@ -491,7 +538,20 @@ impl App {
         gfx.renderer.render(&gfx.device, &gfx.queue, &view, camera);
 
         let data = PanelData::new(review.snapshot(), live.as_ref());
-        let input = data.input(review, live.as_ref(), *follow);
+        let now = Instant::now();
+        if let Some(previous) = last_draw.replace(now) {
+            let ms = (now - previous).as_secs_f32() * 1000.0;
+            debug.frame_ms = if debug.frame_ms == 0.0 {
+                ms
+            } else {
+                debug.frame_ms * 0.9 + ms * 0.1
+            };
+        }
+        debug.instances = gfx.renderer.instances();
+        debug.chunks = review.params().chunks.len();
+        debug.far_detail = review.params().detail == scene::Detail::Far;
+        debug.gpu_bytes = gfx.renderer.gpu_bytes();
+        let input = data.input(review, live.as_ref(), *follow, *debug);
         let size = [gfx.config.width, gfx.config.height];
         let (state, window) = (&mut gfx.egui_state, &gfx.window);
         let painted = gfx.overlay.paint(
@@ -508,6 +568,7 @@ impl App {
             .handle_platform_output(&gfx.window, painted.platform);
         gfx.window.pre_present_notify();
         gfx.queue.present(frame);
+        debug.draw_calls = Renderer::DRAW_CALLS + painted.draw_calls;
         if painted.repaint {
             gfx.window.request_redraw();
         }

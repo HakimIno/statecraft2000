@@ -30,6 +30,11 @@ pub struct NationSummary {
     pub pending_fee: Option<(u64, Tick)>,
     pub next_change_at: Option<Tick>,
     pub buildings: usize,
+    pub material_key: String,
+    pub material_units: u32,
+    pub material_price_minor: u64,
+    pub land_total: u32,
+    pub land_buildable: u32,
     pub decision: String,
     pub project: Option<ProjectSummary>,
 }
@@ -57,6 +62,11 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
             .map(|p| (p.fee_minor, p.effective_at)),
         next_change_at: fee.map(|f| f.next_change_at),
         buildings: n.buildings.len(),
+        material_key: snapshot.material().key.clone(),
+        material_units: n.stock.units,
+        material_price_minor: snapshot.material().price_minor,
+        land_total: snapshot.map().counts(nation).map_or(0, |c| c.total),
+        land_buildable: snapshot.map().counts(nation).map_or(0, |c| c.buildable),
         decision: decision_text(snapshot.developer_decision(nation)),
         project: n.project.map(|p| ProjectSummary {
             cell: p.cell.coordinates(),

@@ -10,14 +10,16 @@ records the migration, release measurements and limits. [Parcel and chunk
 queries](systems/world.md) are available. No random draws yet.
 
 Task 007 (Phase 7, [roadmap step 6](ROADMAP.md)) follows a [3D isometric
-direction](adr/0010-isometric-3d.md). **7A to 7D are awaiting review.**
+direction](adr/0010-isometric-3d.md). **7A to 7E are awaiting review.**
 The [client](systems/client.md) shows one parcel at ticks 60, 100 and 141
 with placeholder boxes, picking and offscreen captures. It navigates the
 whole 16 × 16 km map with chunk culling, merged land and two detail levels.
 A live mode paces the session at 20 ticks per second with pause and site
 following. A governor panel submits fee changes through the command path and
-compares the result with an unchanged-policy baseline. 7E (validation and
-client profiling) has not started.
+compares the result with an unchanged-policy baseline. An acceptance test
+repeats the playable scenario through the client, and an offscreen profile
+records frame times, draw calls, memory and instances. Once reviewed, Phase 7
+is complete and the next step is the early networking proof.
 
 ## Working assumptions
 

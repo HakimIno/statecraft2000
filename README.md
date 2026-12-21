@@ -78,7 +78,7 @@ Keys 1–3 switch snapshots. Drag pans, the wheel zooms, M shows the whole
 map and a click inspects a parcel. With `--live` the city runs at 20 ticks
 per second: Space pauses and F follows the construction site. The governor
 panel on the left changes the permit fee and compares the result with an
-unchanged policy. See the [client notes](docs/systems/client.md).
+unchanged policy. `--profile` measures client frame times offscreen. See the [client notes](docs/systems/client.md).
 
 See the [implementation](docs/systems/simulation.md), [roadmap](docs/ROADMAP.md)
 and [testing strategy](docs/TESTING.md).
