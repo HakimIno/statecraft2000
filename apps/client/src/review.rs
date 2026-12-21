@@ -142,7 +142,7 @@ mod tests {
     }
 
     fn camera(half_height: f32) -> Camera {
-        Camera::new([1608.0, 0.0, 1608.0], half_height, 1600, 900)
+        Camera::new(crate::focus_point(site()), half_height, 1600, 900)
     }
 
     fn near() -> ViewParams {
@@ -159,7 +159,15 @@ mod tests {
             .iter()
             .filter(|i| lot(i.center[0], x) && lot(i.center[2], z))
             .map(|i| i.key)
-            .filter(|k| !matches!(k, VisualKey::Land { .. } | VisualKey::Selection))
+            .filter(|k| {
+                !matches!(
+                    k,
+                    VisualKey::Land { .. }
+                        | VisualKey::Selection
+                        | VisualKey::Tree
+                        | VisualKey::TreeShadow
+                )
+            })
             .collect()
     }
 

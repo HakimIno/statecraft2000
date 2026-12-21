@@ -15,7 +15,7 @@ for `snapshot.map().land(cell)`. That lookup returns the sovereign owner and
 initial permission to build. A chunk can contain multiple nations. The current
 project reserves a cell and completed buildings record occupied cells on
 each nation. [Construction](construction.md) checks both layers at approval.
-Terrain elevation remains future work.
+Elevation belongs to the [client view](client.md#scene) only.
 
 ## Local queries
 

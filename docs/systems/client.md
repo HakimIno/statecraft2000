@@ -6,7 +6,7 @@ follows one parcel through construction. 7B adds navigation of the whole map.
 7E repeats the playable scenario through the client and profiles it.
 Dependencies are recorded in [ADR 0011](../adr/0011-client-dependencies.md)
 and [ADR 0012](../adr/0012-governor-panel-ui.md).
-Buildings are placeholder boxes. Detail comes after the systems are reviewed.
+Buildings use simple box geometry with shaded facades. The terrain is visual only.
 
 ```sh
 cargo run -p client -- --permit-fee 1 2000 --live
@@ -23,8 +23,8 @@ With `--live`, nations 2–4 have [AI governors](ai.md) in the played session
 and in its baseline. `--spectate` seats all four and `--no-ai` seats none.
 
 `--focus X Z` frames and selects another cell (default 100, 100). `--zoom M`
-sets half the view height in metres (default 28, the whole map is about
-7000). `--size WxH` sets the capture size (default 1600x900). With `--live`, captures pace the session in
+sets half the view height in metres (28 by default for review, 220 in live mode,
+about 7700 for the whole map at 16:9). `--size WxH` sets the capture size (default 1600x900). With `--live`, captures pace the session in
 50 ms frames to each held tick. `--panel` draws the governor panel into them. Captures are written as `tick-NNNN.png`, one
 for each held tick, with the same camera, selection and lighting.
 
@@ -62,21 +62,30 @@ why. The camera keeps its focus centred in the area the panel leaves visible.
 
 ## Scene
 
-[Scene](../../apps/client/src/scene.rs) converts a snapshot into axis-aligned
-boxes in metres. Y is up, X east and Z south, matching the [grid](world.md).
-Only chunks under the camera's ground footprint, plus a 32 m margin for
-building height, are visited. Each rebuild happens when the snapshot,
-selection, visible chunk set, detail level or outline width changes.
+[Scene](../../apps/client/src/scene.rs) maps snapshot data onto the
+[terrain](../../apps/client/src/terrain.rs) in metres. Y is up, X east and
+Z south, matching the [grid](world.md). Only chunks under the camera's ground
+footprint plus an 80 m margin for buildings on slopes are visited. Rebuilds
+follow snapshot, selection, visible chunks, detail and outline changes.
 
-[Land](../../apps/client/src/land.rs) is meshed once per chunk on first sight.
-Equal cells merge into rectangles, so a chunk inside one territory is one box.
-Colour follows the nation's position in the snapshot, darker where building
-is not permitted. Structures come from `structures_in_chunk` on every rebuild.
+The client embeds a [fictional valley](../../assets/runtime/terrain/valley.r16)
+adapted from a Chiang Mai elevation sample. See the [source and offline
+build](../../assets/README.md#valley-terrain). Each scenario uses this relief.
+[Land](../../apps/client/src/land.rs) merges cells with equal territory and
+permissions. Each merged rectangle uses part of a shared 40 × 40 cell mesh.
+The [shader](../../apps/client/src/boxes.wgsl) tints land by nation and draws
+channels only on unbuildable ground in the two southern reserve strips.
+Rock, water, vegetation and elevation have no authority over land use or cost.
+Only the snapshot decides whether the player can build.
 
-All boxes share one unit cube and one instance buffer: one draw for opaque
-geometry and one for blended shadows, whatever the number of chunks. At more
-than 0.2 m per pixel, construction collapses to a block with a scaffold band
-and shadows are dropped. The selection ring grows outward with zoom.
+The renderer batches structures, trees, draped terrain and roads, translucent
+zones and previews, and contact shadows in five draws. Building bases extend
+down from the highest parcel corner to the lowest. Above 0.2 m per pixel,
+construction collapses to a block with a scaffold band and loses its contact
+shadow. [Trees](../../apps/client/src/woods.rs) follow stable coordinate
+hashes and clear occupied, planned or selected parcels. At 2.5 m per pixel
+and beyond only the terrain shading represents forest. The selection ring
+grows outward with zoom.
 
 An active project at near detail draws a foundation, floor slabs,
 columns, a core and scaffold. Built floors come from the view tick and the
@@ -144,7 +153,7 @@ zoom and picking, inspection text, and the placeholder and empty palettes.
 Save and resume is covered by the review tests on restored snapshots.
 
 A debug overlay in the top-right corner shows the smoothed frame time, draw
-calls, box instances, visible chunks, detail level and estimated scene GPU
+calls, scene instances, visible chunks, detail level and estimated scene GPU
 memory. These are client measurements only. `--no-assets` draws everything
 with the fallback colour and runs the same scenario.
 
@@ -158,6 +167,25 @@ sessions), scene rebuild and render with the panel, waiting for the GPU each
 frame. It measures the small policy fixture, not the loaded
 [headless benchmark](../PHASE_6_5.md).
 
+### Valley terrain
+
+On 21 December 2026 the release client with terrain rendered 600 frames per
+view at 1600 × 900 on an AMD Radeon Pro 5300M using Metal and 4× MSAA.
+The first 30 frames per view were excluded. Each view finished at tick 200
+with five scene draws and four panel draws.
+
+| View | Chunks | Peak instances | Frame p50 / p95 / max (ms) |
+| --- | ---: | ---: | ---: |
+| Close-up | 1 | 1,666 | 2.64 / 3.35 / 3.97 |
+| District | 9 | 12,509 | 4.46 / 8.74 / 55.57 |
+| Border | 20 | 13,300 | 5.19 / 9.87 / 13.07 |
+| Whole map | 625 | 2,659 | 5.33 / 7.36 / 11.34 |
+
+Estimated GPU usage ranged from 47.9 to 48.6 MiB. The district view had a
+55.57 ms spike. This run did not measure sustained zooming or window input.
+
+### Earlier flat map
+
 Measured on 21 December 2026 at commit `d13586f` plus the 7E changes, on an
 Intel i7-9750H with an AMD Radeon Pro 5300M (Metal) and 4x MSAA, in a release
 build:
@@ -169,7 +197,7 @@ build:
 | Border, chunk 312 | 25 | 46 | 6 | 1.25 / 1.52 | 1.55 / 1.93 |
 | Whole map | 625 | 734 | 6 | 1.27 / 1.75 | 1.47 / 2.00 |
 
-The scene uses two draws. The other four are egui primitives. Host steps took
+The scene used two draws. The other four were egui primitives. Host steps took
 under 0.05 ms, and scene rebuilds at most 0.72 ms on the whole map. Estimated
 scene GPU memory is 44 MiB at 1600×900 and 112.5 MiB at 2560×1440, mostly
 multisampled targets. Peak process memory footprint was 14 to 17 MiB.
@@ -183,8 +211,10 @@ on-screen run says otherwise.
 [Camera](../../apps/client/src/camera.rs) is orthographic at 45° yaw and
 35.264° elevation, looking north-west. Drag or arrow keys pan, the wheel zooms
 around the cursor, R resets. Resizing keeps focus and vertical scale. A click
-casts a ray through the pointer. The nearest structure box wins. Otherwise
-the ground point is converted to centimetres and then to a cell. Off-map
+casts a ray through the pointer. The camera finds ground by bisecting the ray against
+the two rendered triangles per cell. The slope limit ensures a single
+crossing. A nearer structure box wins. Otherwise the ground point is
+converted to centimetres and then to a cell. Off-map
 points select nothing. Selection is a parcel and persists across snapshots.
 Keys 1–9 and `[` `]` switch held snapshots. M frames the whole map. The depth
 range covers the map diagonal.
@@ -196,7 +226,9 @@ restored checkpoint, cell and chunk boundary picking, roof occlusion, resize,
 zoom and pan anchoring, missing palette entries and the PNG writer. For 7B it
 checks that land rectangles tile all 625 chunks exactly and match
 `WorldMap::land`, the four-way border in chunk 312, chunk culling, the detail
-switch and a whole-map scene under 1,300 boxes. For 7C it compares every
+switch and a whole-map scene under 1,300 instances plus structures.
+Terrain tests cover the slope limit, mesh diagonals, pan and zoom over hills,
+long road previews and clearance of lots and roads. For 7C it compares every
 snapshot produced at 24, 60 and 144 fps, at 10 fps and with an irregular
 pattern of hitches against an unpaced reference at the same tick. It also
 checks that the facts match, construction never moves backwards, pause and

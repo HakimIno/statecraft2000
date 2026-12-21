@@ -13,7 +13,9 @@ Task 007 (Phase 7, [roadmap step 6](ROADMAP.md)) follows a [3D isometric
 direction](adr/0010-isometric-3d.md). **7A to 7E are awaiting review.**
 The [client](systems/client.md) shows one parcel at ticks 60, 100 and 141
 with placeholder boxes, picking and offscreen captures. It navigates the
-whole 16 × 16 km map with chunk culling, merged land and two detail levels.
+whole 16 × 16 km map with chunk culling and merged land. The client now
+displays [3D terrain](systems/client.md#scene), wooded slopes and rivers in
+the protected strips. The simulation still uses the original parcel grid.
 A live mode paces the session at 20 ticks per second with pause and site
 following. A governor panel submits fee changes through the command path and
 compares the result with an unchanged-policy baseline. An acceptance test

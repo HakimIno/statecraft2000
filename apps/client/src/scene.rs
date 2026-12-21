@@ -1,9 +1,10 @@
-//! Pure translation from an immutable snapshot to placeholder box instances.
+//! Translate an immutable snapshot into structures, terrain patches and vegetation.
 //! Visual keys and dimensions are presentation choices. They never feed back
 //! into a footprint, tick or save.
 use crate::{
     camera::{Camera, Ray, Vec3, normalize},
     land::LandCache,
+    terrain,
 };
 use game_core::{
     Tick,
@@ -24,6 +25,8 @@ pub enum VisualKey {
     Scaffold,
     Apartment,
     Workplace,
+    Tree,
+    TreeShadow,
     ContactShadow,
     Selection,
     Road,
@@ -47,7 +50,7 @@ pub enum Layer {
     Overlay,
 }
 
-/// An axis-aligned box in metres.
+/// Box bounds, draped rectangle, or tree base and scale in metres.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
     pub center: Vec3,
@@ -124,7 +127,7 @@ pub enum Detail {
 /// Thin scaffold members stay above about one pixel at near detail.
 const NEAR_METRES_PER_PIXEL: f32 = 0.2;
 /// Structures can rise above ground outside the view and still be visible.
-const CULL_MARGIN: f32 = 32.0;
+const CULL_MARGIN: f32 = 80.0;
 const OUTLINE_PIXELS: f32 = 3.0;
 
 /// Presentation inputs derived from the camera. Rebuild when they change.
@@ -133,6 +136,7 @@ pub struct ViewParams {
     /// Visible chunks in row-major order.
     pub chunks: Vec<usize>,
     pub detail: Detail,
+    pub trees: bool,
     /// Selection outline width in metres. Grows when zoomed out.
     pub outline: f32,
 }
@@ -143,6 +147,7 @@ impl ViewParams {
         let [x0, z0, x1, z1] = camera.ground_bounds(CULL_MARGIN);
         Self {
             chunks: chunks_in(x0, z0, x1, z1),
+            trees: scale < 2.5,
             detail: if scale <= NEAR_METRES_PER_PIXEL {
                 Detail::Near
             } else {
@@ -388,6 +393,14 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
                 h
             }
         };
+        let (low, high) = terrain::pad(cx, cz);
+        for part in &mut instances[start..] {
+            part.center[1] += high;
+            if (part.center[1] - part.half[1] - high).abs() < 0.001 {
+                part.center[1] -= (high - low) * 0.5;
+                part.half[1] += (high - low) * 0.5;
+            }
+        }
         let bounds = instances[start..]
             .iter()
             .map(Aabb::of)
@@ -430,7 +443,17 @@ pub fn build(
         scene.instances.extend_from_slice(tiles);
         let plan = land.plan(snapshot.land_use(), chunk);
         scene.instances.extend_from_slice(plan);
+        let first = scene.pickables.len();
         structures(&view, chunk, params.detail, &mut scene);
+        if params.trees {
+            crate::woods::populate(
+                snapshot,
+                chunk,
+                &scene.pickables[first..],
+                selected,
+                &mut scene.instances,
+            );
+        }
     }
     if let Some(cell) = selected {
         // The ring grows outward so it never covers the parcel it marks.
@@ -456,12 +479,22 @@ pub fn build(
 pub fn preview(scene: &mut Scene, area: Area) {
     let (x0, z0) = cell_origin(area.min());
     let (x1, z1) = cell_origin(area.max());
-    scene.instances.push(boxed(
-        [x0, 0.07, z0],
-        [x1 + LOT, 0.09, z1 + LOT],
-        VisualKey::Preview,
-        Layer::Overlay,
-    ));
+    // Each draped rectangle uses the same grid as a chunk.
+    let span = LOT * CHUNK_SIDE as f32;
+    let mut z = z0;
+    while z <= z1 {
+        let mut x = x0;
+        while x <= x1 {
+            scene.instances.push(boxed(
+                [x, 0.07, z],
+                [(x + span).min(x1 + LOT), 0.09, (z + span).min(z1 + LOT)],
+                VisualKey::Preview,
+                Layer::Overlay,
+            ));
+            x += span;
+        }
+        z += span;
+    }
 }
 
 /// Convert a ground point in metres to a cell. Off-map points are rejected.
@@ -473,12 +506,13 @@ pub fn cell_at(x_m: f32, z_m: f32) -> Option<Cell> {
     Some(WorldPosition::from_cm(to_cm(x_m)?, to_cm(z_m)?)?.cell())
 }
 
-/// The closest visible structure wins. Otherwise intersect the ground plane.
+/// The closest visible structure wins. Ignore buried parts of foundations.
 pub fn pick(scene: &Scene, ray: &Ray, ground: Vec3) -> Option<Cell> {
     scene
         .pickables
         .iter()
         .filter_map(|p| p.bounds.hit(ray).map(|t| (t, p.cell)))
+        .filter(|(t, _)| ray.origin[1] + ray.dir[1] * t >= ground[1] - 0.01)
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, cell)| cell)
         .or_else(|| cell_at(ground[0], ground[2]))
@@ -512,19 +546,19 @@ mod tests {
             instances: vec![],
             pickables: vec![],
         };
-        let cam = Camera::new([640.0, 0.0, 640.0], 30.0, 1200, 800);
+        let cam = Camera::new(terrain::point(640.0, 640.0), 30.0, 1200, 800);
         for (p, expect) in [
             ([639.95, 0.0, 639.95], (39, 39)),
             ([640.05, 0.0, 639.95], (40, 39)),
             ([640.05, 0.0, 640.05], (40, 40)),
             ([623.95, 0.0, 630.0], (38, 39)),
         ] {
-            let (px, py) = cam.project(p);
+            let (px, py) = cam.project(terrain::point(p[0], p[2]));
             let cell = pick(&scene, &cam.ray(px, py), cam.ground_point(px, py)).unwrap();
             assert_eq!(cell.coordinates(), expect, "{p:?}");
         }
-        let edge = Camera::new([0.0, 0.0, 0.0], 30.0, 1200, 800);
-        let (px, py) = edge.project([-1.0, 0.0, 3.0]);
+        let edge = Camera::new(terrain::point(0.0, 0.0), 30.0, 1200, 800);
+        let (px, py) = edge.project(terrain::point(-1.0, 3.0));
         assert_eq!(
             pick(&scene, &edge.ray(px, py), edge.ground_point(px, py)),
             None
@@ -534,9 +568,10 @@ mod tests {
     #[test]
     fn roof_occludes_the_ground_behind_it() {
         // A tall box on (101, 101). Its roof hides ground that belongs to a cell further north-west.
+        let h = terrain::height(1624.0, 1624.0);
         let tall = boxed(
-            [1617.0, 0.0, 1617.0],
-            [1631.0, 15.0, 1631.0],
+            [1617.0, h, 1617.0],
+            [1631.0, h + 15.0, 1631.0],
             VisualKey::Apartment,
             Layer::Opaque,
         );
@@ -548,8 +583,8 @@ mod tests {
                 cell: Cell::new(101, 101).unwrap(),
             }],
         };
-        let cam = Camera::new([1624.0, 0.0, 1624.0], 40.0, 1200, 800);
-        let (px, py) = cam.project([1618.0, 15.0, 1618.0]);
+        let cam = Camera::new([1624.0, h, 1624.0], 40.0, 1200, 800);
+        let (px, py) = cam.project([1618.0, h + 15.0, 1618.0]);
         let ground = cam.ground_point(px, py);
         assert_ne!(
             cell_at(ground[0], ground[2]).unwrap().coordinates(),
@@ -559,8 +594,8 @@ mod tests {
         assert_eq!(hit.coordinates(), (101, 101));
         // A nearer box in front wins over the roof.
         let front = boxed(
-            [1633.0, 0.0, 1633.0],
-            [1647.0, 15.0, 1647.0],
+            [1633.0, h, 1633.0],
+            [1647.0, h + 15.0, 1647.0],
             VisualKey::Apartment,
             Layer::Opaque,
         );
@@ -569,7 +604,7 @@ mod tests {
             bounds: Aabb::of(&front),
             cell: Cell::new(102, 102).unwrap(),
         });
-        let (px, py) = cam.project([1634.0, 5.0, 1634.0]);
+        let (px, py) = cam.project([1634.0, h + 5.0, 1634.0]);
         let ray = cam.ray(px, py);
         let behind = scene.pickables[0].bounds.hit(&ray);
         assert!(behind.is_some(), "ray also crosses the far box");
@@ -602,8 +637,60 @@ mod tests {
     }
 
     #[test]
+    fn preview_tiles_a_long_road_without_exceeding_the_mesh() {
+        let mut scene = Scene {
+            tick: Tick::ZERO,
+            instances: vec![],
+            pickables: vec![],
+        };
+        let area = Area::new(Cell::new(5, 30).unwrap(), Cell::new(205, 30).unwrap()).unwrap();
+        preview(&mut scene, area);
+        let mut next = 5.0 * LOT;
+        for patch in scene.instances {
+            let b = Aabb::of(&patch);
+            assert_eq!(b.min[0], next);
+            assert!(b.max[0] - b.min[0] <= CHUNK_SIDE as f32 * LOT);
+            assert_eq!(b.max[2] - b.min[2], LOT);
+            next = b.max[0];
+        }
+        assert_eq!(next, 206.0 * LOT);
+    }
+
+    #[test]
+    fn trees_keep_clear_of_plans_buildings_and_selection() {
+        let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let snapshot = sim.snapshot();
+        let c = Camera::new(terrain::point(1450.0, 1550.0), 220.0, 1600, 900);
+        let params = ViewParams::from_camera(&c);
+        let mut cache = LandCache::default();
+        let original = build(&snapshot, &mut cache, &params, None);
+        let mut first = None;
+        for tree in original
+            .instances
+            .iter()
+            .filter(|v| v.key == VisualKey::Tree)
+        {
+            let [x, y, z] = tree.center;
+            let cell = cell_at(x, z).unwrap();
+            assert_eq!(terrain::height(x, z), y);
+            assert_eq!(
+                snapshot.land_use().at(cell),
+                game_core::grid::CellUse::Unzoned
+            );
+            assert!(snapshot.world_view().parcel(cell).occupant.is_none());
+            first.get_or_insert(cell);
+        }
+        let selected = first.expect("wooded outskirts");
+        let after = build(&snapshot, &mut cache, &params, Some(selected));
+        assert!(!after.instances.iter().any(
+            |v| v.key == VisualKey::Tree && cell_at(v.center[0], v.center[2]) == Some(selected)
+        ));
+        assert_eq!(original, build(&snapshot, &mut cache, &params, None));
+    }
+
+    #[test]
     fn camera_culls_chunks_and_switches_detail() {
-        let home = Camera::new([1608.0, 0.0, 1608.0], 28.0, 1600, 900);
+        let home = Camera::new(terrain::point(1608.0, 1608.0), 28.0, 1600, 900);
         let near = ViewParams::from_camera(&home);
         assert_eq!(near.detail, Detail::Near);
         assert!(near.chunks.contains(&52) && near.chunks.len() <= 4);

@@ -1,4 +1,6 @@
-# Downtown City assets
+# Client assets
+
+## Downtown City assets
 
 Graphics owns the [Quaternius Downtown City MegaKit](https://quaternius.com/packs/downtowncitymegakit.html)
 Standard export. Its [original license](source/quaternius/downtown-city-megakit-standard/License_Standard.txt)
@@ -53,3 +55,23 @@ placing it. The small and medium examples fit individually. The large
 example spans about 20.64 × 16.65 m. Its placement needs a separate decision.
 The current client still draws placeholder geometry. These files do not add
 a mesh loader or the author's custom engine shaders.
+
+## Valley terrain
+
+Graphics owns the [runtime height grid](runtime/terrain/valley.r16).
+The client embeds it at build time. The file holds 1,001 × 1,001 unsigned
+little-endian 16-bit heights in decimetres. Rows run north to south and
+columns west to east, 16 m apart. A clean checkout needs only the runtime grid.
+
+The [offline baker](../tools/assets/terrain.cjs) reads a local 1,001 × 1,001
+grid in whole metres at `assets/source/heightmaps/chiang-mai/chiang-mai.r16`.
+Run `node tools/assets/terrain.cjs` from the repository root with that input.
+It adjusts height and grade, forms river valleys and levels the four town sites.
+The result represents a fictional region.
+
+The study interpolates [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
+accessed 21 December 2026, tiles [N18E098](https://s3.amazonaws.com/elevation-tiles-prod/skadi/N18/N18E098.hgt.gz)
+and [N18E099](https://s3.amazonaws.com/elevation-tiles-prod/skadi/N18/N18E099.hgt.gz)
+around 18.797° N, 98.946° E. SRTM and GMTED2010 data courtesy of the U.S.
+Geological Survey. ETOPO1 by NOAA. See [terrain attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)
+for the terrain data sources, separate from the Downtown City license.

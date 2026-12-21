@@ -16,9 +16,11 @@ mod render;
 mod review;
 mod saves;
 mod scene;
+mod terrain;
 mod tools;
 mod ui;
 mod warnings;
+mod woods;
 
 use camera::Camera;
 use game_core::{NationId, grid::Cell};
@@ -83,6 +85,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         profile: false,
         size: (1600, 900),
     };
+    let mut explicit_zoom = false;
     let mut args = std::env::args().skip(1);
     let mut next = |what: &str| {
         args.next()
@@ -114,7 +117,10 @@ fn parse() -> Result<Options, Box<dyn Error>> {
                 let (x, z) = (next("focus X")?.parse()?, next("focus Z")?.parse()?);
                 options.focus = Cell::new(x, z).ok_or("focus cell outside map")?;
             }
-            "--zoom" => options.half_height = next("half view height in metres")?.parse()?,
+            "--zoom" => {
+                options.half_height = next("half view height in metres")?.parse()?;
+                explicit_zoom = true;
+            }
             "--panel" => options.panel = true,
             "--no-assets" => options.no_assets = true,
             "--profile" => options.profile = true,
@@ -130,13 +136,16 @@ fn parse() -> Result<Options, Box<dyn Error>> {
     if options.holds.is_empty() {
         return Err("--hold needs at least one tick".into());
     }
+    if options.live && !explicit_zoom {
+        options.half_height = 220.0;
+    }
     Ok(options)
 }
 
 fn focus_point(cell: Cell) -> camera::Vec3 {
     let (x, z) = cell.origin().centimetres();
     let half = game_core::grid::CELL_METRES as f32 / 2.0;
-    [x as f32 / 100.0 + half, 0.0, z as f32 / 100.0 + half]
+    terrain::point(x as f32 / 100.0 + half, z as f32 / 100.0 + half)
 }
 
 fn palette(no_assets: bool) -> Palette {

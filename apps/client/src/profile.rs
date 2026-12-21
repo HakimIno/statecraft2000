@@ -2,7 +2,7 @@
 //! Each view runs a fresh live session for the same number of 60 Hz frames.
 use crate::{
     PanelData,
-    camera::{Camera, Vec3},
+    camera::Camera,
     host::{FeeChange, Live},
     overlay::{self, Overlay},
     palette, render,
@@ -48,7 +48,7 @@ const VIEWS: [View; 4] = [
     View {
         name: "whole map",
         cell: (500, 500),
-        half_height: 7000.0,
+        half_height: 7700.0,
     },
 ];
 
@@ -65,11 +65,6 @@ fn summary(mut ms: Vec<f64>) -> String {
         percentile(&ms, 0.95),
         ms[ms.len() - 1]
     )
-}
-
-fn focus(cell: Cell) -> Vec3 {
-    let (x, z) = cell.origin().centimetres();
-    [x as f32 / 100.0 + 8.0, 0.0, z as f32 / 100.0 + 8.0]
 }
 
 pub fn run(
@@ -110,7 +105,7 @@ pub fn run(
         "{:<11} {:>6} {:>6} {:>5} {:>6} {:>8} | ms p50 p95 max: {:<20} {:<20} {:<20} {:<20}",
         "view",
         "chunks",
-        "boxes",
+        "items",
         "draws",
         "detail",
         "GPU MiB",
@@ -122,7 +117,7 @@ pub fn run(
     for view in VIEWS {
         let cell = Cell::new(view.cell.0, view.cell.1).ok_or("view outside map")?;
         let mut live = Live::new(|| Simulation::new(42), change)?;
-        let mut camera = Camera::new(focus(cell), view.half_height, width, height);
+        let mut camera = Camera::new(crate::focus_point(cell), view.half_height, width, height);
         camera.set_left_inset(ui::PANEL_WIDTH * PIXELS_PER_POINT);
         let mut review = Review::new(
             vec![live.snapshot()],
@@ -134,7 +129,7 @@ pub fn run(
         let mut panel = ui::Panel::default();
         renderer.upload(&device, &queue, review.scene(), &palette);
         let (mut sim, mut scene, mut draw, mut frame) = (vec![], vec![], vec![], vec![]);
-        let (mut draws, mut max_boxes) = (0, 0);
+        let (mut draws, mut max_items) = (0, 0);
         for i in 0..FRAMES {
             let t0 = Instant::now();
             let stepped = live.frame(FRAME_STEP)?;
@@ -168,7 +163,7 @@ pub fn run(
                 draw.push(ms(t2, t3));
                 frame.push(ms(t0, t3));
                 draws = draws.max(Renderer::DRAW_CALLS + painted.draw_calls);
-                max_boxes = max_boxes.max(renderer.instances());
+                max_items = max_items.max(renderer.instances());
             }
         }
         let params = review.params();
@@ -176,7 +171,7 @@ pub fn run(
             "{:<11} {:>6} {:>6} {:>5} {:>6} {:>8.1} | {} | {} | {} | {}",
             view.name,
             params.chunks.len(),
-            max_boxes,
+            max_items,
             draws,
             if params.detail == Detail::Far {
                 "far"

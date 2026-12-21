@@ -1,6 +1,8 @@
 //! Fixed-angle orthographic camera. Y up, X east, Z south, metres.
 //! Camera values are presentation state and never reach the simulation.
 
+use crate::terrain;
+
 pub type Vec3 = [f32; 3];
 
 pub fn add(a: Vec3, b: Vec3) -> Vec3 {
@@ -36,7 +38,7 @@ const EYE_DISTANCE: f32 = 24_000.0;
 const DEPTH_RANGE: f32 = 2.0 * EYE_DISTANCE;
 const MIN_HALF_HEIGHT: f32 = 8.0;
 const MAX_HALF_HEIGHT: f32 = 9_000.0;
-const OVERVIEW_HALF_HEIGHT: f32 = 7_000.0;
+const OVERVIEW_HALF_HEIGHT: f32 = 7_700.0;
 const WORLD_METRES: f32 = game_core::grid::WORLD_METRES as f32;
 
 #[derive(Clone, Copy, Debug)]
@@ -118,14 +120,10 @@ impl Camera {
         self.half_height * self.width as f32 / self.height as f32
     }
 
-    fn eye(&self) -> Vec3 {
-        add(self.focus, scale(basis().forward, -EYE_DISTANCE))
-    }
-
     /// Column-major world-to-clip matrix with a 0..1 depth range.
     pub fn view_proj(&self) -> [[f32; 4]; 4] {
         let b = basis();
-        let eye = self.eye();
+
         let rows = [
             (b.right, self.half_width()),
             (b.up, self.half_height),
@@ -136,8 +134,11 @@ impl Camera {
             for j in 0..3 {
                 m[j][i] = axis[j] / extent;
             }
-            m[3][i] = -dot(eye, axis) / extent;
+            // The eye offset is parallel to forward. Avoid losing millimetres
+            // to cancellation when translating the two screen axes.
+            m[3][i] = -dot(self.focus, axis) / extent;
         }
+        m[3][2] += EYE_DISTANCE / DEPTH_RANGE;
         m[3][0] += self.centre_ndc();
         m[3][3] = 1.0;
         m
@@ -166,12 +167,29 @@ impl Camera {
         }
     }
 
-    /// Ground-plane intersection, computed near the focus to keep precision.
-    pub fn ground_point(&self, px: f32, py: f32) -> Vec3 {
-        let q = self.screen_point(px, py);
+    /// The grade limit of the baked mesh gives exactly one crossing along
+    /// this fixed view direction. Continue edge heights off-map so dragging
+    /// still works at the boundary. Cell lookup rejects off-map points.
+    fn surface(q: Vec3) -> Vec3 {
         let f = basis().forward;
-        let t = (0.0 - q[1]) / f[1];
-        [q[0] + f[0] * t, 0.0, q[2] + f[2] * t]
+        let at = |y: f32| {
+            let t = (y - q[1]) / f[1];
+            [q[0] + f[0] * t, y, q[2] + f[2] * t]
+        };
+        let (mut lo, mut hi) = (0.0, 1200.0);
+        for _ in 0..24 {
+            let p = at((lo + hi) * 0.5);
+            if p[1] < terrain::height(p[0], p[2]) {
+                lo = p[1];
+            } else {
+                hi = p[1];
+            }
+        }
+        at((lo + hi) * 0.5)
+    }
+
+    pub fn ground_point(&self, px: f32, py: f32) -> Vec3 {
+        Self::surface(self.screen_point(px, py))
     }
 
     pub fn metres_per_pixel(&self) -> f32 {
@@ -195,33 +213,32 @@ impl Camera {
 
     /// Frame the whole map.
     pub fn overview(&mut self) {
-        self.focus = [WORLD_METRES / 2.0, 0.0, WORLD_METRES / 2.0];
-        self.half_height = OVERVIEW_HALF_HEIGHT;
+        self.focus = terrain::point(WORLD_METRES / 2.0, WORLD_METRES / 2.0);
+        let aspect = (self.width as f32 - self.inset) / self.height as f32;
+        self.half_height = OVERVIEW_HALF_HEIGHT.max(WORLD_METRES * 0.75 / aspect);
     }
 
     /// Drag the ground point under `from` to `to`.
     pub fn pan(&mut self, from: (f32, f32), to: (f32, f32)) {
         let delta = sub(
-            self.ground_point(from.0, from.1),
-            self.ground_point(to.0, to.1),
+            self.screen_point(from.0, from.1),
+            self.screen_point(to.0, to.1),
         );
         self.set_focus(add(self.focus, delta));
     }
 
     /// Scale the view while keeping the ground point under the cursor fixed.
     pub fn zoom_at(&mut self, px: f32, py: f32, factor: f32) {
-        let before = self.ground_point(px, py);
-        self.half_height = (self.half_height * factor).clamp(MIN_HALF_HEIGHT, MAX_HALF_HEIGHT);
-        let after = self.ground_point(px, py);
+        let before = self.screen_point(px, py);
+        self.half_height = (self.half_height * factor)
+            .clamp(MIN_HALF_HEIGHT, MAX_HALF_HEIGHT.max(self.half_height));
+        let after = self.screen_point(px, py);
         self.set_focus(add(self.focus, sub(before, after)));
     }
 
     fn set_focus(&mut self, focus: Vec3) {
-        self.focus = [
-            focus[0].clamp(0.0, WORLD_METRES),
-            0.0,
-            focus[2].clamp(0.0, WORLD_METRES),
-        ];
+        let [x, _, z] = Self::surface(focus);
+        self.focus = terrain::point(x.clamp(0.0, WORLD_METRES), z.clamp(0.0, WORLD_METRES));
     }
 
     /// Project a world point to pixels.
@@ -251,20 +268,22 @@ mod tests {
     }
 
     fn camera() -> Camera {
-        Camera::new([1608.0, 0.0, 1608.0], 60.0, 1600, 900)
+        Camera::new(terrain::point(1608.0, 1608.0), 60.0, 1600, 900)
     }
 
     #[test]
     fn centre_ray_hits_focus_and_north_west_is_up() {
         let c = camera();
         assert!(close(c.ground_point(800.0, 450.0), c.focus, 1e-3));
-        let (x, y) = c.project([1608.0, 0.0, 1608.0 - 10.0]);
-        let (x2, y2) = c.project([1608.0 - 10.0, 0.0, 1608.0]);
+        let (x, y) = c.project([1608.0, c.focus[1], 1608.0 - 10.0]);
+        let (x2, y2) = c.project([1608.0 - 10.0, c.focus[1], 1608.0]);
         assert!(y < 450.0 && x > 800.0, "north drawn up and to the right");
         assert!(y2 < 450.0 && x2 < 800.0, "west drawn up and to the left");
-        let (_, roof) = c.project([1608.0, 15.0, 1608.0]);
+        let (_, roof) = c.project([1608.0, c.focus[1] + 15.0, 1608.0]);
         assert!(roof < 450.0, "height is drawn upward");
-        assert!(c.depth([1608.0, 0.0, 1608.0]) > c.depth([1608.0, 15.0, 1608.0]));
+        assert!(
+            c.depth(terrain::point(1608.0, 1608.0)) > c.depth([1608.0, c.focus[1] + 15.0, 1608.0])
+        );
         let d = c.depth(c.focus);
         assert!(d > 0.0 && d < 1.0);
     }
@@ -272,7 +291,7 @@ mod tests {
     #[test]
     fn projection_and_ray_agree() {
         let c = camera();
-        let p = [1620.5, 0.0, 1590.25];
+        let p = terrain::point(1620.5, 1590.25);
         let (px, py) = c.project(p);
         assert!(close(c.ground_point(px, py), p, 1e-3));
     }
@@ -307,7 +326,7 @@ mod tests {
         let (px, py) = c.project(c.focus);
         assert!((px - 1000.0).abs() < 1e-2 && (py - 450.0).abs() < 1e-2);
         assert!(close(c.ground_point(1000.0, 450.0), c.focus, 1e-3));
-        let p = [1620.5, 0.0, 1590.25];
+        let p = terrain::point(1620.5, 1590.25);
         let (px, py) = c.project(p);
         assert!(
             close(c.ground_point(px, py), p, 1e-3),
@@ -330,15 +349,28 @@ mod tests {
     }
 
     #[test]
+    fn pan_and_zoom_anchor_the_same_point_on_a_slope() {
+        let mut c = Camera::new(terrain::point(4050.0, 7250.0), 210.0, 1600, 900);
+        let p = c.ground_point(970.0, 410.0);
+        assert!((p[1] - c.focus[1]).abs() > 1.0);
+        c.pan((970.0, 410.0), (630.0, 500.0));
+        c.zoom_at(630.0, 500.0, 0.4);
+        assert!(close(p, c.ground_point(630.0, 500.0), 0.01));
+        let (x, y) = c.project(p);
+        assert!((x - 630.0).abs() < 0.02 && (y - 500.0).abs() < 0.02);
+    }
+
+    #[test]
     fn overview_keeps_the_whole_map_in_view_and_depth_range() {
         let mut c = camera();
         c.overview();
         let [x0, z0, x1, z1] = c.ground_bounds(0.0);
         assert!(x0 < 0.0 && z0 < 0.0 && x1 > WORLD_METRES && z1 > WORLD_METRES);
         for corner in [
-            [0.0, 0.0, 0.0],
-            [WORLD_METRES, 15.0, WORLD_METRES],
-            [0.0, 0.0, WORLD_METRES],
+            terrain::point(0.0, 0.0),
+            terrain::point(WORLD_METRES, WORLD_METRES),
+            terrain::point(0.0, WORLD_METRES),
+            terrain::point(WORLD_METRES, 0.0),
         ] {
             let d = c.depth(corner);
             assert!(d > 0.0 && d < 1.0, "{corner:?} depth {d}");

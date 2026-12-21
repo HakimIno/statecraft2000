@@ -81,7 +81,7 @@ fn debug(ui: &mut egui::Ui, d: &DebugStats) {
         };
         row(ui, "Frame", frame);
         row(ui, "Draw calls", d.draw_calls);
-        row(ui, "Box instances", d.instances);
+        row(ui, "Scene instances", d.instances);
         row(ui, "Visible chunks", d.chunks);
         row(ui, "Detail", if d.far_detail { "far" } else { "near" });
         row(

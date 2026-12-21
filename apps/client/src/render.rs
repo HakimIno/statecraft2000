@@ -1,18 +1,19 @@
-//! wgpu resources for instanced placeholder boxes. Owns no gameplay state.
+//! Instanced terrain patches, trees, structures and overlays. Owns no gameplay state.
 use crate::{
     camera::Camera,
     palette::Palette,
     scene::{Layer, SUN, Scene, VisualKey},
+    terrain,
 };
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// Linear clear colour, a hazy afternoon sky.
+/// Slate surround beyond the map.
 const CLEAR: wgpu::Color = wgpu::Color {
-    r: 0.36,
-    g: 0.43,
-    b: 0.50,
+    r: 0.047,
+    g: 0.092,
+    b: 0.114,
     a: 1.0,
 };
 
@@ -30,6 +31,7 @@ pub struct GpuBox {
     pub contact: f32,
     pub half: [f32; 3],
     pub color: [f32; 4],
+    pub kind: u32,
 }
 
 #[repr(C)]
@@ -41,8 +43,15 @@ struct Globals {
     ground: [f32; 4],
 }
 
-/// Opaque boxes first, then overlays. Returns the instances and the opaque count.
-pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, u32) {
+// Boundaries between the five fixed batches. Material numbers are shared with WGSL.
+#[derive(Debug, Default, PartialEq)]
+pub struct Batches {
+    solid: u32,
+    trees: u32,
+    terrain: u32,
+    overlays: u32,
+}
+pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches) {
     let convert = |i: &crate::scene::Instance| GpuBox {
         center: i.center,
         contact: f32::from(matches!(
@@ -51,12 +60,51 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, u32) {
         )),
         half: i.half,
         color: palette.resolve(i.key),
+        kind: match i.key {
+            VisualKey::Land {
+                buildable: true, ..
+            } => 1,
+            VisualKey::Land {
+                buildable: false, ..
+            } => 2,
+            VisualKey::Road => 3,
+            VisualKey::TreeShadow => 4,
+            VisualKey::Apartment => 5,
+            VisualKey::Workplace | VisualKey::Factory | VisualKey::Clinic => 6,
+            _ => 0,
+        },
     };
-    let layer = |l| scene.instances.iter().filter(move |i| i.layer == l);
-    let mut out: Vec<_> = layer(Layer::Opaque).map(convert).collect();
-    let opaque = out.len() as u32;
-    out.extend(layer(Layer::Overlay).map(convert));
-    (out, opaque)
+    let mut out = Vec::with_capacity(scene.instances.len());
+    let mut batch = |id| {
+        out.extend(
+            scene
+                .instances
+                .iter()
+                .filter(|i| {
+                    let group = match i.key {
+                        VisualKey::Tree => 1,
+                        VisualKey::Land { .. }
+                        | VisualKey::Road
+                        | VisualKey::RoadWorks
+                        | VisualKey::Selection => 2,
+                        VisualKey::ContactShadow | VisualKey::TreeShadow => 4,
+                        _ if i.layer == Layer::Overlay => 3,
+                        _ => 0,
+                    };
+                    group == id
+                })
+                .map(convert),
+        );
+        out.len() as u32
+    };
+    let ends = Batches {
+        solid: batch(0),
+        trees: batch(1),
+        terrain: batch(2),
+        overlays: batch(3),
+    };
+    batch(4);
+    (out, ends)
 }
 
 fn cube() -> (Vec<Vertex>, Vec<u16>) {
@@ -84,6 +132,105 @@ fn cube() -> (Vec<Vertex>, Vec<u16>) {
     (vertices, indices)
 }
 
+/// The first 3 × 3 cells can also drape a small contact shadow.
+fn grid() -> (Vec<Vertex>, Vec<u16>) {
+    let n = game_core::grid::CHUNK_SIDE as u16;
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    for z in 0..=n {
+        for x in 0..=n {
+            vertices.push(Vertex {
+                position: [f32::from(x), 0.0, f32::from(z)],
+                normal: [0.0, 1.0, 0.0],
+            });
+        }
+    }
+    for small in [true, false] {
+        for z in 0..n {
+            for x in 0..n {
+                if (x < 3 && z < 3) == small {
+                    let a = z * (n + 1) + x;
+                    let c = a + n + 1;
+                    indices.extend([a, c, a + 1, a + 1, c, c + 1]);
+                }
+            }
+        }
+    }
+    (vertices, indices)
+}
+
+/// One low-poly trunk and three overlapping, staggered crowns.
+fn tree() -> (Vec<Vertex>, Vec<u16>) {
+    let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+    let mut rings = |cx: f32, cz: f32, profile: &[(f32, f32)]| {
+        let start = vertices.len() as u16;
+        for (level, &(y, radius)) in profile.iter().enumerate() {
+            for j in 0..7 {
+                let theta = (j as f32 + 0.35 * level as f32) * std::f32::consts::TAU / 7.0;
+                let (s, c) = theta.sin_cos();
+                let tilt = if y < 0.45 { -0.6 } else { level as f32 - 1.1 };
+                vertices.push(Vertex {
+                    position: [cx + radius * c, y, cz + radius * s],
+                    normal: [c, tilt, s],
+                });
+                if level > 0 {
+                    let prev = start + (level as u16 - 1) * 7;
+                    let (a, b) = (prev + j, prev + (j + 1) % 7);
+                    indices.extend([a, a + 7, b, b, a + 7, b + 7]);
+                }
+            }
+        }
+    };
+    rings(0., 0., &[(-0.1, 0.07), (0.52, 0.045)]);
+    rings(0., 0., &[(0.31, 0.), (0.54, 0.92), (0.81, 0.7), (1., 0.)]);
+    rings(
+        0.48,
+        0.13,
+        &[(0.27, 0.), (0.48, 0.61), (0.7, 0.46), (0.8, 0.)],
+    );
+    rings(
+        -0.32,
+        0.41,
+        &[(0.3, 0.), (0.53, 0.64), (0.76, 0.49), (0.86, 0.)],
+    );
+    (vertices, indices)
+}
+
+struct Mesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+}
+
+impl Mesh {
+    fn new(device: &wgpu::Device, (v, i): (Vec<Vertex>, Vec<u16>)) -> Self {
+        let buffer = |label, contents, usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        Self {
+            vertices: buffer(
+                "vertices",
+                bytemuck::cast_slice(&v),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: buffer(
+                "indices",
+                bytemuck::cast_slice(&i),
+                wgpu::BufferUsages::INDEX,
+            ),
+            count: i.len() as u32,
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        self.vertices.size() + self.indices.size()
+    }
+}
+
 pub fn sample_count(adapter: &wgpu::Adapter, format: wgpu::TextureFormat) -> u32 {
     let flags = adapter.get_texture_format_features(format).flags;
     let depth = adapter.get_texture_format_features(DEPTH_FORMAT).flags;
@@ -105,14 +252,16 @@ pub struct Renderer {
     samples: u32,
     opaque_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    index_count: u32,
+    terrain_pipeline: wgpu::RenderPipeline,
+    tree_pipeline: wgpu::RenderPipeline,
+    cube: Mesh,
+    grid: Mesh,
+    tree: Mesh,
     globals: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
     capacity: usize,
-    opaque: u32,
+    batches: Batches,
     total: u32,
     targets: Option<Targets>,
 }
@@ -129,26 +278,49 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let heights = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("valley heights"),
+            contents: bytemuck::cast_slice(&terrain::GRID),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("globals"),
             layout: &layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: globals.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: globals.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: heights.as_entire_binding(),
+                },
+            ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("boxes"),
@@ -156,9 +328,8 @@ impl Renderer {
             immediate_size: 0,
         });
         let vertex_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-        let instance_attrs =
-            wgpu::vertex_attr_array![2 => Float32x3, 3 => Float32, 4 => Float32x3, 5 => Float32x4];
-        let pipeline = |overlay: bool| {
+        let instance_attrs = wgpu::vertex_attr_array![2 => Float32x3, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Uint32];
+        let pipeline = |vs, fs, overlay: bool| {
             let buffers = [
                 Some(wgpu::VertexBufferLayout {
                     array_stride: size_of::<Vertex>() as u64,
@@ -176,7 +347,7 @@ impl Renderer {
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vs_main"),
+                    entry_point: Some(vs),
                     compilation_options: Default::default(),
                     buffers: &buffers,
                 },
@@ -198,7 +369,7 @@ impl Renderer {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("fs_main"),
+                    entry_point: Some(fs),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
@@ -214,39 +385,29 @@ impl Renderer {
                 cache: None,
             })
         };
-        let (opaque_pipeline, overlay_pipeline) = (pipeline(false), pipeline(true));
-        let (cube_vertices, cube_indices) = cube();
-        let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("cube vertices"),
-            contents: bytemuck::cast_slice(&cube_vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("cube indices"),
-            contents: bytemuck::cast_slice(&cube_indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
         let capacity = 1024;
         Self {
             format,
             samples,
-            opaque_pipeline,
-            overlay_pipeline,
-            vertices,
-            indices,
-            index_count: cube_indices.len() as u32,
+            opaque_pipeline: pipeline("vs_main", "fs_main", false),
+            overlay_pipeline: pipeline("vs_ground", "fs_ground", true),
+            terrain_pipeline: pipeline("vs_ground", "fs_ground", false),
+            tree_pipeline: pipeline("vs_tree", "fs_tree", false),
+            cube: Mesh::new(device, cube()),
+            grid: Mesh::new(device, grid()),
+            tree: Mesh::new(device, tree()),
             globals,
             bind_group,
             instances: Self::instance_buffer(device, capacity),
             capacity,
-            opaque: 0,
+            batches: Batches::default(),
             total: 0,
             targets: None,
         }
     }
 
-    /// Scene draw calls per frame: opaque boxes, then blended overlays.
-    pub const DRAW_CALLS: u32 = 2;
+    /// Structures, trees, land, previews/zones, small contact shadows.
+    pub const DRAW_CALLS: u32 = 5;
 
     pub fn instances(&self) -> u32 {
         self.total
@@ -255,7 +416,10 @@ impl Renderer {
     /// Estimated GPU memory owned by the scene renderer, in bytes.
     pub fn gpu_bytes(&self) -> u64 {
         let instances = (self.capacity * size_of::<GpuBox>()) as u64;
-        let mesh = (24 * size_of::<Vertex>() + 36 * 2 + size_of::<Globals>()) as u64;
+        let mesh = self.cube.bytes()
+            + self.grid.bytes()
+            + self.tree.bytes()
+            + (size_of::<Globals>() + terrain::GRID.len() * size_of::<f32>()) as u64;
         let targets = self.targets.as_ref().map_or(0, |t| {
             let pixels = u64::from(t.size.0) * u64::from(t.size.1) * u64::from(self.samples);
             // Depth32Float plus an optional multisampled colour target, 4 bytes each.
@@ -281,13 +445,13 @@ impl Renderer {
         scene: &Scene,
         palette: &Palette,
     ) {
-        let (boxes, opaque) = gpu_instances(scene, palette);
+        let (boxes, batches) = gpu_instances(scene, palette);
         if boxes.len() > self.capacity {
             self.capacity = boxes.len().next_power_of_two();
             self.instances = Self::instance_buffer(device, self.capacity);
         }
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&boxes));
-        self.opaque = opaque;
+        self.batches = batches;
         self.total = boxes.len() as u32;
     }
 
@@ -331,7 +495,7 @@ impl Renderer {
         let globals = Globals {
             view_proj: camera.view_proj(),
             sun: [sun[0], sun[1], sun[2], 0.85],
-            sky: [0.42, 0.47, 0.56, 1.0],
+            sky: [0.42, 0.47, 0.56, camera.metres_per_pixel()],
             ground: [0.24, 0.22, 0.20, 1.0],
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
@@ -370,13 +534,44 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.set_vertex_buffer(1, self.instances.slice(..));
-            pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
-            pass.set_pipeline(&self.opaque_pipeline);
-            pass.draw_indexed(0..self.index_count, 0, 0..self.opaque);
-            pass.set_pipeline(&self.overlay_pipeline);
-            pass.draw_indexed(0..self.index_count, 0, self.opaque..self.total);
+            let b = &self.batches;
+            let mut draw = |mesh: &Mesh, pipeline: &wgpu::RenderPipeline, range, count| {
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
+                pass.set_pipeline(pipeline);
+                pass.draw_indexed(0..count, 0, range);
+            };
+            draw(
+                &self.cube,
+                &self.opaque_pipeline,
+                0..b.solid,
+                self.cube.count,
+            );
+            draw(
+                &self.tree,
+                &self.tree_pipeline,
+                b.solid..b.trees,
+                self.tree.count,
+            );
+            draw(
+                &self.grid,
+                &self.terrain_pipeline,
+                b.trees..b.terrain,
+                self.grid.count,
+            );
+            draw(
+                &self.grid,
+                &self.overlay_pipeline,
+                b.terrain..b.overlays,
+                self.grid.count,
+            );
+            draw(
+                &self.grid,
+                &self.overlay_pipeline,
+                b.overlays..self.total,
+                3 * 3 * 6,
+            );
         }
         queue.submit([encoder.finish()]);
     }
@@ -475,6 +670,27 @@ mod tests {
     use game_core::Tick;
 
     #[test]
+    fn terrain_indices_use_the_picking_diagonal_and_cover_each_cell() {
+        let (vertices, indices) = grid();
+        let n = game_core::grid::CHUNK_SIDE as usize;
+        assert_eq!(vertices.len(), (n + 1) * (n + 1));
+        let mut covered = vec![false; n * n];
+        for &[a, c, b, b2, c2, d] in indices.as_chunks::<6>().0 {
+            assert_eq!((b, c), (b2, c2));
+            assert_eq!((b, c, d), (a + 1, a + n as u16 + 1, c + 1));
+            let (x, z) = (a as usize % (n + 1), a as usize / (n + 1));
+            assert!(!covered[z * n + x]);
+            covered[z * n + x] = true;
+        }
+        assert!(covered.iter().all(|v| *v));
+        assert!(
+            indices[..54]
+                .iter()
+                .all(|&v| v as usize % (n + 1) <= 3 && v as usize / (n + 1) <= 3)
+        );
+    }
+
+    #[test]
     fn cube_has_outward_normals_and_unit_extent() {
         let (v, i) = cube();
         assert_eq!((v.len(), i.len()), (24, 36));
@@ -505,7 +721,8 @@ mod tests {
         };
         let (full, opaque) = gpu_instances(&scene, &Palette::placeholder());
         let (bare, bare_opaque) = gpu_instances(&scene, &Palette::empty());
-        assert_eq!((opaque, bare_opaque), (1, 1));
+        assert_eq!(opaque, bare_opaque);
+        assert_eq!(opaque.solid, 1);
         assert_eq!(full[0].contact, 1.0);
         assert_eq!(full[1].contact, 0.0);
         for (a, b) in full.iter().zip(&bare) {

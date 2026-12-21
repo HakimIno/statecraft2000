@@ -92,8 +92,8 @@ fn first_playable_scenario_through_the_client() {
         .iter()
         .find(|o| matches!(o.use_, Use::Work { .. }))
         .unwrap();
-    let (x, z) = workplace.cell.coordinates();
-    let centre = [x as f32 * 16.0 + 8.0, 3.0, z as f32 * 16.0 + 8.0];
+    let mut centre = crate::focus_point(workplace.cell);
+    centre[1] += 3.0;
     let street = Camera::new(centre, 60.0, 1600, 900);
     let local = scene::build(
         &start,
@@ -186,17 +186,17 @@ fn first_playable_scenario_through_the_client() {
     assert_eq!((base.unmet_households, base.buildings), (200, 0));
 
     // 7. Pan and zoom over nation colours, pick the site and inspect it.
-    let mut camera = Camera::new([1608.0, 0.0, 1608.0], 400.0, 1600, 900);
+    let mut camera = Camera::new(crate::focus_point(site()), 400.0, 1600, 900);
     camera.set_left_inset(ui::PANEL_WIDTH * 1.25);
     camera.pan((900.0, 450.0), (1000.0, 400.0));
-    let (px, py) = camera.project([1608.0, 0.0, 1608.0]);
+    let (px, py) = camera.project(crate::focus_point(site()));
     camera.zoom_at(px, py, 28.0 / 400.0);
     let mut review = Review::new(
         vec![live.snapshot()],
         ViewParams::from_camera(&camera),
         None,
     );
-    let (px, py) = camera.project([1608.0, 15.0, 1608.0]);
+    let (px, py) = camera.project([1608.0, crate::focus_point(site())[1] + 15.0, 1608.0]);
     let picked = scene::pick(
         review.scene(),
         &camera.ray(px, py),
@@ -227,7 +227,7 @@ fn first_playable_scenario_through_the_client() {
 
 #[test]
 fn debug_overlay_reports_constant_scene_draw_calls() {
-    assert_eq!(render::Renderer::DRAW_CALLS, 2);
+    assert_eq!(render::Renderer::DRAW_CALLS, 5);
     let stats = ui::DebugStats::default();
     assert_eq!((stats.instances, stats.chunks), (0, 0));
 }
