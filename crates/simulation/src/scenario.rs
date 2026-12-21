@@ -1,0 +1,141 @@
+use crate::{
+    PermitFee, PermitRules,
+    world::{Region, WorldMap},
+};
+use game_core::NationId;
+use serde::Deserialize;
+use std::num::NonZeroU32;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Definition {
+    schema_version: u32,
+    seed: u64,
+    material: Material,
+    permit_fee: Option<PermitRules>,
+    nations: [Nation; 4],
+    regions: Vec<Region>,
+}
+
+#[derive(Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Material {
+    pub key: String,
+    pub price_minor: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stock {
+    pub material: String,
+    pub units: u32,
+}
+
+/// Initialized from opening endowments. Jobs and housing slots are capacities.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Nation {
+    #[serde(deserialize_with = "nation_id")]
+    pub id: NationId,
+    pub governor: Option<NonZeroU32>,
+    #[serde(skip)]
+    pub permit_fee: Option<PermitFee>,
+    #[serde(skip)]
+    pub administration_minor: u64,
+    pub residents: u32,
+    pub households: u32,
+    pub workers: u32,
+    pub jobs: u32,
+    pub housing_slots: u32,
+    pub treasury_minor: u64,
+    pub developer_minor: u64,
+    pub supplier_minor: u64,
+    pub households_minor: u64,
+    pub stock: Stock,
+}
+
+fn nation_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<NationId, D::Error> {
+    NationId::new(u32::deserialize(input)?)
+        .ok_or_else(|| serde::de::Error::custom("nations.id must be positive"))
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct Scenario {
+    pub map: WorldMap,
+    pub material: Material,
+    pub permit_fee: Option<PermitRules>,
+}
+
+impl Scenario {
+    pub fn load(input: &str) -> Result<(Self, [Nation; 4], u64), String> {
+        let mut def: Definition = toml::from_str(input).map_err(|err| err.to_string())?;
+        if def.schema_version != 1 {
+            return Err(format!("unsupported schema_version {}", def.schema_version));
+        }
+        if def.material.key.trim().is_empty() || def.material.price_minor == 0 {
+            return Err("material: expected a key and positive price_minor".into());
+        }
+        def.nations.sort_by_key(|nation| nation.id);
+        if let Some(rules) = &def.permit_fee {
+            rules.validate()?;
+        }
+        for i in 0..def.nations.len() {
+            let governor = def.nations[i].governor;
+            if governor.is_some() != def.permit_fee.is_some() {
+                return Err(
+                    "permit_fee and governor grants must be supplied together for all nations"
+                        .into(),
+                );
+            }
+            if governor.is_some() && def.nations[..i].iter().any(|n| n.governor == governor) {
+                return Err("nations.governor: duplicate actor".into());
+            }
+            def.nations[i].permit_fee = def.permit_fee.as_ref().map(PermitFee::initial);
+        }
+        let mut total_money = 0_u64;
+        for (i, n) in def.nations.iter().enumerate() {
+            let id = n.id.get();
+            if i > 0 && def.nations[i - 1].id == n.id {
+                return Err(format!("nations.id: duplicate nation {id}"));
+            }
+            if n.workers > n.residents
+                || n.households > n.residents
+                || (n.residents == 0) != (n.households == 0)
+            {
+                return Err(format!(
+                    "nation {id}: invalid residents, households or workers"
+                ));
+            }
+            if n.stock.material != def.material.key {
+                return Err(format!(
+                    "nation {id}: unknown stock.material {}",
+                    n.stock.material
+                ));
+            }
+            def.material
+                .price_minor
+                .checked_mul(u64::from(n.stock.units))
+                .ok_or_else(|| format!("nation {id}: stock value overflow"))?;
+            for balance in [
+                n.treasury_minor,
+                n.developer_minor,
+                n.supplier_minor,
+                n.households_minor,
+            ] {
+                total_money = total_money
+                    .checked_add(balance)
+                    .ok_or_else(|| format!("nation {id}: opening balance total overflow"))?;
+            }
+        }
+        let map = WorldMap::load(def.nations.each_ref().map(|n| n.id), &def.regions)?;
+        Ok((
+            Self {
+                map,
+                material: def.material,
+                permit_fee: def.permit_fee,
+            },
+            def.nations,
+            def.seed,
+        ))
+    }
+}

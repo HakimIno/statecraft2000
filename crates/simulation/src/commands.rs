@@ -1,0 +1,165 @@
+use crate::{Simulation, economy::AdministrationPayment};
+use game_core::{
+    NationId, Tick,
+    commands::{ActorId, Command, Event, Fact, Receipt, Rejection, Request, RequestId},
+};
+use std::{collections::BTreeMap, sync::Arc};
+
+/// Ten simulated seconds of input buffering at the current tick rate.
+pub const COMMAND_WINDOW: u64 = 10 * crate::TICKS_PER_SECOND;
+
+struct Record {
+    request: Request,
+    receipt: Option<Receipt>,
+}
+
+#[derive(Default)]
+pub(super) struct Commands {
+    records: BTreeMap<RequestId, Record>,
+    due: BTreeMap<Tick, Vec<RequestId>>,
+    events: Vec<Event>,
+}
+
+impl Simulation {
+    /// Trusted host entry point. Bind the actor from the session, never from the payload.
+    /// Success means queued. Check the issuer's receipt after execution.
+    pub fn submit(&mut self, actor: ActorId, request: Request) -> Result<RequestId, Rejection> {
+        let id = RequestId {
+            actor,
+            sequence: request.sequence,
+        };
+        if id.sequence == 0 {
+            return Err(Rejection::InvalidSequence);
+        }
+        if self.commands.records.contains_key(&id) {
+            return Err(Rejection::Duplicate);
+        }
+        if request.execute_at <= self.tick {
+            return Err(Rejection::Expired);
+        }
+        if request.execute_at.get() - self.tick.get() > COMMAND_WINDOW {
+            return Err(Rejection::TooFarAhead);
+        }
+        let Command::SetPermitFee { nation, .. } = request.command;
+        self.governor_slot(actor, nation)?;
+        self.commands.records.insert(
+            id,
+            Record {
+                request,
+                receipt: None,
+            },
+        );
+        self.commands
+            .due
+            .entry(request.execute_at)
+            .or_default()
+            .push(id);
+        Ok(id)
+    }
+
+    pub fn receipt(&self, actor: ActorId, sequence: u64) -> Option<Receipt> {
+        self.commands
+            .records
+            .get(&RequestId { actor, sequence })?
+            .receipt
+    }
+
+    /// Trusted host stream for the last completed tick. Filter before replication.
+    pub fn events(&self) -> &[Event] {
+        &self.commands.events
+    }
+
+    fn governor_slot(&self, actor: ActorId, nation: NationId) -> Result<usize, Rejection> {
+        self.nations
+            .iter()
+            .position(|n| n.id == nation && n.governor == Some(actor.0))
+            .ok_or(Rejection::Unauthorized)
+    }
+
+    pub(super) fn process_commands(&mut self, tick: Tick) {
+        self.commands.events.clear();
+        // Nations are sorted by stable ID. Only copy shared state on an actual write.
+        for i in 0..self.nations.len() {
+            let Some(mut fee) = self.nations[i].permit_fee else {
+                continue;
+            };
+            if let Some((id, old_minor)) = fee.activate(tick) {
+                Arc::make_mut(&mut self.nations)[i].permit_fee = Some(fee);
+                self.emit(
+                    tick,
+                    id,
+                    self.nations[i].id,
+                    Fact::PermitFeeActivated {
+                        old_minor,
+                        new_minor: fee.active_minor,
+                    },
+                );
+            }
+        }
+        let Some(mut batch) = self.commands.due.remove(&tick) else {
+            return;
+        };
+        batch.sort_unstable();
+        for id in batch {
+            let command = self.commands.records[&id].request.command;
+            let outcome = match command {
+                Command::SetPermitFee { nation, fee_minor } => {
+                    self.change_fee(tick, id, nation, fee_minor)
+                }
+            };
+            self.commands
+                .records
+                .get_mut(&id)
+                .expect("queued request")
+                .receipt = Some(Receipt { id, tick, outcome });
+        }
+    }
+
+    fn change_fee(
+        &mut self,
+        tick: Tick,
+        id: RequestId,
+        nation: NationId,
+        fee_minor: u64,
+    ) -> Result<(), Rejection> {
+        let i = self.governor_slot(id.actor, nation)?;
+        let rules = self
+            .scenario
+            .permit_fee
+            .as_ref()
+            .ok_or(Rejection::Unauthorized)?;
+        let current = &self.nations[i];
+        let mut fee = current.permit_fee.ok_or(Rejection::Unauthorized)?;
+        let (pending, next_change) = fee.plan(rules, id, tick, fee_minor)?;
+        let amount_minor = rules.administration_minor;
+        let payment = AdministrationPayment::plan(current, amount_minor)?;
+
+        // Everything below is infallible after preflight.
+        let target = &mut Arc::make_mut(&mut self.nations)[i];
+        payment.commit(target);
+        fee.schedule(pending, next_change);
+        target.permit_fee = Some(fee);
+        self.emit(tick, id, nation, Fact::AdministrationPaid { amount_minor });
+        self.emit(
+            tick,
+            id,
+            nation,
+            Fact::PermitFeeScheduled {
+                old_minor: fee.active_minor,
+                new_minor: fee_minor,
+                effective_at: pending.effective_at,
+            },
+        );
+        Ok(())
+    }
+
+    fn emit(&mut self, tick: Tick, request: RequestId, nation: NationId, fact: Fact) {
+        self.commands.events.push(Event {
+            tick,
+            ordinal: self.commands.events.len() as u64,
+            request,
+            nation,
+            fact,
+        });
+    }
+}

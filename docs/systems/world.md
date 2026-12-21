@@ -1,0 +1,30 @@
+# World geometry and opening state
+
+[Grid types](../../crates/game-core/src/grid.rs) use the northwest corner as
+origin. X increases east and Z south. Both axes span 0 to 1,600,000 cm with
+the upper edge excluded. Negative and off-map positions fail construction.
+
+| Level | Size | Addressing |
+| --- | --- | --- |
+| World | 16 × 16 km | 1,000 × 1,000 cells |
+| Chunk | 640 × 640 m | 25 × 25 chunks, row major |
+| Cell | 16 × 16 m | 40 × 40 cells per chunk, row major |
+
+Keep the full `WorldPosition` for movement or drawing. Use `position.cell()`
+for `snapshot.map().land(cell)`. That lookup returns the sovereign owner and
+initial permission to build. A chunk can contain multiple nations. Occupancy,
+terrain elevation, development rights and construction approval come later.
+
+## Initialization
+
+The [loader](../../crates/simulation/src/scenario.rs) reads a
+[versioned definition](../contracts/DATA_SCHEMA.md) once before tick zero.
+[World](../../crates/simulation/src/world.rs) owns territory and cell flags.
+The opening population and monetary amounts are immutable inputs for future
+population and economy systems. There are no gameplay commands, emitted events
+or recurring updates for this initialization step.
+
+Reject unknown owners, missing or duplicate claims, invalid bounds or a nation
+without land. Never publish a partial map. Views share validated data, so a
+tick requires no cell scan. [Tests](../../crates/simulation/tests/scenario.rs)
+check the full fixture, including the four-way border inside chunk 312.

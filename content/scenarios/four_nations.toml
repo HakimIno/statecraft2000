@@ -1,0 +1,121 @@
+schema_version = 1
+seed = 42
+
+[permit_fee]
+initial_minor = 10000
+min_minor = 0
+max_minor = 50000
+administration_minor = 5000
+delay_ticks = 40
+cooldown_ticks = 100
+
+# Stocks are whole units. All cash values use minor currency units.
+[material]
+key = "construction_material"
+price_minor = 1500
+
+[[nations]]
+id = 1
+governor = 101
+residents = 12000
+households = 4000
+workers = 7200
+jobs = 6800
+housing_slots = 3800
+treasury_minor = 150000000
+developer_minor = 5000000
+supplier_minor = 800000
+households_minor = 20000000
+stock = { material = "construction_material", units = 1600 }
+
+[[nations]]
+id = 2
+governor = 102
+residents = 10500
+households = 3500
+workers = 6000
+jobs = 5750
+housing_slots = 3300
+treasury_minor = 125000000
+developer_minor = 4600000
+supplier_minor = 750000
+households_minor = 17000000
+stock = { material = "construction_material", units = 1500 }
+
+[[nations]]
+id = 3
+governor = 103
+residents = 13500
+households = 4500
+workers = 8100
+jobs = 7600
+housing_slots = 4200
+treasury_minor = 165000000
+developer_minor = 5400000
+supplier_minor = 900000
+households_minor = 22000000
+stock = { material = "construction_material", units = 1800 }
+
+[[nations]]
+id = 4
+governor = 104
+residents = 9000
+households = 3000
+workers = 5400
+jobs = 5100
+housing_slots = 2900
+treasury_minor = 115000000
+developer_minor = 4200000
+supplier_minor = 650000
+households_minor = 14000000
+stock = { material = "construction_material", units = 1300 }
+
+# [x, z] in cells. Each rectangle includes min and excludes end.
+# Reserve a 10-cell strip along the southern edge of each territory.
+[[regions]]
+owner = 1
+min = [0, 0]
+end = [500, 490]
+buildable = true
+
+[[regions]]
+owner = 1
+min = [0, 490]
+end = [500, 500]
+buildable = false
+
+[[regions]]
+owner = 2
+min = [500, 0]
+end = [1000, 490]
+buildable = true
+
+[[regions]]
+owner = 2
+min = [500, 490]
+end = [1000, 500]
+buildable = false
+
+[[regions]]
+owner = 3
+min = [0, 500]
+end = [500, 990]
+buildable = true
+
+[[regions]]
+owner = 3
+min = [0, 990]
+end = [500, 1000]
+buildable = false
+
+[[regions]]
+owner = 4
+min = [500, 500]
+end = [1000, 990]
+buildable = true
+
+[[regions]]
+owner = 4
+min = [500, 990]
+end = [1000, 1000]
+buildable = false

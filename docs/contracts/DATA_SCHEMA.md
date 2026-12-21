@@ -1,0 +1,46 @@
+# Data and compatibility
+
+[ADR 0003](../adr/0003-content.md) selects TOML for authored definitions. This
+document distinguishes the current file format from future boundary requirements.
+
+## Scenario version 1
+
+See [four_nations.toml](../../content/scenarios/four_nations.toml) for all
+required keys. Unknown fields fail decoding. Map geometry and tick rate are fixed
+for this version. The host can override the seed before initialization.
+
+- Supply four unique positive 32-bit nation IDs. Input order is immaterial.
+  Residents, households, eligible workers, jobs, housing slots and stock units
+  are unsigned 32-bit counts. Households and workers cannot exceed residents.
+  Only an empty population can have zero households.
+- Specify one material with a nonempty key and positive unit price. Each
+  supplier's stock must refer to it. Treasury, developer, supplier and aggregate
+  household balances are endowments in minor units. The opening cash total
+  and each stock valuation must fit unsigned 64-bit arithmetic.
+- Each region assigns an owner and buildability to a rectangle of cells.
+  Coordinates are [x, z] with inclusive min and exclusive end.
+  See [world invariants](../systems/world.md).
+
+## Target boundaries
+
+| Boundary | Required information |
+| --- | --- |
+| Scenario | Schema version, seed, schedule, four distinct nation IDs, actor grants, territories, parcels, cohorts, accounts and initial stocks |
+| Resources and housing | Stable definition keys, integer units, material quantities and prices, labor requirements, duration in ticks, eligible land and housing slots |
+| Policy and developer tuning | Fee bounds, administrative cost, activation delay, cooldown, expected return inputs, risk and minimum margin |
+| Runtime | Stable instance IDs, definition references, checked money in minor units, quantities in named units, integer ticks. Display names and ECS handles are never persistent identities. |
+| Save | Save version, compatible definition set identity, schedule, completed tick, seed and generator state, ID counters, authoritative domain state, grants, pending requests, sequence history and simulated decision memory |
+| Network, future | Protocol version, session and request identity, tick, authorized payload, baseline tick for changes |
+
+Validate definitions before starting a session. Reject duplicate or missing IDs,
+unknown references, overlapping land claims, impossible cohort totals, invalid
+units, overflow, negative inputs and zero durations or periods. Report the file,
+key and reason. Validate all derived bounds needed to initialize the world.
+Introduce fields with their consuming system. Keep tuning in content.
+
+Save only at completed tick boundaries. Decode into isolated state, check schema,
+content identity, references, reservations, escrow and all ownership invariants,
+then replace the session atomically. Rebuild derived views. Reject incompatible
+or corrupt input without disturbing the running session. Never persist GPU
+handles, sockets or live authentication credentials. Require a separate decision
+for migrations and wire or storage encoding.

@@ -1,0 +1,36 @@
+# State ownership
+
+Simulation owns the session. Each row identifies the sole writer within it.
+Names denote logical modules until extraction. Read across rows through explicit
+inputs. Commands, receipts and facts follow [commands](COMMANDS.md) and
+[events](EVENTS.md). Cadences refer to [tick order](SIMULATION_ORDER.md).
+
+| Owner and writes | Reads | Input → output | Cadence | Invariant and failure |
+| --- | --- | --- | --- | --- |
+| Session — tick, seed streams, stable ID counters, actor grants, queue and receipt history | Validated scenario, host identity, domain checks | Requests → outcomes, ordered views | Every tick | Unique IDs and one execution per request. Refuse unknown actors, stale ticks and overflow. |
+| World — nation identities, territory, parcel rules, reservations, completed building records | Scenario, approved plans, completion proof | Internal reserve or occupy → parcel state for project facts | On commit | A parcel is vacant, reserved or occupied. Reject overlap and mismatched rights. |
+| Policy — active rate, pending terms, activation tick, cooldown | Grants, policy definition, treasury affordability | Change fee → scheduled and activated | Command and due tick | One pending change per nation. Reject invalid terms or timing. |
+| Economy — treasury and private accounts, material stocks, project escrow, ledger, activity totals | Approved plans, labor progress, locked costs | Internal postings → transfers and consumption | On commit and economy step | Checked nonnegative balances and equal debits and credits. Reject uncovered costs. |
+| Population — cohorts, labor assignments, worker reservations, derived demand | Job slots, occupied parcels and building definitions | Internal assignment or release → employment and demand changes | On reservation or release, economy and population steps | Workers assigned once, employed ≤ eligible ≤ residents. Refuse excess reservations. |
+| Construction — projects, locked requirements, progress, completion status | Parcel reservation, escrow, workforce, elapsed ticks | Propose housing → started and completed | Command and every tick | No early or duplicate completion. Block progress if required backing is missing and report the invariant failure. |
+| Developer decisions — simulated agent cooldown and prior choice | Authorized demand, land, policy, cost, risk and capital view | No external command → housing proposal or abstention | After economy step | No direct spending or placement. Skip infeasible options and break ties by stable ID. |
+
+## Proposed accounting for one building
+
+1. Scenario opening balances and stocks are explicit endowments. Give each
+   nation distinct accounts. The treasury is an economy account. A developer
+   references its account and never holds a second cash balance.
+2. On approval, pay the permit fee to the treasury and material price to the
+   supplier. Move supplier stock and the wage budget into project escrow.
+   Reserve available workers and one parcel in the same commit.
+3. Count work only while backed by reserved labor and inputs. On completion
+   consume the locked materials, pay escrowed wages to households, release
+   workers and convert the reservation into one building. Record wages and
+   construction output once. No implicit loans or recurring free production.
+4. Derive capacity from completed housing in household slots. Unmet demand is
+   the positive difference between households and slots. Completion creates
+   no residents. Refresh affected employment and capacity views on commit.
+
+These are proposed MVP rules. Later infrastructure, politics, diplomacy and
+military systems need their own rows before introduction. They request financial
+postings through economy and territory changes through world.

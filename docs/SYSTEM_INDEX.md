@@ -1,0 +1,33 @@
+# System index
+
+Read [current state](CURRENT_STATE.md) for what exists. Use [vision](VISION.md)
+for gameplay intent and [roadmap](ROADMAP.md) for acceptance. Add a system page
+and source link when a system acquires implementation details worth documenting.
+
+| Task | Role | Read next |
+| --- | --- | --- |
+| Crate graph, architecture, persistence boundary | [Architect](agents/ARCHITECT.md) | [Architecture](ARCHITECTURE.md), [data](contracts/DATA_SCHEMA.md) |
+| Session, stable IDs, tick phases | [Simulation](agents/SIMULATION.md) | [Implementation](systems/simulation.md), [order](contracts/SIMULATION_ORDER.md), [owners](contracts/STATE_OWNERSHIP.md) |
+| Map, land and scenario input | [Simulation](agents/SIMULATION.md) | [World](systems/world.md), [schema](contracts/DATA_SCHEMA.md) |
+| Accounts, resource flows, activity | [Economy](agents/ECONOMY.md) | [Accounting](contracts/STATE_OWNERSHIP.md) |
+| Cohorts, employment, housing demand | [Population](agents/POPULATION.md) | [Owners](contracts/STATE_OWNERSHIP.md) |
+| Government permissions and policy timing | [Policy](agents/POLICY.md) | [Commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
+| Development rights, project lifecycle | [Construction](agents/CONSTRUCTION.md) | [Owners](contracts/STATE_OWNERSHIP.md), [events](contracts/EVENTS.md) |
+| Developer choices and future planners | [Game AI](agents/GAME_AI.md) | [Commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
+| Future units and logistics | [Military](agents/MILITARY.md) | [Vision](VISION.md), [order](contracts/SIMULATION_ORDER.md) |
+| Client, UI, visuals | [Graphics](agents/GRAPHICS.md) | [Views](contracts/EVENTS.md), [architecture](ARCHITECTURE.md) |
+| Server, replication, session identity | [Network](agents/NETWORK.md) | [Commands](contracts/COMMANDS.md), [data](contracts/DATA_SCHEMA.md) |
+| Benchmarks and profiling | [Performance](agents/PERFORMANCE.md) | [Measurements](TESTING.md) |
+| Invariants, regression and acceptance | [QA](agents/QA.md) | [Tests](TESTING.md), [roadmap](ROADMAP.md) |
+
+The architect routes future infrastructure, navigation, politics and diplomacy
+work until an owner is assigned. Roles describe coding responsibility. Runtime
+write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md).
+
+## Decision records
+
+- [0001 • Workspace boundaries](adr/0001-workspace.md)
+- [0002 • Authoritative ticks](adr/0002-authority.md)
+- [0003 • TOML content](adr/0003-content.md)
+- [0004 • Rust baseline and initial state](adr/0004-rust-baseline.md)
+- [0005 • Hybrid grid and scenario loading](adr/0005-hybrid-grid.md)

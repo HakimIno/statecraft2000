@@ -1,0 +1,37 @@
+# Testing strategy
+
+Use Cargo's test harness. Introduce tests with each owner. Keep fixtures small,
+seeded and usable without graphics, networking or a real-time clock.
+
+| Layer | Evidence required |
+| --- | --- |
+| Unit | Validate IDs, checked arithmetic, periods and boundaries. Exercise each owner's successful transition, invariant and refusal path. |
+| Command integration | Cover unauthorized control, stale and duplicate requests, changed eligibility and simultaneous bids. Reverse arrival order for the same admitted batch. Only one bid wins. Compare pre/post gameplay state on refusal. |
+| Scenario | Use the [acceptance scenario](ROADMAP.md) for a baseline and a single-policy variation. Reconcile debits, credits, stock, households and worker allocations after every step. |
+| Schedule and replay | Check ticks 0, 1, 4, 20, 100 and 200, coincident phases, delayed effects and completion boundaries. Compare canonical state and ordered facts for repeated runs and different host pacing. |
+| Persistence | Restore pending policy and mid-build saves. Compare future state, receipts and events. Reject corrupt or incompatible saves without changing the live session. |
+| Client and host | Verify missing assets cannot affect headless results. Compare local and loopback execution for the same accepted requests. Verify private data stays out of unauthorized views. |
+| Regression | Keep the smallest failing seed, content version and input stream with the fix. Add the failing assertion before changing behavior when practical. |
+
+## Checks by change
+
+For docs, check local links, role coverage and consistency with the index.
+Run targeted package tests with
+`cargo test -p <package>`. For shared contracts and integration, run
+`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`
+and `cargo test --workspace`. Run simulation tests separately on a headless host.
+Inspect the simulation dependency tree for graphics and platform leakage.
+
+## Measurement plan
+
+At 20 Hz a tick spans 50 ms. Use **25 ms p95** as a provisional simulation CPU
+budget on a reference machine. Track p99, maximum and missed intervals separately,
+especially ticks divisible by 200. No measured result exists.
+
+Begin with four active nations. Scale cohort counts, thousands of buildings,
+competing proposals, economic transactions, AI decisions and snapshot size
+independently. Add large unit and pathfinding fixtures with those systems.
+Use release builds, a fixed seed and input log, warm-up and repeated samples.
+Record revision, hardware, toolchain, fixture sizes, tick time, CPU utilization,
+peak memory and allocations when practical. Measure client frame time, GPU
+memory and network bytes per second separately as those adapters arrive.
