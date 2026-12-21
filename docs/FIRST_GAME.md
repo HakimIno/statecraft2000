@@ -41,7 +41,7 @@ every actor going through `Simulation::submit`.
 | 15 | Game frame | Start screen, nation choice, speed controls, save slots, warnings, score panel and an end-of-term report. A tester plays a complete term without developer tools. |
 | 16 | Art and feel | Replace placeholder boxes with the [art direction](art/phase-7-riverside.png), add sound and tune readability. No simulation changes. |
 | 17 | Growth loop | [ADR 0024](adr/0024-growth-loop.md). 17A: developers run several projects at once and count work under way against demand; zoned land on a road fills within minutes while demand lasts. 17B: public demand per zone, bars and plain reasons in the panel, and red lots no road reaches. |
-| 18 | Growth engine | Proposed. Make demand recur: arrivals and shop demand should follow jobs, wages and population, so a well-run nation keeps growing all term. |
+| 18 | Growth engine | [ADR 0025](adr/0025-growth-engine.md). Commerce opens jobs ahead of workers within a vacancy allowance, and arrivals can fill vacant homes within a month. A nation that keeps zoning roughly doubles in a term; an idle one stays flat and asks for land. |
 | 19 | Location | Proposed. One spatial system, such as land value from distance to jobs and services, so where the player builds matters. |
 | 20 | Goals and rivals | Proposed. A score that separates good play, population milestones that unlock buildings or policies, and visible migration between nations. |
 

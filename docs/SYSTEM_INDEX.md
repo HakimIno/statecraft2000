@@ -20,7 +20,7 @@ and source link when a system acquires implementation details worth documenting.
 | Government permissions and policy timing | [Policy](agents/POLICY.md) | [Permit fee](systems/policy.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
 | Development rights, project lifecycle | [Construction](agents/CONSTRUCTION.md) | [Housing](systems/construction.md), [owners](contracts/STATE_OWNERSHIP.md), [events](contracts/EVENTS.md) |
 | Developer choices and future planners | [Game AI](agents/GAME_AI.md) | [Investment](systems/construction.md), [commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
-| Parallel projects, published demand, demand bars | [Construction](agents/CONSTRUCTION.md), [Graphics](agents/GRAPHICS.md) | [Growth loop](adr/0024-growth-loop.md), [housing](systems/construction.md), [firms](systems/business.md) |
+| Parallel projects, published demand, demand bars | [Construction](agents/CONSTRUCTION.md), [Graphics](agents/GRAPHICS.md) | [Growth loop](adr/0024-growth-loop.md), [growth engine](adr/0025-growth-engine.md), [housing](systems/construction.md), [firms](systems/business.md) |
 | Score, warnings, end-of-term report | [QA](agents/QA.md), [Graphics](agents/GRAPHICS.md) | [Game frame](systems/game-frame.md), [views](contracts/EVENTS.md) |
 | AI governors for nations without a player | [Game AI](agents/GAME_AI.md) | [AI governors](systems/ai.md), [commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
 | Future units and logistics | [Military](agents/MILITARY.md) | [Vision](VISION.md), [order](contracts/SIMULATION_ORDER.md) |
@@ -60,3 +60,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0022 • Building models in the client](adr/0022-building-models.md)
 - [0023 • Perspective orbit camera, haze and ambient traffic](adr/0023-perspective-camera.md)
 - [0024 • Growth loop: parallel projects and published demand](adr/0024-growth-loop.md)
+- [0025 • Growth engine: jobs ahead of workers, faster arrivals](adr/0025-growth-engine.md)

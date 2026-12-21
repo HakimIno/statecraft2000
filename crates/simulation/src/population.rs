@@ -60,7 +60,7 @@ impl Nation {
         self.housing_slots.saturating_sub(self.households)
     }
 
-    fn vacant_jobs(&self) -> u32 {
+    pub(crate) fn vacant_jobs(&self) -> u32 {
         self.jobs.saturating_sub(self.workers)
     }
 }
@@ -79,7 +79,9 @@ pub(crate) struct PopulationRules {
     departure_ppm: u64,
     /// Unemployment above this share of workers pushes households out.
     unemployment_threshold_ppm: u64,
-    /// Share of households a nation with vacant jobs and homes can attract from abroad.
+    /// Yearly share of the room for households, vacant homes with jobs for
+    /// them, that arrives from abroad. Up to twelve times the room: all of it
+    /// within a month.
     immigration_ppm: u64,
     migrant_household: Composition,
     #[serde(skip)]
@@ -155,13 +157,17 @@ impl PopulationRules {
             self.adult_ageing_ppm,
             self.departure_ppm,
             self.unemployment_threshold_ppm,
-            self.immigration_ppm,
         ];
         if rates.iter().any(|&r| r > PPM)
             || self.child_death_ppm + self.child_ageing_ppm > PPM
             || self.adult_death_ppm + self.adult_ageing_ppm > PPM
         {
             return Err("population: rates must be at most 1,000,000 ppm per cohort".into());
+        }
+        if self.immigration_ppm > MONTHS_PER_YEAR * PPM {
+            return Err(
+                "population: immigration_ppm is at most 12,000,000, all room in a month".into(),
+            );
         }
         if self.migrant_household.adults == 0 {
             return Err("population: a migrant household needs at least one adult".into());

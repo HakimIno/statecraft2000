@@ -334,8 +334,12 @@ pub fn zone_status(kind: Kind, decision: Option<DeveloperDecision>) -> (&'static
             "Too few buyers to pay for a block at this permit fee. Lower the fee or wait.",
             Tone::Blocked,
         ),
+        (BelowMargin, Kind::Shops) => (
+            "Shops already have jobs waiting for workers. New homes bring families; a lower permit fee helps too.",
+            Tone::Blocked,
+        ),
         (BelowMargin, _) => (
-            "New jobs would stand empty: few workers are free, or the permit fee is too high.",
+            "New works would not pay: few workers are free, or the permit fee is too high.",
             Tone::Blocked,
         ),
         (InsufficientWorkers, _) => ("Not enough free workers to build.", Tone::Blocked),

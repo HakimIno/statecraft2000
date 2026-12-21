@@ -27,6 +27,11 @@ pub struct BusinessRules {
     /// Live projects the business developer may hold at once. One by default.
     #[serde(default = "crate::developer::one_project")]
     pub max_projects: u32,
+    /// Commerce counts on migrants to fill new jobs while vacant jobs, with
+    /// commercial jobs under way, stay below this share of workers. Zero by
+    /// default: only idle workers count.
+    #[serde(default)]
+    pub vacancy_ppm: u64,
     pub commerce: WorkplaceRules,
     pub industry: WorkplaceRules,
     developers: [BusinessDeveloper; 4],
@@ -102,6 +107,9 @@ impl BusinessRules {
                 "business.max_projects must be 1 to {}",
                 crate::developer::MAX_PROJECTS
             ));
+        }
+        if self.vacancy_ppm > PPM {
+            return Err("business: vacancy_ppm is at most 1000000".into());
         }
         if self.sales_cover_ppm > PPM {
             return Err("business: sales_cover_ppm is at most 1000000".into());
@@ -358,10 +366,24 @@ impl Simulation {
             return Err(Rejection::InsufficientWorkers);
         }
         // Workers take industrial jobs first, so any worker outside them can
-        // fill a new one. Commerce only fills from idle workers.
+        // fill a new one. Commerce fills from idle workers and, within its
+        // vacancy allowance, from migrants that vacant jobs will draw.
         let fillable = match sector {
             Sector::Industry => (n.workers - construction).saturating_sub(n.industry_jobs()),
-            Sector::Commerce => n.employment().available,
+            Sector::Commerce => {
+                let building: u32 = n
+                    .business_projects
+                    .iter()
+                    .filter(|p| p.sector == Sector::Commerce)
+                    .map(|p| p.jobs)
+                    .sum();
+                let allowance = (u64::from(n.workers) * rules.vacancy_ppm / PPM) as u32;
+                n.employment().available.saturating_add(
+                    allowance
+                        .saturating_sub(n.vacant_jobs())
+                        .saturating_sub(building),
+                )
+            }
         };
         n.jobs.checked_add(w.jobs).ok_or(Rejection::Overflow)?;
         let quote = self.quote_material(i, w.material_units)?;

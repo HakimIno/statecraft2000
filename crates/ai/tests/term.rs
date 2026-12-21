@@ -50,6 +50,43 @@ fn four_ai_nations_finish_the_term_and_build_on_land_they_zoned() {
     }
 }
 
+/// Step 18: nations that keep zoning grow all term; one that never zones
+/// stops when its opening land is full, and its demand says so.
+#[test]
+fn zoning_nations_double_while_an_idle_one_waits_for_land() {
+    let (sim, _) = run_term(TERM_SCENARIO, None).unwrap();
+    let opening = Simulation::from_toml(TERM_SCENARIO, None)
+        .unwrap()
+        .snapshot();
+    let s = sim.snapshot();
+    for &id in s.nations() {
+        let (before, after) = (opening.nation(id).unwrap(), s.nation(id).unwrap());
+        assert!(
+            after.residents * 2 > before.residents * 3,
+            "nation {}: {} -> {}",
+            id.get(),
+            before.residents,
+            after.residents
+        );
+    }
+
+    let mut idle = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    while idle.snapshot().tick() < TERM_END {
+        idle.step().unwrap();
+    }
+    let s = idle.snapshot();
+    let home = s.nations()[0];
+    let (before, after) = (opening.nation(home).unwrap(), s.nation(home).unwrap());
+    assert!(after.residents.abs_diff(before.residents) * 20 < before.residents);
+    assert!(s.demand(home).unwrap().homes > 100);
+    assert_eq!(
+        s.developer_decision(home),
+        Some(simulation::DeveloperDecision::Wait(
+            Rejection::NoEligibleSite
+        ))
+    );
+}
+
 #[test]
 fn ai_terms_repeat_exactly_and_resume_from_a_checkpoint() {
     let (a, _) = run_term(TERM_SCENARIO, Some(7)).unwrap();

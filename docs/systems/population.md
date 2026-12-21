@@ -48,7 +48,8 @@ has a `[population]` table:
    rest leave the map.
 5. **Arrivals.** Each nation draws a yearly share of its remaining room from
    abroad. With a [budget](budget.md), the share falls in proportion to the
-   income tax rate.
+   income tax rate. The yearly share may reach twelve times the room, so all
+   of it can arrive within a month ([ADR 0025](../adr/0025-growth-engine.md)).
 
 With [public works](public-works.md), clinic coverage lowers every death rate
 by up to `death_reduction_ppm`.

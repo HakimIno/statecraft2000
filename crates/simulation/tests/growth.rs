@@ -178,3 +178,57 @@ fn published_demand_is_what_the_developers_read() {
     assert!(idle.iter().all(|&n| n > 0), "{idle:?}");
     assert!(proposed.iter().all(|&n| n > 0), "{proposed:?}");
 }
+
+#[test]
+fn commerce_opens_jobs_for_migrants_within_its_vacancy_allowance() {
+    let five_years = 5 * 3653;
+    let strict = TERM_SCENARIO.replacen("vacancy_ppm = 30000", "vacancy_ppm = 0", 1);
+    assert_ne!(strict, TERM_SCENARIO);
+    let mut sims = [
+        Simulation::from_toml(&strict, None).unwrap(),
+        Simulation::from_toml(TERM_SCENARIO, None).unwrap(),
+    ];
+    for sim in &mut sims {
+        run_to(sim, five_years);
+    }
+    let shops = |sim: &Simulation| {
+        let s = sim.snapshot();
+        s.nation(home())
+            .unwrap()
+            .workplaces
+            .iter()
+            .filter(|w| w.sector == Sector::Commerce)
+            .count()
+    };
+    assert!(
+        shops(&sims[1]) > shops(&sims[0]),
+        "{} {}",
+        shops(&sims[0]),
+        shops(&sims[1])
+    );
+}
+
+#[test]
+fn growth_rates_are_validated_at_load() {
+    let cases = [
+        (
+            "vacancy_ppm = 30000",
+            "vacancy_ppm = 1000001",
+            "vacancy_ppm",
+        ),
+        (
+            "immigration_ppm = 6000000",
+            "immigration_ppm = 12000001",
+            "immigration_ppm",
+        ),
+    ];
+    for (from, to, reason) in cases {
+        let text = TERM_SCENARIO.replacen(from, to, 1);
+        assert_ne!(text, TERM_SCENARIO);
+        let err = Simulation::from_toml(&text, None).err().unwrap();
+        assert!(err.contains(reason), "{err}");
+    }
+    // All the room within a month is allowed.
+    let text = TERM_SCENARIO.replacen("immigration_ppm = 6000000", "immigration_ppm = 12000000", 1);
+    assert!(Simulation::from_toml(&text, None).is_ok());
+}

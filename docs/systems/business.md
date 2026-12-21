@@ -50,7 +50,7 @@ margin   = expected − cost − zoning risk ≥ minimum_margin
 | Sector | Fillable workers | Demand, otherwise `NoDemand` |
 | --- | --- | --- |
 | Industry | Workers outside construction and industrial jobs | Stock covers fewer than `target_cover_months` of the last 12 months' use, and industrial output is below that use. No use means no demand. |
-| Commerce | Idle workers | Last month's consumption covered `sales_cover_ppm` of last month's commercial wages. |
+| Commerce | Idle workers, plus migrants while vacant jobs and commercial jobs under way stay below `vacancy_ppm` of workers ([ADR 0025](../adr/0025-growth-engine.md)) | Last month's consumption covered `sales_cover_ppm` of last month's commercial wages. |
 
 When the project finishes, its wages go to households and the workplace adds
 its jobs. Its output, materials plus wages, is the property tax base.

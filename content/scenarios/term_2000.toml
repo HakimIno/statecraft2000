@@ -180,6 +180,7 @@ target_cover_months = 60
 sales_cover_ppm = 900000
 cooldown_ticks = 20
 max_projects = 2
+vacancy_ppm = 30000
 commerce = { jobs = 50, material_units = 40, workers = 20, wage_per_worker_minor = 1000, duration_ticks = 600, expected_per_job_minor = 2500, minimum_margin_minor = 10000 }
 industry = { jobs = 20, material_units = 40, workers = 20, wage_per_worker_minor = 1000, duration_ticks = 600, expected_per_job_minor = 6000, minimum_margin_minor = 10000 }
 
@@ -222,7 +223,7 @@ child_ageing_ppm = 55556
 adult_ageing_ppm = 21277
 departure_ppm = 250000
 unemployment_threshold_ppm = 60000
-immigration_ppm = 600000
+immigration_ppm = 6000000
 migrant_household = { adults = 2, children = 1 }
 
 # Stocks are whole units. All cash values use minor currency units.
