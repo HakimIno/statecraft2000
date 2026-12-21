@@ -116,7 +116,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         report(initial.tick(), "World restored");
         for &id in initial.nations() {
             let n = initial.nation(id).unwrap();
-            if let Some(p) = n.project {
+            for p in &n.projects {
                 println!(
                     "  Nation {} construction {}/{} ticks | {} workers | {} material units | {} wages held",
                     id.get(),
@@ -332,7 +332,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         if tick.is_due(REPORT_INTERVAL) && tick < end_tick {
             report(tick, "Simulation running");
             let n = view.nation(home).unwrap();
-            if let Some(p) = n.project {
+            for p in &n.projects {
                 println!(
                     "  Construction {}/{} ticks | employed {} | {} material units reserved",
                     tick.get() - p.started_at.get(),

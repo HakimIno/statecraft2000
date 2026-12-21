@@ -27,9 +27,13 @@ impl Employment {
 
 impl Nation {
     pub fn employment(&self) -> Employment {
-        let reserved = self.project.map_or(0, |p| p.workers)
+        let reserved = self.projects.iter().map(|p| p.workers).sum::<u32>()
             + self.public_project.map_or(0, |p| p.workers)
-            + self.business_project.map_or(0, |p| p.workers);
+            + self
+                .business_projects
+                .iter()
+                .map(|p| p.workers)
+                .sum::<u32>();
         let construction = reserved.min(self.workers);
         let regular = self.jobs.min(self.workers - construction);
         Employment {
@@ -364,7 +368,7 @@ mod tests {
     fn a_shrinking_workforce_keeps_construction_reservations() {
         let snapshot = Simulation::new(42).snapshot();
         let mut nation = snapshot.nation(snapshot.nations()[0]).unwrap().clone();
-        nation.project = Some(crate::Project {
+        nation.projects.push(crate::Project {
             id: game_core::commands::RequestId {
                 actor: game_core::commands::ActorId(201.try_into().unwrap()),
                 sequence: 1,

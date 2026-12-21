@@ -73,9 +73,12 @@ fn money(s: &Snapshot) -> u128 {
                 n.supplier_minor,
                 b.employers_minor,
                 b.creditors_minor,
-                n.project.map_or(0, |p| p.escrow.wages_minor),
+                n.projects.iter().map(|p| p.escrow.wages_minor).sum::<u64>(),
                 n.public_project.map_or(0, |p| p.escrow.wages_minor),
-                n.business_project.map_or(0, |p| p.escrow.wages_minor),
+                n.business_projects
+                    .iter()
+                    .map(|p| p.escrow.wages_minor)
+                    .sum::<u64>(),
             ]
             .into_iter()
             .map(u128::from)
@@ -153,19 +156,34 @@ fn a_month_pays_wages_withholds_tax_and_pays_upkeep() {
     assert_eq!(m.upkeep_due, roads * 500);
     assert_eq!(m.upkeep_paid, m.upkeep_due);
     assert_eq!((m.interest_due, m.shortfall()), (0, 0));
-    // A commercial workplace started in the first month paid its permit fee.
-    let fee = n.business_project.map_or(0, |p| p.fee_minor);
+    // Homes and workplaces started in the first month, all still under way,
+    // paid their permit fees.
+    assert!(!n.projects.is_empty() && !n.business_projects.is_empty());
+    let fees: u64 = n.projects.iter().map(|p| p.fee_minor).sum::<u64>()
+        + n.business_projects.iter().map(|p| p.fee_minor).sum::<u64>();
     assert_eq!(
         n.treasury_minor,
-        n0.treasury_minor + m.income_tax - m.upkeep_paid + fee
+        n0.treasury_minor + m.income_tax - m.upkeep_paid + fees
     );
     assert_eq!(n.budget.unwrap().revenue[11], m.income_tax);
-    // Nothing happens between months.
+    // Between months only permit fees of newly started projects arrive.
     run_to(&mut sim, BUDGET_INTERVAL.get() + 1);
-    assert_eq!(
-        sim.snapshot().nation(nation(1)).unwrap().treasury_minor,
-        n.treasury_minor
-    );
+    let later = sim.snapshot();
+    let l = later.nation(nation(1)).unwrap();
+    let started = later.tick();
+    let new_fees: u64 = l
+        .projects
+        .iter()
+        .filter(|p| p.started_at == started)
+        .map(|p| p.fee_minor)
+        .chain(
+            l.business_projects
+                .iter()
+                .filter(|p| p.started_at == started)
+                .map(|p| p.fee_minor),
+        )
+        .sum();
+    assert_eq!(l.treasury_minor, n.treasury_minor + new_fees);
 }
 
 #[test]

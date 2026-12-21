@@ -1,4 +1,4 @@
-use crate::{Escrow, Simulation, developer::Site, economy::Funding};
+use crate::{Escrow, Nation, Simulation, developer::Site, economy::Funding};
 use game_core::{
     NationId, Tick,
     commands::{ActorId, Fact, Rejection, RequestId},
@@ -6,7 +6,7 @@ use game_core::{
 };
 use std::sync::Arc;
 
-/// One live, fully funded project per developer. Its presence reserves the site and labor.
+/// A live, fully funded project. Its presence reserves the site and labor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Project {
@@ -26,6 +26,21 @@ pub(super) struct HousingPlan {
     pub margin_minor: u64,
     funding: Funding,
     finish_at: Tick,
+}
+
+impl crate::Scenario {
+    /// Households the housing developer builds for: unmet households and,
+    /// with population dynamics, latent ones, less slots already under way.
+    pub(crate) fn housing_demand(&self, n: &Nation) -> u32 {
+        let latent = self
+            .population
+            .as_ref()
+            .map_or(0, |p| p.latent_households(n));
+        let building: u32 = n.projects.iter().map(|p| p.slots).sum();
+        n.unmet_households()
+            .saturating_add(latent)
+            .saturating_sub(building)
+    }
 }
 
 impl Simulation {
@@ -62,7 +77,7 @@ impl Simulation {
         if n.term_ended() {
             return Err(Rejection::TermEnded);
         }
-        if n.project.is_some() {
+        if n.projects.len() >= rules.max_projects as usize {
             return Err(Rejection::AlreadyPending);
         }
         if let Some(last) = n.buildings.last()
@@ -75,12 +90,7 @@ impl Simulation {
             return Err(Rejection::Cooldown);
         }
         // With population dynamics, homes for migrants that vacant jobs would draw count too.
-        let latent = self
-            .scenario
-            .population
-            .as_ref()
-            .map_or(0, |p| p.latent_households(n));
-        let demand = n.unmet_households().saturating_add(latent);
+        let demand = self.scenario.housing_demand(n);
         if demand == 0 {
             return Err(Rejection::NoDemand);
         }
@@ -151,7 +161,7 @@ impl Simulation {
         };
         let nation_state = &mut Arc::make_mut(&mut self.nations)[i];
         funding.commit(nation_state);
-        nation_state.project = Some(project);
+        nation_state.projects.push(project);
         self.commit_material(i, &funding.quote);
         self.refresh_candidate(cell);
         self.emit(
@@ -173,24 +183,29 @@ impl Simulation {
 
     pub(super) fn advance_housing(&mut self, tick: Tick) {
         // All inputs are locked for the full duration. There is no partial release or cancellation.
-        if !self
+        let mut due: Vec<(RequestId, usize)> = self
             .nations
             .iter()
-            .any(|n| n.project.is_some_and(|p| p.finish_at == tick))
-        {
+            .enumerate()
+            .flat_map(|(i, n)| {
+                n.projects
+                    .iter()
+                    .filter(|p| p.finish_at == tick)
+                    .map(move |p| (p.id, i))
+            })
+            .collect();
+        if due.is_empty() {
             return;
         }
-        let mut order = [0, 1, 2, 3];
-        order.sort_unstable_by_key(|&i| self.nations[i].project.map(|p| p.id));
-        for i in order {
-            let Some(p) = self.nations[i].project else {
-                continue;
-            };
-            if p.finish_at != tick {
-                continue;
-            }
+        due.sort_unstable();
+        for (id, i) in due {
             let n = &mut Arc::make_mut(&mut self.nations)[i];
-            n.project = None;
+            let k = n
+                .projects
+                .iter()
+                .position(|p| p.id == id)
+                .expect("collected above");
+            let p = n.projects.remove(k);
             p.escrow.settle(n);
             n.occupy(p);
             let nation = n.id;

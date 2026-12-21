@@ -57,6 +57,8 @@ pub enum VisualKey {
     Residential,
     Commercial,
     Industrial,
+    /// Translucent tint over zoned lots that no road reaches.
+    NoRoad,
     /// The rectangle a map tool would change.
     Preview,
     /// A car body on a lane. Moves with the presentation clock; `spacing`
@@ -645,7 +647,7 @@ pub fn build_with(
     {
         let tiles = land.chunk(snapshot.map(), snapshot.nations(), chunk);
         scene.instances.extend_from_slice(tiles);
-        let plan = land.plan(snapshot.land_use(), chunk);
+        let plan = land.plan(snapshot.land_use(), snapshot.map(), chunk);
         scene.instances.extend_from_slice(plan);
         if detail == Detail::Near {
             // Busier blocks draw more traffic. Presentation only.

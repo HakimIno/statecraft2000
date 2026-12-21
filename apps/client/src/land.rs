@@ -112,18 +112,33 @@ fn instances(map: &WorldMap, nations: &[NationId], chunk: usize) -> Arc<[Instanc
         .collect()
 }
 
-/// Roads as low slabs and residential zones as a translucent tint.
-fn plan_instances(data: &LandChunk, chunk: usize) -> Arc<[Instance]> {
+/// Roads as low slabs and zones as a translucent tint, red where no road
+/// reaches the lot.
+fn plan_instances(
+    land: &LandUse,
+    map: &WorldMap,
+    data: &LandChunk,
+    chunk: usize,
+) -> Arc<[Instance]> {
     let (ox, oz) = chunk_origin(chunk);
     let m = CELL_METRES as f32;
     let keys: Vec<Option<VisualKey>> = (0..SIDE * SIDE)
-        .map(|offset| match data.at(offset) {
-            CellUse::Unzoned => None,
-            CellUse::Road => Some(VisualKey::Road),
-            CellUse::RoadWorks => Some(VisualKey::RoadWorks),
-            CellUse::Residential => Some(VisualKey::Residential),
-            CellUse::Commercial => Some(VisualKey::Commercial),
-            CellUse::Industrial => Some(VisualKey::Industrial),
+        .map(|offset| {
+            let zone = match data.at(offset) {
+                CellUse::Unzoned => return None,
+                CellUse::Road => return Some(VisualKey::Road),
+                CellUse::RoadWorks => return Some(VisualKey::RoadWorks),
+                CellUse::Residential => VisualKey::Residential,
+                CellUse::Commercial => VisualKey::Commercial,
+                CellUse::Industrial => VisualKey::Industrial,
+            };
+            let cell = Cell::new(ox + (offset % SIDE) as u32, oz + (offset / SIDE) as u32)
+                .expect("chunk inside map");
+            Some(if land.reachable(map, cell) {
+                zone
+            } else {
+                VisualKey::NoRoad
+            })
         })
         .collect();
     merge(&keys)
@@ -140,7 +155,33 @@ fn plan_instances(data: &LandChunk, chunk: usize) -> Arc<[Instance]> {
         .collect()
 }
 
-type PlanEntry = (Arc<LandChunk>, Arc<[Instance]>);
+/// A chunk and its four neighbours, whose roads decide which lots are reached.
+type Neighbourhood = [Option<Arc<LandChunk>>; 5];
+type PlanEntry = (Neighbourhood, Arc<[Instance]>);
+
+fn neighbourhood(land: &LandUse, chunk: usize) -> Neighbourhood {
+    let side = CHUNKS_PER_SIDE as usize;
+    let (cx, cz) = (chunk % side, chunk / side);
+    let at = |x: Option<usize>, z: Option<usize>| match (x, z) {
+        (Some(x), Some(z)) if x < side && z < side => land.chunk(z * side + x).cloned(),
+        _ => None,
+    };
+    [
+        land.chunk(chunk).cloned(),
+        at(cx.checked_sub(1), Some(cz)),
+        at(Some(cx + 1), Some(cz)),
+        at(Some(cx), cz.checked_sub(1)),
+        at(Some(cx), Some(cz + 1)),
+    ]
+}
+
+fn same(a: &Neighbourhood, b: &Neighbourhood) -> bool {
+    a.iter().zip(b).all(|pair| match pair {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    })
+}
 
 pub struct LandCache {
     territory: Vec<Option<Arc<[Instance]>>>,
@@ -163,16 +204,15 @@ impl LandCache {
     }
 
     /// Roads and zones of one chunk. Empty where nothing is planned.
-    pub fn plan(&mut self, land: &LandUse, chunk: usize) -> &[Instance] {
+    /// Remeshes when the chunk or a neighbour changes.
+    pub fn plan(&mut self, land: &LandUse, map: &WorldMap, chunk: usize) -> &[Instance] {
         let Some(data) = land.chunk(chunk) else {
             return &[];
         };
+        let around = neighbourhood(land, chunk);
         let entry = &mut self.plan[chunk];
-        if entry
-            .as_ref()
-            .is_none_or(|(held, _)| !Arc::ptr_eq(held, data))
-        {
-            *entry = Some((Arc::clone(data), plan_instances(data, chunk)));
+        if entry.as_ref().is_none_or(|(held, _)| !same(held, &around)) {
+            *entry = Some((around, plan_instances(land, map, data, chunk)));
         }
         &entry.as_ref().expect("filled above").1
     }
@@ -252,16 +292,25 @@ mod tests {
         let before = sim.snapshot();
         let chunk = Cell::new(70, 100).unwrap().chunk_address().0;
         let mut cache = LandCache::default();
-        let first = cache.plan(before.land_use(), chunk).to_vec();
+        let first = cache.plan(before.land_use(), before.map(), chunk).to_vec();
         let roads = first.iter().filter(|i| i.key == VisualKey::Road).count();
         let zones = first.iter().filter(|i| i.key == VisualKey::Residential);
+        let cut_off = first.iter().filter(|i| i.key == VisualKey::NoRoad);
         // Gap columns merge into full-height slabs, rows into pieces between
-        // them. One zoned block is a single tint.
+        // them. The zoned block's ring of lots on a road is tinted; its four
+        // inner lots, which no road reaches, are one red square.
         assert!((1..40).contains(&roads), "{roads}");
-        assert_eq!(zones.count(), 1);
-        let ptr = cache.plan(before.land_use(), chunk).as_ptr();
-        assert_eq!(ptr, cache.plan(before.land_use(), chunk).as_ptr());
-        assert!(cache.plan(before.land_use(), 0).is_empty(), "no plan there");
+        assert!((1..=4).contains(&zones.count()));
+        assert_eq!(cut_off.count(), 1);
+        let ptr = cache.plan(before.land_use(), before.map(), chunk).as_ptr();
+        assert_eq!(
+            ptr,
+            cache.plan(before.land_use(), before.map(), chunk).as_ptr()
+        );
+        assert!(
+            cache.plan(before.land_use(), before.map(), 0).is_empty(),
+            "no plan there"
+        );
         let governor = game_core::commands::ActorId(101.try_into().unwrap());
         let request = game_core::commands::Request {
             sequence: 1,
@@ -276,9 +325,12 @@ mod tests {
         sim.step().unwrap();
         let after = sim.snapshot();
         let changed = Cell::new(70, 120).unwrap().chunk_address().0;
-        let n = cache.plan(after.land_use(), changed).len();
+        let n = cache.plan(after.land_use(), after.map(), changed).len();
         assert!(n > 0);
-        assert_eq!(cache.plan(before.land_use(), changed).len() + 1, n);
+        assert_eq!(
+            cache.plan(before.land_use(), before.map(), changed).len() + 1,
+            n
+        );
     }
 
     #[test]

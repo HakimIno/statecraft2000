@@ -4,7 +4,7 @@ use crate::{DeveloperDecision, Nation, Snapshot};
 use game_core::{
     commands::ActorId,
     view::{
-        BudgetView, BuiltState, BuiltView, DeveloperView, NationView, PendingFeeView,
+        BudgetView, BuiltState, BuiltView, DemandView, DeveloperView, NationView, PendingFeeView,
         PrivateBudget, PrivateNation, RateView, ScoreView, View,
     },
 };
@@ -46,6 +46,7 @@ impl Snapshot {
                 nation_view(
                     n,
                     scores.map(|s| s[i]),
+                    self.demand(n.id),
                     governs.then(|| Private {
                         developer: self.decisions[i],
                         business: self
@@ -71,7 +72,7 @@ impl Snapshot {
                         slots: b.slots,
                     },
                 });
-                let active = n.project.map(|p| BuiltView {
+                let active = n.projects.iter().map(|p| BuiltView {
                     id: p.id,
                     owner: n.id,
                     cell: p.cell,
@@ -110,7 +111,7 @@ impl Snapshot {
                         jobs: w.jobs,
                     },
                 });
-                let firm_works = n.business_project.map(|p| BuiltView {
+                let firm_works = n.business_projects.iter().map(|p| BuiltView {
                     id: p.id,
                     owner: n.id,
                     cell: p.cell,
@@ -138,7 +139,27 @@ impl Snapshot {
     }
 }
 
-fn nation_view(n: &Nation, score: Option<ScoreView>, private: Option<Private>) -> NationView {
+impl Snapshot {
+    /// What the nation's developers would build for now. Present when the
+    /// scenario has private housing. Sectors read zero without firms.
+    pub fn demand(&self, id: game_core::NationId) -> Option<DemandView> {
+        self.scenario.housing.as_ref()?;
+        let n = self.nation(id)?;
+        let jobs = |sector| self.scenario.sector_demand(n, sector).jobs;
+        Some(DemandView {
+            homes: self.scenario.housing_demand(n),
+            shops: jobs(game_core::commands::Sector::Commerce),
+            industry: jobs(game_core::commands::Sector::Industry),
+        })
+    }
+}
+
+fn nation_view(
+    n: &Nation,
+    score: Option<ScoreView>,
+    demand: Option<DemandView>,
+    private: Option<Private>,
+) -> NationView {
     let fee = n.permit_fee;
     NationView {
         id: n.id,
@@ -168,6 +189,7 @@ fn nation_view(n: &Nation, score: Option<ScoreView>, private: Option<Private>) -
             ended_at: b.ended_at,
         }),
         score,
+        demand,
         private: private.map(|p| PrivateNation {
             treasury_minor: n.treasury_minor,
             administration_minor: n.administration_minor,

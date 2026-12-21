@@ -74,9 +74,17 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
             && cash >= t.administration_minor
         {
             let rate = b.income_tax_ppm;
-            let target = if b.crisis_months > 0 || !months(opening, LOW_COVER_MONTHS) {
+            let deficit = pb.taxes_minor < due;
+            let target = if b.crisis_months > 0
+                || !months(opening, LOW_COVER_MONTHS)
+                || (deficit && !months(opening, KEEP_MONTHS))
+            {
                 (rate + TAX_UP_PPM).min(t.max)
-            } else if debt == 0 && due > 0 && opening > due.saturating_mul(RICH_COVER_MONTHS) {
+            } else if debt == 0
+                && due > 0
+                && opening > due.saturating_mul(RICH_COVER_MONTHS)
+                && !deficit
+            {
                 rate.saturating_sub(TAX_DOWN_PPM).max(t.min)
             } else {
                 rate

@@ -47,6 +47,13 @@ for each held tick, with the same camera, selection and lighting.
 | Cadence | Review mode steps as fast as possible to the last held tick, then stops. Live mode paces 20 ticks per second from host wall time. |
 | Failure | No GPU adapter or window reports an error and exits non-zero. Surface loss reconfigures. Missing palette entries draw magenta. |
 
+
+The panel opens with **Demand**: a bar per zone in its map colour, filled at
+five buildings' worth, the projects under way and the developer's state in
+plain words ([ADR 0024](../adr/0024-growth-loop.md)). Waits the player can fix,
+missing land or margin, show in amber. Zoned lots that no road reaches are
+tinted red, and the selected lot is described without ticks or request IDs;
+captures and logs keep the technical record.
 ## Live pacing
 
 [Pacer](../../apps/client/src/pacer.rs) turns wall time into whole 50 ms

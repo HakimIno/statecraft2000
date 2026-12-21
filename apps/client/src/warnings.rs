@@ -46,10 +46,12 @@ impl Warning {
                 "Treasury covers {months} month(s) of interest, upkeep and staff. Raise taxes or borrow."
             ),
             Self::UnmetHouseholds { households, reason } => match reason {
-                Some(r) => format!(
-                    "{households} households lack homes. The developer waits: {}.",
-                    crate::governor::rejection_text(*r)
-                ),
+                Some(r) => {
+                    let decision = Some(simulation::DeveloperDecision::Wait(*r));
+                    let (why, _) =
+                        crate::governor::zone_status(crate::governor::Kind::Homes, decision);
+                    format!("{households} households lack homes. {why}")
+                }
                 None => format!("{households} households lack homes."),
             },
             Self::FirmsWithoutLand => {
@@ -90,10 +92,12 @@ pub fn warnings(n: &NationView, tick: Tick, crisis_limit: u32) -> Vec<Warning> {
             Some(DeveloperView::Wait(r)) => Some(r),
             _ => None,
         };
-        // A project under way is already the answer.
+        // Projects under way are already the answer.
         if !matches!(
             p.developer,
-            Some(DeveloperView::Wait(Rejection::AlreadyPending))
+            Some(DeveloperView::Wait(
+                Rejection::AlreadyPending | Rejection::Cooldown
+            ))
         ) {
             out.push(Warning::UnmetHouseholds {
                 households: unmet,

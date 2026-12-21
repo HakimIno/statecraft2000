@@ -61,9 +61,12 @@ fn money(s: &Snapshot) -> u128 {
                 n.supplier_minor,
                 b.employers_minor,
                 b.creditors_minor,
-                n.project.map_or(0, |p| p.escrow.wages_minor),
+                n.projects.iter().map(|p| p.escrow.wages_minor).sum::<u64>(),
                 n.public_project.map_or(0, |p| p.escrow.wages_minor),
-                n.business_project.map_or(0, |p| p.escrow.wages_minor),
+                n.business_projects
+                    .iter()
+                    .map(|p| p.escrow.wages_minor)
+                    .sum::<u64>(),
             ]
             .into_iter()
             .map(u128::from)
@@ -133,7 +136,8 @@ fn a_clinic_is_funded_built_staffed_and_serves_residents() {
     assert_eq!(n.clinics.len(), 1);
     assert_eq!(
         n.employment().construction,
-        n.project.map_or(0, |p| p.workers) + n.business_project.map_or(0, |p| p.workers)
+        n.projects.iter().map(|p| p.workers).sum::<u32>()
+            + n.business_projects.iter().map(|p| p.workers).sum::<u32>()
     );
     let expected = 3000 * 1_000_000 / u64::from(n.residents);
     assert_eq!(n.coverage_ppm(), expected);
@@ -279,7 +283,7 @@ fn the_developer_never_builds_on_a_clinic_lot() {
     let n = s.nation(home()).unwrap();
     assert!(n.clinic_at(first).is_some());
     assert!(n.buildings.iter().all(|b| b.cell != first));
-    assert!(n.project.is_none_or(|p| p.cell != first));
+    assert!(n.projects.iter().all(|p| p.cell != first));
 }
 
 #[test]

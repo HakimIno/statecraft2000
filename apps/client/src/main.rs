@@ -572,7 +572,7 @@ impl PanelData {
             }),
             summary: self.summary.as_ref(),
             rules: review.snapshot().permit_rules(),
-            selection: review.describe(),
+            selection: review.summary(),
             report: self.report.as_ref(),
             slots: menu.map(Menu::slots),
             message: menu.and_then(Menu::message),
@@ -961,7 +961,7 @@ impl App {
         self.changed(false);
     }
 
-    /// Follow the selected parcel, or the home nation's active project.
+    /// Follow the selected parcel, or the home nation's newest project.
     fn toggle_follow(&mut self) {
         if self.follow {
             self.follow = false;
@@ -970,7 +970,7 @@ impl App {
                 let snapshot = self.review.snapshot();
                 let site = home_nation(snapshot, self.live.as_ref())
                     .and_then(|home| snapshot.nation(home))
-                    .and_then(|n| n.project)
+                    .and_then(|n| n.projects.last())
                     .map(|p| p.cell);
                 self.review.select(site);
             }

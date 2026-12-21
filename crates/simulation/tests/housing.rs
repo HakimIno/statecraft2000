@@ -49,8 +49,12 @@ fn advance(sim: &mut Simulation, steps: u64) {
 }
 
 fn conserved(n: &Nation) -> (u64, u32, u32, u32) {
-    let wages = n.project.map_or(0, |p| p.escrow.wages_minor);
-    let materials = n.project.map_or(0, |p| p.escrow.material_units);
+    let wages = n.projects.iter().map(|p| p.escrow.wages_minor).sum::<u64>();
+    let materials = n
+        .projects
+        .iter()
+        .map(|p| p.escrow.material_units)
+        .sum::<u32>();
     let consumed = n
         .buildings
         .iter()
@@ -115,11 +119,11 @@ fn policy_opens_a_profitable_project_and_all_flows_balance_each_step() {
             assert!(sim.receipt(actor(201), 60).is_none());
         }
         if t < 61 {
-            assert!(n.project.is_none());
+            assert!(n.projects.is_empty());
             assert_eq!(n.stock.units, 1600);
             assert_eq!(n.developer_minor, 5000000);
         } else if t < 141 {
-            let p = n.project.unwrap();
+            let p = n.projects[0];
             assert_eq!(p.cell.coordinates(), (100, 100));
             assert_eq!((p.started_at, p.finish_at), (tick(61), tick(141)));
             assert_eq!((p.escrow.material_units, p.escrow.wages_minor), (16, 8000));
@@ -129,7 +133,7 @@ fn policy_opens_a_profitable_project_and_all_flows_balance_each_step() {
             assert_eq!(n.supplier_minor, 824000);
             assert_eq!(n.stock.units, 1584);
         } else {
-            assert!(n.project.is_none());
+            assert!(n.projects.is_empty());
             assert_eq!(n.employment().employed(), 6800);
             assert_eq!(n.buildings.len(), 1);
             let building = n.buildings[0];
@@ -240,7 +244,7 @@ fn authorization_and_rate_are_rechecked_before_start() {
     );
     let view = sim.snapshot();
     let n = view.nation(home()).unwrap();
-    assert!(n.project.is_none());
+    assert!(n.projects.is_empty());
     assert_eq!(n.developer_minor, 5000000);
     assert_eq!(n.stock.units, 1600);
     // The other three nations retain the low fee and approve their own projects.
@@ -269,10 +273,7 @@ fn ongoing_work_keeps_locked_terms_then_occupied_sites_are_skipped() {
     change(&mut sim, 3000);
     advance(&mut sim, 41);
     let work = sim.snapshot();
-    assert_eq!(
-        work.nation(home()).unwrap().project.unwrap().fee_minor,
-        2000
-    );
+    assert_eq!(work.nation(home()).unwrap().projects[0].fee_minor, 2000);
     assert_eq!(
         work.nation(home())
             .unwrap()
@@ -303,10 +304,10 @@ fn cooldown_and_tie_break_are_stable_and_no_site_is_reused() {
         b.step().unwrap();
         assert_eq!(a.events(), b.events());
         if t == 180 {
-            assert!(a.snapshot().nation(home()).unwrap().project.is_none());
+            assert!(a.snapshot().nation(home()).unwrap().projects.is_empty());
         }
         if t == 181 {
-            assert!(a.snapshot().nation(home()).unwrap().project.is_some());
+            assert!(!a.snapshot().nation(home()).unwrap().projects.is_empty());
         }
     }
     let v = a.snapshot();

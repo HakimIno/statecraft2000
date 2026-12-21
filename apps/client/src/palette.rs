@@ -75,6 +75,7 @@ impl Palette {
         map.insert(VisualKey::Residential, srgb(0xe0b84a, 0.17));
         map.insert(VisualKey::Commercial, srgb(0x4a8fe0, 0.17));
         map.insert(VisualKey::Industrial, srgb(0xa05ad0, 0.17));
+        map.insert(VisualKey::NoRoad, srgb(0xd9503f, 0.3));
         map.insert(VisualKey::Factory, srgb(0x8f6b5a, 1.0));
         map.insert(VisualKey::Preview, srgb(0xffffff, 0.4));
         // Base colours. The shader varies paint and clothing per mover.

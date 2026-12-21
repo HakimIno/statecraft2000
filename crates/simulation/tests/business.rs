@@ -41,9 +41,12 @@ fn money(s: &Snapshot) -> u128 {
                 n.supplier_minor,
                 b.employers_minor,
                 b.creditors_minor,
-                n.project.map_or(0, |p| p.escrow.wages_minor),
+                n.projects.iter().map(|p| p.escrow.wages_minor).sum::<u64>(),
                 n.public_project.map_or(0, |p| p.escrow.wages_minor),
-                n.business_project.map_or(0, |p| p.escrow.wages_minor),
+                n.business_projects
+                    .iter()
+                    .map(|p| p.escrow.wages_minor)
+                    .sum::<u64>(),
             ]
             .into_iter()
             .map(u128::from)
@@ -103,9 +106,11 @@ fn commerce_builds_where_idle_workers_would_fill_jobs_and_money_is_conserved() {
     let s = sim.snapshot();
     let n = s.nation(home()).unwrap();
     let built = n.workplaces.len() as u32;
-    assert!(built >= 1 && completed.is_some());
-    assert!(n.workplaces.iter().all(|w| w.sector == Sector::Commerce));
-    assert_eq!(n.jobs, jobs + 50 * built);
+    let count = |sector| n.workplaces.iter().filter(|w| w.sector == sector).count() as u32;
+    let shops = count(Sector::Commerce);
+    assert!(shops >= 1 && completed.is_some());
+    // Housing uses material fast enough that industry builds too.
+    assert_eq!(n.jobs, jobs + 50 * shops + 20 * count(Sector::Industry));
     // The first site is the nearest commercial lot that a road reaches.
     let first = n.workplaces[0].cell;
     assert_eq!(Some(first), started);
@@ -115,11 +120,6 @@ fn commerce_builds_where_idle_workers_would_fill_jobs_and_money_is_conserved() {
     assert_eq!(
         s.business_decision(home(), Sector::Commerce),
         Some(DeveloperDecision::Wait(Rejection::BelowMargin))
-    );
-    // With little material used, industry has no reason to build.
-    assert_eq!(
-        s.business_decision(home(), Sector::Industry),
-        Some(DeveloperDecision::Wait(Rejection::NoDemand))
     );
     let view = &s.view_for(None).nations[0];
     assert_eq!(view.workplaces, built);
@@ -261,7 +261,7 @@ fn rezoning_moves_where_firms_build() {
     run_to(&mut sim, 100);
     let s = sim.snapshot();
     let n = s.nation(home()).unwrap();
-    let p = n.business_project.expect("commerce is building");
+    let p = *n.business_projects.first().expect("commerce is building");
     let (x, _) = p.cell.coordinates();
     assert!((90..94).contains(&x), "{:?}", p.cell);
 }

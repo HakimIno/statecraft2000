@@ -19,6 +19,8 @@ submits a gameplay command or emits a gameplay event.
   content comparison. The simulation rejects unknown rules, incompatible timing
   and ticks above 1,728,000 (24 simulated hours at 20 Hz) to bound replay work.
   The limit applies to v1 checkpoints. No migration or cross-platform guarantee.
+  Ruleset 2 stores lists of housing and workplace projects
+  ([ADR 0024](../adr/0024-growth-loop.md)); ruleset 1 saves are refused.
 
 ## Restoring
 

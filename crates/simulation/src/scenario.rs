@@ -57,8 +57,9 @@ pub struct Nation {
     pub permit_fee: Option<PermitFee>,
     #[serde(skip)]
     pub administration_minor: u64,
+    /// Live housing projects in request order. At most `housing.max_projects`.
     #[serde(skip)]
-    pub project: Option<Project>,
+    pub projects: Vec<Project>,
     #[serde(skip)]
     pub buildings: Buildings,
     pub residents: u32,
@@ -88,8 +89,9 @@ pub struct Nation {
     pub public_project: Option<PublicProject>,
     #[serde(skip)]
     pub clinics: Vec<Clinic>,
+    /// Live workplace projects in request order. At most `business.max_projects`.
     #[serde(skip)]
-    pub business_project: Option<WorkplaceProject>,
+    pub business_projects: Vec<WorkplaceProject>,
     /// Built by firms, in completion order. Shared between snapshots.
     #[serde(skip)]
     pub workplaces: std::sync::Arc<Vec<Workplace>>,

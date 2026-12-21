@@ -116,6 +116,12 @@ impl Review {
         self.selected
             .map(|cell| inspect::describe(self.snapshot(), cell))
     }
+
+    /// The selection in a player's words.
+    pub fn summary(&self) -> Option<String> {
+        self.selected
+            .map(|cell| inspect::summary(self.snapshot(), cell))
+    }
 }
 
 #[cfg(test)]

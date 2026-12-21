@@ -349,7 +349,7 @@ mod tests {
             Err(Rejection::AlreadyPending)
         );
         let n = &sim.nations[0];
-        assert_eq!(n.project.unwrap().cell, cell);
+        assert_eq!(n.projects[0].cell, cell);
         assert_eq!(n.stock.units, 1584);
         assert_eq!(n.developer_minor, 4966000);
         assert_eq!(n.employment().construction, 8);

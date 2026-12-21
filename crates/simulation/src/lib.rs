@@ -244,6 +244,11 @@ impl Snapshot {
         self.scenario.budget.as_ref()
     }
 
+    /// Households one housing project adds, with private housing.
+    pub fn housing_project_slots(&self) -> Option<u32> {
+        self.scenario.housing.as_ref().map(|h| h.slots)
+    }
+
     /// Public works rules, when the scenario has them.
     pub fn public_works_rules(&self) -> Option<&PublicWorksRules> {
         self.scenario.public_works.as_ref()

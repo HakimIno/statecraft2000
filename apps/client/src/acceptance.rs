@@ -159,7 +159,7 @@ fn first_playable_scenario_through_the_client() {
     // 5. Reserved labour, materials and wages, then completion with more capacity.
     run_to(&mut live, 100);
     let s = home_summary(&live);
-    let p = s.project.expect("construction under way");
+    let p = *s.projects.first().expect("construction under way");
     assert_eq!(
         (p.cell, p.workers, p.material_units, p.wages_held_minor),
         ((100, 100), 8, 16, 8000)
@@ -182,7 +182,7 @@ fn first_playable_scenario_through_the_client() {
         (s.housing_slots, s.unmet_households, s.buildings),
         (3810, 190, 1)
     );
-    assert!(s.project.is_none());
+    assert!(s.projects.is_empty());
     let base = governor::summarize(&live.baseline(), home).unwrap();
     assert_eq!((base.unmet_households, base.buildings), (200, 0));
 

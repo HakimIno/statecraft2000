@@ -17,12 +17,22 @@ pub(crate) struct HousingRules {
     pub wage_per_worker_minor: u64,
     pub duration_ticks: u64,
     pub cooldown_ticks: u64,
+    /// Live projects the developer may hold at once. One by default.
+    #[serde(default = "one_project")]
+    pub max_projects: u32,
     pub expected_per_slot_minor: u64,
     pub minimum_margin_minor: u64,
     /// Construction takes workers from regular jobs instead of only idle ones.
     #[serde(default)]
     pub hires_from_jobs: bool,
     pub developers: [Developer; 4],
+}
+
+/// The most live projects one developer may hold.
+pub const MAX_PROJECTS: u32 = 16;
+
+pub(crate) fn one_project() -> u32 {
+    1
 }
 
 #[derive(Debug, Eq, PartialEq, Deserialize)]
@@ -141,6 +151,9 @@ impl HousingRules {
             || self.minimum_margin_minor == 0
         {
             return Err("housing: quantities, terms and periods must be positive".into());
+        }
+        if !(1..=MAX_PROJECTS).contains(&self.max_projects) {
+            return Err(format!("housing.max_projects must be 1 to {MAX_PROJECTS}"));
         }
         let wages = self
             .wage_per_worker_minor

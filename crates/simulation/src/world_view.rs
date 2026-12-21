@@ -173,9 +173,10 @@ impl WorldView<'_> {
         let n = self.0.nation(land.owner).expect("validated territory");
         let town = self.0.town(land.owner).expect("validated territory");
         let occupant = n
-            .project
-            .filter(|p| p.cell == cell)
-            .map(|p| Structure::project(n.id, p))
+            .projects
+            .iter()
+            .find(|p| p.cell == cell)
+            .map(|&p| Structure::project(n.id, p))
             .or_else(|| n.buildings.at(cell).map(|b| Structure::building(n.id, b)))
             .or_else(|| n.clinic_at(cell).map(|c| Structure::clinic(n.id, c)))
             .or_else(|| {
@@ -185,9 +186,10 @@ impl WorldView<'_> {
             })
             .or_else(|| n.workplace_at(cell).map(|w| Structure::firm(n.id, w)))
             .or_else(|| {
-                n.business_project
-                    .filter(|p| p.cell == cell)
-                    .map(|p| Structure::firm_works(n.id, p))
+                n.business_projects
+                    .iter()
+                    .find(|p| p.cell == cell)
+                    .map(|&p| Structure::firm_works(n.id, p))
             })
             .or_else(|| town.at(cell).map(Structure::opening));
         Parcel {
@@ -200,9 +202,10 @@ impl WorldView<'_> {
     }
 
     /// Nation order. Within a nation: opening structures, then completed
-    /// buildings, each in local row-major order, then a current project,
-    /// then clinics in completion order and a clinic under construction,
-    /// then firms' workplaces in completion order and one under construction.
+    /// buildings, each in local row-major order, then housing projects in
+    /// request order, then clinics in completion order and a clinic under
+    /// construction, then firms' workplaces in completion order and their
+    /// projects in request order.
     /// Chunks may cross borders. Out-of-range indices yield an empty iterator.
     pub fn structures_in_chunk(&self, chunk: usize) -> impl Iterator<Item = Structure> + '_ {
         self.0
@@ -211,9 +214,10 @@ impl WorldView<'_> {
             .zip(&self.0.scenario.towns)
             .flat_map(move |(n, town)| {
                 let active = n
-                    .project
-                    .filter(|p| p.cell.chunk_address().0 == chunk)
-                    .map(|p| Structure::project(n.id, p));
+                    .projects
+                    .iter()
+                    .filter(move |p| p.cell.chunk_address().0 == chunk)
+                    .map(move |&p| Structure::project(n.id, p));
                 town.in_chunk(chunk)
                     .map(Structure::opening)
                     .chain(
@@ -240,9 +244,10 @@ impl WorldView<'_> {
                             .map(move |w| Structure::firm(n.id, w)),
                     )
                     .chain(
-                        n.business_project
-                            .filter(|p| p.cell.chunk_address().0 == chunk)
-                            .map(move |p| Structure::firm_works(n.id, p)),
+                        n.business_projects
+                            .iter()
+                            .filter(move |p| p.cell.chunk_address().0 == chunk)
+                            .map(move |&p| Structure::firm_works(n.id, p)),
                     )
             })
     }

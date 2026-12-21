@@ -24,6 +24,9 @@ pub struct BusinessRules {
     pub sales_cover_ppm: u64,
     /// After a workplace completes, before the next may start.
     pub cooldown_ticks: u64,
+    /// Live projects the business developer may hold at once. One by default.
+    #[serde(default = "crate::developer::one_project")]
+    pub max_projects: u32,
     pub commerce: WorkplaceRules,
     pub industry: WorkplaceRules,
     developers: [BusinessDeveloper; 4],
@@ -94,6 +97,12 @@ impl BusinessRules {
                     .into(),
             );
         }
+        if !(1..=crate::developer::MAX_PROJECTS).contains(&self.max_projects) {
+            return Err(format!(
+                "business.max_projects must be 1 to {}",
+                crate::developer::MAX_PROJECTS
+            ));
+        }
         if self.sales_cover_ppm > PPM {
             return Err("business: sales_cover_ppm is at most 1000000".into());
         }
@@ -124,7 +133,7 @@ impl BusinessRules {
     }
 }
 
-/// The business developer's one live project.
+/// A business developer's live project.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkplaceProject {
@@ -206,6 +215,69 @@ impl Nation {
     }
 }
 
+/// What a sector's developer reads before land, labour and money.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SectorDemand {
+    /// The developer would build now.
+    pub builds: bool,
+    /// Jobs the sector's sales or material use would pay for beyond its
+    /// workplaces and those under way. Zero unless it builds.
+    pub jobs: u32,
+}
+
+impl crate::Scenario {
+    /// Industry builds while stock is short and output, counting workplaces
+    /// under way, falls short of use. Commerce builds while last month's
+    /// sales covered its share of wages, counting the wages of jobs under way.
+    pub(crate) fn sector_demand(&self, n: &Nation, sector: Sector) -> SectorDemand {
+        let (Some(rules), Some(b)) = (&self.business, &n.budget) else {
+            return SectorDemand::default();
+        };
+        let building: u32 = n
+            .business_projects
+            .iter()
+            .filter(|p| p.sector == sector)
+            .map(|p| p.jobs)
+            .sum();
+        let jobs = |n: u128| n.min(u32::MAX.into()) as u32;
+        match sector {
+            Sector::Industry => {
+                let used = u128::from(b.material_use.iter().sum::<u64>());
+                let per_job = u128::from(rules.units_per_worker) * 12;
+                let capacity = u128::from(n.industry_jobs() + building) * per_job;
+                let builds = n.short_of_material(rules.target_cover_months) && capacity < used;
+                SectorDemand {
+                    builds,
+                    jobs: if builds {
+                        jobs((used - capacity).div_ceil(per_job))
+                    } else {
+                        0
+                    },
+                }
+            }
+            Sector::Commerce => {
+                let m = &b.last_month;
+                let wage = u128::from(self.budget.as_ref().map_or(0, |r| r.wage_minor));
+                let committed =
+                    u128::from(m.wages_paid - m.industry_wages_paid) + u128::from(building) * wage;
+                let sales = u128::from(m.consumption) * u128::from(PPM);
+                let room = sales
+                    .checked_div(rules.sales_cover_ppm.into())
+                    .unwrap_or(u128::MAX);
+                let builds = room >= committed;
+                SectorDemand {
+                    builds,
+                    jobs: if builds {
+                        jobs((room - committed).checked_div(wage).unwrap_or(0))
+                    } else {
+                        0
+                    },
+                }
+            }
+        }
+    }
+}
+
 pub(super) struct WorkplacePlan {
     quote: crate::trade::MaterialQuote,
     pub cell: Cell,
@@ -259,7 +331,7 @@ impl Simulation {
         if n.term_ended() {
             return Err(Rejection::TermEnded);
         }
-        if n.business_project.is_some() {
+        if n.business_projects.len() >= rules.max_projects as usize {
             return Err(Rejection::AlreadyPending);
         }
         if let Some(last) = n.workplaces.last()
@@ -271,22 +343,8 @@ impl Simulation {
         {
             return Err(Rejection::Cooldown);
         }
-        let b = n.budget.as_ref().ok_or(Rejection::Unauthorized)?;
-        let m = &b.last_month;
-        let demand = match sector {
-            // Short of stock, and what industry makes falls short of use.
-            Sector::Industry => {
-                let used: u64 = b.material_use.iter().sum();
-                let capacity = u64::from(n.industry_jobs()) * u64::from(rules.units_per_worker);
-                n.short_of_material(rules.target_cover_months)
-                    && u128::from(capacity) * 12 < u128::from(used)
-            }
-            Sector::Commerce => {
-                let wages = m.wages_paid - m.industry_wages_paid;
-                u128::from(m.consumption) * u128::from(PPM)
-                    >= u128::from(wages) * u128::from(rules.sales_cover_ppm)
-            }
-        };
+        n.budget.as_ref().ok_or(Rejection::Unauthorized)?;
+        let demand = self.scenario.sector_demand(n, sector).builds;
         if !demand {
             return Err(Rejection::NoDemand);
         }
@@ -376,7 +434,7 @@ impl Simulation {
         // The validated map total bounds every recipient.
         *n.sector_minor_mut(sector) -= plan.total;
         n.treasury_minor += plan.fee;
-        n.business_project = Some(project);
+        n.business_projects.push(project);
         self.commit_material(i, &plan.quote);
         self.refresh_candidate(cell);
         self.emit(
@@ -399,24 +457,29 @@ impl Simulation {
 
     /// Due workplaces open in request ID order, after housing.
     pub(super) fn advance_workplaces(&mut self, tick: Tick) {
-        if !self
+        let mut due: Vec<(RequestId, usize)> = self
             .nations
             .iter()
-            .any(|n| n.business_project.is_some_and(|p| p.finish_at == tick))
-        {
+            .enumerate()
+            .flat_map(|(i, n)| {
+                n.business_projects
+                    .iter()
+                    .filter(|p| p.finish_at == tick)
+                    .map(move |p| (p.id, i))
+            })
+            .collect();
+        if due.is_empty() {
             return;
         }
-        let mut order = [0, 1, 2, 3];
-        order.sort_unstable_by_key(|&i| self.nations[i].business_project.map(|p| p.id));
-        for i in order {
-            let Some(p) = self.nations[i].business_project else {
-                continue;
-            };
-            if p.finish_at != tick {
-                continue;
-            }
+        due.sort_unstable();
+        for (id, i) in due {
             let n = &mut Arc::make_mut(&mut self.nations)[i];
-            n.business_project = None;
+            let k = n
+                .business_projects
+                .iter()
+                .position(|p| p.id == id)
+                .expect("collected above");
+            let p = n.business_projects.remove(k);
             p.escrow.settle(n);
             Arc::make_mut(&mut n.workplaces).push(Workplace {
                 id: p.id,

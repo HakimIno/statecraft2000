@@ -28,9 +28,12 @@ fn money(s: &Snapshot) -> u128 {
                 n.supplier_minor,
                 b.employers_minor,
                 b.creditors_minor,
-                n.project.map_or(0, |p| p.escrow.wages_minor),
+                n.projects.iter().map(|p| p.escrow.wages_minor).sum::<u64>(),
                 n.public_project.map_or(0, |p| p.escrow.wages_minor),
-                n.business_project.map_or(0, |p| p.escrow.wages_minor),
+                n.business_projects
+                    .iter()
+                    .map(|p| p.escrow.wages_minor)
+                    .sum::<u64>(),
             ]
             .into_iter()
             .map(u128::from)
@@ -73,33 +76,35 @@ fn a_nation_without_stock_imports_from_the_cheapest_neighbour() {
             .position(|f| matches!(f, Fact::MaterialImported { .. }))
         {
             assert!(i > 0, "after the start fact");
-            assert!(matches!(facts[i - 1], Fact::WorkplaceStarted { .. }));
+            assert!(matches!(facts[i - 1], Fact::HousingStarted { .. }));
             import = Some((facts[i], before));
         }
     }
     let (fact, before) = import.unwrap();
-    // All prices start equal, so nation ID breaks the tie.
+    // The first housing project buys first. All prices start equal, so
+    // nation ID breaks the tie.
     assert_eq!(
         fact,
         Fact::MaterialImported {
             from: nation(2),
-            units: 40,
-            amount_minor: 40 * 1500
+            units: 24,
+            amount_minor: 24 * 1500
         }
     );
     let after = sim.snapshot();
     assert_eq!(units(&after, 1), 0);
     // Nation 2 may also have bought for itself in the same tick.
-    assert!(units(&after, 2) <= units(&before, 2) - 40);
+    assert!(units(&after, 2) <= units(&before, 2) - 24);
     // The month records the import for the buyer and the export for the seller.
     let month = BUDGET_INTERVAL.get();
     run_to(&mut sim, month);
     let s = sim.snapshot();
     let m1 = s.nation(nation(1)).unwrap().budget.unwrap().last_month;
     let m2 = s.nation(nation(2)).unwrap().budget.unwrap().last_month;
-    assert_eq!((m1.imported, m1.used), (40, 40));
-    assert_eq!(m2.exported, 40);
-    assert!(m2.material_sales >= 40 * 1500);
+    // Everything nation 1 used was bought abroad, nation 2 first.
+    assert!(m1.imported >= 24 && m1.used == m1.imported);
+    assert!(m2.exported >= 24);
+    assert!(m2.material_sales >= 24 * 1500);
 }
 
 #[test]
@@ -119,13 +124,19 @@ fn nothing_is_built_when_the_whole_map_lacks_material() {
         s.business_decision(nation(1), Sector::Commerce),
         Some(DeveloperDecision::Wait(Rejection::InsufficientMaterials))
     );
-    assert!(s.nation(nation(1)).unwrap().business_project.is_none());
+    assert!(s.nation(nation(1)).unwrap().business_projects.is_empty());
 }
 
 #[test]
 fn prices_rise_when_short_fall_in_glut_and_hold_without_use() {
-    // Nation 1 keeps 10 units after its first workplace: far short of cover.
-    let text = with_stock(50);
+    // Nation 1 runs out at once: far short of cover. Nation 2 holds ten
+    // times its opening stock, far more than 120 months of use.
+    let text = with_stock(50).replacen(
+        "stock = { material = \"construction_material\", units = 1500 }",
+        "stock = { material = \"construction_material\", units = 15000 }",
+        1,
+    );
+    assert_ne!(text, with_stock(50));
     let mut sim = Simulation::from_toml(&text, None).unwrap();
     let rules_floor = sim.snapshot().trade_rules().unwrap().min_price_minor;
     let price = |sim: &Simulation, id| sim.snapshot().material_price(nation(id));
@@ -133,7 +144,6 @@ fn prices_rise_when_short_fall_in_glut_and_hold_without_use() {
     assert_eq!(price(&sim, 1), 1500);
     run_to(&mut sim, BUDGET_INTERVAL.get());
     assert_eq!(price(&sim, 1), 1515, "1% up while short");
-    // Others bought from their own stock and hold far more than 120 months.
     assert_eq!(price(&sim, 2), 1485, "1% down in glut");
     run_to(&mut sim, 12 * BUDGET_INTERVAL.get());
     assert_eq!(price(&sim, 2), rules_floor);

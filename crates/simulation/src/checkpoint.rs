@@ -6,7 +6,8 @@ use crate::{
 use game_core::{NationId, Tick, commands::Command, view::LandRow};
 use serde::{Deserialize, Serialize};
 
-const RULESET: u32 = 1;
+/// 2: nations hold lists of housing and workplace projects.
+const RULESET: u32 = 2;
 /// Bound work induced by a file's tick counter in the replay-validated v1 format.
 pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 
@@ -43,7 +44,8 @@ struct SavedNation {
     supplier_minor: u64,
     stock_units: u32,
     housing_slots: u32,
-    project: Option<Project>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    projects: Vec<Project>,
     buildings: Vec<Building>,
     /// Absent unless the scenario enables population dynamics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -55,8 +57,8 @@ struct SavedNation {
     public_project: Option<PublicProject>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     clinics: Vec<Clinic>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    business_project: Option<WorkplaceProject>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    business_projects: Vec<WorkplaceProject>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     workplaces: Vec<Workplace>,
 }
@@ -84,7 +86,7 @@ impl From<&Nation> for SavedNation {
             supplier_minor: n.supplier_minor,
             stock_units: n.stock.units,
             housing_slots: n.housing_slots,
-            project: n.project,
+            projects: n.projects.clone(),
             buildings: n.buildings.iter().copied().collect(),
             population: n.demography.map(|demography| SavedPopulation {
                 residents: n.residents,
@@ -97,7 +99,7 @@ impl From<&Nation> for SavedNation {
             budget: n.budget,
             public_project: n.public_project,
             clinics: n.clinics.clone(),
-            business_project: n.business_project,
+            business_projects: n.business_projects.clone(),
             workplaces: n.workplaces.to_vec(),
         }
     }
@@ -224,10 +226,11 @@ mod tests {
         reject(|c| c.ticks_per_second += 1);
         reject(|c| c.tick = Tick::ZERO.checked_add(u64::MAX).unwrap());
         reject(|c| c.nations[0].treasury_minor += 1);
-        reject(|c| c.nations[0].project.as_mut().unwrap().escrow.material_units = 0);
-        reject(|c| c.nations[0].project.as_mut().unwrap().escrow.wages_minor = 0);
-        reject(|c| c.nations[0].project.as_mut().unwrap().finish_at = Tick::ZERO);
-        reject(|c| c.nations[0].project.as_mut().unwrap().workers = 0);
+        reject(|c| c.nations[0].projects[0].escrow.material_units = 0);
+        reject(|c| c.nations[0].projects[0].escrow.wages_minor = 0);
+        reject(|c| c.nations[0].projects[0].finish_at = Tick::ZERO);
+        reject(|c| c.nations[0].projects[0].workers = 0);
+        reject(|c| c.nations[0].projects.clear());
         reject(|c| c.decisions[0] = None);
         reject(|c| c.history[0].actor = ActorId(102.try_into().unwrap()));
         reject(|c| c.history.push(c.history[0]));

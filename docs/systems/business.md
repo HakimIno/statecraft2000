@@ -10,11 +10,11 @@ An optional `[trade]` table adds posted prices and cross-border purchases.
 | --- | --- |
 | Owner | Construction for the workplace project and workplaces. Economy for sector accounts and production. |
 | Reads | Commercial and industrial candidates, workers and employment, jobs, stock and its trailing use, last month's sales and wages, the permit fee, sector balances. |
-| Writes | The business project, workplaces, jobs, sector accounts, treasury (permit fee), stock and the business developer's decisions. |
+| Writes | Business projects, workplaces, jobs, sector accounts, treasury (permit fee), stock and the business developer's decisions. |
 | Commands | `ProposeWorkplace { nation, cell, sector }`, only from the nation's business developer. |
 | Facts | `WorkplaceStarted`, then `WorkplaceCompleted` at the due tick. |
 | Cadence | Decisions every 20 ticks after the housing developer. Completion every tick after housing. Production in the monthly budget. |
-| Invariant | One business project per nation. The map's money total never changes. |
+| Invariant | At most `max_projects` business projects per nation, one by default. The map's money total never changes. |
 | Failure | A refused proposal changes nothing. The developer records the reason and tries again later. |
 
 ## Sectors
@@ -30,8 +30,10 @@ its balance, and its own property tax on its workplaces.
 
 ## The business developer
 
-Each nation has a business developer actor with one project at a time and a
-cooldown after each completion. Every decision tick it evaluates industry,
+Each nation has a business developer actor with up to `max_projects` live
+projects, shared by both sectors, and a cooldown after each completion
+([ADR 0024](../adr/0024-growth-loop.md)). Jobs under way count against demand:
+industry adds them to its output, commerce adds their wages to its wages. Every decision tick it evaluates industry,
 then commerce, records a decision for each, and proposes the first plan that
 clears. Demand is checked before the site, so `NoEligibleSite` means demand
 without land. Its site is the first indexed commercial or industrial lot:

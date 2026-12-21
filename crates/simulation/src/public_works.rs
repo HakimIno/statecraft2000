@@ -118,9 +118,9 @@ impl Nation {
     /// No structure or project of this nation stands on the cell.
     pub(crate) fn vacant(&self, cell: Cell) -> bool {
         self.buildings.at(cell).is_none()
-            && self.project.is_none_or(|p| p.cell != cell)
+            && self.projects.iter().all(|p| p.cell != cell)
             && self.workplace_at(cell).is_none()
-            && self.business_project.is_none_or(|p| p.cell != cell)
+            && self.business_projects.iter().all(|p| p.cell != cell)
             && self.clinic_at(cell).is_none()
             && self.clinic_works().is_none_or(|(_, c)| c != cell)
     }

@@ -66,7 +66,23 @@ pub struct NationView {
     pub budget: Option<BudgetView>,
     /// Present when the scenario has a budget.
     pub score: Option<ScoreView>,
+    /// Present when the scenario has private housing.
+    pub demand: Option<DemandView>,
     pub private: Option<PrivateNation>,
+}
+
+/// What private developers would build for now, before land, labour and
+/// money. Public, like unemployment. Under way projects already count.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DemandView {
+    /// Households that want a home: unmet and latent households less slots
+    /// under construction.
+    pub homes: u32,
+    /// Jobs last month's shop sales would pay for beyond commerce's jobs.
+    pub shops: u32,
+    /// Jobs industry needs to make the material the nation used last year.
+    pub industry: u32,
 }
 
 /// The term score, public by design. Components are 500,000 at the nation's

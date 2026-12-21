@@ -15,6 +15,56 @@ pub struct ProjectSummary {
     pub material_units: u32,
 }
 
+/// A zone private developers build on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    Homes,
+    Shops,
+    Industry,
+}
+
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Homes => "Homes",
+            Self::Shops => "Shops",
+            Self::Industry => "Industry",
+        }
+    }
+
+    /// What the demand counts.
+    pub fn unit(self) -> &'static str {
+        match self {
+            Self::Homes => "households",
+            Self::Shops | Self::Industry => "jobs",
+        }
+    }
+}
+
+/// How a zone's developer stands, from the player's side.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Tone {
+    /// Starting or running projects.
+    Building,
+    /// Nothing to build for, or a wait the player need not act on.
+    Idle,
+    /// Demand the player can unblock: land, fee, workers or material.
+    Blocked,
+}
+
+/// One zone's demand bar and its developer's state.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ZoneDemand {
+    pub kind: Kind,
+    /// Households for homes, jobs for shops and industry.
+    pub wanted: u32,
+    /// One building's worth in the same unit.
+    pub per_building: u32,
+    pub under_way: usize,
+    pub status: &'static str,
+    pub tone: Tone,
+}
+
 /// Commerce first, then industry, in each pair.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EconomySummary {
@@ -92,7 +142,10 @@ pub struct NationSummary {
     pub land_total: u32,
     pub land_buildable: u32,
     pub decision: String,
-    pub project: Option<ProjectSummary>,
+    /// Homes, then shops and industry when firms exist. Empty without private housing.
+    pub demand: Vec<ZoneDemand>,
+    /// Housing under construction, in request order.
+    pub projects: Vec<ProjectSummary>,
     pub budget: Option<BudgetSummary>,
     pub works: Option<WorksSummary>,
     pub economy: Option<EconomySummary>,
@@ -133,14 +186,19 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
         land_total: snapshot.map().counts(nation).map_or(0, |c| c.total),
         land_buildable: snapshot.map().counts(nation).map_or(0, |c| c.buildable),
         decision: decision_text(snapshot.developer_decision(nation)),
-        project: n.project.map(|p| ProjectSummary {
-            cell: p.cell.coordinates(),
-            elapsed: tick.get().saturating_sub(p.started_at.get()),
-            duration: p.finish_at.get() - p.started_at.get(),
-            workers: p.workers,
-            wages_held_minor: p.escrow.wages_minor,
-            material_units: p.escrow.material_units,
-        }),
+        demand: demand_summary(snapshot, nation),
+        projects: n
+            .projects
+            .iter()
+            .map(|p| ProjectSummary {
+                cell: p.cell.coordinates(),
+                elapsed: tick.get().saturating_sub(p.started_at.get()),
+                duration: p.finish_at.get() - p.started_at.get(),
+                workers: p.workers,
+                wages_held_minor: p.escrow.wages_minor,
+                material_units: p.escrow.material_units,
+            })
+            .collect(),
         budget: budget_summary(snapshot, nation),
         scores: snapshot
             .scores()
@@ -178,6 +236,114 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
             coverage_ppm: n.coverage_ppm(),
         }),
     })
+}
+
+fn demand_summary(snapshot: &Snapshot, nation: NationId) -> Vec<ZoneDemand> {
+    use game_core::commands::Sector;
+    let (Some(d), Some(n), Some(slots)) = (
+        snapshot.demand(nation),
+        snapshot.nation(nation),
+        snapshot.housing_project_slots(),
+    ) else {
+        return Vec::new();
+    };
+    let zone = |kind, wanted, per_building, under_way, decision| {
+        let (mut status, mut tone) = zone_status(kind, decision);
+        // Firms share one limit: the other sector may hold every project.
+        if under_way == 0 && decision == Some(DeveloperDecision::Wait(Rejection::AlreadyPending)) {
+            (status, tone) = ("Firms are busy with their other projects.", Tone::Idle);
+        }
+        ZoneDemand {
+            kind,
+            wanted,
+            per_building,
+            under_way,
+            status,
+            tone,
+        }
+    };
+    let mut out = vec![zone(
+        Kind::Homes,
+        d.homes,
+        slots,
+        n.projects.len(),
+        snapshot.developer_decision(nation),
+    )];
+    if let Some(rules) = snapshot.business_rules() {
+        for (kind, sector, wanted) in [
+            (Kind::Shops, Sector::Commerce, d.shops),
+            (Kind::Industry, Sector::Industry, d.industry),
+        ] {
+            let under_way = n
+                .business_projects
+                .iter()
+                .filter(|p| p.sector == sector)
+                .count();
+            out.push(zone(
+                kind,
+                wanted,
+                rules.sector(sector).jobs,
+                under_way,
+                snapshot.business_decision(nation, sector),
+            ));
+        }
+    }
+    out
+}
+
+/// The developer's state in a player's words, and whether the player can help.
+pub fn zone_status(kind: Kind, decision: Option<DeveloperDecision>) -> (&'static str, Tone) {
+    use Rejection::*;
+    let Some(decision) = decision else {
+        return ("Not evaluated yet.", Tone::Idle);
+    };
+    let reason = match decision {
+        DeveloperDecision::Propose { .. } => {
+            return ("Starting a new building.", Tone::Building);
+        }
+        DeveloperDecision::Wait(reason) => reason,
+    };
+    match (reason, kind) {
+        (AlreadyPending, _) => ("Building as fast as developers can.", Tone::Building),
+        (Cooldown, _) => ("Between projects.", Tone::Building),
+        (NoDemand, Kind::Homes) => (
+            "No one is looking for a home. New jobs bring families.",
+            Tone::Idle,
+        ),
+        (NoDemand, Kind::Shops) => (
+            "Shop sales do not cover wages. Lower income tax to raise spending.",
+            Tone::Idle,
+        ),
+        (NoDemand, Kind::Industry) => (
+            "Material stock covers use. Industry waits for a shortage.",
+            Tone::Idle,
+        ),
+        (NoEligibleSite, Kind::Homes) => (
+            "No zoned lot on a road left. Zone more land for homes.",
+            Tone::Blocked,
+        ),
+        (NoEligibleSite, Kind::Shops) => (
+            "No zoned lot on a road left. Zone more land for shops.",
+            Tone::Blocked,
+        ),
+        (NoEligibleSite, Kind::Industry) => (
+            "No zoned lot on a road left. Zone more land for industry.",
+            Tone::Blocked,
+        ),
+        (BelowMargin, Kind::Homes) => (
+            "Too few buyers to pay for a block at this permit fee. Lower the fee or wait.",
+            Tone::Blocked,
+        ),
+        (BelowMargin, _) => (
+            "New jobs would stand empty: few workers are free, or the permit fee is too high.",
+            Tone::Blocked,
+        ),
+        (InsufficientWorkers, _) => ("Not enough free workers to build.", Tone::Blocked),
+        (InsufficientMaterials, _) => ("Not enough construction material.", Tone::Blocked),
+        (InsufficientFunds, _) => ("The developer is short of money.", Tone::Idle),
+        (TermEnded, _) => ("The term has ended.", Tone::Idle),
+        (other, _) => (rejection_text(other), Tone::Idle),
+    }
 }
 
 fn economy_summary(snapshot: &Snapshot, nation: NationId) -> Option<EconomySummary> {
@@ -371,7 +537,7 @@ mod tests {
         assert_eq!(s[1].active_fee_minor, Some(10_000));
         assert_eq!(s[1].administration_minor, 5_000);
 
-        let p = s[2].project.unwrap();
+        let p = s[2].projects[0];
         assert_eq!(
             (p.cell, p.elapsed, p.duration, p.workers),
             ((100, 100), 39, 80, 8)
@@ -381,7 +547,7 @@ mod tests {
         assert_eq!(s[2].pending_fee, None);
 
         assert_eq!((s[3].unmet_households, s[3].buildings), (190, 1));
-        assert!(s[3].project.is_none());
+        assert!(s[3].projects.is_empty());
         assert_eq!(s[3].construction_jobs, 0);
         assert_eq!(
             s[2].available_workers,
@@ -414,6 +580,39 @@ mod tests {
             rows.iter().all(|r| r.0 != "Developer"),
             "long text stays out of the grid"
         );
+    }
+
+    #[test]
+    fn demand_rows_follow_the_developers_in_plain_words() {
+        let mut sim = Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        while sim.snapshot().tick().get() < 100 {
+            sim.step().unwrap();
+        }
+        let s = summarize(&sim.snapshot(), NationId::new(1).unwrap()).unwrap();
+        let kinds: Vec<_> = s.demand.iter().map(|z| z.kind).collect();
+        assert_eq!(kinds, [Kind::Homes, Kind::Shops, Kind::Industry]);
+        let homes = &s.demand[0];
+        assert_eq!(
+            (homes.wanted, homes.per_building, homes.under_way),
+            (120, 20, 4)
+        );
+        assert_eq!(homes.tone, Tone::Building);
+        assert_eq!(s.projects.len(), 4);
+        // Every wait a player can fix says what to do.
+        let blocked = [Rejection::NoEligibleSite, Rejection::BelowMargin];
+        for kind in [Kind::Homes, Kind::Shops, Kind::Industry] {
+            for r in blocked {
+                let (text, tone) = zone_status(kind, Some(DeveloperDecision::Wait(r)));
+                assert_eq!(tone, Tone::Blocked, "{text}");
+                assert!(
+                    !text.contains("margin") && !text.contains("threshold"),
+                    "{text}"
+                );
+            }
+        }
+        // The review fixture has no firms: homes only.
+        let plain = summarize(&Simulation::new(42).snapshot(), NationId::new(1).unwrap()).unwrap();
+        assert_eq!(plain.demand.len(), 1);
     }
 
     #[test]

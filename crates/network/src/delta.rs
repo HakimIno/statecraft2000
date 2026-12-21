@@ -151,6 +151,7 @@ mod tests {
             coverage_ppm: 0,
             budget: None,
             score: None,
+            demand: None,
             private: None,
         }
     }

@@ -40,9 +40,14 @@ every actor going through `Simulation::submit`.
 | 14 | AI governors | Rule-based governors read the same views and submit the same commands as the player. Four AI nations complete a full term headless with identical replays. |
 | 15 | Game frame | Start screen, nation choice, speed controls, save slots, warnings, score panel and an end-of-term report. A tester plays a complete term without developer tools. |
 | 16 | Art and feel | Replace placeholder boxes with the [art direction](art/phase-7-riverside.png), add sound and tune readability. No simulation changes. |
+| 17 | Growth loop | [ADR 0024](adr/0024-growth-loop.md). 17A: developers run several projects at once and count work under way against demand; zoned land on a road fills within minutes while demand lasts. 17B: public demand per zone, bars and plain reasons in the panel, and red lots no road reaches. |
+| 18 | Growth engine | Proposed. Make demand recur: arrivals and shop demand should follow jobs, wages and population, so a well-run nation keeps growing all term. |
+| 19 | Location | Proposed. One spatial system, such as land value from distance to jobs and services, so where the player builds matters. |
+| 20 | Goals and rivals | Proposed. A score that separates good play, population milestones that unlock buildings or policies, and visible migration between nations. |
 
 Step 16 can start in parallel after step 11, when buildings, roads and zones
-have stable visual keys.
+have stable visual keys. Steps 17 to 20 were added on 21 December 2026 after a
+playtest found the city too static next to other city builders.
 
 ## Decisions
 

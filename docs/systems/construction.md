@@ -10,10 +10,13 @@ households minus completed slots, floored at zero. These counts reflect each
 commit immediately and are read at every economic evaluation.
 
 Every 20 ticks a [developer](../../crates/simulation/src/developer.rs) compares
-its permitted sites with waiting. Expected proceeds equal the smaller of
+its permitted sites with waiting. It may hold up to `max_projects` live
+projects, one by default, and proposes at most one per evaluation
+([ADR 0024](../adr/0024-growth-loop.md)). Expected proceeds equal the smaller of
 demand and new slots times the configured proceeds per slot. Demand is unmet
 households, plus [latent households](population.md#interaction-with-housing)
-when population dynamics are on.
+when population dynamics are on, less slots under construction.
+`Snapshot::demand` publishes the same figure.
 Subtract material cost, wages, the active permit fee and the site's risk
 allowance. Require at least the configured minimum margin. Choose the best
 eligible margin and break ties by lowest Z then X. Risk and expected proceeds
@@ -46,8 +49,8 @@ leaves all inputs available for later evaluation.
 the [accounting contract](../contracts/STATE_OWNERSHIP.md). Only a complete
 commit can emit `HousingStarted`. A grant alone never reserves a site.
 
-The active project holds the inputs until its due tick. Due projects settle in
-request ID order after commands and before economic decisions. A single
+Each live project holds its inputs until its due tick. Due projects of all
+nations settle in request ID order after commands and before economic decisions. A single
 `HousingCompleted` fact identifies the site and settlement. The new building
 records actual output at material plus labor cost. Its permit fee is a transfer
 to government. The building adds capacity once and keeps its site occupied.

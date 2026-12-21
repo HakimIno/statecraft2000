@@ -502,7 +502,72 @@ pub fn start_screen(ui: &mut egui::Ui, input: &MenuInput) -> Vec<Action> {
     actions
 }
 
+/// A bar fills at this many buildings' worth of demand.
+const DEMAND_BAR_BUILDINGS: f32 = 5.0;
+
+/// The zone tints of the map, brighter for bars.
+fn zone_color(kind: governor::Kind) -> egui::Color32 {
+    match kind {
+        governor::Kind::Homes => egui::Color32::from_rgb(0xe0, 0xb8, 0x4a),
+        governor::Kind::Shops => egui::Color32::from_rgb(0x4a, 0x8f, 0xe0),
+        governor::Kind::Industry => egui::Color32::from_rgb(0xa0, 0x5a, 0xd0),
+    }
+}
+
+fn tone_color(tone: governor::Tone) -> egui::Color32 {
+    match tone {
+        governor::Tone::Building => egui::Color32::from_rgb(120, 190, 120),
+        governor::Tone::Idle => egui::Color32::from_gray(150),
+        governor::Tone::Blocked => egui::Color32::from_rgb(220, 180, 80),
+    }
+}
+
 impl Panel {
+    /// What developers would build for, zone by zone, and why they wait.
+    fn demand(&self, ui: &mut egui::Ui, s: &NationSummary) {
+        if s.demand.is_empty() {
+            return;
+        }
+        ui.strong("Demand");
+        for z in &s.demand {
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [64.0, 18.0],
+                    egui::Label::new(egui::RichText::new(z.kind.label()).color(zone_color(z.kind))),
+                );
+                let fill = z.wanted as f32 / (z.per_building.max(1) as f32 * DEMAND_BAR_BUILDINGS);
+                ui.add(
+                    egui::ProgressBar::new(fill.min(1.0))
+                        .desired_width(200.0)
+                        .fill(zone_color(z.kind).gamma_multiply(0.8))
+                        .text(format!(
+                            "{} {}",
+                            grouped(u64::from(z.wanted)),
+                            z.kind.unit()
+                        )),
+                )
+                .on_hover_text(format!(
+                    "One building holds {} {}. The bar is full at {} buildings.",
+                    z.per_building,
+                    z.kind.unit(),
+                    DEMAND_BAR_BUILDINGS
+                ));
+                if z.under_way > 0 {
+                    ui.label(format!("{} building", z.under_way));
+                }
+            });
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(z.status)
+                        .small()
+                        .color(tone_color(z.tone)),
+                )
+                .wrap(),
+            );
+        }
+        ui.separator();
+    }
+
     fn warnings(&self, ui: &mut egui::Ui, s: &NationSummary) {
         if s.warnings.is_empty() {
             return;
@@ -766,10 +831,11 @@ impl Panel {
         }
         ui.separator();
         self.warnings(ui, s);
+        self.demand(ui, s);
         self.score(ui, s);
 
         if let Some(text) = &input.selection {
-            section(ui, "Selected parcel", true, |ui| {
+            section(ui, "Selected lot", true, |ui| {
                 ui.label(text);
             });
         }
@@ -941,21 +1007,25 @@ impl Panel {
             });
         });
 
-        section(ui, "Developer", false, |ui| {
+        section(ui, "Housing developer", false, |ui| {
             ui.label(&s.decision);
-            if let Some(p) = s.project {
-                ui.label(format!(
-                    "Building at ({}, {}): {} of {}, {} workers, {} wages held, {} material units",
-                    p.cell.0,
-                    p.cell.1,
-                    days(p.elapsed),
-                    days(p.duration),
+            for p in &s.projects {
+                ui.add(
+                    egui::ProgressBar::new(p.elapsed as f32 / p.duration.max(1) as f32).text(
+                        format!(
+                            "Lot ({}, {}): {} of {}",
+                            p.cell.0,
+                            p.cell.1,
+                            days(p.elapsed),
+                            days(p.duration)
+                        ),
+                    ),
+                )
+                .on_hover_text(format!(
+                    "{} workers, {} wages held, {} material units",
                     p.workers,
                     grouped(p.wages_held_minor),
                     grouped(u64::from(p.material_units))
-                ));
-                ui.add(egui::ProgressBar::new(
-                    p.elapsed as f32 / p.duration.max(1) as f32,
                 ));
             }
             ui.label(format!("Buildings completed: {}", s.buildings));

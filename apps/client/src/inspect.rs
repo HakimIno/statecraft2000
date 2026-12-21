@@ -1,7 +1,99 @@
 //! Parcel inspection text. Re-queried from each snapshot so a stale selection
 //! always reports current state.
-use game_core::grid::{Cell, CellUse};
+use crate::format::{date, days, grouped};
+use crate::governor::{Kind, zone_status};
+use game_core::{
+    commands::Sector,
+    grid::{Cell, CellUse},
+};
 use simulation::{DeveloperDecision, Snapshot, StructureId, StructureState};
+
+/// The parcel in a player's words, for the panel. `describe` keeps the
+/// technical record for logs and captures.
+pub fn summary(snapshot: &Snapshot, cell: Cell) -> String {
+    let view = snapshot.world_view();
+    let tick = view.tick().get();
+    let parcel = view.parcel(cell);
+    let owner = parcel.land.owner;
+    let (x, z) = cell.coordinates();
+    let mut lines = vec![format!("Lot ({x}, {z}) · Nation {}", owner.get())];
+    if !parcel.land.buildable {
+        lines.push("Protected land: nothing can be built here".into());
+    }
+    let (zone, kind) = match parcel.planned {
+        CellUse::Road => (Some("Road"), None),
+        CellUse::RoadWorks => (Some("Road under construction"), None),
+        CellUse::Residential => (Some("Zoned for homes"), Some(Kind::Homes)),
+        CellUse::Commercial => (Some("Zoned for shops"), Some(Kind::Shops)),
+        CellUse::Industrial => (Some("Zoned for industry"), Some(Kind::Industry)),
+        CellUse::Unzoned => (None, None),
+    };
+    if let Some(zone) = zone {
+        lines.push(if kind.is_some() && !parcel.reachable {
+            format!("{zone}, but no road touches it: developers skip it")
+        } else {
+            zone.into()
+        });
+    }
+    let Some(s) = parcel.occupant else {
+        lines.push("Vacant".into());
+        if let Some(kind) = kind
+            && parcel.reachable
+        {
+            let decision = match kind {
+                Kind::Homes => snapshot.developer_decision(owner),
+                Kind::Shops => snapshot.business_decision(owner, Sector::Commerce),
+                Kind::Industry => snapshot.business_decision(owner, Sector::Industry),
+            };
+            lines.push(zone_status(kind, decision).0.into());
+        }
+        return lines.join("\n");
+    };
+    let opening = matches!(s.id, StructureId::Opening(_));
+    lines.push(match s.state {
+        StructureState::UnderConstruction {
+            started_at,
+            finish_at,
+            workers,
+        } => format!(
+            "Under construction: {} of {} · {workers} workers",
+            days(tick.saturating_sub(started_at.get())),
+            days(finish_at.get() - started_at.get())
+        ),
+        StructureState::Completed { slots, .. } if opening => {
+            format!("Homes for {slots} households · opening town")
+        }
+        StructureState::Completed {
+            completed_at,
+            slots,
+        } => format!(
+            "Homes for {slots} households · built {}",
+            date(completed_at)
+        ),
+        StructureState::Workplace { jobs } => format!("Workplace with {jobs} jobs · opening town"),
+        StructureState::Firm {
+            sector,
+            completed_at,
+            jobs,
+        } => format!(
+            "{} with {jobs} jobs · opened {}",
+            match sector {
+                Sector::Commerce => "Shops",
+                Sector::Industry => "Industry",
+            },
+            date(completed_at)
+        ),
+        StructureState::Clinic {
+            completed_at,
+            capacity,
+        } => format!(
+            "Clinic serving {} residents · opened {}",
+            grouped(u64::from(capacity)),
+            date(completed_at)
+        ),
+    });
+    lines.join("\n")
+}
 
 pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
     let view = snapshot.world_view();

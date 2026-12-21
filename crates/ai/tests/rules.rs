@@ -121,6 +121,38 @@ fn surplus_repays_debt_before_cutting_income_tax() {
 }
 
 #[test]
+fn a_deficit_raises_income_tax_below_a_year_of_cover_and_blocks_cuts() {
+    let (rules, mut view) = setup();
+    let rate = nation(&mut view).budget.unwrap().income_tax_ppm;
+    let budget = |view: &mut View| {
+        nation(view)
+            .private
+            .as_mut()
+            .unwrap()
+            .budget
+            .as_mut()
+            .unwrap()
+            .taxes_minor = 50_000
+    };
+    // Taxes fell short of the month's 100,000 with eight months in hand.
+    budget(&mut view);
+    assert_eq!(
+        run(&rules, &view),
+        [Command::SetTaxRate {
+            nation: home(),
+            tax: Tax::Income,
+            rate_ppm: rate + 20_000
+        }]
+    );
+    // More than a year in hand: hold.
+    nation(&mut view).private.as_mut().unwrap().treasury_minor = 1_300_000;
+    assert_eq!(run(&rules, &view), []);
+    // Rich, but a deficit never cuts.
+    nation(&mut view).private.as_mut().unwrap().treasury_minor = 2_500_000;
+    assert_eq!(run(&rules, &view), []);
+}
+
+#[test]
 fn the_permit_fee_follows_the_housing_developer() {
     let (rules, mut view) = setup();
     let fee = nation(&mut view).active_fee_minor.unwrap();

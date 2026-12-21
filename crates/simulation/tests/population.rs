@@ -5,7 +5,7 @@ use game_core::{
 };
 use simulation::{Nation, POPULATION_INTERVAL, Simulation, Snapshot, TERM_SCENARIO};
 
-fn lower_fee(sim: &mut Simulation, fee_minor: u64) {
+fn set_fee(sim: &mut Simulation, fee_minor: u64) {
     let snapshot = sim.snapshot();
     let home = snapshot.nations()[0];
     let governor = snapshot.nation(home).unwrap().governor.unwrap();
@@ -66,7 +66,7 @@ fn assert_conserved(opening: &Snapshot, now: &Snapshot) {
 #[test]
 fn a_full_term_conserves_people_every_month_and_replays_exactly() {
     let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
-    lower_fee(&mut sim, 2000);
+    set_fee(&mut sim, 2000);
     let opening = sim.snapshot();
     let mut months = 0;
     while sim.snapshot().tick() < TERM_END {
@@ -86,25 +86,27 @@ fn a_full_term_conserves_people_every_month_and_replays_exactly() {
     assert!(home.residents > nation(&opening, 0).residents);
 
     let mut replay = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
-    lower_fee(&mut replay, 2000);
+    set_fee(&mut replay, 2000);
     run_to(&mut replay, TERM_END.get());
     assert_eq!(replay.snapshot(), end);
 }
 
 #[test]
-fn a_lower_fee_grows_the_nation_while_an_unchanged_one_shrinks() {
+fn a_prohibitive_fee_stalls_the_growth_the_opening_fee_allows() {
     let ten_years = 3653 * 10;
-    let mut lowered = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
-    lower_fee(&mut lowered, 2000);
-    run_to(&mut lowered, ten_years);
+    let mut raised = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    set_fee(&mut raised, 20_000);
+    run_to(&mut raised, ten_years);
     let mut unchanged = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
     run_to(&mut unchanged, ten_years);
-    let (a, b) = (lowered.snapshot(), unchanged.snapshot());
-    let (grown, shrunk) = (nation(&a, 0), nation(&b, 0));
-    assert_eq!(shrunk.buildings.len(), 0);
-    assert!(grown.buildings.len() >= 10, "{}", grown.buildings.len());
-    assert!(grown.residents > 12_000 && shrunk.residents < 12_000);
-    assert!(grown.workers > shrunk.workers);
+    let (a, b) = (raised.snapshot(), unchanged.snapshot());
+    let (stalled, grown) = (nation(&a, 0), nation(&b, 0));
+    // The opening fee fills the zoned block. After the raise takes effect
+    // no block clears the margin, so only those started before it stand.
+    assert!(grown.buildings.len() >= 12, "{}", grown.buildings.len());
+    assert_eq!(stalled.buildings.len(), 4, "the first four started at once");
+    assert!(grown.residents > 12_000 && stalled.residents < 12_000);
+    assert!(grown.workers > stalled.workers);
     // Other nations kept their fee in both runs and were affected only by migration.
     assert_eq!(nation(&a, 1).buildings.len(), nation(&b, 1).buildings.len());
 }
@@ -112,7 +114,7 @@ fn a_lower_fee_grows_the_nation_while_an_unchanged_one_shrinks() {
 #[test]
 fn a_mid_term_checkpoint_resumes_like_an_uninterrupted_term() {
     let mut control = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
-    lower_fee(&mut control, 2000);
+    set_fee(&mut control, 2000);
     run_to(&mut control, 9_000);
     let saved = control.checkpoint().unwrap();
     let mut resumed = Simulation::from_checkpoint(TERM_SCENARIO, &saved).unwrap();
@@ -181,7 +183,7 @@ fn site_areas_rank_owned_buildable_cells_nearest_the_town() {
         );
     }
     let mut sim = Simulation::from_toml(&text, None).unwrap();
-    lower_fee(&mut sim, 2000);
+    set_fee(&mut sim, 2000);
     run_to(&mut sim, 3_500);
     let s = sim.snapshot();
     let home = NationId::new(1).unwrap();
