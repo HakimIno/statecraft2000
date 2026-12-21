@@ -67,32 +67,52 @@ pub struct Host {
 impl Host {
     /// The local player is the governor of the first nation, as in the sandbox.
     pub fn new(session: Simulation) -> Self {
-        let start = session.snapshot();
-        let actor = start
-            .nations()
-            .first()
-            .and_then(|&home| start.nation(home))
+        Self::with_ai(session, AiSeats::Off)
+    }
+
+    /// The first nation's governor plays; AI governors take the given seats.
+    pub fn with_ai(session: Simulation, seats: AiSeats) -> Self {
+        let first = session.snapshot().nations().first().copied();
+        match first {
+            Some(player) => Self::seated(session, player, seats),
+            None => Self {
+                session,
+                actor: None,
+                requests: Vec::new(),
+                ai: None,
+            },
+        }
+    }
+
+    /// `player`'s governor is the local player. AI governors decide after each step.
+    pub fn seated(session: Simulation, player: NationId, seats: AiSeats) -> Self {
+        let snapshot = session.snapshot();
+        let actor = snapshot
+            .nation(player)
             .and_then(|n| n.governor)
             .map(ActorId);
+        let nations: Vec<NationId> = match seats {
+            AiSeats::Off => Vec::new(),
+            AiSeats::Rivals => snapshot
+                .nations()
+                .iter()
+                .copied()
+                .filter(|&n| n != player)
+                .collect(),
+            AiSeats::All => snapshot.nations().to_vec(),
+        };
+        let ai =
+            (!nations.is_empty()).then(|| ai::Driver::new(ai::Static::new(&snapshot), &nations));
         Self {
             session,
             actor,
             requests: Vec::new(),
-            ai: None,
+            ai,
         }
     }
 
-    /// AI governors take the given seats and decide after each step.
-    pub fn with_ai(session: Simulation, seats: AiSeats) -> Self {
-        let mut host = Self::new(session);
-        let snapshot = host.session.snapshot();
-        let nations = match seats {
-            AiSeats::Off => return host,
-            AiSeats::Rivals => snapshot.nations().get(1..).unwrap_or_default(),
-            AiSeats::All => snapshot.nations(),
-        };
-        host.ai = Some(ai::Driver::new(ai::Static::new(&snapshot), nations));
-        host
+    pub fn checkpoint(&self) -> Result<simulation::Checkpoint, String> {
+        self.session.checkpoint()
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -210,6 +230,7 @@ pub fn run_review(
 pub struct Live {
     host: Host,
     baseline: Host,
+    player: NationId,
     pacer: Pacer,
     /// Every committed fact of the played session, in commit order. Presentation cues only.
     events: Vec<Event>,
@@ -227,16 +248,68 @@ impl Live {
         change: Option<FeeChange>,
         seats: AiSeats,
     ) -> Result<Self, String> {
-        let mut host = Host::with_ai(make(), seats);
+        let session = make();
+        let player = *session
+            .snapshot()
+            .nations()
+            .first()
+            .ok_or("scenario has no nations")?;
+        let mut live = Self::start(session, make(), player, seats);
         if let Some(change) = change {
-            require_accepted(host.submit_fee(change)?)?;
+            require_accepted(live.host.submit_fee(change)?)?;
         }
-        Ok(Self {
-            host,
-            baseline: Host::with_ai(make(), seats),
+        Ok(live)
+    }
+
+    /// Two identical sessions at tick zero: the played one and the baseline,
+    /// where the player's nation receives no requests.
+    pub fn start(
+        session: Simulation,
+        baseline: Simulation,
+        player: NationId,
+        seats: AiSeats,
+    ) -> Self {
+        Self {
+            host: Host::seated(session, player, seats),
+            baseline: Host::seated(baseline, player, seats),
+            player,
             pacer: Pacer::default(),
             events: Vec::new(),
-        })
+        }
+    }
+
+    /// Write the played session to a save slot.
+    pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
+        let save = crate::saves::SaveGame::new(self.player, self.host.checkpoint()?);
+        crate::saves::write(path, &save)
+    }
+
+    /// Resume a save against the client's own scenario. The baseline is
+    /// rebuilt by stepping a fresh session to the saved tick.
+    pub fn load(scenario: &str, path: &std::path::Path, seats: AiSeats) -> Result<Self, String> {
+        let save = crate::saves::read(path)?;
+        let session = Simulation::from_checkpoint(scenario, &save.checkpoint)?;
+        let seed = session.snapshot().seed();
+        let baseline = Simulation::from_toml(scenario, Some(seed))?;
+        let mut live = Self::start(session, baseline, save.player, seats);
+        let mut ignored = Vec::new();
+        while live.baseline.snapshot().tick() < save.checkpoint.tick() {
+            live.baseline.step(&mut ignored)?;
+            ignored.clear();
+        }
+        Ok(live)
+    }
+
+    pub fn player(&self) -> NationId {
+        self.player
+    }
+
+    pub fn speed(&self) -> u32 {
+        self.pacer.speed()
+    }
+
+    pub fn set_speed(&mut self, speed: u32) {
+        self.pacer.set_speed(speed);
     }
 
     pub fn paused(&self) -> bool {
@@ -672,5 +745,126 @@ mod tests {
         let report = simulation::TermReport::new(&live.snapshot()).unwrap();
         assert_eq!(report.nations.len(), 4);
         assert!(report.nations.iter().all(|r| r.ended_at.is_none()));
+    }
+
+    fn term(player: u32) -> Live {
+        let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let player = NationId::new(player).unwrap();
+        Live::start(make(), make(), player, AiSeats::Rivals)
+    }
+
+    fn step_live_to(live: &mut Live, tick: u64) {
+        while live.snapshot().tick().get() < tick {
+            live.frame(Duration::from_millis(50)).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_chosen_nation_is_played_and_the_others_are_ai() {
+        let mut live = term(3);
+        assert_eq!(live.player(), NationId::new(3).unwrap());
+        let home = live.player();
+        live.submit_fee(FeeChange {
+            nation: home,
+            fee_minor: 4_000,
+        })
+        .unwrap();
+        step_live_to(&mut live, 3_601);
+        let s = live.snapshot();
+        let fee = |id: NationId| s.nation(id).unwrap().permit_fee.unwrap().active_minor;
+        assert_eq!(fee(home), 4_000);
+        assert_eq!(live.requests()[0].status, Status::Applied);
+        // Nation 1 is an AI rival now, so its fee moved like the others.
+        assert!(
+            s.nations()
+                .iter()
+                .filter(|&&n| n != home)
+                .all(|&n| fee(n) != 10_000)
+        );
+        // The baseline's nation 3 got no request.
+        let b = live.baseline();
+        assert_eq!(
+            b.nation(home).unwrap().permit_fee.unwrap().active_minor,
+            10_000
+        );
+    }
+
+    #[test]
+    fn speed_changes_how_fast_ticks_come_not_what_they_do() {
+        let (mut slow, mut fast) = (term(1), term(1));
+        fast.set_speed(4);
+        assert_eq!(fast.speed(), 4);
+        let mut frames = 0;
+        while fast.snapshot().tick().get() < 2_000 {
+            fast.frame(Duration::from_millis(50)).unwrap();
+            frames += 1;
+        }
+        assert!(frames <= 500, "{frames} frames");
+        step_live_to(&mut slow, fast.snapshot().tick().get());
+        assert_eq!(slow.snapshot(), fast.snapshot());
+        assert_eq!(slow.baseline(), fast.baseline());
+    }
+
+    #[test]
+    fn a_save_on_a_budget_tick_resumes_exactly() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = crate::saves::slot_path(dir.path(), 1);
+        let mut live = term(2);
+        live.submit_fee(FeeChange {
+            nation: live.player(),
+            fee_minor: 6_000,
+        })
+        .unwrap();
+        // AI rivals have just submitted for the next tick.
+        step_live_to(&mut live, 3_000);
+        live.save(&path).unwrap();
+        let mut resumed = Live::load(simulation::TERM_SCENARIO, &path, AiSeats::Rivals).unwrap();
+        assert_eq!(resumed.player(), live.player());
+        assert_eq!(resumed.snapshot(), live.snapshot());
+        assert_eq!(resumed.baseline(), live.baseline());
+        step_live_to(&mut live, 9_100);
+        step_live_to(&mut resumed, 9_100);
+        assert_eq!(resumed.snapshot(), live.snapshot());
+        assert_eq!(resumed.baseline(), live.baseline());
+        assert_eq!(
+            crate::saves::list(dir.path()),
+            [
+                crate::saves::Slot::Saved {
+                    nation: live.player(),
+                    date: "2000-10-27".into()
+                },
+                crate::saves::Slot::Empty,
+                crate::saves::Slot::Empty
+            ]
+        );
+    }
+
+    #[test]
+    fn damaged_foreign_and_newer_saves_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = crate::saves::slot_path(dir.path(), 2);
+        let live = term(1);
+        live.save(&path).unwrap();
+        // Another scenario.
+        let other = simulation::TERM_SCENARIO.replacen("seed = 42", "seed = 43", 1);
+        assert!(Live::load(&other, &path, AiSeats::Rivals).is_err());
+        // A newer format.
+        let mut save = crate::saves::read(&path).unwrap();
+        save.format = crate::saves::FORMAT + 1;
+        persistence::save(&path, &save).unwrap();
+        let err = Live::load(simulation::TERM_SCENARIO, &path, AiSeats::Rivals)
+            .err()
+            .unwrap();
+        assert!(err.contains("format"), "{err}");
+        // Damage.
+        let mut bytes = std::fs::read(&path).unwrap();
+        let last = bytes.len() - 10;
+        bytes[last] ^= 0x20;
+        std::fs::write(&path, bytes).unwrap();
+        assert!(Live::load(simulation::TERM_SCENARIO, &path, AiSeats::Rivals).is_err());
+        assert!(matches!(
+            crate::saves::list(dir.path())[1],
+            crate::saves::Slot::Unreadable(_)
+        ));
     }
 }

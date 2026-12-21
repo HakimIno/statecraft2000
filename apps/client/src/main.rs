@@ -14,6 +14,7 @@ mod png;
 mod profile;
 mod render;
 mod review;
+mod saves;
 mod scene;
 mod tools;
 mod ui;

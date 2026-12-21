@@ -253,8 +253,11 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "game-core",
+ "persistence",
  "pollster",
+ "serde",
  "simulation",
+ "tempfile",
  "wgpu",
  "winit",
 ]

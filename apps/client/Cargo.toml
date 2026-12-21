@@ -8,6 +8,8 @@ publish.workspace = true
 game-core.workspace = true
 simulation.workspace = true
 ai.workspace = true
+persistence.workspace = true
+serde.workspace = true
 winit = "0.30"
 wgpu = "30"
 pollster = "1"
@@ -15,3 +17,6 @@ bytemuck = { version = "1", features = ["derive"] }
 egui = { version = "0.38", features = ["default_fonts"] }
 egui-wgpu = { version = "0.38", default-features = false }
 egui-winit = { version = "0.38", default-features = false }
+
+[dev-dependencies]
+tempfile.workspace = true
