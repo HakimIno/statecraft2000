@@ -1,0 +1,82 @@
+//! Authorized read-only views for transfer to remote clients. A view never
+//! carries another nation's private accounts. Static map and opening
+//! structures come from the scenario document, not from views.
+use crate::{
+    NationId, Tick,
+    commands::{Rejection, RequestId},
+    grid::Cell,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct View {
+    pub tick: Tick,
+    /// Nation ID order.
+    pub nations: Vec<NationView>,
+    /// Structures built during the session, in request ID order.
+    pub structures: Vec<BuiltView>,
+}
+
+/// Public conditions of a nation. `private` is present only for its governor.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NationView {
+    pub id: NationId,
+    pub households: u32,
+    pub housing_slots: u32,
+    pub workers: u32,
+    pub jobs: u32,
+    pub construction_workers: u32,
+    pub active_fee_minor: Option<u64>,
+    pub pending_fee: Option<PendingFeeView>,
+    pub buildings: u32,
+    pub private: Option<PrivateNation>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PendingFeeView {
+    pub fee_minor: u64,
+    pub effective_at: Tick,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrivateNation {
+    pub treasury_minor: u64,
+    pub administration_minor: u64,
+    pub stock_units: u32,
+    pub next_fee_change_at: Option<Tick>,
+    pub developer: Option<DeveloperView>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum DeveloperView {
+    Wait(Rejection),
+    Propose { cell: Cell, execute_at: Tick },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuiltView {
+    pub id: RequestId,
+    pub owner: NationId,
+    pub cell: Cell,
+    pub state: BuiltState,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum BuiltState {
+    UnderConstruction {
+        started_at: Tick,
+        finish_at: Tick,
+        workers: u32,
+    },
+    Completed {
+        completed_at: Tick,
+        slots: u32,
+    },
+}

@@ -1,5 +1,13 @@
 [workspace]
-members = ["crates/game-core", "crates/simulation", "crates/persistence", "apps/sandbox", "apps/client"]
+members = [
+    "crates/game-core",
+    "crates/simulation",
+    "crates/persistence",
+    "crates/network",
+    "apps/sandbox",
+    "apps/client",
+    "apps/server",
+]
 resolver = "3"
 
 [workspace.package]
@@ -11,5 +19,6 @@ publish = false
 game-core = { path = "crates/game-core" }
 simulation = { path = "crates/simulation" }
 persistence = { path = "crates/persistence" }
+network = { path = "crates/network" }
 serde = { version = "1", features = ["derive"] }
 tempfile = { version = "3", default-features = false }

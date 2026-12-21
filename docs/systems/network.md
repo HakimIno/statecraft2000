@@ -1,0 +1,38 @@
+# Network proof
+
+One host and remote clients over [loopback links](../../crates/network/src/loopback.rs).
+See [ADR 0014](../adr/0014-loopback-networking.md) for the boundary.
+
+```sh
+cargo run -p server
+cargo test -p server -p network
+```
+
+The demonstration joins governors of nations 1 and 2 and lowers nation 1's
+fee. Nation 2's link loses every frame for 30 ticks. The demo prints bytes
+received, resyncs and whether each view matches the host.
+
+| Concern | Rule |
+| --- | --- |
+| Ownership | [Host](../../apps/server/src/lib.rs) owns connections, credentials and pacing calls. Simulation owns admission, execution and [view filtering](../../crates/simulation/src/export.rs). [Network](../../crates/network/src/lib.rs) owns envelopes, codec, deltas and the client's copy. |
+| Messages to host | `Hello { credential }`, `Submit(Request)`, `Resync { welcome }`. |
+| Messages to client | `Welcome { actor, scenario }`, `Refused`, `Admission`, `Receipt`, `Baseline(View)`, `Delta`. |
+| Identity | Only the host's credential map binds an actor. Unknown credentials, requests before hello and a second hello are refused. |
+| Cadence | Admission is immediate. Each step sends due receipts, then one delta per identified client. |
+| Failure | Malformed or wrong-version frames are refused. A client discards deltas until a requested baseline arrives. Nothing a client sends changes state outside `Simulation::submit`. |
+
+## Tests
+
+[Loopback tests](../../apps/server/tests/loopback.rs) cover:
+
+- matching a local host for the same admitted requests
+- cross-nation refusal and private accounts limited to their governor
+- receipts reaching only the issuer
+- forged or missing identity and malformed frames
+- duplicate retries charged once
+- expired and too-far-ahead input
+- a lost welcome and baseline
+- a stalled client that resynchronizes
+- payload bounds
+
+Unit tests cover the codec, version refusal and deltas.

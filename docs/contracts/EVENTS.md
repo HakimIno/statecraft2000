@@ -25,7 +25,8 @@ completed snapshot. Separate population and ledger events are future work.
   active and pending policy, land, project progress, buildings and constraints
   needed to explain decisions. Render views may omit private economic data.
 - A consumer that misses updates can request a new authorized baseline.
-  Future replication identifies baseline and target ticks for deltas. Save files
+  [Remote views](../systems/network.md) carry deltas from a base tick to a
+  target tick. Save files
   must resume independently of presentation event history.
 
 ## Local presentation

@@ -82,3 +82,13 @@ unchanged policy. `--profile` measures client frame times offscreen. See the [cl
 
 See the [implementation](docs/systems/simulation.md), [roadmap](docs/ROADMAP.md)
 and [testing strategy](docs/TESTING.md).
+
+## Loopback host
+
+```sh
+cargo run -p server
+```
+
+One host serves two remote governors in one process through the same command
+path. The run reports each client's traffic, resyncs and whether its view
+matches the host. See the [network proof](docs/systems/network.md).

@@ -24,7 +24,10 @@ The [first complete game](FIRST_GAME.md) plan is adopted. **Step 8 (visible
 city) is awaiting review.** Each nation's opening homes and workplaces stand
 on the map as [immutable scenario structures](adr/0013-opening-city.md) that
 reconcile with its slot and job totals. The client draws and inspects them.
-Step 9 (networking proof) is next.
+**Step 9 (networking proof) is awaiting review.** A [loopback
+host](systems/network.md) serves two remote governors through the same command
+path, filters private accounts per governor, routes receipts to their issuer
+and resynchronizes lost or stale views. Step 10 (calendar and growth) is next.
 
 ## Working assumptions
 

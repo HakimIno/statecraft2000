@@ -2,7 +2,7 @@
 
 ## Initial workspace
 
-The virtual Cargo workspace has one lockfile, a pinned Rust toolchain and five
+The virtual Cargo workspace has one lockfile, a pinned Rust toolchain and seven
 packages. Arrows show dependency direction. The table includes future responsibilities.
 See [the current implementation](systems/simulation.md) for the available API.
 
@@ -12,6 +12,9 @@ apps/sandbox ──► crates/simulation ──► crates/game-core
       └──────────────────────────────► crates/game-core
 apps/client ───► crates/simulation
       └──────────────────────────────► crates/game-core
+apps/server ───► crates/simulation
+      ├────────► crates/network ─────► crates/game-core
+      └──────────────────────────────► crates/game-core
 ```
 
 | Package | Responsibility | Direct project dependencies |
@@ -20,6 +23,8 @@ apps/client ───► crates/simulation
 | simulation | Authoritative session, nation aggregates, indexed buildings, validation, ordered systems and read-only snapshots | game-core |
 | persistence | File encoding, checksums and replacement of local saves | None |
 | sandbox | Headless executable, scenario selection, command input, stepping, save and load, reports | simulation, game-core, persistence |
+| network | Versioned envelope, JSON codec, view deltas and remote client state for the [loopback proof](systems/network.md) | game-core |
+| server | Loopback host: credentials, connections, receipts routing and view delivery | simulation, network, game-core |
 | client | Phase 7 [client](systems/client.md): in-process host and pacing, winit window, wgpu boxes, egui governor panel, camera, picking and captures | simulation, game-core |
 
 The sandbox can run a fixed number of ticks as fast as possible. A real-time host

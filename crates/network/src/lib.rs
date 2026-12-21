@@ -1,0 +1,159 @@
+//! Versioned messages between one authoritative host and remote clients.
+//! Gameplay validation stays in simulation. This crate moves bytes, checks the
+//! envelope and keeps a client's copy of its authorized view.
+mod client;
+mod delta;
+pub mod loopback;
+
+pub use client::{Client, Outcome};
+pub use delta::{Delta, StaleBaseline};
+
+use game_core::{
+    commands::{ActorId, Receipt, Rejection, Request},
+    view::View,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+/// Bump on any change to message shape or meaning.
+pub const PROTOCOL_VERSION: u16 = 1;
+/// Larger frames are refused before decoding.
+pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum ToHost {
+    /// The host maps the credential to an actor. The client never names one.
+    Hello {
+        credential: String,
+    },
+    Submit(Request),
+    /// Ask for a fresh baseline after a gap or a lost baseline, and for the
+    /// welcome again if it never arrived.
+    Resync {
+        welcome: bool,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum ToClient {
+    /// The scenario document supplies the static map and opening city.
+    Welcome {
+        actor: ActorId,
+        scenario: String,
+    },
+    Refused(Refusal),
+    /// Admission result for a submitted sequence. Execution comes later as a receipt.
+    Admission {
+        sequence: u64,
+        outcome: Result<(), Rejection>,
+    },
+    Receipt(Receipt),
+    Baseline(View),
+    Delta(Delta),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum Refusal {
+    UnknownCredential,
+    NotIdentified,
+    AlreadyIdentified,
+    Malformed,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope<T> {
+    version: u16,
+    body: T,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum DecodeError {
+    TooLarge(usize),
+    Version(u16),
+    Malformed(String),
+}
+
+impl std::fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLarge(n) => write!(f, "frame of {n} bytes exceeds the limit"),
+            Self::Version(v) => write!(f, "protocol version {v}, expected {PROTOCOL_VERSION}"),
+            Self::Malformed(e) => write!(f, "malformed frame: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
+pub fn encode<T: Serialize>(body: &T) -> Vec<u8> {
+    serde_json::to_vec(&Envelope {
+        version: PROTOCOL_VERSION,
+        body,
+    })
+    .expect("protocol types always serialize")
+}
+
+pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, DecodeError> {
+    if bytes.len() > MAX_FRAME_BYTES {
+        return Err(DecodeError::TooLarge(bytes.len()));
+    }
+    #[derive(Deserialize)]
+    struct Version {
+        version: u16,
+    }
+    let Version { version } =
+        serde_json::from_slice(bytes).map_err(|e| DecodeError::Malformed(e.to_string()))?;
+    if version != PROTOCOL_VERSION {
+        return Err(DecodeError::Version(version));
+    }
+    serde_json::from_slice::<Envelope<T>>(bytes)
+        .map(|e| e.body)
+        .map_err(|e| DecodeError::Malformed(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use game_core::{NationId, Tick, commands::Command};
+
+    #[test]
+    fn messages_round_trip_and_other_versions_are_refused() {
+        let request = Request {
+            sequence: 1,
+            execute_at: Tick::ZERO.checked_add(5).unwrap(),
+            command: Command::SetPermitFee {
+                nation: NationId::new(1).unwrap(),
+                fee_minor: 2000,
+            },
+        };
+        let bytes = encode(&ToHost::Submit(request));
+        assert_eq!(decode::<ToHost>(&bytes), Ok(ToHost::Submit(request)));
+        let future = String::from_utf8(bytes)
+            .unwrap()
+            .replace("\"version\":1", "\"version\":2");
+        assert_eq!(
+            decode::<ToHost>(future.as_bytes()),
+            Err(DecodeError::Version(2))
+        );
+        assert!(matches!(
+            decode::<ToHost>(b"{\"version\":1,\"body\":{\"Submit\":{}}}"),
+            Err(DecodeError::Malformed(_))
+        ));
+        assert!(matches!(
+            decode::<ToHost>(&vec![b' '; MAX_FRAME_BYTES + 1]),
+            Err(DecodeError::TooLarge(_))
+        ));
+    }
+
+    #[test]
+    fn a_submission_cannot_name_an_actor() {
+        let forged = br#"{"version":1,"body":{"Submit":{"actor":102,"sequence":1,"execute_at":5,"command":{"SetPermitFee":{"nation":2,"fee_minor":2000}}}}}"#;
+        assert!(matches!(
+            decode::<ToHost>(forged),
+            Err(DecodeError::Malformed(_))
+        ));
+    }
+}
