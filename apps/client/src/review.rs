@@ -63,7 +63,6 @@ impl Review {
         &self.params
     }
 
-    #[cfg(test)]
     pub fn selected(&self) -> Option<Cell> {
         self.selected
     }
@@ -82,6 +81,12 @@ impl Review {
             self.selected = cell;
             self.rebuild();
         }
+    }
+
+    /// Live mode: the current snapshot moves forward in place.
+    pub fn replace_current(&mut self, snapshot: Snapshot) {
+        self.snapshots[self.index] = snapshot;
+        self.rebuild();
     }
 
     /// Returns true when the visible chunks, detail or outline changed.

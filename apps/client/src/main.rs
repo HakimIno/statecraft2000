@@ -1,8 +1,10 @@
-//! Phase 7A review client: an in-process host and a fixed isometric view of held snapshots.
+//! Phase 7 client: an in-process host, held review snapshots or a live paced session,
+//! and a fixed isometric view.
 mod camera;
 mod host;
 mod inspect;
 mod land;
+mod pacer;
 mod palette;
 mod png;
 mod render;
@@ -11,13 +13,19 @@ mod scene;
 
 use camera::Camera;
 use game_core::{NationId, grid::Cell};
-use host::FeeChange;
+use host::{FeeChange, Live};
 use palette::Palette;
 use render::Renderer;
 use review::Review;
 use scene::ViewParams;
 use simulation::Simulation;
-use std::{error::Error, path::PathBuf, process::ExitCode, sync::Arc};
+use std::{
+    error::Error,
+    path::PathBuf,
+    process::ExitCode,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
@@ -27,7 +35,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-const USAGE: &str = "usage: client [--permit-fee NATION AMOUNT] [--hold T1,T2,..] \
+const USAGE: &str = "usage: client [--permit-fee NATION AMOUNT] [--live | --hold T1,T2,..] \
 [--focus X Z] [--zoom METRES] [--capture DIR] [--size WxH]";
 const HOME_HALF_HEIGHT: f32 = 28.0;
 const DRAG_THRESHOLD: f32 = 4.0;
@@ -35,6 +43,7 @@ const DRAG_THRESHOLD: f32 = 4.0;
 struct Options {
     change: Option<FeeChange>,
     holds: Vec<u64>,
+    live: bool,
     focus: Cell,
     half_height: f32,
     capture: Option<PathBuf>,
@@ -45,6 +54,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
     let mut options = Options {
         change: None,
         holds: vec![60, 100, 141],
+        live: false,
         focus: Cell::new(100, 100).expect("on map"),
         half_height: HOME_HALF_HEIGHT,
         capture: None,
@@ -69,6 +79,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
                     .map(str::parse)
                     .collect::<Result<_, _>>()?;
             }
+            "--live" => options.live = true,
             "--focus" => {
                 let (x, z) = (next("focus X")?.parse()?, next("focus Z")?.parse()?);
                 options.focus = Cell::new(x, z).ok_or("focus cell outside map")?;
@@ -85,6 +96,9 @@ fn parse() -> Result<Options, Box<dyn Error>> {
     }
     if options.holds.is_empty() {
         return Err("--hold needs at least one tick".into());
+    }
+    if options.live && options.capture.is_some() {
+        return Err("--capture renders held snapshots and cannot be live".into());
     }
     Ok(options)
 }
@@ -107,7 +121,15 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let options = parse()?;
-    let snapshots = host::run_review(Simulation::new(42), options.change, &options.holds)?;
+    let live = if options.live {
+        Some(Live::new(Simulation::new(42), options.change)?)
+    } else {
+        None
+    };
+    let snapshots = match &live {
+        Some(live) => vec![live.snapshot()],
+        None => host::run_review(Simulation::new(42), options.change, &options.holds)?,
+    };
     let (w, h) = options.size;
     let camera = Camera::new(focus_point(options.focus), options.half_height, w, h);
     let review = Review::new(
@@ -128,6 +150,9 @@ fn run() -> Result<(), Box<dyn Error>> {
                 cursor: (0.0, 0.0),
                 press: None,
                 error: None,
+                live,
+                last_frame: None,
+                follow: false,
             };
             event_loop.run_app(&mut app)?;
             app.error.map_or(Ok(()), |e| Err(e.into()))
@@ -228,12 +253,27 @@ struct App {
     cursor: (f32, f32),
     press: Option<Press>,
     error: Option<String>,
+    live: Option<Live>,
+    /// Wall time of the previous live frame. Host pacing only.
+    last_frame: Option<Instant>,
+    /// Keep the selected parcel at the centre of the view.
+    follow: bool,
 }
 
 impl App {
     /// `scene` is true when the snapshot or selection changed. Camera moves
     /// rebuild only when the visible chunks, detail or outline width change.
     fn changed(&mut self, scene: bool) {
+        self.refresh(scene, scene);
+    }
+
+    /// `announce` prints the inspection line. Live ticks refresh silently.
+    fn refresh(&mut self, scene: bool, announce: bool) {
+        if self.follow
+            && let Some(cell) = self.review.selected()
+        {
+            self.camera.focus = focus_point(cell);
+        }
         let rebuilt = self.review.set_view(ViewParams::from_camera(&self.camera));
         let Some(gfx) = &mut self.gfx else { return };
         if scene || rebuilt {
@@ -245,20 +285,80 @@ impl App {
                     self.review.snapshot().tick().get()
                 )
             });
-            if scene {
+            if announce {
                 println!("{text}");
             }
             let params = self.review.params();
+            let mode = match &self.live {
+                Some(live) if live.paused() => "paused".to_string(),
+                Some(_) if self.follow => "live, following".to_string(),
+                Some(_) => "live".to_string(),
+                None => format!("snapshot {}/{}", self.review.index() + 1, self.review.len()),
+            };
             gfx.window.set_title(&format!(
-                "Statecraft 2000 — snapshot {}/{} | {} chunks, {} boxes, {:?} detail | {text}",
-                self.review.index() + 1,
-                self.review.len(),
+                "Statecraft 2000 — {mode} | {} chunks, {} boxes, {:?} detail | {text}",
                 params.chunks.len(),
                 self.review.scene().instances.len(),
                 params.detail,
             ));
         }
         gfx.window.request_redraw();
+    }
+
+    /// Advance the live session by the wall time since the previous frame.
+    fn step_live(&mut self) -> Result<(), String> {
+        let Some(live) = &mut self.live else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        let elapsed = self
+            .last_frame
+            .map_or(Duration::ZERO, |previous| now - previous);
+        self.last_frame = Some(now);
+        let Some((snapshot, first)) = live.frame(elapsed)? else {
+            return Ok(());
+        };
+        for event in &live.events()[first..] {
+            println!(
+                "[Tick {:04}] nation {} {:?}",
+                event.tick.get(),
+                event.nation.get(),
+                event.fact
+            );
+        }
+        self.review.replace_current(snapshot);
+        self.refresh(true, false);
+        Ok(())
+    }
+
+    fn toggle_pause(&mut self) {
+        let Some(live) = &mut self.live else { return };
+        let paused = !live.paused();
+        live.set_paused(paused);
+        // A resumed session measures from the next frame, not from the pause.
+        self.last_frame = None;
+        println!("{}", if paused { "Paused" } else { "Resumed" });
+        self.changed(true);
+    }
+
+    /// Follow the selected parcel, or the home nation's active project.
+    fn toggle_follow(&mut self) {
+        if self.follow {
+            self.follow = false;
+        } else {
+            if self.review.selected().is_none() {
+                let snapshot = self.review.snapshot();
+                let site = snapshot
+                    .nations()
+                    .first()
+                    .and_then(|&home| snapshot.nation(home))
+                    .and_then(|n| n.project)
+                    .map(|p| p.cell);
+                self.review.select(site);
+            }
+            self.follow = self.review.selected().is_some();
+        }
+        self.changed(true);
     }
 
     fn draw(&mut self) {
@@ -310,27 +410,35 @@ impl App {
                 self.camera.reset();
                 self.changed(false);
             }
+            Key::Named(NamedKey::Space) => self.toggle_pause(),
+            Key::Character("f") => self.toggle_follow(),
             Key::Character("m") => {
+                self.follow = false;
                 self.camera.overview();
                 self.changed(false);
             }
             Key::Named(NamedKey::Escape) => {
+                self.follow = false;
                 self.review.select(None);
                 self.changed(true);
             }
             Key::Named(NamedKey::ArrowLeft) => {
+                self.follow = false;
                 pan(&mut self.camera, step, 0.0);
                 self.changed(false);
             }
             Key::Named(NamedKey::ArrowRight) => {
+                self.follow = false;
                 pan(&mut self.camera, -step, 0.0);
                 self.changed(false);
             }
             Key::Named(NamedKey::ArrowUp) => {
+                self.follow = false;
                 pan(&mut self.camera, 0.0, step);
                 self.changed(false);
             }
             Key::Named(NamedKey::ArrowDown) => {
+                self.follow = false;
                 pan(&mut self.camera, 0.0, -step);
                 self.changed(false);
             }
@@ -349,10 +457,14 @@ impl ApplicationHandler for App {
                 let size = gfx.window.inner_size();
                 self.camera.resize(size.width, size.height);
                 self.gfx = Some(gfx);
+                let mode = if self.live.is_some() {
+                    "Space pauses | F follows the site".to_string()
+                } else {
+                    format!("1-{} or [ ] switch snapshot", self.review.len())
+                };
                 println!(
                     "Controls: drag or arrows pan | wheel zooms at cursor | click selects | \
-                     1-{} or [ ] switch snapshot | R resets | M shows the map | Esc clears selection",
-                    self.review.len()
+                     {mode} | R resets | M shows the map | Esc clears selection"
                 );
                 self.changed(true);
             }
@@ -360,6 +472,15 @@ impl ApplicationHandler for App {
                 self.error = Some(format!("cannot open a GPU window: {e}"));
                 event_loop.exit();
             }
+        }
+    }
+
+    /// A running live session redraws continuously, paced by vsync.
+    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+        if self.live.as_ref().is_some_and(|l| !l.paused())
+            && let Some(gfx) = &self.gfx
+        {
+            gfx.window.request_redraw();
         }
     }
 
@@ -373,13 +494,21 @@ impl ApplicationHandler for App {
                 self.camera.resize(size.width, size.height);
                 self.changed(false);
             }
-            WindowEvent::RedrawRequested => self.draw(),
+            WindowEvent::RedrawRequested => {
+                if let Err(e) = self.step_live() {
+                    self.error = Some(e);
+                    event_loop.exit();
+                    return;
+                }
+                self.draw();
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 let now = (position.x as f32, position.y as f32);
                 self.cursor = now;
                 if let Some(press) = self.press {
                     let (sx, sy) = press.start;
                     if press.dragging || (now.0 - sx).hypot(now.1 - sy) > DRAG_THRESHOLD {
+                        self.follow = false;
                         self.camera.pan(press.last, now);
                         self.press = Some(Press {
                             last: now,

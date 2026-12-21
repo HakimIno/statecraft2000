@@ -10,11 +10,12 @@ records the migration, release measurements and limits. [Parcel and chunk
 queries](systems/world.md) are available. No random draws yet.
 
 Task 007 (Phase 7, [roadmap step 6](ROADMAP.md)) follows a [3D isometric
-direction](adr/0010-isometric-3d.md). **7A and 7B are awaiting visual review.**
-The [review client](systems/client.md) shows one parcel at ticks 60, 100 and
-141 with placeholder boxes, picking and offscreen captures. It navigates the
+direction](adr/0010-isometric-3d.md). **7A to 7C are awaiting review.**
+The [client](systems/client.md) shows one parcel at ticks 60, 100 and 141
+with placeholder boxes, picking and offscreen captures. It navigates the
 whole 16 × 16 km map with chunk culling, merged land and two detail levels.
-7C (live pacing) has not started.
+A live mode paces the session at 20 ticks per second with pause and site
+following. 7D (governor view) has not started.
 
 ## Working assumptions
 
