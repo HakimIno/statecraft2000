@@ -77,6 +77,11 @@ slightly, because vacant homes limit arrivals more than the rate does. The
 score in step 15 should count household income so that taxes have a clear
 cost.
 
+Step 14's AI governors use fixed thresholds. They cut income tax steadily
+while the treasury is rich, so most nations dip to a few months of cover
+mid-term before raising it again, and nation 1 borrows briefly. Each clinic
+takes a whole empty block, and blocks run out only far beyond a term.
+
 Step 12B's clinic trades money for lives, but longer lives also add seniors
 and households, so departures for lack of housing rise. Clinic placement has
 no spatial effect: coverage is nation-wide. Road upkeep is charged only once a

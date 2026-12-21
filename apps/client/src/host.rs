@@ -45,11 +45,22 @@ pub struct PlayerRequest {
     pub resolved_at: Option<Tick>,
 }
 
+/// Which nations rule-based governors run in a live session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AiSeats {
+    Off,
+    /// Every nation but the player's.
+    Rivals,
+    /// Every nation. The player watches.
+    All,
+}
+
 /// A session, the local player's governor identity and their requests.
 pub struct Host {
     session: Simulation,
     actor: Option<ActorId>,
     requests: Vec<PlayerRequest>,
+    ai: Option<ai::Driver>,
 }
 
 impl Host {
@@ -66,7 +77,21 @@ impl Host {
             session,
             actor,
             requests: Vec::new(),
+            ai: None,
         }
+    }
+
+    /// AI governors take the given seats and decide after each step.
+    pub fn with_ai(session: Simulation, seats: AiSeats) -> Self {
+        let mut host = Self::new(session);
+        let snapshot = host.session.snapshot();
+        let nations = match seats {
+            AiSeats::Off => return host,
+            AiSeats::Rivals => snapshot.nations().get(1..).unwrap_or_default(),
+            AiSeats::All => snapshot.nations(),
+        };
+        host.ai = Some(ai::Driver::new(ai::Static::new(&snapshot), nations));
+        host
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -113,6 +138,9 @@ impl Host {
     /// One fixed step, then collect receipts for queued requests.
     pub fn step(&mut self, events: &mut Vec<Event>) -> Result<Tick, String> {
         let tick = self.session.step().map_err(|e| e.to_string())?;
+        if let Some(driver) = &mut self.ai {
+            driver.after_step(&mut self.session);
+        }
         if let Some(actor) = self.actor {
             for r in self
                 .requests
@@ -189,13 +217,22 @@ pub struct Live {
 impl Live {
     /// `make` builds identical sessions. A refused command-line request is an error.
     pub fn new(make: impl Fn() -> Simulation, change: Option<FeeChange>) -> Result<Self, String> {
-        let mut host = Host::new(make());
+        Self::with_ai(make, change, AiSeats::Off)
+    }
+
+    /// The baseline seats the same AI governors, so only the player's policy differs.
+    pub fn with_ai(
+        make: impl Fn() -> Simulation,
+        change: Option<FeeChange>,
+        seats: AiSeats,
+    ) -> Result<Self, String> {
+        let mut host = Host::with_ai(make(), seats);
         if let Some(change) = change {
             require_accepted(host.submit_fee(change)?)?;
         }
         Ok(Self {
             host,
-            baseline: Host::new(make()),
+            baseline: Host::with_ai(make(), seats),
             pacer: Pacer::default(),
             events: Vec::new(),
         })
@@ -581,5 +618,35 @@ mod tests {
         let s = live.snapshot();
         assert_eq!(s.land_use().at(c(91, 101)), CellUse::Commercial);
         assert_eq!(s.land_use().at(c(96, 101)), CellUse::Industrial);
+    }
+
+    #[test]
+    fn rival_ai_governors_act_in_both_sessions_and_leave_the_player_alone() {
+        let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let mut live = Live::with_ai(make, None, AiSeats::Rivals).unwrap();
+        run_to(&mut live, 3_601);
+        let s = live.snapshot();
+        let fee = |id: NationId| s.nation(id).unwrap().permit_fee.unwrap().active_minor;
+        let rate = |id: NationId| {
+            s.nation(id)
+                .unwrap()
+                .budget
+                .unwrap()
+                .income_tax
+                .active_minor
+        };
+        let (home, rivals) = s.nations().split_first().unwrap();
+        assert_eq!((fee(*home), rate(*home)), (10_000, 100_000));
+        assert!(rivals.iter().any(|&r| fee(r) != 10_000));
+        assert!(
+            rivals
+                .iter()
+                .all(|&r| !s.nation(r).unwrap().clinics.is_empty())
+        );
+        // Without player requests the baseline runs the same governors.
+        assert_eq!(live.baseline(), s);
+        assert!(live.requests().is_empty());
+        let off = Live::with_ai(make, None, AiSeats::Off).unwrap();
+        assert!(off.host.ai.is_none());
     }
 }

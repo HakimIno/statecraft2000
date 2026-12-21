@@ -1,0 +1,77 @@
+# AI governors
+
+Rule-based governors for nations without a player
+([ADR 0019](../adr/0019-ai-governors.md)). Source:
+[`crates/ai`](../../crates/ai/src/lib.rs). Role: [Game AI](../agents/GAME_AI.md).
+
+| Concern | Rule |
+| --- | --- |
+| Ownership | The `ai` package owns no simulation state. A `Driver` holds the seats it governs and a count of admission refusals. |
+| Reads | `Static`, built from a snapshot's static parts: opening land use, town blocks, rule bounds and the scenario material price. Each month, `Snapshot::view_for(governor)`, the same `View` a remote governor receives. |
+| Writes | None. It returns `Command`s that the driver submits through `Simulation::submit` under the governor's actor, for the next tick. |
+| Commands | `Borrow`, `Repay`, `SetTaxRate` (income only), `SetPermitFee`, `SetZone` and `BuildService`. They are validated like a player's and kept in history, so checkpoints replay them without the AI. |
+| Events | None of its own. Its commands emit the usual facts and receipts. |
+| Cadence | After each step that closes a budget month, seats decide in nation order. |
+| Invariants | Stateless: the same static data and view give the same commands. Only the governor's own view carries a private section, so another actor's view yields nothing. |
+| Failure | A refused submission is counted and skipped. A rejected command has its receipt like any other. A nation whose term ended decides nothing. |
+
+## Rules
+
+One difficulty. The thresholds are in months of last month's interest, upkeep
+and staff due. They are evaluated in this order, and each lever gets at most
+one command a month:
+
+1. **Borrow** to six months when the treasury covers fewer than two, up to 80%
+   of the debt ceiling. Otherwise, **repay** debt above twelve months.
+2. **Income tax** goes up two points in a crisis or below three months of
+   cover. It goes down one point above 24 months with no debt. It waits for a
+   pending change and the cooldown.
+3. **Permit fee** goes down 2,000 while the housing developer waits
+   `BelowMargin` with unmet households. It goes back up 2,000, at most to the
+   opening fee, while the developer waits `NoDemand`.
+4. **Zoning:** for each developer waiting `NoEligibleSite`, zone the vacant
+   town block nearest the centre for its use. The order is housing, commerce,
+   then industry. Gap roads already surround every block.
+5. **Clinic** when there is no crisis, no public project and coverage below
+   50%, and the treasury covers the clinic plus twelve months of obligations
+   and staff. It is placed on the first road-reached cell of the nearest
+   vacant block.
+
+Developers check demand before looking for a site. `NoEligibleSite`
+therefore always means demand without land.
+
+## Running it
+
+```sh
+cargo run --release -p ai --example ai_term [SEED]
+cargo run -p client -- --scenario content/scenarios/term_2000.toml --live
+cargo run -p client -- --scenario content/scenarios/term_2000.toml --live --spectate
+```
+
+The example prints a yearly report of a term with four AI nations. In live
+play nations 2–4 are AI governed, in the played session and in its baseline.
+`--spectate` adds nation 1 and `--no-ai` removes them all.
+
+With `term_2000.toml` all four nations finish the term with no crisis. Unmet
+households fall to zero by 2006, and each nation builds two or three clinics.
+The AIs cut income tax while rich, borrow in lean years and repay later. Nation 1
+ends with 13,117 residents, against 11,401 without a governor.
+
+## Tests
+
+[Rule tests](../../crates/ai/tests/rules.rs) build a governor view and check
+that each rule fires and holds:
+
+- borrowing and its ceiling
+- tax up, pending and down
+- repayment
+- permit fee direction, bound and cooldown
+- distinct zoned blocks
+- clinic reserves and busy crews
+- empty results for public views and ended terms
+
+[Term tests](../../crates/ai/tests/term.rs) check that:
+
+- four AI nations finish with no rejection and build on land they zoned
+- two seeded runs match exactly
+- a mid-term checkpoint resumed with fresh drivers reaches the same end

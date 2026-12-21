@@ -16,6 +16,9 @@ cargo run -p client -- --hold 141 --focus 500 500 --zoom 450 --capture border
 cargo run -p client -- --permit-fee 1 2000 --live --hold 30,100,141 --capture governor --panel --size 1600x1500
 ```
 
+With `--live`, nations 2–4 have [AI governors](ai.md) in the played session
+and in its baseline. `--spectate` seats all four and `--no-ai` seats none.
+
 `--focus X Z` frames and selects another cell (default 100, 100). `--zoom M`
 sets half the view height in metres (default 28, the whole map is about
 7000). `--size WxH` sets the capture size (default 1600x900). With `--live`, captures pace the session in

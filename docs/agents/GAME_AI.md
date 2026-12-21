@@ -1,7 +1,7 @@
 # Game AI
 
-Own decision rules and decision memory for autonomous actors. Start with the
-developer. Use [authorized views](../contracts/EVENTS.md) and submit ordinary
+Own decision rules and decision memory for autonomous actors: the developers
+and the [AI governors](../systems/ai.md). Use [authorized views](../contracts/EVENTS.md) and submit ordinary
 [requests](../contracts/COMMANDS.md). Keep simulation-relevant memory in saves.
 
 Filter by preconditions and available resources. Score feasible options by

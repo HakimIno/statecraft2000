@@ -27,6 +27,8 @@ eligible cell of its rectangle, except opening lots and gaps between town
 blocks, ranked by distance to the town centre after listed sites of the same
 risk. Advance a cursor past completed
 cells only. Never skip a site for a temporary fee, shortage or cooldown.
+Demand is checked before the site, so `NoEligibleSite` means unmet demand
+without land.
 When deadline arithmetic overflows, preserve v1's last applicable refusal
 in authored order. [ADR 0009](../adr/0009-indexed-housing.md) lists changes
 that would invalidate this optimization.

@@ -44,6 +44,10 @@ step 12B the same run took 14 to 21 ms, with no misses. With firms in step 13A
 it took about 21 ms, and the late-game worst step was 114 µs. With trade in
 step 13B it took about 18 ms, with no misses.
 
+`cargo run --release -p ai --example ai_term` plays the term with four
+[AI governors](systems/ai.md). On the same machine it took about 44 ms with
+reporting. The slowest monthly decision for all four nations was 153 µs.
+
 Begin with four active nations. Scale cohort counts, thousands of buildings,
 competing proposals, economic transactions, AI decisions and snapshot size
 independently. Add large unit and pathfinding fixtures with those systems.

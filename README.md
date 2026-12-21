@@ -105,6 +105,11 @@ ageing, deaths and migration every month. The report compares years; the
 client shows the date and population in the governor panel. See
 [population](docs/systems/population.md).
 
+Nations 2–4 have rule-based AI governors in live play. They read the same
+view and submit the same commands as you. `--spectate` lets the AI govern
+all four, and `cargo run --release -p ai --example ai_term` reports a term
+played entirely by AIs. See [AI governors](docs/systems/ai.md).
+
 Developers build only on residential zones that touch a road. In the live
 client, pick Road or Zone homes under Map tools and drag on the map. `ZONE=1`
 makes the report zone more land for nation 1. See

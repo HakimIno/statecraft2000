@@ -178,7 +178,10 @@ fn a_new_road_opens_a_zoned_area_that_no_road_reached() {
         }]
     );
     let s = sim.snapshot();
-    assert_eq!(s.nation(home()).unwrap().treasury_minor, before - 15 * price - 60_000);
+    assert_eq!(
+        s.nation(home()).unwrap().treasury_minor,
+        before - 15 * price - 60_000
+    );
     assert_eq!(s.land_use().at(cell(70, 127)), CellUse::RoadWorks);
     run_to(&mut sim, started + 299);
     assert_eq!(

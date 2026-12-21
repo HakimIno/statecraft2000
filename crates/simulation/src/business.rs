@@ -271,10 +271,6 @@ impl Simulation {
         {
             return Err(Rejection::Cooldown);
         }
-        let cell = self
-            .first_candidate(i, Self::zone_of(sector))
-            .ok_or(Rejection::NoEligibleSite)?;
-        self.scenario.check_site(i, n, cell)?;
         let b = n.budget.as_ref().ok_or(Rejection::Unauthorized)?;
         let m = &b.last_month;
         let demand = match sector {
@@ -294,6 +290,11 @@ impl Simulation {
         if !demand {
             return Err(Rejection::NoDemand);
         }
+        // Demand comes first, so a missing site means demand without land.
+        let cell = self
+            .first_candidate(i, Self::zone_of(sector))
+            .ok_or(Rejection::NoEligibleSite)?;
+        self.scenario.check_site(i, n, cell)?;
         let construction = n.employment().construction;
         if n.workers - construction < w.workers {
             return Err(Rejection::InsufficientWorkers);

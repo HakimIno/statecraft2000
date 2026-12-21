@@ -20,7 +20,7 @@ mod ui;
 
 use camera::Camera;
 use game_core::{NationId, grid::Cell};
-use host::{FeeChange, Live};
+use host::{AiSeats, FeeChange, Live};
 use overlay::Overlay;
 use palette::Palette;
 use render::Renderer;
@@ -44,7 +44,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-const USAGE: &str = "usage: client [--scenario FILE] [--permit-fee NATION AMOUNT] [--live | --hold T1,T2,..] \
+const USAGE: &str = "usage: client [--scenario FILE] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
 [--focus X Z] [--zoom METRES] [--capture DIR [--panel]] [--size WxH] [--no-assets] [--profile]";
 const HOME_HALF_HEIGHT: f32 = 28.0;
 const DRAG_THRESHOLD: f32 = 4.0;
@@ -56,6 +56,7 @@ struct Options {
     change: Option<FeeChange>,
     holds: Vec<u64>,
     live: bool,
+    seats: AiSeats,
     focus: Cell,
     half_height: f32,
     capture: Option<PathBuf>,
@@ -71,6 +72,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         change: None,
         holds: vec![60, 100, 141],
         live: false,
+        seats: AiSeats::Rivals,
         focus: Cell::new(100, 100).expect("on map"),
         half_height: HOME_HALF_HEIGHT,
         capture: None,
@@ -99,6 +101,8 @@ fn parse() -> Result<Options, Box<dyn Error>> {
                     .collect::<Result<_, _>>()?;
             }
             "--live" => options.live = true,
+            "--spectate" => options.seats = AiSeats::All,
+            "--no-ai" => options.seats = AiSeats::Off,
             "--scenario" => {
                 let path = next("scenario file")?;
                 options.scenario =
@@ -160,9 +164,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     Simulation::from_toml(&options.scenario, None)?;
     let live = if options.live {
         let text = options.scenario.clone();
-        Some(Live::new(
+        Some(Live::with_ai(
             move || Simulation::from_toml(&text, None).expect("validated scenario"),
             options.change,
+            options.seats,
         )?)
     } else {
         None

@@ -5,9 +5,32 @@ use game_core::{
     commands::ActorId,
     view::{
         BudgetView, BuiltState, BuiltView, DeveloperView, NationView, PendingFeeView,
-        PrivateNation, View,
+        PrivateBudget, PrivateNation, RateView, View,
     },
 };
+
+/// What only the nation's governor sees besides its accounts.
+struct Private {
+    developer: Option<DeveloperDecision>,
+    business: Option<[Option<DeveloperDecision>; 2]>,
+    debt_ceiling_minor: u64,
+}
+
+fn developer_view(d: DeveloperDecision) -> DeveloperView {
+    match d {
+        DeveloperDecision::Wait(reason) => DeveloperView::Wait(reason),
+        DeveloperDecision::Propose {
+            cell, execute_at, ..
+        } => DeveloperView::Propose { cell, execute_at },
+    }
+}
+
+fn rate_view(fee: &crate::PermitFee) -> RateView {
+    RateView {
+        pending: fee.pending.map(|p| (p.fee_minor, p.effective_at)),
+        next_change_at: fee.next_change_at,
+    }
+}
 
 impl Snapshot {
     /// Every nation's public conditions and all built structures. Private
@@ -19,7 +42,18 @@ impl Snapshot {
             .enumerate()
             .map(|(i, n)| {
                 let governs = actor.is_some_and(|a| n.governor == Some(a.0));
-                nation_view(n, governs.then(|| self.decisions[i]))
+                nation_view(
+                    n,
+                    governs.then(|| Private {
+                        developer: self.decisions[i],
+                        business: self
+                            .scenario
+                            .business
+                            .is_some()
+                            .then_some(self.business_decisions[i]),
+                        debt_ceiling_minor: self.debt_ceiling(n.id).unwrap_or(0),
+                    }),
+                )
             })
             .collect();
         let mut structures: Vec<BuiltView> = self
@@ -102,7 +136,7 @@ impl Snapshot {
     }
 }
 
-fn nation_view(n: &Nation, private: Option<Option<DeveloperDecision>>) -> NationView {
+fn nation_view(n: &Nation, private: Option<Private>) -> NationView {
     let fee = n.permit_fee;
     NationView {
         id: n.id,
@@ -131,17 +165,25 @@ fn nation_view(n: &Nation, private: Option<Option<DeveloperDecision>>) -> Nation
             crisis_months: b.crisis_months,
             ended_at: b.ended_at,
         }),
-        private: private.map(|decision| PrivateNation {
+        private: private.map(|p| PrivateNation {
             treasury_minor: n.treasury_minor,
             administration_minor: n.administration_minor,
             stock_units: n.stock.units,
             next_fee_change_at: fee.map(|f| f.next_change_at),
-            developer: decision.map(|d| match d {
-                DeveloperDecision::Wait(reason) => DeveloperView::Wait(reason),
-                DeveloperDecision::Propose {
-                    cell, execute_at, ..
-                } => DeveloperView::Propose { cell, execute_at },
+            developer: p.developer.map(developer_view),
+            budget: n.budget.map(|b| {
+                let m = b.last_month;
+                PrivateBudget {
+                    taxes_minor: m.taxes(),
+                    obligations_due_minor: m.interest_due + m.upkeep_due + m.staff_due,
+                    obligations_paid_minor: m.interest_paid + m.upkeep_paid + m.staff_paid,
+                    debt_ceiling_minor: p.debt_ceiling_minor,
+                    income_tax: rate_view(&b.income_tax),
+                    property_tax: rate_view(&b.property_tax),
+                }
             }),
+            business: p.business.map(|d| d.map(|d| d.map(developer_view))),
+            public_works_busy: n.public_project.is_some(),
         }),
     }
 }
@@ -153,6 +195,22 @@ mod tests {
 
     fn actor(id: u32) -> Option<ActorId> {
         Some(ActorId(id.try_into().unwrap()))
+    }
+
+    #[test]
+    fn the_governor_sees_its_ledger_firms_and_works() {
+        let sim = Simulation::from_toml(crate::TERM_SCENARIO, None).unwrap();
+        let s = sim.snapshot();
+        let own = &s.view_for(actor(101)).nations[0];
+        let p = own.private.unwrap();
+        let b = p.budget.unwrap();
+        assert_eq!(Some(b.debt_ceiling_minor), s.debt_ceiling(own.id));
+        assert_eq!(b.income_tax.pending, None);
+        assert_eq!(p.business, Some([None, None]));
+        assert!(!p.public_works_busy);
+        let plain = Simulation::new(42).snapshot();
+        let p = plain.view_for(actor(101)).nations[0].private.unwrap();
+        assert_eq!((p.budget, p.business), (None, None));
     }
 
     #[test]

@@ -74,8 +74,6 @@ impl Simulation {
         {
             return Err(Rejection::Cooldown);
         }
-        let site = site.ok_or(Rejection::NoEligibleSite)?;
-        self.scenario.check_site(i, n, site.cell)?;
         // With population dynamics, homes for migrants that vacant jobs would draw count too.
         let latent = self
             .scenario
@@ -86,6 +84,9 @@ impl Simulation {
         if demand == 0 {
             return Err(Rejection::NoDemand);
         }
+        // Demand comes first, so a missing site means demand without land.
+        let site = site.ok_or(Rejection::NoEligibleSite)?;
+        self.scenario.check_site(i, n, site.cell)?;
         // A funded project may draw workers away from regular jobs when the rules allow it.
         let free = if rules.hires_from_jobs {
             n.workers - n.employment().construction

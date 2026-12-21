@@ -33,8 +33,9 @@ its balance, and its own property tax on its workplaces.
 Each nation has a business developer actor with one project at a time and a
 cooldown after each completion. Every decision tick it evaluates industry,
 then commerce, records a decision for each, and proposes the first plan that
-clears. Its site is the first indexed commercial or industrial lot: vacant,
-owned, buildable and reached by a road, nearest the town centre.
+clears. Demand is checked before the site, so `NoEligibleSite` means demand
+without land. Its site is the first indexed commercial or industrial lot:
+vacant, owned, buildable and reached by a road, nearest the town centre.
 
 Each sector funds its own building:
 

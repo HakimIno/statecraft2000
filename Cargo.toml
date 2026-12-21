@@ -4,6 +4,7 @@ members = [
     "crates/simulation",
     "crates/persistence",
     "crates/network",
+    "crates/ai",
     "apps/sandbox",
     "apps/client",
     "apps/server",
@@ -20,5 +21,6 @@ game-core = { path = "crates/game-core" }
 simulation = { path = "crates/simulation" }
 persistence = { path = "crates/persistence" }
 network = { path = "crates/network" }
+ai = { path = "crates/ai" }
 serde = { version = "1", features = ["derive"] }
 tempfile = { version = "3", default-features = false }

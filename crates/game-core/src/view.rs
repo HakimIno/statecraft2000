@@ -94,6 +94,34 @@ pub struct PrivateNation {
     pub stock_units: u32,
     pub next_fee_change_at: Option<Tick>,
     pub developer: Option<DeveloperView>,
+    /// Present when the scenario has a budget.
+    pub budget: Option<PrivateBudget>,
+    /// The business developer's last decisions: industry, then commerce.
+    pub business: Option<[Option<DeveloperView>; 2]>,
+    /// A road or clinic project is under way.
+    pub public_works_busy: bool,
+}
+
+/// The governor's own ledger for the month just closed, and tax scheduling.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrivateBudget {
+    /// Income and property tax collected.
+    pub taxes_minor: u64,
+    /// Interest, road upkeep and clinic staff.
+    pub obligations_due_minor: u64,
+    pub obligations_paid_minor: u64,
+    pub debt_ceiling_minor: u64,
+    pub income_tax: RateView,
+    pub property_tax: RateView,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RateView {
+    /// A scheduled rate and the tick it takes effect.
+    pub pending: Option<(u64, Tick)>,
+    pub next_change_at: Tick,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

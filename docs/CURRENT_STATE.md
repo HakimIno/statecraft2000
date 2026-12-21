@@ -39,13 +39,15 @@ interest; governors set income and property tax, borrow and repay; a year of
 unpaid obligations ends a nation's term. **Step 12B (public works) is
 awaiting review.** Roads are treasury projects that take time and a crew, and
 governors can build clinics that lower death rates for a monthly staff cost.
-**Step 13A (firms and workplaces) is committed; step 13B (posted prices and
-trade) is awaiting review.** Commerce and industry
+**Step 13 (firms, workplaces, posted prices and trade) is committed.** Commerce and industry
 own workplaces, build more on commercial and industrial zones under the
 housing investment rule, and pay their own wages; industry makes
 construction material. Each nation posts a material price that follows its
 stock, and a nation short of material buys from the cheapest neighbour.
-Step 14 (AI governors) is next.
+**Step 14 (AI governors) is awaiting review.** Rule-based governors read their
+nation's view and submit ordinary commands. Nations 2–4 are AI governed in
+live play, and four AI nations finish a term headless with identical replays.
+Step 15 (the game frame) is next.
 
 ## Working assumptions
 

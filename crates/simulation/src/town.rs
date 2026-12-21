@@ -103,6 +103,19 @@ impl Town {
             .filter(|&c| self.is_gap(c))
     }
 
+    /// Every block of the district as inclusive corners, row-major.
+    pub fn blocks(&self) -> impl Iterator<Item = (Cell, Cell)> + '_ {
+        let ([x0, z0], [x1, z1], block) = self.layout.unwrap_or_default();
+        let period = block + 1;
+        (z0..z1)
+            .step_by(period as usize)
+            .flat_map(move |z| (x0..x1).step_by(period as usize).map(move |x| (x, z)))
+            .filter(move |&(x, z)| x + block <= x1 && z + block <= z1)
+            .filter_map(move |(x, z)| {
+                Some((Cell::new(x, z)?, Cell::new(x + block - 1, z + block - 1)?))
+            })
+    }
+
     /// Mean cell of the opening structures, rounded down. Zero for no town.
     pub fn centre(&self) -> (u64, u64) {
         let (sx, sz) = self.structures.iter().fold((0_u64, 0_u64), |(sx, sz), o| {
