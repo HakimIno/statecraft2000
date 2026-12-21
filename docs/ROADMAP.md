@@ -21,8 +21,8 @@ political systems until the civilian loop works.
 ## First playable acceptance scenario
 
 Use the same seeded fixture for the headless assertions and client demonstration.
-The first five checks have headless coverage in the [housing tests](../crates/simulation/tests/housing.rs)
-and [sandbox](../README.md). Repeat them in the client when it exists.
+The first six checks have headless coverage in the [housing tests](../crates/simulation/tests/housing.rs)
+and [resume tests](../apps/sandbox/tests/resume.rs). Repeat them in the client when it exists.
 
 - [x] Start with exactly four sovereign nations sharing a map. Inspect distinct
   territories, population and government balances. Show material definitions,
@@ -40,7 +40,7 @@ and [sandbox](../README.md). Repeat them in the client when it exists.
   the earliest valid completion tick, verify one new building, increased slots,
   reduced unmet demand, paid wages and recorded output. Reconcile all accounts,
   stocks and population across the run.
-- [ ] Save with work in progress. Restore, replay remaining input and compare
+- [x] Save with work in progress. Restore, replay remaining input and compare
   outcomes, pending actions, completed state and subsequent IDs to the control.
 - [ ] In a primitive client, pan and zoom over a grid with nation colors, select
   the site and inspect the constraint, progress and final capacity. Use instanced

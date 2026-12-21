@@ -7,3 +7,7 @@ publish.workspace = true
 [dependencies]
 game-core.workspace = true
 simulation.workspace = true
+persistence.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

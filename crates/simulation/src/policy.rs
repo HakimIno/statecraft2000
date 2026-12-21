@@ -29,14 +29,16 @@ impl PermitRules {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PendingFee {
     pub request: RequestId,
     pub fee_minor: u64,
     pub effective_at: Tick,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PermitFee {
     pub active_minor: u64,
     pub pending: Option<PendingFee>,

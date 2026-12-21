@@ -2,12 +2,13 @@
 
 ## Initial workspace
 
-The virtual Cargo workspace has one lockfile, a pinned Rust toolchain and three
+The virtual Cargo workspace has one lockfile, a pinned Rust toolchain and four
 packages. Arrows show dependency direction. The table includes future responsibilities.
 See [the current implementation](systems/simulation.md) for the available API.
 
 ```text
 apps/sandbox ──► crates/simulation ──► crates/game-core
+      ├────────► crates/persistence
       └──────────────────────────────► crates/game-core
 ```
 
@@ -15,7 +16,8 @@ apps/sandbox ──► crates/simulation ──► crates/game-core
 | --- | --- | --- |
 | game-core | Stable IDs, integer quantities and ticks, shared command and event types | None |
 | simulation | Authoritative session, ECS storage, validation, ordered systems and read-only snapshots | game-core |
-| sandbox | Headless executable, scenario selection, command input, stepping and reports | simulation, game-core |
+| persistence | File encoding, checksums and replacement of local saves | None |
+| sandbox | Headless executable, scenario selection, command input, stepping, save and load, reports | simulation, game-core, persistence |
 
 The sandbox can run a fixed number of ticks as fast as possible. A real-time host
 will pace the same steps. Neither host can edit ECS components. See
@@ -32,12 +34,13 @@ adding a package. Keep dependencies acyclic.
 | navigation | Depends on game-core. Computes routes from supplied terrain and access data. Simulation owns authoritative movement. |
 | game-ai | Depends on game-core and consumes authorized views. Returns command requests to the host. |
 | renderer, game-ui, assets | Renderer consumes presentation data and assets, owns wgpu resources and WGSL. UI presents views and emits intents. Assets resolve visual IDs independently of gameplay IDs. |
-| network, persistence | Depend on game-core and versioned transfer types. Handle transport or storage. The host requests exports and passes decoded data to simulation for validation. |
+| network | Depends on game-core and versioned transfer types. The host requests exports and passes decoded data to simulation for validation. |
 | apps/client, apps/server | Compose required packages. Client owns winit, input and optional local host. Server owns sessions, identity and pacing. |
 
 Use private modules first. Pass values, immutable slices or typed requests between
 owners. Extract shared contracts only when a real consumer needs them. Keep domain
-implementations, graphics handles and serialization machinery out of game-core.
+implementations, graphics handles and file codecs out of game-core. Shared
+values support Serde conversion under [ADR 0008](adr/0008-local-checkpoints.md).
 
 ## Runtime boundary
 

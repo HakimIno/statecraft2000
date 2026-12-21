@@ -6,7 +6,9 @@ pub mod commands;
 pub mod grid;
 
 /// Scenario identity, independent of runtime storage order.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub struct NationId(NonZeroU32);
 
 impl NationId {
@@ -23,7 +25,9 @@ impl NationId {
 }
 
 /// Number of completed fixed simulation steps.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(
+    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub struct Tick(u64);
 
 impl Tick {

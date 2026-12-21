@@ -3,7 +3,9 @@ use game_core::{
     commands::{ActorId, Command, Fact, Request},
     grid::{CELL_METRES, CELLS_PER_SIDE, CHUNK_COUNT, WORLD_METRES},
 };
-use simulation::{DEFAULT_SCENARIO, DeveloperDecision, Simulation, TICKS_PER_SECOND};
+use simulation::{
+    Checkpoint, DEFAULT_SCENARIO, DeveloperDecision, MAX_SAVE_TICK, Simulation, TICKS_PER_SECOND,
+};
 use std::{env, error::Error, fs, num::NonZeroU64};
 
 const RUN_TICKS: u64 = 200;
@@ -18,8 +20,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut seed = None;
     let mut path = None;
     let mut change = None;
+    let mut save_path = None;
+    let mut load_path = None;
+    let mut ticks = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--ticks" if ticks.is_none() => {
+                ticks = Some(args.next().ok_or("missing tick count")?.parse::<u64>()?);
+            }
+            "--save" if save_path.is_none() => {
+                save_path = Some(args.next().ok_or("missing save path")?);
+            }
+            "--load" if load_path.is_none() => {
+                load_path = Some(args.next().ok_or("missing load path")?);
+            }
             "--permit-fee" if change.is_none() => {
                 let nation = NationId::new(args.next().ok_or("missing nation ID")?.parse()?)
                     .ok_or("invalid nation ID")?;
@@ -37,7 +51,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             _ => {
                 return Err(
-                    "usage: sandbox [seed] [--scenario FILE] [--permit-fee NATION AMOUNT]".into(),
+                    "usage: sandbox [seed | --load FILE] [--scenario FILE] [--permit-fee NATION AMOUNT] [--ticks N] [--save FILE]".into(),
                 );
             }
         }
@@ -48,9 +62,26 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(fs::read_to_string)
         .transpose()
         .map_err(|err| format!("{}: {err}", path.as_deref().unwrap_or_default()))?;
-    let mut session = Simulation::from_toml(source.as_deref().unwrap_or(DEFAULT_SCENARIO), seed)
-        .map_err(|err| format!("{}: {err}", path.as_deref().unwrap_or("four_nations.toml")))?;
+    let scenario = source.as_deref().unwrap_or(DEFAULT_SCENARIO);
+    let mut session = if let Some(file) = &load_path {
+        if seed.is_some() {
+            return Err("cannot override the seed of a saved session".into());
+        }
+        let saved: Checkpoint = persistence::load(file).map_err(|e| format!("{file}: {e}"))?;
+        Simulation::from_checkpoint(scenario, &saved).map_err(|e| format!("{file}: {e}"))?
+    } else {
+        Simulation::from_toml(scenario, seed)
+            .map_err(|err| format!("{}: {err}", path.as_deref().unwrap_or("four_nations.toml")))?
+    };
     let initial = session.snapshot();
+    let ticks = ticks.unwrap_or(RUN_TICKS);
+    let end_tick = initial
+        .tick()
+        .checked_add(ticks)
+        .ok_or("tick count overflow")?;
+    if save_path.is_some() && end_tick.get() > MAX_SAVE_TICK {
+        return Err(format!("v1 saves support at most {MAX_SAVE_TICK} completed ticks").into());
+    }
     println!("Statecraft 2000 — Simulation Sandbox");
     println!("World Seed: {}", initial.seed());
     println!("Nations: {}", initial.nations().len());
@@ -81,7 +112,33 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
     }
     println!("Tick Rate: {TICKS_PER_SECOND} Hz");
-    report(initial.tick(), "World initialized");
+    if load_path.is_some() {
+        report(initial.tick(), "World restored");
+        for &id in initial.nations() {
+            let n = initial.nation(id).unwrap();
+            if let Some(p) = n.project {
+                println!(
+                    "  Nation {} construction {}/{} ticks | {} workers | {} material units | {} wages held",
+                    id.get(),
+                    initial.tick().get() - p.started_at.get(),
+                    p.finish_at.get() - p.started_at.get(),
+                    p.workers,
+                    p.escrow.material_units,
+                    p.escrow.wages_minor
+                );
+            }
+            if let Some(pending) = n.permit_fee.and_then(|fee| fee.pending) {
+                println!(
+                    "  Nation {} pending fee {} at tick {}",
+                    id.get(),
+                    pending.fee_minor,
+                    pending.effective_at.get()
+                );
+            }
+        }
+    } else {
+        report(initial.tick(), "World initialized");
+    }
 
     // The local player governs the first nation. Selecting a target never changes this grant.
     let home = initial.nations()[0];
@@ -89,13 +146,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(command) = change {
         let player = initial.nation(home).unwrap();
         let actor = ActorId(player.governor.ok_or("scenario has no governor")?);
+        let sequence = session.next_sequence(actor).ok_or("sequence exhausted")?;
         let rules = initial
             .permit_rules()
             .ok_or("scenario has no permit policy")?;
         println!(
             "Governing nation {} | active fee {} | allowed {}..={} | cost {} | delay {} ticks | cooldown {} ticks",
             home.get(),
-            rules.initial_minor,
+            player
+                .permit_fee
+                .ok_or("missing permit policy")?
+                .active_minor,
             rules.min_minor,
             rules.max_minor,
             rules.administration_minor,
@@ -107,8 +168,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .submit(
                     actor,
                     Request {
-                        sequence: 1,
-                        execute_at: initial.tick().next().unwrap(),
+                        sequence,
+                        execute_at: initial.tick().next().ok_or("tick count overflow")?,
                         command,
                     },
                 )
@@ -116,8 +177,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
     }
 
-    let mut last_decision = None;
-    for _ in 0..RUN_TICKS {
+    let mut last_decision = initial.developer_decision(home);
+    for _ in 0..ticks {
         let tick = session.step()?;
         if let Some(id) = request_id
             && let Some(receipt) = session.receipt(id.actor, id.sequence)
@@ -189,7 +250,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             report(tick, &message);
             last_decision = decision;
         }
-        if tick.is_due(REPORT_INTERVAL) && tick.get() < RUN_TICKS {
+        if tick.is_due(REPORT_INTERVAL) && tick < end_tick {
             report(tick, "Simulation running");
             let n = view.nation(home).unwrap();
             if let Some(p) = n.project {
@@ -215,16 +276,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         nation.employment().employed(),
         nation.stock.units
     );
-    if change.is_some() {
+    if let Some(policy) = nation.permit_fee {
         println!(
             "Treasury {} | administration {} | active fee {}",
-            nation.treasury_minor,
-            nation.administration_minor,
-            nation.permit_fee.unwrap().active_minor
+            nation.treasury_minor, nation.administration_minor, policy.active_minor
         );
     }
     let tick = final_view.tick();
+    if let Some(file) = save_path {
+        persistence::save(&file, &session.checkpoint()?).map_err(|e| format!("{file}: {e}"))?;
+        report(tick, &format!("Saved {file}"));
+    }
     report(tick, "Simulation completed");
-    println!("Simulated Time: {} seconds", tick.get() / TICKS_PER_SECOND);
+    println!(
+        "Simulated Time: {} seconds",
+        tick.get() as f64 / TICKS_PER_SECOND as f64
+    );
     Ok(())
 }

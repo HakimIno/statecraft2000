@@ -1,7 +1,8 @@
 use crate::Nation;
 use game_core::commands::Rejection;
 
-#[derive(Debug, Eq, PartialEq, Copy, Clone)]
+#[derive(Debug, Eq, PartialEq, Copy, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Escrow {
     pub material_units: u32,
     pub wages_minor: u64,

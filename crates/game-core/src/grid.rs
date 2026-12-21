@@ -37,10 +37,24 @@ impl WorldPosition {
 }
 
 /// Validated simulation cell. Both coordinates are zero based.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "[u32; 2]", into = "[u32; 2]")]
 pub struct Cell {
     x: u32,
     z: u32,
+}
+
+impl From<Cell> for [u32; 2] {
+    fn from(cell: Cell) -> Self {
+        [cell.x, cell.z]
+    }
+}
+
+impl TryFrom<[u32; 2]> for Cell {
+    type Error = &'static str;
+    fn try_from([x, z]: [u32; 2]) -> Result<Self, Self::Error> {
+        Self::new(x, z).ok_or("cell outside map")
+    }
 }
 
 impl Cell {

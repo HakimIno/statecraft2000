@@ -7,7 +7,8 @@ use game_core::{
 use serde::Deserialize;
 
 /// The originating request remains the stable ID after completion.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Building {
     pub id: RequestId,
     pub cell: Cell,

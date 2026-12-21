@@ -1,0 +1,187 @@
+//! Versioned save contract. A checkpoint is never installed as unchecked runtime state.
+use crate::{
+    Building, DeveloperDecision, Nation, PermitFee, Project, Simulation, TICKS_PER_SECOND,
+    commands::Record,
+};
+use game_core::{NationId, Tick, commands::Command};
+use serde::{Deserialize, Serialize};
+
+const RULESET: u32 = 1;
+/// Bound work induced by a file's tick counter in the replay-validated v1 format.
+pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
+
+/// Immutable inputs live in the exact scenario document. The mutable values
+/// below are independent evidence for validation against the admitted inputs.
+#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Checkpoint {
+    ruleset: u32,
+    ticks_per_second: u64,
+    scenario: String,
+    seed: u64,
+    tick: Tick,
+    nations: [SavedNation; 4],
+    decisions: [Option<DeveloperDecision>; 4],
+    history: Vec<Record>,
+}
+
+#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedNation {
+    id: NationId,
+    permit_fee: Option<PermitFee>,
+    treasury_minor: u64,
+    administration_minor: u64,
+    households_minor: u64,
+    developer_minor: u64,
+    supplier_minor: u64,
+    stock_units: u32,
+    housing_slots: u32,
+    project: Option<Project>,
+    buildings: Vec<Building>,
+}
+
+impl From<&Nation> for SavedNation {
+    fn from(n: &Nation) -> Self {
+        Self {
+            id: n.id,
+            permit_fee: n.permit_fee,
+            treasury_minor: n.treasury_minor,
+            administration_minor: n.administration_minor,
+            households_minor: n.households_minor,
+            developer_minor: n.developer_minor,
+            supplier_minor: n.supplier_minor,
+            stock_units: n.stock.units,
+            housing_slots: n.housing_slots,
+            project: n.project,
+            buildings: n.buildings.clone(),
+        }
+    }
+}
+
+impl Checkpoint {
+    pub fn tick(&self) -> Tick {
+        self.tick
+    }
+}
+
+impl Simulation {
+    /// Captures the last completed tick and all requests admitted since then.
+    pub fn checkpoint(&self) -> Result<Checkpoint, String> {
+        if self.tick.get() > MAX_SAVE_TICK {
+            return Err("tick exceeds the v1 checkpoint replay limit".into());
+        }
+        Ok(Checkpoint {
+            ruleset: RULESET,
+            ticks_per_second: TICKS_PER_SECOND,
+            scenario: self.scenario_source.to_string(),
+            seed: self.seed,
+            tick: self.tick,
+            nations: self.nations.each_ref().map(SavedNation::from),
+            decisions: self.decisions,
+            history: self.commands.history(),
+        })
+    }
+
+    /// Validate against trusted content. Only the original external inputs are
+    /// submitted. The simulation must independently reproduce developer actions.
+    pub fn from_checkpoint(scenario: &str, saved: &Checkpoint) -> Result<Self, String> {
+        if saved.ruleset != RULESET || saved.ticks_per_second != TICKS_PER_SECOND {
+            return Err("incompatible simulation rules or tick rate".into());
+        }
+        if saved.tick.get() > MAX_SAVE_TICK {
+            return Err("tick exceeds the v1 checkpoint replay limit".into());
+        }
+        if saved.scenario != scenario {
+            return Err("scenario mismatch: use the original scenario file".into());
+        }
+        let mut candidate = Self::from_toml(scenario, Some(saved.seed))?;
+        let mut inputs: Vec<_> = saved
+            .history
+            .iter()
+            .filter(|record| matches!(record.request.command, Command::SetPermitFee { .. }))
+            .collect();
+        inputs.sort_by_key(|record| (record.admitted_at, record.actor, record.request.sequence));
+        for record in inputs {
+            if record.admitted_at > saved.tick {
+                return Err("request admitted after the checkpoint".into());
+            }
+            candidate.replay_until(record.admitted_at)?;
+            candidate
+                .submit(record.actor, record.request)
+                .map_err(|reason| format!("invalid saved request: {reason:?}"))?;
+        }
+        candidate.replay_until(saved.tick)?;
+        if candidate.checkpoint()? != *saved {
+            return Err("checkpoint state or command history does not match replay".into());
+        }
+        Ok(candidate)
+    }
+
+    fn replay_until(&mut self, tick: Tick) -> Result<(), String> {
+        while self.tick < tick {
+            self.step().map_err(|err| err.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Leave the live session (including queued inputs) intact on any failure.
+    pub fn restore(&mut self, saved: &Checkpoint) -> Result<(), String> {
+        let candidate = Self::from_checkpoint(&self.scenario_source, saved)?;
+        *self = candidate;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use game_core::commands::{ActorId, Request};
+
+    #[test]
+    fn failed_restore_preserves_live_state_queue_and_events() {
+        let mut sim = Simulation::new(42);
+        let actor = ActorId(101.try_into().unwrap());
+        let change = |sequence, at, fee_minor| Request {
+            sequence,
+            execute_at: Tick::ZERO.checked_add(at).unwrap(),
+            command: Command::SetPermitFee {
+                nation: NationId::new(1).unwrap(),
+                fee_minor,
+            },
+        };
+        sim.submit(actor, change(1, 1, 2000)).unwrap();
+        for _ in 0..61 {
+            sim.step().unwrap();
+        }
+        sim.submit(actor, change(2, 141, 5000)).unwrap();
+        let original = sim.checkpoint().unwrap();
+        let events = sim.events().to_vec();
+        let mut reject = |edit: fn(&mut Checkpoint)| {
+            let mut bad = sim.checkpoint().unwrap();
+            edit(&mut bad);
+            assert!(sim.restore(&bad).is_err());
+            assert_eq!(sim.checkpoint().unwrap(), original);
+            assert_eq!(sim.events(), events);
+        };
+        reject(|c| c.ruleset += 1);
+        reject(|c| c.ticks_per_second += 1);
+        reject(|c| c.tick = Tick::ZERO.checked_add(u64::MAX).unwrap());
+        reject(|c| c.nations[0].treasury_minor += 1);
+        reject(|c| c.nations[0].project.as_mut().unwrap().escrow.material_units = 0);
+        reject(|c| c.nations[0].project.as_mut().unwrap().escrow.wages_minor = 0);
+        reject(|c| c.nations[0].project.as_mut().unwrap().finish_at = Tick::ZERO);
+        reject(|c| c.nations[0].project.as_mut().unwrap().workers = 0);
+        reject(|c| c.decisions[0] = None);
+        reject(|c| c.history[0].actor = ActorId(102.try_into().unwrap()));
+        reject(|c| c.history.push(c.history[0]));
+        reject(|c| {
+            c.history.pop();
+        });
+        for _ in 61..141 {
+            sim.step().unwrap();
+        }
+        assert!(sim.receipt(actor, 2).unwrap().outcome.is_ok());
+        assert_eq!(sim.nations[0].buildings.len(), 1);
+    }
+}

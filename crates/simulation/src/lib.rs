@@ -3,6 +3,7 @@
 use game_core::{NationId, Tick};
 use std::{fmt, sync::Arc};
 
+mod checkpoint;
 mod commands;
 mod construction;
 mod developer;
@@ -11,6 +12,7 @@ mod policy;
 mod population;
 mod scenario;
 mod world;
+pub use checkpoint::{Checkpoint, MAX_SAVE_TICK};
 pub use commands::COMMAND_WINDOW;
 pub use construction::Project;
 pub use developer::DeveloperDecision;
@@ -26,6 +28,7 @@ pub const TICKS_PER_SECOND: u64 = 20;
 pub const DEFAULT_SCENARIO: &str = include_str!("../../../content/scenarios/four_nations.toml");
 
 pub struct Simulation {
+    scenario_source: Box<str>,
     seed: u64,
     tick: Tick,
     scenario: Arc<Scenario>,
@@ -44,6 +47,7 @@ impl Simulation {
     pub fn from_toml(input: &str, seed_override: Option<u64>) -> Result<Self, String> {
         let (scenario, nations, seed) = Scenario::load(input)?;
         Ok(Self {
+            scenario_source: input.into(),
             seed: seed_override.unwrap_or(seed),
             tick: Tick::ZERO,
             scenario: Arc::new(scenario),

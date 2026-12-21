@@ -22,7 +22,7 @@ optional unsigned 64-bit seed overrides the scenario seed (42 by default).
 No gameplay uses randomness yet. See [map coordinates](docs/systems/world.md)
 and [content validation](docs/contracts/DATA_SCHEMA.md).
 
-The sandbox reports ticks 0, 100 and 200. At 20 steps per simulated second the
+By default the sandbox reports ticks 0, 100 and 200. At 20 steps per simulated second the
 run represents ten seconds. It completes as fast as the host allows.
 
 ## Try a policy change
@@ -44,6 +44,24 @@ slots open. The shortage falls from 200 households to 190. The treasury
 finishes 3,000 below its starting balance after the administration cost.
 
 See the [housing rules](docs/systems/construction.md) for the model and its limits.
+
+## Save and resume
+
+Save while the construction crew is on site, then run the remaining 100 ticks.
+
+```sh
+cargo run -p sandbox -- --permit-fee 1 2000 --ticks 100 --save city.sc2k
+cargo run -p sandbox -- --load city.sc2k --ticks 100
+```
+
+At tick 100 the site has 39 of 80 work ticks complete. The building opens
+once at tick 141. Use `--ticks 0` to inspect the restored state without
+advancing. Use `--save city.sc2k` again to replace that save after playing.
+Loading preserves the original seed. For a custom scenario, pass the same
+unchanged `--scenario FILE` when loading.
+
+[Version 1](docs/systems/persistence.md) verifies the session by replay.
+Saves support up to 1,728,000 completed ticks and 64 MiB of payload.
 
 See the [implementation](docs/systems/simulation.md), [roadmap](docs/ROADMAP.md)
 and [testing strategy](docs/TESTING.md).

@@ -6,7 +6,8 @@ and source link when a system acquires implementation details worth documenting.
 
 | Task | Role | Read next |
 | --- | --- | --- |
-| Crate graph, architecture, persistence boundary | [Architect](agents/ARCHITECT.md) | [Architecture](ARCHITECTURE.md), [data](contracts/DATA_SCHEMA.md) |
+| Crate graph, architecture | [Architect](agents/ARCHITECT.md) | [Architecture](ARCHITECTURE.md), [data](contracts/DATA_SCHEMA.md) |
+| Storage and session restore | [Architect](agents/ARCHITECT.md), [Simulation](agents/SIMULATION.md) | [Persistence](systems/persistence.md), [data](contracts/DATA_SCHEMA.md) |
 | Session, stable IDs, tick phases | [Simulation](agents/SIMULATION.md) | [Implementation](systems/simulation.md), [order](contracts/SIMULATION_ORDER.md), [owners](contracts/STATE_OWNERSHIP.md) |
 | Map, land and scenario input | [Simulation](agents/SIMULATION.md) | [World](systems/world.md), [schema](contracts/DATA_SCHEMA.md) |
 | Accounts, resource flows, activity | [Economy](agents/ECONOMY.md) | [Accounting](contracts/STATE_OWNERSHIP.md) |
@@ -33,3 +34,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0005 • Hybrid grid and scenario loading](adr/0005-hybrid-grid.md)
 - [0006 • Session command history and nation snapshots](adr/0006-command-history.md)
 - [0007 • Housing reservations and funding](adr/0007-housing.md)
+- [0008 • Local checkpoints](adr/0008-local-checkpoints.md)

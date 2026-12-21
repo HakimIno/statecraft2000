@@ -9,9 +9,19 @@ use std::{collections::BTreeMap, sync::Arc};
 /// Ten simulated seconds of input buffering at the current tick rate.
 pub const COMMAND_WINDOW: u64 = 10 * crate::TICKS_PER_SECOND;
 
-struct Record {
-    request: Request,
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Record {
+    pub actor: ActorId,
+    pub admitted_at: Tick,
+    pub request: Request,
     receipt: Option<Receipt>,
+}
+
+impl Commands {
+    pub(super) fn history(&self) -> Vec<Record> {
+        self.records.values().copied().collect()
+    }
 }
 
 #[derive(Default)]
@@ -72,6 +82,8 @@ impl Simulation {
         self.commands.records.insert(
             id,
             Record {
+                actor,
+                admitted_at: self.tick,
                 request,
                 receipt: None,
             },
@@ -89,6 +101,18 @@ impl Simulation {
             .records
             .get(&RequestId { actor, sequence })?
             .receipt
+    }
+
+    /// Includes pending and rejected requests. A resumed host must not reuse their IDs.
+    pub fn next_sequence(&self, actor: ActorId) -> Option<u64> {
+        let mut sequence = 1_u64;
+        for id in self.commands.records.keys().filter(|id| id.actor == actor) {
+            if id.sequence != sequence {
+                break;
+            }
+            sequence = sequence.checked_add(1)?;
+        }
+        Some(sequence)
     }
 
     /// Trusted host stream for the last completed tick. Filter before replication.

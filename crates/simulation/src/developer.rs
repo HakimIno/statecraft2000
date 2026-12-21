@@ -32,14 +32,8 @@ pub(crate) struct Developer {
 #[derive(Debug, Eq, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Site {
-    #[serde(deserialize_with = "site_cell")]
     pub cell: Cell,
     pub risk_minor: u64,
-}
-
-fn site_cell<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Cell, D::Error> {
-    let [x, z] = <[u32; 2]>::deserialize(input)?;
-    Cell::new(x, z).ok_or_else(|| serde::de::Error::custom("housing site outside map"))
 }
 
 impl HousingRules {
@@ -106,7 +100,8 @@ impl HousingRules {
     }
 }
 
-#[derive(Debug, Eq, PartialEq, Clone, Copy)]
+#[derive(Debug, Eq, PartialEq, Clone, Copy, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum DeveloperDecision {
     Wait(Rejection),
     Propose {

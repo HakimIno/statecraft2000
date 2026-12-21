@@ -7,7 +7,8 @@ use game_core::{
 use std::sync::Arc;
 
 /// One live, fully funded project per developer. Its presence reserves the site and labor.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Project {
     pub id: RequestId,
     pub cell: Cell,

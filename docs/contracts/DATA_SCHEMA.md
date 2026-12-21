@@ -53,6 +53,7 @@ units, overflow, negative inputs and zero durations or periods. Report the file,
 key and reason. Validate all derived bounds needed to initialize the world.
 Introduce fields with their consuming system. Keep tuning in content.
 
+Follow the [version 1 save contract](../systems/persistence.md).
 Save only at completed tick boundaries. Decode into isolated state, check schema,
 content identity, references, reservations, escrow and all ownership invariants,
 then replace the session atomically. Rebuild derived views. Reject incompatible

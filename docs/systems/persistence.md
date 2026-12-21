@@ -1,0 +1,41 @@
+# Local save and resume
+
+The [sandbox](../../apps/sandbox/src/main.rs) owns paths and lifecycle. Saving
+and loading are explicit host operations between ticks. Neither operation
+submits a gameplay command or emits a gameplay event.
+
+## Version 1
+
+- [Persistence](../../crates/persistence/src/lib.rs) writes the ASCII marker
+  `STATECRAFT2000`, one version byte (1), a little-endian CRC32 of the remaining
+  payload and up to 64 MiB of UTF-8 JSON. The checksum detects accidental damage.
+  Local files have no authentication.
+- [Simulation](../../crates/simulation/src/checkpoint.rs) exports the exact
+  scenario text, ruleset, tick rate, seed, completed tick, four mutable nation
+  records, developer evaluations and admitted requests with admission ticks
+  and optional receipts. The scenario supplies fixed population, land, actor
+  grants, sites, prices and other immutable inputs. No generator state exists yet.
+- The host supplies the original scenario. Even a whitespace change fails the
+  content comparison. The simulation rejects unknown rules, incompatible timing
+  and ticks above 1,728,000 (24 simulated hours at 20 Hz) to bound replay work.
+  The limit applies to v1 checkpoints. No migration or cross-platform guarantee.
+
+## Restoring
+
+`Simulation::from_checkpoint` creates a candidate from trusted scenario data.
+Admit governor inputs at their original completed ticks and step normally.
+Developer decisions, due queues, sequence reservations and receipts must reproduce
+exactly. The full checkpoint comparison includes locked project terms, wages,
+materials, deadlines, account balances, cooldowns and occupied sites. The
+simulation recreates developer proposals internally to avoid double execution.
+
+`Simulation::restore` replaces an existing session only on success. Events from
+validation stay inside the candidate. Hosts present the restored view and
+consume events only after the next step. Use `next_sequence` for subsequent
+governor input. A save writes and syncs a temporary sibling before publishing it.
+Only a file with the known save header can be replaced.
+
+[Resume tests](../../apps/sandbox/tests/resume.rs) compare file contents,
+snapshots, receipts, future IDs and event order across multiple boundaries.
+[File tests](../../crates/persistence/tests/files.rs) cover damaged files and
+failed replacement.
