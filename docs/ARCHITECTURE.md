@@ -2,13 +2,15 @@
 
 ## Initial workspace
 
-The virtual Cargo workspace has one lockfile, a pinned Rust toolchain and four
+The virtual Cargo workspace has one lockfile, a pinned Rust toolchain and five
 packages. Arrows show dependency direction. The table includes future responsibilities.
 See [the current implementation](systems/simulation.md) for the available API.
 
 ```text
 apps/sandbox ──► crates/simulation ──► crates/game-core
       ├────────► crates/persistence
+      └──────────────────────────────► crates/game-core
+apps/client ───► crates/simulation
       └──────────────────────────────► crates/game-core
 ```
 
@@ -18,6 +20,7 @@ apps/sandbox ──► crates/simulation ──► crates/game-core
 | simulation | Authoritative session, nation aggregates, indexed buildings, validation, ordered systems and read-only snapshots | game-core |
 | persistence | File encoding, checksums and replacement of local saves | None |
 | sandbox | Headless executable, scenario selection, command input, stepping, save and load, reports | simulation, game-core, persistence |
+| client | Phase 7A [review client](systems/client.md): in-process host, winit window, wgpu boxes, camera, picking and captures | simulation, game-core |
 
 The sandbox can run a fixed number of ticks as fast as possible. A real-time host
 will pace the same steps. Hosts have no direct write access to simulation state. See

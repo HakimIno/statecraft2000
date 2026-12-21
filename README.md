@@ -1,6 +1,6 @@
 # Statecraft 2000
 
-A headless national simulation prototype. The sandbox loads four nations on a
+A national simulation prototype with a headless core. The sandbox loads four nations on a
 16 × 16 km map, reports opening resources and land, then advances the clock.
 
 ## Run
@@ -62,6 +62,19 @@ unchanged `--scenario FILE` when loading.
 
 [Version 1](docs/systems/persistence.md) verifies the session by replay.
 Saves support up to 1,728,000 completed ticks and 64 MiB of payload.
+
+## Review client
+
+Phase 7A shows the same parcel at the proposal, mid-construction and
+completion ticks. Placeholder boxes stand in for buildings.
+
+```sh
+cargo run -p client -- --permit-fee 1 2000
+cargo run -p client -- --permit-fee 1 2000 --capture captures
+```
+
+Keys 1–3 switch snapshots. Drag pans, the wheel zooms, M shows the whole
+map and a click inspects a parcel. See the [client notes](docs/systems/client.md).
 
 See the [implementation](docs/systems/simulation.md), [roadmap](docs/ROADMAP.md)
 and [testing strategy](docs/TESTING.md).

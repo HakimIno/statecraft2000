@@ -1,0 +1,74 @@
+//! Placeholder material table. A missing entry falls back to a visible colour
+//! and never removes or reshapes geometry.
+use crate::scene::VisualKey;
+use std::collections::HashMap;
+
+pub type Rgba = [f32; 4];
+
+/// Loud magenta so a missing key is obvious in review captures.
+pub const FALLBACK: Rgba = [0.8, 0.0, 0.8, 1.0];
+
+fn srgb(hex: u32, alpha: f32) -> Rgba {
+    let c = |shift: u32| ((((hex >> shift) & 0xff) as f32) / 255.0).powf(2.2);
+    [c(16), c(8), c(0), alpha]
+}
+
+pub struct Palette(HashMap<VisualKey, Rgba>);
+
+impl Palette {
+    #[cfg(test)]
+    pub fn empty() -> Self {
+        Self(HashMap::new())
+    }
+
+    pub fn placeholder() -> Self {
+        // Muted territory tints. Unbuildable land is darker and greyer.
+        let land = [
+            (0x8a9a6a, 0x5f6652),
+            (0xa89a74, 0x6e665a),
+            (0x7f8e96, 0x5a6066),
+            (0xa08482, 0x6a5e5e),
+        ];
+        let mut map = HashMap::new();
+        for (i, (open, closed)) in land.into_iter().enumerate() {
+            for (buildable, hex) in [(true, open), (false, closed)] {
+                let key = VisualKey::Land {
+                    palette: i as u8,
+                    buildable,
+                };
+                map.insert(key, srgb(hex, 1.0));
+            }
+        }
+        map.insert(VisualKey::Foundation, srgb(0x8c8a86, 1.0));
+        map.insert(VisualKey::Frame, srgb(0xb4b2ac, 1.0));
+        map.insert(VisualKey::Scaffold, srgb(0xd9a521, 1.0));
+        map.insert(VisualKey::Apartment, srgb(0xd8c8b0, 1.0));
+        map.insert(VisualKey::ContactShadow, [0.0, 0.0, 0.0, 0.35]);
+        map.insert(VisualKey::Selection, srgb(0xf2f2ee, 1.0));
+        Self(map)
+    }
+
+    pub fn resolve(&self, key: VisualKey) -> Rgba {
+        self.0.get(&key).copied().unwrap_or(FALLBACK)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_keys_fall_back_without_hiding_anything() {
+        let empty = Palette::empty();
+        let full = Palette::placeholder();
+        for key in [VisualKey::Apartment, VisualKey::Scaffold] {
+            assert_eq!(empty.resolve(key), FALLBACK);
+            assert_ne!(full.resolve(key), FALLBACK);
+        }
+        let unknown_nation = VisualKey::Land {
+            palette: u8::MAX,
+            buildable: true,
+        };
+        assert_eq!(full.resolve(unknown_nation), FALLBACK);
+    }
+}

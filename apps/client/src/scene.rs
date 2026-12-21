@@ -1,0 +1,536 @@
+//! Pure translation from an immutable snapshot to placeholder box instances.
+//! Visual keys and dimensions are presentation choices. They never feed back
+//! into a footprint, tick or save.
+use crate::{
+    camera::{Camera, Ray, Vec3, normalize},
+    land::LandCache,
+};
+use game_core::{
+    Tick,
+    grid::{CELL_METRES, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, WorldPosition},
+};
+use simulation::{Snapshot, StructureState, WorldView};
+
+/// Asset key. Independent of entity, nation and definition IDs.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum VisualKey {
+    /// Territory colour by the nation's position in the snapshot, not its ID.
+    Land {
+        palette: u8,
+        buildable: bool,
+    },
+    Foundation,
+    Frame,
+    Scaffold,
+    Apartment,
+    ContactShadow,
+    Selection,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Layer {
+    Opaque,
+    /// Blended after opaque geometry without writing depth.
+    Overlay,
+}
+
+/// An axis-aligned box in metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Instance {
+    pub center: Vec3,
+    pub half: Vec3,
+    pub key: VisualKey,
+    pub layer: Layer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aabb {
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+impl Aabb {
+    fn of(i: &Instance) -> Self {
+        Self {
+            min: [0, 1, 2].map(|a| i.center[a] - i.half[a]),
+            max: [0, 1, 2].map(|a| i.center[a] + i.half[a]),
+        }
+    }
+
+    fn union(self, o: Self) -> Self {
+        Self {
+            min: [0, 1, 2].map(|a| self.min[a].min(o.min[a])),
+            max: [0, 1, 2].map(|a| self.max[a].max(o.max[a])),
+        }
+    }
+
+    /// Slab test. Returns the entry distance along the ray.
+    pub fn hit(&self, ray: &Ray) -> Option<f32> {
+        let (mut near, mut far) = (0.0_f32, f32::INFINITY);
+        for a in 0..3 {
+            if ray.dir[a].abs() < 1e-9 {
+                if ray.origin[a] < self.min[a] || ray.origin[a] > self.max[a] {
+                    return None;
+                }
+                continue;
+            }
+            let inv = 1.0 / ray.dir[a];
+            let (mut t0, mut t1) = (
+                (self.min[a] - ray.origin[a]) * inv,
+                (self.max[a] - ray.origin[a]) * inv,
+            );
+            if t0 > t1 {
+                std::mem::swap(&mut t0, &mut t1);
+            }
+            near = near.max(t0);
+            far = far.min(t1);
+            if near > far {
+                return None;
+            }
+        }
+        Some(near)
+    }
+}
+
+/// A selectable structure. Selection resolves to its parcel, not to a mesh.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pickable {
+    pub bounds: Aabb,
+    pub cell: Cell,
+}
+
+/// How much construction detail to draw at the current scale.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Detail {
+    /// Slabs, columns, scaffold and contact shadows.
+    Near,
+    /// One block per structure and no shadows.
+    Far,
+}
+
+/// Thin scaffold members stay above about one pixel at near detail.
+const NEAR_METRES_PER_PIXEL: f32 = 0.2;
+/// Structures can rise above ground outside the view and still be visible.
+const CULL_MARGIN: f32 = 32.0;
+const OUTLINE_PIXELS: f32 = 3.0;
+
+/// Presentation inputs derived from the camera. Rebuild when they change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewParams {
+    /// Visible chunks in row-major order.
+    pub chunks: Vec<usize>,
+    pub detail: Detail,
+    /// Selection outline width in metres. Grows when zoomed out.
+    pub outline: f32,
+}
+
+impl ViewParams {
+    pub fn from_camera(camera: &Camera) -> Self {
+        let scale = camera.metres_per_pixel();
+        let [x0, z0, x1, z1] = camera.ground_bounds(CULL_MARGIN);
+        Self {
+            chunks: chunks_in(x0, z0, x1, z1),
+            detail: if scale <= NEAR_METRES_PER_PIXEL {
+                Detail::Near
+            } else {
+                Detail::Far
+            },
+            outline: (scale * OUTLINE_PIXELS).max(OUTLINE),
+        }
+    }
+}
+
+/// Chunks overlapping a ground rectangle in metres, clamped to the map.
+pub fn chunks_in(x0: f32, z0: f32, x1: f32, z1: f32) -> Vec<usize> {
+    let size = (CHUNK_SIDE * CELL_METRES) as f32;
+    let world = (CHUNKS_PER_SIDE * CHUNK_SIDE * CELL_METRES) as f32;
+    if !(x1 >= 0.0 && z1 >= 0.0 && x0 < world && z0 < world) {
+        return Vec::new();
+    }
+    let index = |v: f32| ((v.max(0.0) / size) as u32).min(CHUNKS_PER_SIDE - 1);
+    let (cx0, cx1, cz0, cz1) = (index(x0), index(x1), index(z0), index(z1));
+    (cz0..=cz1)
+        .flat_map(|z| (cx0..=cx1).map(move |x| (z * CHUNKS_PER_SIDE + x) as usize))
+        .collect()
+}
+
+const LOT: f32 = CELL_METRES as f32;
+const FOOTPRINT_HALF: f32 = 7.0;
+const FLOOR_HEIGHT: f32 = 3.0;
+const FLOORS: u64 = 5;
+const SLAB: f32 = 0.6;
+const SCAFFOLD_DEPTH: f32 = 0.8;
+const OUTLINE: f32 = 0.35;
+/// Direction toward the sun, shared with the shader.
+pub const SUN: Vec3 = [-0.5, 0.75, 0.3];
+const SHADOW_REACH: f32 = 0.45;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scene {
+    pub tick: Tick,
+    pub instances: Vec<Instance>,
+    pub pickables: Vec<Pickable>,
+}
+
+fn cell_origin(cell: Cell) -> (f32, f32) {
+    let (x, z) = cell.origin().centimetres();
+    (x as f32 / 100.0, z as f32 / 100.0)
+}
+
+pub(crate) fn boxed(min: Vec3, max: Vec3, key: VisualKey, layer: Layer) -> Instance {
+    Instance {
+        center: [0, 1, 2].map(|a| (min[a] + max[a]) * 0.5),
+        half: [0, 1, 2].map(|a| (max[a] - min[a]) * 0.5),
+        key,
+        layer,
+    }
+}
+
+/// Built floors, derived only from the view tick and project timestamps.
+pub fn floors_built(tick: Tick, started_at: Tick, finish_at: Tick) -> u64 {
+    let total = finish_at.get().saturating_sub(started_at.get()).max(1);
+    let elapsed = tick.get().saturating_sub(started_at.get()).min(total);
+    (FLOORS * elapsed).div_ceil(total).clamp(1, FLOORS)
+}
+
+/// Exposed floor slabs, columns and a stair core, with scaffold on the south
+/// and east faces that look toward the fixed camera. Returns the top height.
+fn construction(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u64) -> f32 {
+    let f = FOOTPRINT_HALF;
+    let frame = |out: &mut Vec<Instance>, min: Vec3, max: Vec3, key| {
+        out.push(boxed(
+            [cx + min[0], min[1], cz + min[2]],
+            [cx + max[0], max[1], cz + max[2]],
+            key,
+            Layer::Opaque,
+        ));
+    };
+    frame(out, [-f, 0.0, -f], [f, SLAB, f], VisualKey::Foundation);
+    let i = f - 1.0;
+    let h = floors as f32 * FLOOR_HEIGHT;
+    for k in 1..=floors {
+        let y = k as f32 * FLOOR_HEIGHT;
+        frame(out, [-i, y - 0.35, -i], [i, y, i], VisualKey::Frame);
+    }
+    let c = 0.3;
+    for x in [-i + c, 0.0, i - c] {
+        for z in [-i + c, 0.0, i - c] {
+            if x != 0.0 || z != 0.0 {
+                frame(
+                    out,
+                    [x - c, SLAB, z - c],
+                    [x + c, h, z + c],
+                    VisualKey::Frame,
+                );
+            }
+        }
+    }
+    frame(
+        out,
+        [-1.5, SLAB, -1.5],
+        [1.5, h + 1.0, 1.5],
+        VisualKey::Frame,
+    );
+
+    let s = i + SCAFFOLD_DEPTH + 0.3;
+    let top = h + 1.2;
+    let (post, rail) = (0.08, 0.05);
+    for t in [-i, -i / 2.0, 0.0, i / 2.0, i, s] {
+        frame(
+            out,
+            [t - post, SLAB, s - post],
+            [t + post, top, s + post],
+            VisualKey::Scaffold,
+        );
+        if t != s {
+            frame(
+                out,
+                [s - post, SLAB, t - post],
+                [s + post, top, t + post],
+                VisualKey::Scaffold,
+            );
+        }
+    }
+    let inner = i + 0.3;
+    for k in 1..=floors {
+        let y = k as f32 * FLOOR_HEIGHT;
+        frame(out, [-i, y - 0.06, inner], [s, y, s], VisualKey::Scaffold);
+        frame(out, [inner, y - 0.06, -i], [s, y, s], VisualKey::Scaffold);
+        let r = y + 1.0;
+        frame(
+            out,
+            [-i, r - rail, s - rail],
+            [s, r + rail, s + rail],
+            VisualKey::Scaffold,
+        );
+        frame(
+            out,
+            [s - rail, r - rail, -i],
+            [s + rail, r + rail, s],
+            VisualKey::Scaffold,
+        );
+    }
+    top
+}
+
+/// Simplified block for distant views: built height plus a scaffold band.
+fn construction_far(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u64) -> f32 {
+    let f = FOOTPRINT_HALF;
+    let h = floors as f32 * FLOOR_HEIGHT;
+    out.push(boxed(
+        [cx - f, 0.0, cz - f],
+        [cx + f, h, cz + f],
+        VisualKey::Frame,
+        Layer::Opaque,
+    ));
+    out.push(boxed(
+        [cx - f, h, cz - f],
+        [cx + f, h + 1.2, cz + f],
+        VisualKey::Scaffold,
+        Layer::Opaque,
+    ));
+    h + 1.2
+}
+
+fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene) {
+    let instances = &mut scene.instances;
+    for s in view.structures_in_chunk(chunk) {
+        let start = instances.len();
+        let (x, z) = cell_origin(s.cell);
+        let (cx, cz) = (x + LOT / 2.0, z + LOT / 2.0);
+        let f = FOOTPRINT_HALF;
+        let top = match s.state {
+            StructureState::UnderConstruction {
+                started_at,
+                finish_at,
+                ..
+            } => {
+                let floors = floors_built(view.tick(), started_at, finish_at);
+                match detail {
+                    Detail::Near => construction(instances, cx, cz, floors),
+                    Detail::Far => construction_far(instances, cx, cz, floors),
+                }
+            }
+            StructureState::Completed { .. } => {
+                let h = FLOORS as f32 * FLOOR_HEIGHT;
+                instances.push(boxed(
+                    [cx - f, 0.0, cz - f],
+                    [cx + f, h, cz + f],
+                    VisualKey::Apartment,
+                    Layer::Opaque,
+                ));
+                h
+            }
+        };
+        let bounds = instances[start..]
+            .iter()
+            .map(Aabb::of)
+            .reduce(Aabb::union)
+            .expect("structure emits geometry");
+        scene.pickables.push(Pickable {
+            bounds,
+            cell: s.cell,
+        });
+        if detail == Detail::Near {
+            let sun = normalize(SUN);
+            let reach = top * SHADOW_REACH / sun[1];
+            let (ox, oz) = (-sun[0] * reach, -sun[2] * reach);
+            instances.push(boxed(
+                [cx - f + ox.min(0.0), 0.01, cz - f + oz.min(0.0)],
+                [cx + f + ox.max(0.0), 0.03, cz + f + oz.max(0.0)],
+                VisualKey::ContactShadow,
+                Layer::Overlay,
+            ));
+        }
+    }
+}
+
+/// Visible chunks only. Land comes from the cache; structures are rebuilt from
+/// the snapshot, so a restored or skipped history draws the same result.
+pub fn build(
+    snapshot: &Snapshot,
+    land: &mut LandCache,
+    params: &ViewParams,
+    selected: Option<Cell>,
+) -> Scene {
+    let view = snapshot.world_view();
+    let mut scene = Scene {
+        tick: view.tick(),
+        instances: Vec::new(),
+        pickables: Vec::new(),
+    };
+    for &chunk in &params.chunks {
+        let tiles = land.chunk(snapshot.map(), snapshot.nations(), chunk);
+        scene.instances.extend_from_slice(tiles);
+        structures(&view, chunk, params.detail, &mut scene);
+    }
+    if let Some(cell) = selected {
+        // The ring grows outward so it never covers the parcel it marks.
+        let (x, z) = cell_origin(cell);
+        let (y0, y1, w) = (0.0, 0.08, params.outline);
+        let (a, b) = (x - w, x + LOT + w);
+        let (c, d) = (z - w, z + LOT + w);
+        for (min, max) in [
+            ([a, y0, c], [b, y1, z]),
+            ([a, y0, z + LOT], [b, y1, d]),
+            ([a, y0, z], [x, y1, z + LOT]),
+            ([x + LOT, y0, z], [b, y1, z + LOT]),
+        ] {
+            scene
+                .instances
+                .push(boxed(min, max, VisualKey::Selection, Layer::Opaque));
+        }
+    }
+    scene
+}
+
+/// Convert a ground point in metres to a cell. Off-map points are rejected.
+pub fn cell_at(x_m: f32, z_m: f32) -> Option<Cell> {
+    let to_cm = |m: f32| {
+        let cm = (f64::from(m) * 100.0).floor();
+        (cm >= f64::from(i32::MIN) && cm <= f64::from(i32::MAX)).then_some(cm as i32)
+    };
+    Some(WorldPosition::from_cm(to_cm(x_m)?, to_cm(z_m)?)?.cell())
+}
+
+/// The closest visible structure wins. Otherwise intersect the ground plane.
+pub fn pick(scene: &Scene, ray: &Ray, ground: Vec3) -> Option<Cell> {
+    scene
+        .pickables
+        .iter()
+        .filter_map(|p| p.bounds.hit(ray).map(|t| (t, p.cell)))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, cell)| cell)
+        .or_else(|| cell_at(ground[0], ground[2]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::Camera;
+
+    #[test]
+    fn cell_and_chunk_boundaries_and_off_map_points() {
+        let c = |x, z| cell_at(x, z).map(|c| c.coordinates());
+        assert_eq!(c(15.999, 0.0), Some((0, 0)));
+        assert_eq!(c(16.0, 16.0), Some((1, 1)));
+        assert_eq!(c(639.99, 0.0), Some((39, 0)));
+        assert_eq!(cell_at(640.0, 0.0).unwrap().chunk_address(), (1, 0));
+        assert_eq!(cell_at(0.0, 640.0).unwrap().chunk_address(), (25, 0));
+        assert_eq!(c(15_999.99, 15_999.99), Some((999, 999)));
+        for (x, z) in [(-0.01, 5.0), (5.0, -0.01), (16_000.0, 5.0), (5.0, 16_000.0)] {
+            assert_eq!(cell_at(x, z), None);
+        }
+        assert_eq!(cell_at(f32::NAN, 0.0), None);
+        assert_eq!(cell_at(f32::INFINITY, 0.0), None);
+    }
+
+    #[test]
+    fn ground_picking_through_the_camera_respects_boundaries() {
+        let scene = Scene {
+            tick: Tick::ZERO,
+            instances: vec![],
+            pickables: vec![],
+        };
+        let cam = Camera::new([640.0, 0.0, 640.0], 30.0, 1200, 800);
+        for (p, expect) in [
+            ([639.95, 0.0, 639.95], (39, 39)),
+            ([640.05, 0.0, 639.95], (40, 39)),
+            ([640.05, 0.0, 640.05], (40, 40)),
+            ([623.95, 0.0, 630.0], (38, 39)),
+        ] {
+            let (px, py) = cam.project(p);
+            let cell = pick(&scene, &cam.ray(px, py), cam.ground_point(px, py)).unwrap();
+            assert_eq!(cell.coordinates(), expect, "{p:?}");
+        }
+        let edge = Camera::new([0.0, 0.0, 0.0], 30.0, 1200, 800);
+        let (px, py) = edge.project([-1.0, 0.0, 3.0]);
+        assert_eq!(
+            pick(&scene, &edge.ray(px, py), edge.ground_point(px, py)),
+            None
+        );
+    }
+
+    #[test]
+    fn roof_occludes_the_ground_behind_it() {
+        // A tall box on (101, 101). Its roof hides ground that belongs to a cell further north-west.
+        let tall = boxed(
+            [1617.0, 0.0, 1617.0],
+            [1631.0, 15.0, 1631.0],
+            VisualKey::Apartment,
+            Layer::Opaque,
+        );
+        let scene = Scene {
+            tick: Tick::ZERO,
+            instances: vec![tall],
+            pickables: vec![Pickable {
+                bounds: Aabb::of(&tall),
+                cell: Cell::new(101, 101).unwrap(),
+            }],
+        };
+        let cam = Camera::new([1624.0, 0.0, 1624.0], 40.0, 1200, 800);
+        let (px, py) = cam.project([1618.0, 15.0, 1618.0]);
+        let ground = cam.ground_point(px, py);
+        assert_ne!(
+            cell_at(ground[0], ground[2]).unwrap().coordinates(),
+            (101, 101)
+        );
+        let hit = pick(&scene, &cam.ray(px, py), ground).unwrap();
+        assert_eq!(hit.coordinates(), (101, 101));
+        // A nearer box in front wins over the roof.
+        let front = boxed(
+            [1633.0, 0.0, 1633.0],
+            [1647.0, 15.0, 1647.0],
+            VisualKey::Apartment,
+            Layer::Opaque,
+        );
+        let mut scene = scene;
+        scene.pickables.push(Pickable {
+            bounds: Aabb::of(&front),
+            cell: Cell::new(102, 102).unwrap(),
+        });
+        let (px, py) = cam.project([1634.0, 5.0, 1634.0]);
+        let ray = cam.ray(px, py);
+        let behind = scene.pickables[0].bounds.hit(&ray);
+        assert!(behind.is_some(), "ray also crosses the far box");
+        assert_eq!(
+            pick(&scene, &ray, cam.ground_point(px, py))
+                .unwrap()
+                .coordinates(),
+            (102, 102)
+        );
+    }
+
+    #[test]
+    fn construction_height_comes_from_ticks() {
+        let t = |n| Tick::ZERO.checked_add(n).unwrap();
+        assert_eq!(floors_built(t(61), t(61), t(141)), 1);
+        assert_eq!(floors_built(t(100), t(61), t(141)), 3);
+        assert_eq!(floors_built(t(141), t(61), t(141)), FLOORS);
+        assert_eq!(floors_built(t(500), t(61), t(141)), FLOORS);
+        assert_eq!(floors_built(t(5), t(5), t(5)), 1);
+    }
+
+    #[test]
+    fn chunk_ranges_cover_borders_and_reject_off_map() {
+        assert_eq!(chunks_in(639.0, 639.0, 641.0, 641.0), vec![0, 1, 25, 26]);
+        assert_eq!(chunks_in(-50.0, -50.0, 10.0, 10.0), vec![0]);
+        assert_eq!(chunks_in(15_990.0, 0.0, 20_000.0, 1.0), vec![24]);
+        assert!(chunks_in(-100.0, 0.0, -1.0, 10.0).is_empty());
+        assert!(chunks_in(16_000.0, 0.0, 16_100.0, 10.0).is_empty());
+        assert_eq!(chunks_in(0.0, 0.0, 16_000.0, 16_000.0).len(), 625);
+    }
+
+    #[test]
+    fn camera_culls_chunks_and_switches_detail() {
+        let home = Camera::new([1608.0, 0.0, 1608.0], 28.0, 1600, 900);
+        let near = ViewParams::from_camera(&home);
+        assert_eq!(near.detail, Detail::Near);
+        assert!(near.chunks.contains(&52) && near.chunks.len() <= 4);
+        let whole = Camera::new([8000.0, 0.0, 8000.0], 7000.0, 1600, 900);
+        let far = ViewParams::from_camera(&whole);
+        assert_eq!(far.detail, Detail::Far);
+        assert_eq!(far.chunks.len(), 625);
+        assert!(far.outline > 16.0, "selection stays visible from afar");
+    }
+}

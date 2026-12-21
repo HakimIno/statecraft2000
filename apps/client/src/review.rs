@@ -1,0 +1,327 @@
+//! Held snapshots, current selection and the scene derived from them.
+use crate::{
+    inspect,
+    land::LandCache,
+    scene::{self, Scene, ViewParams},
+};
+use game_core::grid::Cell;
+use simulation::Snapshot;
+
+pub struct Review {
+    snapshots: Vec<Snapshot>,
+    index: usize,
+    /// Held snapshots share one scenario, so meshed land is shared too.
+    land: LandCache,
+    params: ViewParams,
+    /// Selection is a parcel. It survives snapshot changes and completion.
+    selected: Option<Cell>,
+    scene: Scene,
+}
+
+impl Review {
+    pub fn new(snapshots: Vec<Snapshot>, params: ViewParams, selected: Option<Cell>) -> Self {
+        assert!(!snapshots.is_empty(), "at least one held snapshot");
+        let index = snapshots.len() - 1;
+        let mut land = LandCache::default();
+        let scene = scene::build(&snapshots[index], &mut land, &params, selected);
+        Self {
+            snapshots,
+            index,
+            land,
+            params,
+            selected,
+            scene,
+        }
+    }
+
+    fn rebuild(&mut self) {
+        self.scene = scene::build(
+            &self.snapshots[self.index],
+            &mut self.land,
+            &self.params,
+            self.selected,
+        );
+    }
+
+    pub fn len(&self) -> usize {
+        self.snapshots.len()
+    }
+
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshots[self.index]
+    }
+
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
+    pub fn params(&self) -> &ViewParams {
+        &self.params
+    }
+
+    #[cfg(test)]
+    pub fn selected(&self) -> Option<Cell> {
+        self.selected
+    }
+
+    pub fn show(&mut self, index: usize) -> bool {
+        if index >= self.snapshots.len() || index == self.index {
+            return false;
+        }
+        self.index = index;
+        self.rebuild();
+        true
+    }
+
+    pub fn select(&mut self, cell: Option<Cell>) {
+        if cell != self.selected {
+            self.selected = cell;
+            self.rebuild();
+        }
+    }
+
+    /// Returns true when the visible chunks, detail or outline changed.
+    pub fn set_view(&mut self, params: ViewParams) -> bool {
+        if params == self.params {
+            return false;
+        }
+        self.params = params;
+        self.rebuild();
+        true
+    }
+
+    pub fn describe(&self) -> Option<String> {
+        self.selected
+            .map(|cell| inspect::describe(self.snapshot(), cell))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::Camera;
+    use crate::host::{FeeChange, run_review};
+    use crate::scene::{Detail, VisualKey};
+    use game_core::NationId;
+    use simulation::{DeveloperDecision, Simulation, StructureState};
+
+    const HOLDS: [u64; 3] = [60, 100, 141];
+
+    fn fixture() -> Vec<Snapshot> {
+        let change = FeeChange {
+            nation: NationId::new(1).unwrap(),
+            fee_minor: 2000,
+        };
+        run_review(Simulation::new(42), Some(change), &HOLDS).unwrap()
+    }
+
+    fn site() -> Cell {
+        Cell::new(100, 100).unwrap()
+    }
+
+    fn camera(half_height: f32) -> Camera {
+        Camera::new([1608.0, 0.0, 1608.0], half_height, 1600, 900)
+    }
+
+    fn near() -> ViewParams {
+        ViewParams::from_camera(&camera(28.0))
+    }
+
+    fn keys(scene: &Scene) -> Vec<VisualKey> {
+        scene
+            .instances
+            .iter()
+            .map(|i| i.key)
+            .filter(|k| !matches!(k, VisualKey::Land { .. } | VisualKey::Selection))
+            .collect()
+    }
+
+    #[test]
+    fn three_review_stages_follow_one_parcel() {
+        let held = fixture();
+        assert_eq!(
+            held.iter().map(|s| s.tick().get()).collect::<Vec<_>>(),
+            HOLDS
+        );
+        let mut review = Review::new(held, near(), Some(site()));
+        let home = review.snapshot().nations()[0];
+
+        review.show(0);
+        let proposal = review.snapshot();
+        assert!(matches!(
+            proposal.developer_decision(home),
+            Some(DeveloperDecision::Propose { cell, .. }) if cell == site()
+        ));
+        assert!(proposal.world_view().parcel(site()).occupant.is_none());
+        assert!(
+            keys(review.scene()).is_empty(),
+            "vacant parcel draws only land"
+        );
+        assert!(review.scene().pickables.is_empty());
+
+        review.show(1);
+        let building = review
+            .snapshot()
+            .world_view()
+            .parcel(site())
+            .occupant
+            .unwrap();
+        let StructureState::UnderConstruction {
+            started_at,
+            finish_at,
+            workers,
+        } = building.state
+        else {
+            panic!("expected construction at tick 100");
+        };
+        assert_eq!(workers, 8);
+        assert_eq!(
+            (100 - started_at.get(), finish_at.get() - started_at.get()),
+            (39, 80)
+        );
+        let k = keys(review.scene());
+        assert!(k.contains(&VisualKey::Frame) && k.contains(&VisualKey::Scaffold));
+        assert!(!k.contains(&VisualKey::Apartment));
+        assert_eq!(review.scene().pickables[0].cell, site());
+        assert!(
+            review
+                .describe()
+                .unwrap()
+                .contains("39/80 ticks | 8 workers")
+        );
+
+        review.show(2);
+        let finished = review
+            .snapshot()
+            .world_view()
+            .parcel(site())
+            .occupant
+            .unwrap();
+        assert_eq!(finished.id, building.id);
+        assert!(matches!(
+            finished.state,
+            StructureState::Completed { slots: 10, .. }
+        ));
+        assert_eq!(
+            review.snapshot().nation(home).unwrap().unmet_households(),
+            190
+        );
+        let k = keys(review.scene());
+        assert!(k.contains(&VisualKey::Apartment) && !k.contains(&VisualKey::Scaffold));
+        assert_eq!(
+            review.selected(),
+            Some(site()),
+            "selection stays on the parcel"
+        );
+        let text = review.describe().unwrap();
+        assert!(text.contains("10 slots") && text.contains("unmet households 190"));
+    }
+
+    #[test]
+    fn restored_snapshot_rebuilds_the_same_scene_without_events() {
+        let change = FeeChange {
+            nation: NationId::new(1).unwrap(),
+            fee_minor: 2000,
+        };
+        let mut live = Simulation::new(42);
+        let held = run_review(Simulation::new(42), Some(change), &[100]).unwrap();
+        // Rebuild the same session to tick 100 and restore it from a checkpoint.
+        let actor = game_core::commands::ActorId(
+            live.snapshot()
+                .nation(NationId::new(1).unwrap())
+                .unwrap()
+                .governor
+                .unwrap(),
+        );
+        let sequence = live.next_sequence(actor).unwrap();
+        live.submit(
+            actor,
+            game_core::commands::Request {
+                sequence,
+                execute_at: game_core::Tick::ZERO.next().unwrap(),
+                command: game_core::commands::Command::SetPermitFee {
+                    nation: change.nation,
+                    fee_minor: change.fee_minor,
+                },
+            },
+        )
+        .unwrap();
+        for _ in 0..100 {
+            live.step().unwrap();
+        }
+        let saved = live.checkpoint().unwrap();
+        let restored = Simulation::from_checkpoint(simulation::DEFAULT_SCENARIO, &saved)
+            .unwrap()
+            .snapshot();
+        let (mut a, mut b) = (LandCache::default(), LandCache::default());
+        assert_eq!(
+            scene::build(&restored, &mut a, &near(), Some(site())),
+            scene::build(&held[0], &mut b, &near(), Some(site()))
+        );
+        assert!(
+            scene::build(&restored, &mut a, &near(), None)
+                .instances
+                .iter()
+                .any(|i| i.key == VisualKey::Frame)
+        );
+    }
+
+    #[test]
+    fn out_of_range_snapshot_requests_change_nothing() {
+        let mut review = Review::new(fixture(), near(), None);
+        let before = review.scene().clone();
+        assert!(!review.show(9));
+        assert!(!review.show(review.index()));
+        assert_eq!(review.scene(), &before);
+        assert_eq!(review.len(), 3);
+    }
+
+    #[test]
+    fn far_detail_simplifies_construction_and_keeps_picking() {
+        let mut review = Review::new(fixture(), near(), Some(site()));
+        review.show(1);
+        let near_count = review.scene().instances.len();
+        assert!(review.set_view(ViewParams::from_camera(&camera(400.0))));
+        assert_eq!(review.params().detail, Detail::Far);
+        assert!(
+            !review.set_view(review.params().clone()),
+            "unchanged view keeps the scene"
+        );
+        let scene = review.scene();
+        assert_eq!(scene.pickables.len(), 1);
+        assert_eq!(scene.pickables[0].cell, site());
+        let keys: Vec<_> = scene.instances.iter().map(|i| i.key).collect();
+        assert!(keys.contains(&VisualKey::Frame) && keys.contains(&VisualKey::Scaffold));
+        assert!(!keys.contains(&VisualKey::ContactShadow));
+        let structure = keys
+            .iter()
+            .filter(|k| {
+                matches!(
+                    k,
+                    VisualKey::Frame | VisualKey::Scaffold | VisualKey::Foundation
+                )
+            })
+            .count();
+        assert_eq!(structure, 2);
+        assert!(near_count > 2, "{near_count}");
+    }
+
+    #[test]
+    fn whole_map_stays_batched() {
+        let mut review = Review::new(fixture(), near(), Some(site()));
+        let mut overview = camera(28.0);
+        overview.overview();
+        review.set_view(ViewParams::from_camera(&overview));
+        assert_eq!(review.params().chunks.len(), 625);
+        // About one land box per chunk plus a handful of structures: no box per cell.
+        assert!(
+            review.scene().instances.len() < 1_300,
+            "{}",
+            review.scene().instances.len()
+        );
+    }
+}

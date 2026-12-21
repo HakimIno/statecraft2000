@@ -1,0 +1,194 @@
+//! Territory tiles merged into rectangles per chunk. Land is immutable for a
+//! session, so each chunk is meshed once on first sight and then reused.
+use crate::scene::{Instance, Layer, VisualKey, boxed};
+use game_core::{
+    NationId,
+    grid::{CELL_METRES, CHUNK_COUNT, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell},
+};
+use simulation::WorldMap;
+use std::sync::Arc;
+
+const LAND_DEPTH: f32 = 0.5;
+const SIDE: usize = CHUNK_SIDE as usize;
+
+/// Cell rectangle inside one chunk, in local cell coordinates, end exclusive.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Rect {
+    pub x0: u32,
+    pub z0: u32,
+    pub x1: u32,
+    pub z1: u32,
+    pub key: VisualKey,
+}
+
+fn key(map: &WorldMap, nations: &[NationId], cell: Cell) -> VisualKey {
+    let land = map.land(cell);
+    let palette = nations
+        .iter()
+        .position(|&n| n == land.owner)
+        .map_or(u8::MAX, |i| i as u8);
+    VisualKey::Land {
+        palette,
+        buildable: land.buildable,
+    }
+}
+
+fn chunk_origin(chunk: usize) -> (u32, u32) {
+    let (cx, cz) = (
+        chunk as u32 % CHUNKS_PER_SIDE,
+        chunk as u32 / CHUNKS_PER_SIDE,
+    );
+    (cx * CHUNK_SIDE, cz * CHUNK_SIDE)
+}
+
+/// Greedy merge: widen each unvisited run along X, then extend it along Z
+/// while every cell in the next row matches.
+pub fn rectangles(map: &WorldMap, nations: &[NationId], chunk: usize) -> Vec<Rect> {
+    let (ox, oz) = chunk_origin(chunk);
+    let keys: Vec<VisualKey> = (0..SIDE * SIDE)
+        .map(|i| {
+            let cell = Cell::new(ox + (i % SIDE) as u32, oz + (i / SIDE) as u32);
+            key(map, nations, cell.expect("chunk inside map"))
+        })
+        .collect();
+    let mut used = vec![false; SIDE * SIDE];
+    let mut out = Vec::new();
+    for z in 0..SIDE {
+        for x in 0..SIDE {
+            if used[z * SIDE + x] {
+                continue;
+            }
+            let k = keys[z * SIDE + x];
+            let same = |x: usize, z: usize| !used[z * SIDE + x] && keys[z * SIDE + x] == k;
+            let mut w = 1;
+            while x + w < SIDE && same(x + w, z) {
+                w += 1;
+            }
+            let mut h = 1;
+            while z + h < SIDE && (x..x + w).all(|xx| same(xx, z + h)) {
+                h += 1;
+            }
+            for zz in z..z + h {
+                used[zz * SIDE + x..zz * SIDE + x + w].fill(true);
+            }
+            out.push(Rect {
+                x0: x as u32,
+                z0: z as u32,
+                x1: (x + w) as u32,
+                z1: (z + h) as u32,
+                key: k,
+            });
+        }
+    }
+    out
+}
+
+fn instances(map: &WorldMap, nations: &[NationId], chunk: usize) -> Arc<[Instance]> {
+    let (ox, oz) = chunk_origin(chunk);
+    let m = CELL_METRES as f32;
+    rectangles(map, nations, chunk)
+        .into_iter()
+        .map(|r| {
+            let x = |c: u32| (ox + c) as f32 * m;
+            let z = |c: u32| (oz + c) as f32 * m;
+            boxed(
+                [x(r.x0), -LAND_DEPTH, z(r.z0)],
+                [x(r.x1), 0.0, z(r.z1)],
+                r.key,
+                Layer::Opaque,
+            )
+        })
+        .collect()
+}
+
+pub struct LandCache(Vec<Option<Arc<[Instance]>>>);
+
+impl Default for LandCache {
+    fn default() -> Self {
+        Self(vec![None; CHUNK_COUNT])
+    }
+}
+
+impl LandCache {
+    pub fn chunk(&mut self, map: &WorldMap, nations: &[NationId], chunk: usize) -> &[Instance] {
+        self.0[chunk].get_or_insert_with(|| instances(map, nations, chunk))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use simulation::Simulation;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn rectangles_tile_every_chunk_exactly_and_match_land() {
+        let snapshot = Simulation::new(42).snapshot();
+        let (map, nations) = (snapshot.map(), snapshot.nations());
+        let mut total = 0;
+        for chunk in 0..CHUNK_COUNT {
+            let (ox, oz) = chunk_origin(chunk);
+            let mut covered = vec![0_u8; SIDE * SIDE];
+            let rects = rectangles(map, nations, chunk);
+            total += rects.len();
+            for r in &rects {
+                for z in r.z0..r.z1 {
+                    for x in r.x0..r.x1 {
+                        covered[z as usize * SIDE + x as usize] += 1;
+                        let cell = Cell::new(ox + x, oz + z).unwrap();
+                        assert_eq!(r.key, key(map, nations, cell), "chunk {chunk}");
+                    }
+                }
+            }
+            assert!(
+                covered.iter().all(|&c| c == 1),
+                "chunk {chunk} gap or overlap"
+            );
+        }
+        // About one rectangle per chunk, not one tile per cell.
+        assert!(total < 2 * CHUNK_COUNT, "{total} rectangles");
+    }
+
+    #[test]
+    fn chunk_312_shows_the_four_way_border() {
+        let snapshot = Simulation::new(42).snapshot();
+        let rects = rectangles(snapshot.map(), snapshot.nations(), 312);
+        let keys: BTreeSet<_> = rects
+            .iter()
+            .map(|r| match r.key {
+                VisualKey::Land { palette, buildable } => (palette, buildable),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        // Nations 1 and 2 have their protected strip (rows 490..500) here.
+        // The strips of nations 3 and 4 lie at rows 990..1000, outside this chunk.
+        let expected = BTreeSet::from([
+            (0, true),
+            (0, false),
+            (1, true),
+            (1, false),
+            (2, true),
+            (3, true),
+        ]);
+        assert_eq!(keys, expected);
+        // Local cell (20, 20) is world cell (500, 500): all four owners touch it.
+        let corner: BTreeSet<_> = rects
+            .iter()
+            .filter(|r| (r.x0..=r.x1).contains(&20) && (r.z0..=r.z1).contains(&20))
+            .filter_map(|r| match r.key {
+                VisualKey::Land { palette, .. } => Some(palette),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(corner, BTreeSet::from([0, 1, 2, 3]));
+    }
+
+    #[test]
+    fn cache_meshes_once() {
+        let snapshot = Simulation::new(42).snapshot();
+        let mut cache = LandCache::default();
+        let first = cache.chunk(snapshot.map(), snapshot.nations(), 0).as_ptr();
+        let again = cache.chunk(snapshot.map(), snapshot.nations(), 0).as_ptr();
+        assert_eq!(first, again);
+    }
+}

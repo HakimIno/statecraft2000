@@ -7,11 +7,14 @@ uses one developer and two candidate cells per nation in the default scenario.
 [Local checkpoints](systems/persistence.md) resume queued requests, pending
 policies, active projects and completed housing. The [architecture audit](PHASE_6_5.md)
 records the migration, release measurements and limits. [Parcel and chunk
-queries](systems/world.md) are available. No random draws or graphics yet.
+queries](systems/world.md) are available. No random draws yet.
 
-Task 007 (Phase 7, [roadmap step 6](ROADMAP.md)) has a [3D isometric
-direction](adr/0010-isometric-3d.md). Client implementation has not started.
-The [first review](PHASE_7.md) follows one parcel from proposal to occupancy.
+Task 007 (Phase 7, [roadmap step 6](ROADMAP.md)) follows a [3D isometric
+direction](adr/0010-isometric-3d.md). **7A and 7B are awaiting visual review.**
+The [review client](systems/client.md) shows one parcel at ticks 60, 100 and
+141 with placeholder boxes, picking and offscreen captures. It navigates the
+whole 16 × 16 km map with chunk culling, merged land and two detail levels.
+7C (live pacing) has not started.
 
 ## Working assumptions
 

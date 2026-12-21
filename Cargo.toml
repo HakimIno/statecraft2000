@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/game-core", "crates/simulation", "crates/persistence", "apps/sandbox"]
+members = ["crates/game-core", "crates/simulation", "crates/persistence", "apps/sandbox", "apps/client"]
 resolver = "3"
 
 [workspace.package]
