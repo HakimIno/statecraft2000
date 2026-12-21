@@ -92,3 +92,15 @@ cargo run -p server
 One host serves two remote governors in one process through the same command
 path. The run reports each client's traffic, resyncs and whether its view
 matches the host. See the [network proof](docs/systems/network.md).
+
+## The 20-year term
+
+```sh
+cargo run --release -p simulation --example term_report 2000
+cargo run -p client -- --scenario content/scenarios/term_2000.toml --permit-fee 1 2000 --live
+```
+
+`term_2000.toml` runs from 1 January 2000 to 1 January 2021 with births,
+ageing, deaths and migration every month. The report compares years; the
+client shows the date and population in the governor panel. See
+[population](docs/systems/population.md).

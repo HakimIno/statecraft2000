@@ -143,8 +143,11 @@ impl Panel {
             return;
         };
         ui.heading(format!("Nation {} · Governor", s.nation.get()));
-        let seconds = s.tick.get() as f64 / simulation::TICKS_PER_SECOND as f64;
-        ui.label(format!("Tick {} ({seconds:.1} s)", s.tick.get()));
+        ui.label(format!(
+            "{} · tick {}",
+            game_core::calendar::Date::of(s.tick),
+            s.tick.get()
+        ));
         if let Some(live) = &input.live {
             ui.horizontal(|ui| {
                 let pause = if live.paused { "Resume" } else { "Pause" };
@@ -164,6 +167,31 @@ impl Panel {
         ui.separator();
 
         egui::Grid::new("housing").num_columns(2).show(ui, |ui| {
+            ui.strong("People");
+            ui.end_row();
+            row(ui, "Residents", s.residents);
+            let (children, adults, seniors) = s.cohorts;
+            row(
+                ui,
+                "Children · adults · seniors",
+                format!("{children} · {adults} · {seniors}"),
+            );
+            if let Some(v) = s.vital {
+                row(
+                    ui,
+                    "Births · deaths",
+                    format!("{} · {}", v.births, v.deaths),
+                );
+                row(
+                    ui,
+                    "Arrived · left",
+                    format!(
+                        "{} · {}",
+                        v.arrived_from_nations + v.arrived_from_abroad,
+                        v.left_for_nations + v.left_the_map
+                    ),
+                );
+            }
             ui.strong("Housing");
             ui.end_row();
             row(ui, "Households", s.households);

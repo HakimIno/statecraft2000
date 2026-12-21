@@ -42,13 +42,15 @@ use winit::{
     window::{Window, WindowId},
 };
 
-const USAGE: &str = "usage: client [--permit-fee NATION AMOUNT] [--live | --hold T1,T2,..] \
+const USAGE: &str = "usage: client [--scenario FILE] [--permit-fee NATION AMOUNT] [--live | --hold T1,T2,..] \
 [--focus X Z] [--zoom METRES] [--capture DIR [--panel]] [--size WxH] [--no-assets] [--profile]";
 const HOME_HALF_HEIGHT: f32 = 28.0;
 const DRAG_THRESHOLD: f32 = 4.0;
 const CAPTURE_PIXELS_PER_POINT: f32 = 1.25;
 
 struct Options {
+    /// Scenario text. The policy fixture unless `--scenario` names a file.
+    scenario: String,
     change: Option<FeeChange>,
     holds: Vec<u64>,
     live: bool,
@@ -63,6 +65,7 @@ struct Options {
 
 fn parse() -> Result<Options, Box<dyn Error>> {
     let mut options = Options {
+        scenario: simulation::DEFAULT_SCENARIO.to_owned(),
         change: None,
         holds: vec![60, 100, 141],
         live: false,
@@ -94,6 +97,11 @@ fn parse() -> Result<Options, Box<dyn Error>> {
                     .collect::<Result<_, _>>()?;
             }
             "--live" => options.live = true,
+            "--scenario" => {
+                let path = next("scenario file")?;
+                options.scenario =
+                    std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+            }
             "--focus" => {
                 let (x, z) = (next("focus X")?.parse()?, next("focus Z")?.parse()?);
                 options.focus = Cell::new(x, z).ok_or("focus cell outside map")?;
@@ -146,14 +154,24 @@ fn run() -> Result<(), Box<dyn Error>> {
     if options.profile {
         return profile::run(options.change, options.size, options.no_assets);
     }
+    // Validate once so the live factory below cannot fail.
+    Simulation::from_toml(&options.scenario, None)?;
     let live = if options.live {
-        Some(Live::new(|| Simulation::new(42), options.change)?)
+        let text = options.scenario.clone();
+        Some(Live::new(
+            move || Simulation::from_toml(&text, None).expect("validated scenario"),
+            options.change,
+        )?)
     } else {
         None
     };
     let snapshots = match &live {
         Some(live) => vec![live.snapshot()],
-        None => host::run_review(Simulation::new(42), options.change, &options.holds)?,
+        None => host::run_review(
+            Simulation::from_toml(&options.scenario, None)?,
+            options.change,
+            &options.holds,
+        )?,
     };
     let (w, h) = options.size;
     let camera = Camera::new(focus_point(options.focus), options.half_height, w, h);

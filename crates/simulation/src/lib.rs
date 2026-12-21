@@ -24,7 +24,7 @@ pub use construction::Project;
 pub use developer::DeveloperDecision;
 pub use economy::Escrow;
 pub use policy::{PendingFee, PermitFee, PermitRules};
-pub use population::Employment;
+pub use population::{Carries, Demography, Employment, POPULATION_INTERVAL, Vital};
 use scenario::Scenario;
 pub use scenario::{Material, Nation, Stock};
 pub use town::{Opening, OpeningId, Town, Use};
@@ -35,6 +35,8 @@ pub const TICKS_PER_SECOND: u64 = 20;
 const DEVELOPER_INTERVAL: NonZeroU64 = NonZeroU64::new(TICKS_PER_SECOND).unwrap();
 
 pub const DEFAULT_SCENARIO: &str = include_str!("../../../content/scenarios/four_nations.toml");
+/// The 20-year term with calendar-scaled durations and population dynamics.
+pub const TERM_SCENARIO: &str = include_str!("../../../content/scenarios/term_2000.toml");
 
 pub struct Simulation {
     scenario_source: Box<str>,
@@ -75,6 +77,7 @@ impl Simulation {
         self.begin_tick(next);
         self.process_commands(next);
         self.advance_housing(next);
+        self.advance_population(next);
         self.tick = next;
         if next.is_due(DEVELOPER_INTERVAL) {
             self.decide_housing();

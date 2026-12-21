@@ -56,7 +56,7 @@ have stable visual keys.
 
 ## Known tuning debt
 
-Construction takes 80 ticks, which is eight days at the proposed calendar.
-Fee delay, cooldown, investment horizon and construction time must be rescaled
-to calendar time in step 10. Today these values are chosen only for readable
-tests.
+`term_2000.toml` scales durations to the calendar since step 10.
+`four_nations.toml` keeps 80-tick construction and 40-tick delays for readable
+tests, and is not meant for play. The developer's cash and material stock
+only fall, because sale proceeds and production arrive in steps 12 and 13.

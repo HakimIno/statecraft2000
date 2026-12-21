@@ -77,6 +77,13 @@ columns, a core and scaffold. Built floors come from the view tick and the
 project's start and finish ticks. Only `StructureState::Completed` draws the
 finished block. Every structure stays inside its 16 × 16 m lot.
 
+## Scenarios
+
+`--scenario FILE` loads another scenario for review, live play, the baseline
+and captures. Without it the client uses the policy fixture. The panel header
+shows the calendar date. Its People section shows residents and cohorts, and,
+when population changes, births, deaths, arrivals and departures.
+
 ## Opening city
 
 Opening homes use the apartment key and vary from three to six floors by

@@ -16,6 +16,11 @@ pub struct ProjectSummary {
 pub struct NationSummary {
     pub tick: Tick,
     pub nation: NationId,
+    pub residents: u32,
+    /// Children, adults and seniors.
+    pub cohorts: (u32, u32, u32),
+    /// Births, deaths, arrivals and departures since tick zero, when population changes.
+    pub vital: Option<simulation::Vital>,
     pub households: u32,
     pub housing_slots: u32,
     pub unmet_households: u32,
@@ -47,6 +52,9 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
     Some(NationSummary {
         tick,
         nation,
+        residents: n.residents,
+        cohorts: (n.children, n.adults(), n.seniors),
+        vital: n.demography.map(|d| d.vital),
         households: n.households,
         housing_slots: n.housing_slots,
         unmet_households: n.unmet_households(),

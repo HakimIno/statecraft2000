@@ -12,3 +12,7 @@ toml = { version = "1.1", default-features = false, features = ["std", "parse", 
 [[bench]]
 name = "late_game"
 harness = false
+
+[[bench]]
+name = "term"
+harness = false

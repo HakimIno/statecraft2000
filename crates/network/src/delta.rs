@@ -98,6 +98,9 @@ mod tests {
     fn nation(id: u32, slots: u32) -> NationView {
         NationView {
             id: NationId::new(id).unwrap(),
+            residents: 300,
+            children: 0,
+            seniors: 0,
             households: 100,
             housing_slots: slots,
             workers: 10,

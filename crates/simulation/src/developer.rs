@@ -1,4 +1,5 @@
 use crate::{Nation, Simulation, WorldMap, town::Town};
+use game_core::grid::CELLS_PER_SIDE;
 use game_core::{
     Tick,
     commands::{ActorId, Rejection},
@@ -18,6 +19,9 @@ pub(crate) struct HousingRules {
     pub cooldown_ticks: u64,
     pub expected_per_slot_minor: u64,
     pub minimum_margin_minor: u64,
+    /// Construction takes workers from regular jobs instead of only idle ones.
+    #[serde(default)]
+    pub hires_from_jobs: bool,
     pub developers: [Developer; 4],
 }
 
@@ -26,7 +30,11 @@ pub(crate) struct HousingRules {
 pub(crate) struct Developer {
     pub nation_id: u32,
     pub actor: NonZeroU32,
+    #[serde(default)]
     sites: Vec<Site>,
+    /// Expands at load to every eligible cell in the rectangle.
+    #[serde(default)]
+    site_area: Option<SiteArea>,
     #[serde(skip)]
     priority: Vec<usize>,
 }
@@ -42,6 +50,73 @@ impl Developer {
 pub(crate) struct Site {
     pub cell: Cell,
     pub risk_minor: u64,
+    /// Area sites rank by distance to the town centre. Listed sites rank 0.
+    #[serde(skip)]
+    rank: u32,
+}
+
+#[derive(Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SiteArea {
+    min: [u32; 2],
+    end: [u32; 2],
+    risk_minor: u64,
+}
+
+impl SiteArea {
+    /// Owned, buildable cells that are not opening lots, district gaps or listed
+    /// sites, nearest the town centre first, then row-major.
+    fn expand(
+        &self,
+        n: &Nation,
+        map: &WorldMap,
+        town: &Town,
+        listed: &[Site],
+    ) -> Result<Vec<Site>, String> {
+        let [x0, z0] = self.min;
+        let [x1, z1] = self.end;
+        if x0 >= x1 || z0 >= z1 || x1 > CELLS_PER_SIDE || z1 > CELLS_PER_SIDE {
+            return Err("invalid site_area min/end cell bounds".into());
+        }
+        let (cx, cz) = if town.is_empty() {
+            (u64::from(x0 + x1) / 2, u64::from(z0 + z1) / 2)
+        } else {
+            let (sx, sz) = town.iter().fold((0_u64, 0_u64), |(sx, sz), o| {
+                let (x, z) = o.cell.coordinates();
+                (sx + u64::from(x), sz + u64::from(z))
+            });
+            (sx / town.len() as u64, sz / town.len() as u64)
+        };
+        let listed: std::collections::BTreeSet<_> =
+            listed.iter().map(|s| s.cell.coordinates()).collect();
+        let mut cells: Vec<_> = (z0..z1)
+            .flat_map(|z| (x0..x1).map(move |x| (x, z)))
+            .filter(|xz| !listed.contains(xz))
+            .map(|(x, z)| Cell::new(x, z).expect("validated area"))
+            .filter(|&c| {
+                map.land(c)
+                    == crate::Land {
+                        owner: n.id,
+                        buildable: true,
+                    }
+            })
+            .filter(|&c| town.at(c).is_none() && !town.is_gap(c))
+            .collect();
+        cells.sort_by_key(|c| {
+            let (x, z) = c.coordinates();
+            let d = u64::from(x).abs_diff(cx).pow(2) + u64::from(z).abs_diff(cz).pow(2);
+            (d, z, x)
+        });
+        Ok(cells
+            .into_iter()
+            .enumerate()
+            .map(|(rank, cell)| Site {
+                cell,
+                risk_minor: self.risk_minor,
+                rank: rank as u32,
+            })
+            .collect())
+    }
 }
 
 impl HousingRules {
@@ -110,15 +185,21 @@ impl HousingRules {
                 }
             }
         }
-        // Only risk and coordinates distinguish sites under the v1 rules.
+        // Listed sites rank by risk and coordinates as under the v1 rules.
         // Land eligibility is immutable. Validate the entire grant before filtering.
-        for developer in &mut self.developers {
+        for (i, developer) in self.developers.iter_mut().enumerate() {
             developer.sites.retain(|site| map.land(site.cell).buildable);
+            if let Some(area) = &developer.site_area {
+                let more = area
+                    .expand(&nations[i], map, &towns[i], &developer.sites)
+                    .map_err(|e| format!("housing.developers[{i}]: {e}"))?;
+                developer.sites.extend(more);
+            }
             developer.priority = (0..developer.sites.len()).collect();
             developer.priority.sort_unstable_by_key(|&index| {
                 let site = &developer.sites[index];
                 let (x, z) = site.cell.coordinates();
-                (site.risk_minor, z, x)
+                (site.risk_minor, site.rank, z, x)
             });
         }
         Ok(())

@@ -1,0 +1,69 @@
+//! Yearly population and housing report for the 20-year term.
+//! `cargo run --release -p simulation --example term_report [FEE]` lowers
+//! nation 1's permit fee to FEE at tick 1 when given.
+use game_core::{
+    Tick,
+    calendar::{Date, TERM_END},
+    commands::{ActorId, Command, Request},
+};
+use simulation::{Simulation, TERM_SCENARIO};
+
+fn main() {
+    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).expect("term scenario");
+    let snapshot = sim.snapshot();
+    let home = snapshot.nations()[0];
+    if let Some(fee) = std::env::args().nth(1) {
+        let governor = snapshot.nation(home).unwrap().governor.unwrap();
+        let request = Request {
+            sequence: 1,
+            execute_at: Tick::ZERO.next().unwrap(),
+            command: Command::SetPermitFee {
+                nation: home,
+                fee_minor: fee.parse().expect("fee in minor units"),
+            },
+        };
+        sim.submit(ActorId(governor), request).expect("admitted");
+    }
+    println!(
+        "date        nation residents children adults seniors households slots unmet workers jobs avail buildings births deaths in out"
+    );
+    let mut printed = 0;
+    loop {
+        let s = sim.snapshot();
+        let date = Date::of(s.tick());
+        let every = std::env::var("YEARS")
+            .ok()
+            .and_then(|y| y.parse().ok())
+            .unwrap_or(1);
+        if (date.year - 2000).is_multiple_of(every) && date.year >= printed {
+            printed = date.year + 1;
+            for &id in s.nations() {
+                let n = s.nation(id).unwrap();
+                let v = n.demography.unwrap_or_default().vital;
+                println!(
+                    "{date} {:>6} {:>9} {:>8} {:>6} {:>7} {:>10} {:>5} {:>5} {:>7} {:>4} {:>5} {:>9} {:>6} {:>6} {:>3} {:>3}",
+                    id.get(),
+                    n.residents,
+                    n.children,
+                    n.adults(),
+                    n.seniors,
+                    n.households,
+                    n.housing_slots,
+                    n.unmet_households(),
+                    n.workers,
+                    n.jobs,
+                    n.employment().available,
+                    n.buildings.len(),
+                    v.births,
+                    v.deaths,
+                    v.arrived_from_nations + v.arrived_from_abroad,
+                    v.left_for_nations + v.left_the_map,
+                );
+            }
+        }
+        if s.tick() >= TERM_END {
+            break;
+        }
+        sim.step().unwrap();
+    }
+}

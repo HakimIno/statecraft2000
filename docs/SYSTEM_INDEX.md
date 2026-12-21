@@ -12,7 +12,7 @@ and source link when a system acquires implementation details worth documenting.
 | Session, stable IDs, tick phases | [Simulation](agents/SIMULATION.md) | [Implementation](systems/simulation.md), [order](contracts/SIMULATION_ORDER.md), [owners](contracts/STATE_OWNERSHIP.md) |
 | Map, land and scenario input | [Simulation](agents/SIMULATION.md) | [World](systems/world.md), [schema](contracts/DATA_SCHEMA.md) |
 | Accounts, resource flows, activity | [Economy](agents/ECONOMY.md) | [Accounting](contracts/STATE_OWNERSHIP.md) |
-| Cohorts, employment, housing demand | [Population](agents/POPULATION.md) | [Owners](contracts/STATE_OWNERSHIP.md) |
+| Cohorts, employment, housing demand, calendar | [Population](agents/POPULATION.md) | [Population](systems/population.md), [owners](contracts/STATE_OWNERSHIP.md) |
 | Government permissions and policy timing | [Policy](agents/POLICY.md) | [Permit fee](systems/policy.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
 | Development rights, project lifecycle | [Construction](agents/CONSTRUCTION.md) | [Housing](systems/construction.md), [owners](contracts/STATE_OWNERSHIP.md), [events](contracts/EVENTS.md) |
 | Developer choices and future planners | [Game AI](agents/GAME_AI.md) | [Investment](systems/construction.md), [commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
@@ -42,3 +42,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0012 • Governor panel with egui](adr/0012-governor-panel-ui.md)
 - [0013 • Opening city as immutable scenario layout](adr/0013-opening-city.md)
 - [0014 • Loopback networking proof](adr/0014-loopback-networking.md)
+- [0015 • Calendar and cohort population](adr/0015-calendar-and-population.md)

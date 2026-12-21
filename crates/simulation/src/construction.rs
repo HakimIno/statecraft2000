@@ -73,11 +73,23 @@ impl Simulation {
         }
         let site = site.ok_or(Rejection::NoEligibleSite)?;
         self.scenario.check_site(i, n, site.cell)?;
-        let demand = n.unmet_households();
+        // With population dynamics, homes for migrants that vacant jobs would draw count too.
+        let latent = self
+            .scenario
+            .population
+            .as_ref()
+            .map_or(0, |p| p.latent_households(n));
+        let demand = n.unmet_households().saturating_add(latent);
         if demand == 0 {
             return Err(Rejection::NoDemand);
         }
-        if n.employment().available < rules.workers {
+        // A funded project may draw workers away from regular jobs when the rules allow it.
+        let free = if rules.hires_from_jobs {
+            n.workers - n.employment().construction
+        } else {
+            n.employment().available
+        };
+        if free < rules.workers {
             return Err(Rejection::InsufficientWorkers);
         }
         n.housing_slots

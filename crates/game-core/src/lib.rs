@@ -2,6 +2,7 @@
 
 use std::num::{NonZeroU32, NonZeroU64};
 
+pub mod calendar;
 pub mod commands;
 pub mod grid;
 pub mod view;
@@ -44,6 +45,14 @@ impl Tick {
 
     pub fn checked_add(self, ticks: u64) -> Option<Self> {
         self.0.checked_add(ticks).map(Self)
+    }
+
+    /// For constants. Panics at compile time on overflow.
+    pub const fn checked_add_const(self, ticks: u64) -> Self {
+        match self.0.checked_add(ticks) {
+            Some(t) => Self(t),
+            None => panic!("tick overflow"),
+        }
     }
 
     /// Periodic work starts after initialization, even for an interval of one.

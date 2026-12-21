@@ -2,15 +2,18 @@
 
 ## Employment and investment
 
-[Population](../../crates/simulation/src/population.rs) derives regular jobs
-filled as the smaller of jobs and eligible workers. A live project employs
-its reserved workers. The remainder is available. Unmet households equal
+[Population](population.md) keeps a live project's reserved workers first,
+then fills regular jobs from the remaining workers. The remainder is
+available. A project needs that many available workers, or with
+`hires_from_jobs` any workers not already on construction. Unmet households equal
 households minus completed slots, floored at zero. These counts reflect each
 commit immediately and are read at every economic evaluation.
 
 Every 20 ticks a [developer](../../crates/simulation/src/developer.rs) compares
 its permitted sites with waiting. Expected proceeds equal the smaller of
-unmet households and new slots times the configured proceeds per slot.
+demand and new slots times the configured proceeds per slot. Demand is unmet
+households, plus [latent households](population.md#interaction-with-housing)
+when population dynamics are on.
 Subtract material cost, wages, the active permit fee and the site's risk
 allowance. Require at least the configured minimum margin. Choose the best
 eligible margin and break ties by lowest Z then X. Risk and expected proceeds
@@ -19,7 +22,10 @@ start relative to the last completion.
 
 Only risk varies by site in v1. Within a nation the highest feasible margin
 therefore belongs to the lowest-risk vacant buildable site. After validating
-all grants, rank those sites by risk, Z and X. Advance a cursor past completed
+all grants, rank those sites by risk, Z and X. A `site_area` adds every
+eligible cell of its rectangle, except opening lots and gaps between town
+blocks, ranked by distance to the town centre after listed sites of the same
+risk. Advance a cursor past completed
 cells only. Never skip a site for a temporary fee, shortage or cooldown.
 When deadline arithmetic overflows, preserve v1's last applicable refusal
 in authored order. [ADR 0009](../adr/0009-indexed-housing.md) lists changes

@@ -31,6 +31,17 @@ It sets positive `home_slots`, `workplace_jobs` and `block_cells`, and one
 many owned, buildable lots. A developer site cannot be an opening lot.
 Without the table, capacities are totals with no structures.
 
+The optional `[population]` table enables [monthly demography and
+migration](../systems/population.md). Its yearly rates are parts per million,
+each at most 1,000,000. A cohort's deaths and ageing together stay within that
+bound. `migrant_household` has at least one adult. Each nation then lists
+`children` and `seniors`, which must leave adults for at least its workers.
+Without the table, those keys must be absent or zero.
+
+In `[housing]`, a developer may give a `site_area` of `min`, `end` and
+`risk_minor` instead of, or besides, `sites`. Optional `hires_from_jobs`
+lets construction draw workers from regular jobs.
+
 - Supply four unique positive 32-bit nation IDs. Input order is immaterial.
   Residents, households, eligible workers, jobs, housing slots and stock units
   are unsigned 32-bit counts. Households and workers cannot exceed residents.

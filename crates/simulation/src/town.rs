@@ -50,6 +50,8 @@ pub struct Opening {
 pub struct Town {
     structures: Vec<Opening>,
     chunks: BTreeMap<usize, BTreeMap<usize, usize>>,
+    /// District bounds and block size, for the gaps kept open between blocks.
+    layout: Option<([u32; 2], [u32; 2], u32)>,
 }
 
 impl Town {
@@ -78,6 +80,18 @@ impl Town {
             .into_iter()
             .flat_map(|entries| entries.values())
             .map(|&index| &self.structures[index])
+    }
+
+    /// A cell in the one-cell gaps between the district's blocks. Gaps stay
+    /// open for future roads, so development areas skip them.
+    pub fn is_gap(&self, cell: Cell) -> bool {
+        let Some(([x0, z0], [x1, z1], block)) = self.layout else {
+            return false;
+        };
+        let (x, z) = cell.coordinates();
+        (x0..x1).contains(&x)
+            && (z0..z1).contains(&z)
+            && ((x - x0) % (block + 1) == block || (z - z0) % (block + 1) == block)
     }
 
     pub fn slots(&self) -> u64 {
@@ -162,6 +176,7 @@ impl TownRules {
                         }
                 });
             let town = &mut towns[i];
+            town.layout = Some((d.min, d.end, rules.block_cells));
             for (index, cell) in (0..needed).zip(lots) {
                 let use_ = if index < homes {
                     Use::Housing {
@@ -218,11 +233,20 @@ mod tests {
         let first = snapshot.town(snapshot.nations()[0]).unwrap();
         let cells: Vec<_> = first.iter().take(5).map(|o| o.cell.coordinates()).collect();
         assert_eq!(cells, [(60, 80), (61, 80), (62, 80), (63, 80), (65, 80)]);
+        for gap in [(64, 80), (60, 84), (99, 119)] {
+            let cell = Cell::new(gap.0, gap.1).unwrap();
+            assert!(first.at(cell).is_none() && first.is_gap(cell), "{gap:?}");
+        }
+        assert!(!first.is_gap(Cell::new(60, 80).unwrap()));
         assert!(
-            first.at(Cell::new(64, 80).unwrap()).is_none(),
-            "street column"
+            !first.is_gap(Cell::new(104, 84).unwrap()),
+            "outside the district"
         );
-        assert!(first.at(Cell::new(60, 84).unwrap()).is_none(), "street row");
+        assert!(
+            first.at(Cell::new(98, 118).unwrap()).is_none(),
+            "unused lot"
+        );
+        assert!(!first.is_gap(Cell::new(98, 118).unwrap()));
     }
 
     #[test]

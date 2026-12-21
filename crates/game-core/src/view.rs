@@ -23,6 +23,9 @@ pub struct View {
 #[serde(deny_unknown_fields)]
 pub struct NationView {
     pub id: NationId,
+    pub residents: u32,
+    pub children: u32,
+    pub seniors: u32,
     pub households: u32,
     pub housing_slots: u32,
     pub workers: u32,

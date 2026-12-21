@@ -27,7 +27,11 @@ reconcile with its slot and job totals. The client draws and inspects them.
 **Step 9 (networking proof) is awaiting review.** A [loopback
 host](systems/network.md) serves two remote governors through the same command
 path, filters private accounts per governor, routes receipts to their issuer
-and resynchronizes lost or stale views. Step 10 (calendar and growth) is next.
+and resynchronizes lost or stale views. **Step 10 (calendar and growth) is awaiting review.** Ten ticks are one
+day from 1 January 2000. With the [population](systems/population.md) table,
+cohorts are born, age, die and migrate monthly. Developers build for
+unhoused and latent households across a site area. The `term_2000.toml`
+scenario runs the 20-year term. Step 11 (roads, districts and zoning) is next.
 
 ## Working assumptions
 

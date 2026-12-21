@@ -58,6 +58,9 @@ fn nation_view(n: &Nation, private: Option<Option<DeveloperDecision>>) -> Nation
     let fee = n.permit_fee;
     NationView {
         id: n.id,
+        residents: n.residents,
+        children: n.children,
+        seniors: n.seniors,
         households: n.households,
         housing_slots: n.housing_slots,
         workers: n.workers,

@@ -1,6 +1,7 @@
 use crate::{
     Buildings, PermitFee, PermitRules, Project,
     developer::HousingRules,
+    population::{Demography, PopulationRules},
     town::{Town, TownRules},
     world::{Region, WorldMap},
 };
@@ -17,6 +18,7 @@ struct Definition {
     permit_fee: Option<PermitRules>,
     housing: Option<HousingRules>,
     town: Option<TownRules>,
+    population: Option<PopulationRules>,
     nations: [Nation; 4],
     regions: Vec<Region>,
 }
@@ -51,6 +53,13 @@ pub struct Nation {
     #[serde(skip)]
     pub buildings: Buildings,
     pub residents: u32,
+    /// Ages 0–17 and 65+. Adults are the rest. Required with `[population]`.
+    #[serde(default)]
+    pub children: u32,
+    #[serde(default)]
+    pub seniors: u32,
+    #[serde(skip)]
+    pub demography: Option<Demography>,
     pub households: u32,
     pub workers: u32,
     pub jobs: u32,
@@ -75,6 +84,7 @@ pub(crate) struct Scenario {
     pub housing: Option<HousingRules>,
     /// Opening structures by nation slot. Immutable after load.
     pub towns: [Town; 4],
+    pub population: Option<PopulationRules>,
 }
 
 impl Scenario {
@@ -140,6 +150,11 @@ impl Scenario {
         }
         let map = WorldMap::load(def.nations.each_ref().map(|n| n.id), &def.regions)?;
         let towns = TownRules::build(def.town.as_mut(), &def.nations, &map)?;
+        if let Some(population) = &mut def.population {
+            population.validate(&mut def.nations)?;
+        } else if def.nations.iter().any(|n| n.children > 0 || n.seniors > 0) {
+            return Err("nations: children and seniors require a [population] table".into());
+        }
         if let Some(housing) = &mut def.housing {
             housing.validate(&def.nations, &map, &towns, def.material.price_minor)?;
         }
@@ -150,6 +165,7 @@ impl Scenario {
                 permit_fee: def.permit_fee,
                 housing: def.housing,
                 towns,
+                population: def.population,
             },
             def.nations,
             def.seed,
