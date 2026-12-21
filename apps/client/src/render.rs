@@ -1,5 +1,6 @@
 //! Instanced terrain patches, trees, structures and overlays. Owns no gameplay state.
 mod foliage;
+mod materials;
 use crate::{
     camera::Camera,
     models::{CATALOG, Model, ModelVertex},
@@ -128,6 +129,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Brace { up, east } => 8 + u32::from(up) + 2 * u32::from(east),
             VisualKey::Road => 3,
             VisualKey::TreeShadow => 4,
+            VisualKey::ContactShadow => 13,
             VisualKey::Apartment => 5,
             VisualKey::Workplace | VisualKey::Factory | VisualKey::Clinic => 6,
             // Quarter turns for the model shader.
@@ -282,6 +284,7 @@ pub struct Renderer {
     format: wgpu::TextureFormat,
     samples: u32,
     shadows: Shadows,
+    materials: wgpu::BindGroup,
     shadow_solid: wgpu::RenderPipeline,
     shadow_tree: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
@@ -310,7 +313,12 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, samples: u32) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("boxes"),
             source: wgpu::ShaderSource::Wgsl(include_str!("boxes.wgsl").into()),
@@ -366,6 +374,7 @@ impl Renderer {
             ],
         });
         let shadows = Shadows::new(device);
+        let (surface_layout, materials) = materials::upload(device, queue);
         let depth_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("caster"),
             bind_group_layouts: &[Some(&layout)],
@@ -373,11 +382,11 @@ impl Renderer {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("lit scene"),
-            bind_group_layouts: &[Some(&layout), Some(&shadows.layout)],
+            bind_group_layouts: &[Some(&layout), Some(&shadows.layout), Some(&surface_layout)],
             immediate_size: 0,
         });
         let vertex_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-        let model_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 7 => Float32x4];
+        let model_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 7 => Float32x4, 8 => Float32x3, 9 => Float32x4];
         let instance_attrs = wgpu::vertex_attr_array![2 => Float32x3, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Uint32];
         let pipeline = |vs: &str, fs: Option<&str>, overlay: bool| {
             let model = vs.starts_with("vs_model");
@@ -509,6 +518,7 @@ impl Renderer {
                     .collect()
             }),
             shadows,
+            materials,
             cube: Mesh::new(device, cube()),
             grid: Mesh::new(device, grid()),
             tree: Mesh::new(device, foliage::tree(false)),
@@ -557,7 +567,7 @@ impl Renderer {
             // Depth32Float plus an optional multisampled colour target, 4 bytes each.
             pixels * 4 * if t.msaa.is_some() { 2 } else { 1 }
         });
-        instances + mesh + targets + shadows::BYTES
+        instances + mesh + targets + shadows::BYTES + materials::BYTES
     }
 
     fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
@@ -730,6 +740,7 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_bind_group(1, &self.shadows.textures, &[]);
+            pass.set_bind_group(2, &self.materials, &[]);
             pass.set_vertex_buffer(1, self.instances.slice(..));
             let b = &self.batches;
             let draw = |pass: &mut wgpu::RenderPass<'_>,
