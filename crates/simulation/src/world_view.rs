@@ -1,11 +1,18 @@
 //! Read-only local world queries. No renderer, asset, account or transport state.
-use crate::{Building, Land, Project, Snapshot};
+use crate::{Building, Land, Opening, OpeningId, Project, Snapshot, Use};
 use game_core::{NationId, Tick, commands::RequestId, grid::Cell};
 
-/// The same gameplay identity spans the project and its finished building.
+/// Opening structures come from the scenario. Built ones keep their request ID
+/// from project to finished building.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum StructureId {
+    Opening(OpeningId),
+    Request(RequestId),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Structure {
-    pub id: RequestId,
+    pub id: StructureId,
     pub owner: NationId,
     pub cell: Cell,
     pub state: StructureState,
@@ -18,9 +25,13 @@ pub enum StructureState {
         finish_at: Tick,
         workers: u32,
     },
+    /// Housing. Opening homes report completion at tick zero.
     Completed {
         completed_at: Tick,
         slots: u32,
+    },
+    Workplace {
+        jobs: u32,
     },
 }
 
@@ -29,7 +40,7 @@ impl Structure {
         Self {
             owner,
             cell: p.cell,
-            id: p.id,
+            id: StructureId::Request(p.id),
             state: StructureState::UnderConstruction {
                 started_at: p.started_at,
                 finish_at: p.finish_at,
@@ -42,10 +53,25 @@ impl Structure {
         Self {
             owner,
             cell: b.cell,
-            id: b.id,
+            id: StructureId::Request(b.id),
             state: StructureState::Completed {
                 completed_at: b.completed_at,
                 slots: b.slots,
+            },
+        }
+    }
+
+    fn opening(o: &Opening) -> Self {
+        Self {
+            owner: o.id.nation,
+            cell: o.cell,
+            id: StructureId::Opening(o.id),
+            state: match o.use_ {
+                Use::Housing { slots } => StructureState::Completed {
+                    completed_at: Tick::ZERO,
+                    slots,
+                },
+                Use::Work { jobs } => StructureState::Workplace { jobs },
             },
         }
     }
@@ -76,11 +102,13 @@ impl WorldView<'_> {
     pub fn parcel(&self, cell: Cell) -> Parcel {
         let land = self.0.map().land(cell);
         let n = self.0.nation(land.owner).expect("validated territory");
+        let town = self.0.town(land.owner).expect("validated territory");
         let occupant = n
             .project
             .filter(|p| p.cell == cell)
             .map(|p| Structure::project(n.id, p))
-            .or_else(|| n.buildings.at(cell).map(|b| Structure::building(n.id, b)));
+            .or_else(|| n.buildings.at(cell).map(|b| Structure::building(n.id, b)))
+            .or_else(|| town.at(cell).map(Structure::opening));
         Parcel {
             cell,
             land,
@@ -88,18 +116,27 @@ impl WorldView<'_> {
         }
     }
 
-    /// Nation order, then completed cells in row-major order, then a current project.
+    /// Nation order. Within a nation: opening structures, then completed
+    /// buildings, each in local row-major order, then a current project.
     /// Chunks may cross borders. Out-of-range indices yield an empty iterator.
     pub fn structures_in_chunk(&self, chunk: usize) -> impl Iterator<Item = Structure> + '_ {
-        self.0.nations.iter().flat_map(move |n| {
-            let active = n
-                .project
-                .filter(|p| p.cell.chunk_address().0 == chunk)
-                .map(|p| Structure::project(n.id, p));
-            n.buildings
-                .in_chunk(chunk)
-                .map(move |b| Structure::building(n.id, b))
-                .chain(active)
-        })
+        self.0
+            .nations
+            .iter()
+            .zip(&self.0.scenario.towns)
+            .flat_map(move |(n, town)| {
+                let active = n
+                    .project
+                    .filter(|p| p.cell.chunk_address().0 == chunk)
+                    .map(|p| Structure::project(n.id, p));
+                town.in_chunk(chunk)
+                    .map(Structure::opening)
+                    .chain(
+                        n.buildings
+                            .in_chunk(chunk)
+                            .map(move |b| Structure::building(n.id, b)),
+                    )
+                    .chain(active)
+            })
     }
 }

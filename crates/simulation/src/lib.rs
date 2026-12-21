@@ -13,6 +13,7 @@ mod economy;
 mod policy;
 mod population;
 mod scenario;
+mod town;
 mod world;
 mod world_view;
 pub use buildings::Buildings;
@@ -25,8 +26,9 @@ pub use policy::{PendingFee, PermitFee, PermitRules};
 pub use population::Employment;
 use scenario::Scenario;
 pub use scenario::{Material, Nation, Stock};
+pub use town::{Opening, OpeningId, Town, Use};
 pub use world::{Building, Land, LandCounts, WorldMap};
-pub use world_view::{Parcel, Structure, StructureState, WorldView};
+pub use world_view::{Parcel, Structure, StructureId, StructureState, WorldView};
 
 pub const TICKS_PER_SECOND: u64 = 20;
 const DEVELOPER_INTERVAL: NonZeroU64 = NonZeroU64::new(TICKS_PER_SECOND).unwrap();
@@ -127,6 +129,14 @@ impl Snapshot {
             .iter()
             .position(|&n| n == id)
             .and_then(|i| self.decisions[i])
+    }
+
+    /// Opening homes and workplaces. Empty for scenarios without a town.
+    pub fn town(&self, id: NationId) -> Option<&Town> {
+        self.nations()
+            .iter()
+            .position(|&n| n == id)
+            .map(|i| &self.scenario.towns[i])
     }
 
     pub fn map(&self) -> &WorldMap {

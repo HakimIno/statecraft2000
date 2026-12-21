@@ -136,13 +136,22 @@ mod tests {
         ViewParams::from_camera(&camera(28.0))
     }
 
+    /// Structure keys drawn on the site's lot. Neighbouring opening
+    /// buildings and their shadows are excluded.
     fn keys(scene: &Scene) -> Vec<VisualKey> {
+        let (x, z) = site().coordinates();
+        let lot = |v: f32, cell: u32| (v / 16.0).floor() as u32 == cell;
         scene
             .instances
             .iter()
+            .filter(|i| lot(i.center[0], x) && lot(i.center[2], z))
             .map(|i| i.key)
             .filter(|k| !matches!(k, VisualKey::Land { .. } | VisualKey::Selection))
             .collect()
+    }
+
+    fn site_pickables(scene: &Scene) -> usize {
+        scene.pickables.iter().filter(|p| p.cell == site()).count()
     }
 
     #[test]
@@ -166,7 +175,7 @@ mod tests {
             keys(review.scene()).is_empty(),
             "vacant parcel draws only land"
         );
-        assert!(review.scene().pickables.is_empty());
+        assert_eq!(site_pickables(review.scene()), 0);
 
         review.show(1);
         let building = review
@@ -191,7 +200,7 @@ mod tests {
         let k = keys(review.scene());
         assert!(k.contains(&VisualKey::Frame) && k.contains(&VisualKey::Scaffold));
         assert!(!k.contains(&VisualKey::Apartment));
-        assert_eq!(review.scene().pickables[0].cell, site());
+        assert_eq!(site_pickables(review.scene()), 1);
         assert!(
             review
                 .describe()
@@ -297,9 +306,8 @@ mod tests {
             "unchanged view keeps the scene"
         );
         let scene = review.scene();
-        assert_eq!(scene.pickables.len(), 1);
-        assert_eq!(scene.pickables[0].cell, site());
-        let keys: Vec<_> = scene.instances.iter().map(|i| i.key).collect();
+        assert_eq!(site_pickables(scene), 1);
+        let keys = keys(scene);
         assert!(keys.contains(&VisualKey::Frame) && keys.contains(&VisualKey::Scaffold));
         assert!(!keys.contains(&VisualKey::ContactShadow));
         let structure = keys
@@ -322,9 +330,16 @@ mod tests {
         overview.overview();
         review.set_view(ViewParams::from_camera(&overview));
         assert_eq!(review.params().chunks.len(), 625);
-        // About one land box per chunk plus a handful of structures: no box per cell.
+        // About one land box per chunk plus one box per structure: no box per cell.
+        let snapshot = review.snapshot();
+        let structures: usize = snapshot
+            .nations()
+            .iter()
+            .map(|&n| snapshot.town(n).unwrap().len() + 1)
+            .sum();
+        assert!(structures > 1_900);
         assert!(
-            review.scene().instances.len() < 1_300,
+            review.scene().instances.len() < 1_300 + structures,
             "{}",
             review.scene().instances.len()
         );

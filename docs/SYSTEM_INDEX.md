@@ -1,7 +1,8 @@
 # System index
 
 Read [current state](CURRENT_STATE.md) for what exists. Use [vision](VISION.md)
-for gameplay intent and [roadmap](ROADMAP.md) for acceptance. Add a system page
+for gameplay intent and [roadmap](ROADMAP.md) for acceptance. The [first complete
+game](FIRST_GAME.md) drafts the steps after the roadmap. Add a system page
 and source link when a system acquires implementation details worth documenting.
 
 | Task | Role | Read next |
@@ -39,3 +40,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0010 • Isometric view of a 3D city](adr/0010-isometric-3d.md)
 - [0011 • Review client and its graphics dependencies](adr/0011-client-dependencies.md)
 - [0012 • Governor panel with egui](adr/0012-governor-panel-ui.md)
+- [0013 • Opening city as immutable scenario layout](adr/0013-opening-city.md)

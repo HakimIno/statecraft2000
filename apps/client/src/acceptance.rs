@@ -13,7 +13,7 @@ use crate::{
     ui,
 };
 use game_core::{Tick, commands::Rejection, grid::Cell};
-use simulation::{DeveloperDecision, Simulation, StructureState};
+use simulation::{DeveloperDecision, Simulation, StructureState, Use};
 use std::{collections::BTreeSet, time::Duration};
 
 fn site() -> Cell {
@@ -70,6 +70,42 @@ fn first_playable_scenario_through_the_client() {
     for palette in 0..4 {
         assert!(land.contains(&(palette, true)) && land.contains(&(palette, false)));
     }
+    // Opening homes and workplaces stand on the map and account for every slot and job.
+    for &n in start.nations() {
+        let (town, nation) = (start.town(n).unwrap(), start.nation(n).unwrap());
+        assert_eq!(town.slots(), u64::from(nation.housing_slots));
+        assert_eq!(town.jobs(), u64::from(nation.jobs));
+    }
+    let drawn = |key| map.instances.iter().filter(|i| i.key == key).count();
+    let towns: usize = start
+        .nations()
+        .iter()
+        .map(|&n| start.town(n).unwrap().len())
+        .sum();
+    assert_eq!(
+        drawn(VisualKey::Apartment) + drawn(VisualKey::Workplace),
+        towns
+    );
+    let workplace = start
+        .town(home)
+        .unwrap()
+        .iter()
+        .find(|o| matches!(o.use_, Use::Work { .. }))
+        .unwrap();
+    let (x, z) = workplace.cell.coordinates();
+    let centre = [x as f32 * 16.0 + 8.0, 3.0, z as f32 * 16.0 + 8.0];
+    let street = Camera::new(centre, 60.0, 1600, 900);
+    let local = scene::build(
+        &start,
+        &mut LandCache::default(),
+        &ViewParams::from_camera(&street),
+        None,
+    );
+    let (px, py) = street.project(centre);
+    let picked = scene::pick(&local, &street.ray(px, py), street.ground_point(px, py));
+    assert_eq!(picked, Some(workplace.cell));
+    let text = crate::inspect::describe(&start, workplace.cell);
+    assert!(text.contains("workplace | 50 jobs | opening"), "{text}");
 
     // 2. Baseline: unmet demand and idle workers, but the developer waits on margin.
     run_to(&mut live, 20);

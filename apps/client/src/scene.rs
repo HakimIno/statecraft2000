@@ -9,7 +9,7 @@ use game_core::{
     Tick,
     grid::{CELL_METRES, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, WorldPosition},
 };
-use simulation::{Snapshot, StructureState, WorldView};
+use simulation::{Snapshot, StructureId, StructureState, WorldView};
 
 /// Asset key. Independent of entity, nation and definition IDs.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -23,6 +23,7 @@ pub enum VisualKey {
     Frame,
     Scaffold,
     Apartment,
+    Workplace,
     ContactShadow,
     Selection,
 }
@@ -159,6 +160,8 @@ const FOOTPRINT_HALF: f32 = 7.0;
 const FLOOR_HEIGHT: f32 = 3.0;
 const FLOORS: u64 = 5;
 const SLAB: f32 = 0.6;
+const WORKPLACE_HALF: f32 = 7.0;
+const WORKPLACE_FLOORS: u64 = 2;
 const SCAFFOLD_DEPTH: f32 = 0.8;
 const OUTLINE: f32 = 0.35;
 /// Direction toward the sun, shared with the shader.
@@ -292,6 +295,14 @@ fn construction_far(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u64) -> f
     h + 1.2
 }
 
+/// Visual only: opening homes vary from 3 to 6 floors by cell, so the
+/// skyline is stable across runs without any gameplay meaning.
+fn opening_floors(cell: Cell) -> u64 {
+    let (x, z) = cell.coordinates();
+    let mixed = (x.wrapping_mul(73_856_093) ^ z.wrapping_mul(19_349_663)) >> 4;
+    3 + u64::from(mixed % 4)
+}
+
 fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene) {
     let instances = &mut scene.instances;
     for s in view.structures_in_chunk(chunk) {
@@ -312,11 +323,25 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
                 }
             }
             StructureState::Completed { .. } => {
-                let h = FLOORS as f32 * FLOOR_HEIGHT;
+                let floors = match s.id {
+                    StructureId::Opening(_) => opening_floors(s.cell),
+                    StructureId::Request(_) => FLOORS,
+                };
+                let h = floors as f32 * FLOOR_HEIGHT;
                 instances.push(boxed(
                     [cx - f, 0.0, cz - f],
                     [cx + f, h, cz + f],
                     VisualKey::Apartment,
+                    Layer::Opaque,
+                ));
+                h
+            }
+            StructureState::Workplace { .. } => {
+                let (w, h) = (WORKPLACE_HALF, WORKPLACE_FLOORS as f32 * FLOOR_HEIGHT);
+                instances.push(boxed(
+                    [cx - w, 0.0, cz - w],
+                    [cx + w, h, cz + w],
+                    VisualKey::Workplace,
                     Layer::Opaque,
                 ));
                 h

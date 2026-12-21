@@ -35,6 +35,19 @@ fn city(origin: usize, spacing: usize) -> String {
         }
     }
     assert_eq!(nation, 4);
+    // Opening towns move to a strip that neither site grid uses, so the
+    // workload and site count match the Phase 6.5 measurements.
+    for (from, to) in [
+        ([60, 80, 100, 120], [440, 0, 490, 40]),
+        ([560, 80, 600, 120], [940, 0, 990, 40]),
+        ([60, 580, 100, 620], [440, 500, 490, 540]),
+        ([560, 580, 600, 620], [940, 500, 990, 540]),
+    ] {
+        let district =
+            |[x0, z0, x1, z1]: [u32; 4]| format!("min = [{x0}, {z0}]\nend = [{x1}, {z1}]");
+        assert!(input.contains(&district(from)));
+        input = input.replace(&district(from), &district(to));
+    }
     input
 }
 

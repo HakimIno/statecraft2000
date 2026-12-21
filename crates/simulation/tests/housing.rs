@@ -5,6 +5,18 @@ use game_core::{
 };
 use simulation::{DEFAULT_SCENARIO, DeveloperDecision, Nation, Simulation};
 
+/// Totals-only scenario for tests that tune capacities freely. The town only
+/// realizes the same totals as buildings and is covered by its own tests.
+fn without_town() -> String {
+    let start = DEFAULT_SCENARIO
+        .find("# Opening homes and workplaces")
+        .unwrap();
+    let end = DEFAULT_SCENARIO.find("# Stocks are whole units").unwrap();
+    let mut text = DEFAULT_SCENARIO.to_string();
+    text.replace_range(start..end, "");
+    text
+}
+
 fn home() -> NationId {
     NationId::new(1).unwrap()
 }
@@ -180,7 +192,7 @@ fn lower_fees_cannot_override_market_or_site_constraints() {
             Rejection::NoEligibleSite,
         ),
     ] {
-        let text = DEFAULT_SCENARIO.replacen(from, to, 1);
+        let text = without_town().replacen(from, to, 1);
         let mut sim = Simulation::from_toml(&text, None).unwrap();
         change(&mut sim, 2000);
         advance(&mut sim, 41);

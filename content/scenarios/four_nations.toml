@@ -40,6 +40,34 @@ nation_id = 4
 actor = 204
 sites = [{ cell = [610, 600], risk_minor = 2000 }, { cell = [600, 600], risk_minor = 1000 }]
 
+# Opening homes and workplaces fill each district row by row, homes first.
+# Blocks of 4 × 4 lots are separated by one-cell gaps. Each nation's
+# housing_slots and jobs must be whole multiples of the unit sizes.
+[town]
+home_slots = 10
+workplace_jobs = 50
+block_cells = 4
+
+[[town.districts]]
+nation_id = 1
+min = [60, 80]
+end = [100, 120]
+
+[[town.districts]]
+nation_id = 2
+min = [560, 80]
+end = [600, 120]
+
+[[town.districts]]
+nation_id = 3
+min = [60, 580]
+end = [100, 620]
+
+[[town.districts]]
+nation_id = 4
+min = [560, 580]
+end = [600, 620]
+
 # Stocks are whole units. All cash values use minor currency units.
 [material]
 key = "construction_material"

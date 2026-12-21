@@ -14,7 +14,8 @@ Numbering describes build order. See [current state](CURRENT_STATE.md) for progr
 | 6 | [Phase 7 • 3D isometric client](PHASE_7.md) | Inspect the four nations, change the policy, see the decision and watch the site become housing. |
 | 7 | Early networking proof | Run one host and two loopback clients through the existing command path. Reject cross-nation control and resynchronize a stale view. |
 
-Step 7 follows the playable slice and precedes broader gameplay expansion. Use one
+Step 7 follows the playable slice and precedes broader gameplay expansion.
+The [first complete game](FIRST_GAME.md) drafts the steps after it. Use one
 versioned baseline and a small change message. Defer lobby, production transport,
 reconnection infrastructure and replacement AI. Defer warfare, diplomacy and
 political systems until the civilian loop works.

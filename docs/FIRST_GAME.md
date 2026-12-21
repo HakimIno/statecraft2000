@@ -1,0 +1,62 @@
+# First complete game
+
+**Adopted on 21 December 2026.** This plan continues the [roadmap](ROADMAP.md)
+after Phase 7. It defines the first version that can be played from start to
+finish. [Current state](CURRENT_STATE.md) tracks the active step.
+
+## Target
+
+One player governs one of four nations from January 2000 to December 2020.
+Three AI governors run the others under the same rules and command path. The
+player zones land, sets taxes and fees, funds public works and balances a
+budget. Households, companies and developers decide for themselves. At the end
+of the term every nation receives a score, and the result explains why.
+
+- **Length.** Ten ticks are one day, so the term spans about 73,000 ticks. At
+  20 ticks per second that is about 61 minutes at 1× speed, 30 minutes at 2×
+  and 15 minutes at 4×. Pause is always available.
+- **Score.** Housed households, employment, real household income, treasury
+  balance and debt, compared with the nation's own start and with the other
+  nations. Each component is shown during play, not only at the end.
+- **Loss.** A nation that cannot pay its obligations for a set period enters
+  a fiscal crisis. If it does not recover, its term ends early.
+- **Out of scope.** War, diplomacy beyond simple trade, elections and
+  production chains longer than one step.
+
+## Steps
+
+Each step leaves a headless acceptance test and a visible client change. The
+existing rules still apply: integer ticks, stable IDs, one owner per field, and
+every actor going through `Simulation::submit`.
+
+| Step | Name | Deliverable and exit check |
+| --- | --- | --- |
+| 8 | Visible city | Turn the opening housing and workplaces into buildings on parcels with stable IDs and deterministic placement. Slots and jobs come from buildings, and totals reconcile with the old fixture. The client shows each nation's starting city. |
+| 9 | Networking proof | Roadmap step 7, unchanged: one host and two loopback clients. Doing it now verifies the command path before more systems depend on it. |
+| 10 | Calendar and growth | Map ticks to dates. Cohorts grow, age and move between nations in response to housing, jobs and income. Demand appears without scripting. A headless 20-year run stays within the tick budget. |
+| 11 | Roads, districts and zoning | The player draws roads and zones. Developers score parcels by zone and access. A zoning change moves where building happens, and an unreachable parcel is never chosen. |
+| 12 | Budget and public works | Add property and income taxes, maintenance and borrowing. The player commissions roads and one public service through the existing construction lifecycle. Every account reconciles. |
+| 13 | Companies and jobs | Commercial and industrial developers build workplaces on the same investment rule as housing. Firms produce construction material and sell it between nations at a posted price. |
+| 14 | AI governors | Rule-based governors read the same views and submit the same commands as the player. Four AI nations complete a full term headless with identical replays. |
+| 15 | Game frame | Start screen, nation choice, speed controls, save slots, warnings, score panel and an end-of-term report. A tester plays a complete term without developer tools. |
+| 16 | Art and feel | Replace placeholder boxes with the [art direction](art/phase-7-riverside.png), add sound and tune readability. No simulation changes. |
+
+Step 16 can start in parallel after step 11, when buildings, roads and zones
+have stable visual keys.
+
+## Decisions
+
+1. The term is 20 years, about an hour at 1× speed.
+2. The score is a single index. Its components are always visible, and the
+   end-of-term report ranks each one.
+3. The networking proof stays at step 9, before systems that depend on the
+   command path multiply.
+4. Borrowing is in scope. An unresolved fiscal crisis ends a nation's term.
+5. The first game has one AI difficulty.
+
+## Known tuning debt
+
+Construction takes 80 ticks, which is eight days at the proposed calendar.
+Fee delay, cooldown, investment horizon and construction time must be rescaled
+to calendar time in step 10. Today these values are chosen only for readable
+tests.

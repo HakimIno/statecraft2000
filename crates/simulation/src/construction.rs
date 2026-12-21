@@ -72,7 +72,7 @@ impl Simulation {
             return Err(Rejection::Cooldown);
         }
         let site = site.ok_or(Rejection::NoEligibleSite)?;
-        self.scenario.map.check_site(n, site.cell)?;
+        self.scenario.check_site(i, n, site.cell)?;
         let demand = n.unmet_households();
         if demand == 0 {
             return Err(Rejection::NoDemand);

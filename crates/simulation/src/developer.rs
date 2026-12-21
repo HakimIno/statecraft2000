@@ -1,4 +1,4 @@
-use crate::{Nation, Simulation, WorldMap};
+use crate::{Nation, Simulation, WorldMap, town::Town};
 use game_core::{
     Tick,
     commands::{ActorId, Rejection},
@@ -49,6 +49,7 @@ impl HousingRules {
         &mut self,
         nations: &[Nation; 4],
         map: &WorldMap,
+        towns: &[Town; 4],
         price: u64,
     ) -> Result<(), String> {
         if self.slots == 0
@@ -100,6 +101,11 @@ impl HousingRules {
                 if map.land(site.cell).owner != n.id || !seen.insert(site.cell.coordinates()) {
                     return Err(format!(
                         "housing.developers[{i}]: foreign or duplicate site"
+                    ));
+                }
+                if towns[i].at(site.cell).is_some() {
+                    return Err(format!(
+                        "housing.developers[{i}]: site is an opening building lot"
                     ));
                 }
             }

@@ -37,7 +37,10 @@ labor, capital and stock, a low fee, one-tick construction and a one-tick
 cooldown. All four make decisions and complete projects in sync. Hold the
 previous snapshot through each step. Verify 4,096 completions, first sites,
 cash, inventory and exact checkpoint replay. The dense variant concentrates
-each nation's 1,024 writes in one chunk to stress copy-on-write.
+each nation's 1,024 writes in one chunk to stress copy-on-write. Since step 8
+the bench moves each [opening town](adr/0013-opening-city.md) to a strip that
+the site grid never uses. On 21 December 2026 it measured 30.4 ms per run
+(76.4 ms dense) with no step over 50 ms.
 
 Baseline is `83a410d` with the benchmark file and its Cargo target added.
 Measurements used macOS x86_64, Intel Core i7-9750H at 2.60 GHz, Rust 1.98.0.

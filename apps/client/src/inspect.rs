@@ -1,7 +1,7 @@
 //! Parcel inspection text. Re-queried from each snapshot so a stale selection
 //! always reports current state.
 use game_core::grid::Cell;
-use simulation::{DeveloperDecision, Snapshot, StructureState};
+use simulation::{DeveloperDecision, Snapshot, StructureId, StructureState};
 
 pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
     let view = snapshot.world_view();
@@ -22,7 +22,10 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
     match parcel.occupant {
         None => text.push_str(" | vacant"),
         Some(s) => {
-            let id = format!("request {}:{}", s.id.actor.0, s.id.sequence);
+            let id = match s.id {
+                StructureId::Request(r) => format!("request {}:{}", r.actor.0, r.sequence),
+                StructureId::Opening(o) => format!("opening {}", o.index),
+            };
             text.push_str(&match s.state {
                 StructureState::UnderConstruction {
                     started_at,
@@ -33,6 +36,11 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
                     tick.saturating_sub(started_at.get()),
                     finish_at.get() - started_at.get()
                 ),
+                StructureState::Completed { slots, .. }
+                    if matches!(s.id, StructureId::Opening(_)) =>
+                {
+                    format!(" | housing | {slots} slots | {id}")
+                }
                 StructureState::Completed {
                     completed_at,
                     slots,
@@ -40,6 +48,7 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
                     " | housing completed at tick {} | {slots} slots | {id}",
                     completed_at.get()
                 ),
+                StructureState::Workplace { jobs } => format!(" | workplace | {jobs} jobs | {id}"),
             });
         }
     }

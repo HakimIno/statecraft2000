@@ -24,6 +24,13 @@ assigned territory. Lists may be empty. Check buildability at proposal time.
 Project quantities, duration, cooldown, wage, expected proceeds per slot and
 minimum margin are positive. Reject overflowing costs or gross estimates.
 
+The optional `[town]` table places the [opening city](../systems/world.md#opening-city).
+It sets positive `home_slots`, `workplace_jobs` and `block_cells`, and one
+`[[town.districts]]` rectangle per nation. Each nation's `housing_slots` and
+`jobs` must be multiples of the unit sizes, and its district must hold that
+many owned, buildable lots. A developer site cannot be an opening lot.
+Without the table, capacities are totals with no structures.
+
 - Supply four unique positive 32-bit nation IDs. Input order is immaterial.
   Residents, households, eligible workers, jobs, housing slots and stock units
   are unsigned 32-bit counts. Households and workers cannot exceed residents.

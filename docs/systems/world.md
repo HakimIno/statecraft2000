@@ -22,9 +22,10 @@ Terrain elevation remains future work.
 Use [Snapshot::world_view](../../crates/simulation/src/world_view.rs) at a
 completed tick. `parcel(cell)` returns immutable land and an optional occupant.
 One parcel currently covers one cell. `structures_in_chunk(index)` visits
-all nations in ID order, then each nation's completed structures in local
-row-major order followed by its active project if present. Invalid chunk
-indices return no structures. Project and building share a request ID.
+all nations in ID order. For each nation it yields opening structures, then
+completed buildings, each in local row-major order, then the active project if
+present. Invalid chunk indices return no structures. Project and building
+share a request ID. Opening structures use their nation and placement index.
 Keep the view's tick with selection results.
 
 [Buildings](../../crates/simulation/src/buildings.rs) stores completion order
@@ -33,6 +34,18 @@ Snapshots share untouched pages and chunks. An append may copy both small
 directories, the current page and the affected chunk. The active project
 already identifies its reserved cell. No second reservation table is needed.
 See [border and resume coverage](../../crates/simulation/tests/world_view.rs).
+
+## Opening city
+
+[The town generator](../../crates/simulation/src/town.rs) turns each nation's
+opening `housing_slots` and `jobs` into homes of 10 slots and workplaces of
+50 jobs. It fills the nation's district row by row in 4 × 4 blocks with
+one-cell gaps between blocks, homes first. The fixture districts span 40 × 40
+cells next to each developer's sites, and the towns use 392 to 572 lots.
+The layout is immutable scenario data, shared by every snapshot and rebuilt
+from the scenario text on restore. See [ADR 0013](../adr/0013-opening-city.md).
+`snapshot.town(nation)` lists the structures. Slots and jobs reconcile with the
+nation totals, and built housing adds to them.
 
 ## Initialization
 

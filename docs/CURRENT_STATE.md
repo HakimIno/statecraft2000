@@ -18,8 +18,13 @@ A live mode paces the session at 20 ticks per second with pause and site
 following. A governor panel submits fee changes through the command path and
 compares the result with an unchanged-policy baseline. An acceptance test
 repeats the playable scenario through the client, and an offscreen profile
-records frame times, draw calls, memory and instances. Once reviewed, Phase 7
-is complete and the next step is the early networking proof.
+records frame times, draw calls, memory and instances.
+
+The [first complete game](FIRST_GAME.md) plan is adopted. **Step 8 (visible
+city) is awaiting review.** Each nation's opening homes and workplaces stand
+on the map as [immutable scenario structures](adr/0013-opening-city.md) that
+reconcile with its slot and job totals. The client draws and inspects them.
+Step 9 (networking proof) is next.
 
 ## Working assumptions
 

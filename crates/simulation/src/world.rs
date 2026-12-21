@@ -18,13 +18,23 @@ pub struct Building {
     pub output_minor: u64,
 }
 
-impl WorldMap {
-    pub(crate) fn check_site(&self, nation: &Nation, cell: Cell) -> Result<(), Rejection> {
-        let land = self.land(cell);
+impl crate::Scenario {
+    /// `i` is the nation's slot. Opening lots are excluded from grants at load,
+    /// but every occupant layer is still checked here.
+    pub(crate) fn check_site(
+        &self,
+        i: usize,
+        nation: &Nation,
+        cell: Cell,
+    ) -> Result<(), Rejection> {
+        let land = self.map.land(cell);
         if land.owner != nation.id || !land.buildable {
             return Err(Rejection::NoEligibleSite);
         }
-        if nation.buildings.at(cell).is_some() || nation.project.is_some_and(|p| p.cell == cell) {
+        if self.towns[i].at(cell).is_some()
+            || nation.buildings.at(cell).is_some()
+            || nation.project.is_some_and(|p| p.cell == cell)
+        {
             return Err(Rejection::Occupied);
         }
         Ok(())

@@ -77,6 +77,13 @@ columns, a core and scaffold. Built floors come from the view tick and the
 project's start and finish ticks. Only `StructureState::Completed` draws the
 finished block. Every structure stays inside its 16 × 16 m lot.
 
+## Opening city
+
+Opening homes use the apartment key and vary from three to six floors by
+cell. The height is visual only. Workplaces are two-floor blocks with their
+own key. Inspection names each structure as opening or request and reports
+its slots or jobs.
+
 ## Validation and profile
 
 [The acceptance test](../../apps/client/src/acceptance.rs) repeats the

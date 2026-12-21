@@ -43,6 +43,7 @@ impl Palette {
         map.insert(VisualKey::Frame, srgb(0xb4b2ac, 1.0));
         map.insert(VisualKey::Scaffold, srgb(0xd9a521, 1.0));
         map.insert(VisualKey::Apartment, srgb(0xd8c8b0, 1.0));
+        map.insert(VisualKey::Workplace, srgb(0x9aa7b4, 1.0));
         map.insert(VisualKey::ContactShadow, [0.0, 0.0, 0.0, 0.35]);
         map.insert(VisualKey::Selection, srgb(0xf2f2ee, 1.0));
         Self(map)
@@ -61,7 +62,11 @@ mod tests {
     fn missing_keys_fall_back_without_hiding_anything() {
         let empty = Palette::empty();
         let full = Palette::placeholder();
-        for key in [VisualKey::Apartment, VisualKey::Scaffold] {
+        for key in [
+            VisualKey::Apartment,
+            VisualKey::Workplace,
+            VisualKey::Scaffold,
+        ] {
             assert_eq!(empty.resolve(key), FALLBACK);
             assert_ne!(full.resolve(key), FALLBACK);
         }

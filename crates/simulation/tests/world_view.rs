@@ -98,3 +98,49 @@ fn blocked_low_risk_land_is_filtered_before_ranking() {
             .is_some()
     );
 }
+
+#[test]
+fn opening_structures_share_chunks_with_built_housing_in_contract_order() {
+    use simulation::{StructureId, Use};
+    let input = DEFAULT_SCENARIO.replace("initial_minor = 10000", "initial_minor = 2000");
+    let mut sim = Simulation::from_toml(&input, None).unwrap();
+    let opening = sim.snapshot();
+    let home = opening.nations()[0];
+    let town = opening.town(home).unwrap();
+    let workplace = town
+        .iter()
+        .find(|o| matches!(o.use_, Use::Work { .. }))
+        .unwrap();
+    let parcel = opening.world_view().parcel(workplace.cell);
+    let occupant = parcel.occupant.unwrap();
+    assert_eq!(occupant.id, StructureId::Opening(workplace.id));
+    assert_eq!(occupant.state, StructureState::Workplace { jobs: 50 });
+    assert!(
+        parcel.land.buildable,
+        "permission and occupancy are independent"
+    );
+
+    let site = Cell::new(100, 100).unwrap();
+    let chunk = site.chunk_address().0;
+    for _ in 0..141 {
+        sim.step().unwrap();
+    }
+    let done = sim.snapshot();
+    let local: Vec<_> = done.world_view().structures_in_chunk(chunk).collect();
+    let built = local
+        .iter()
+        .position(|s| matches!(s.id, StructureId::Request(_)))
+        .unwrap();
+    assert_eq!(local[built].cell, site);
+    assert_eq!(built, town.in_chunk(chunk).count(), "openings come first");
+    assert!(
+        local[..built]
+            .iter()
+            .all(|s| matches!(s.id, StructureId::Opening(_)))
+    );
+    assert_eq!(
+        done.nation(home).unwrap().housing_slots as u64,
+        town.slots() + 10,
+        "slots reconcile with every home on the map"
+    );
+}

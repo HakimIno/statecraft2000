@@ -1,6 +1,7 @@
 use crate::{
     Buildings, PermitFee, PermitRules, Project,
     developer::HousingRules,
+    town::{Town, TownRules},
     world::{Region, WorldMap},
 };
 use game_core::NationId;
@@ -15,6 +16,7 @@ struct Definition {
     material: Material,
     permit_fee: Option<PermitRules>,
     housing: Option<HousingRules>,
+    town: Option<TownRules>,
     nations: [Nation; 4],
     regions: Vec<Region>,
 }
@@ -71,6 +73,8 @@ pub(crate) struct Scenario {
     pub material: Material,
     pub permit_fee: Option<PermitRules>,
     pub housing: Option<HousingRules>,
+    /// Opening structures by nation slot. Immutable after load.
+    pub towns: [Town; 4],
 }
 
 impl Scenario {
@@ -135,8 +139,9 @@ impl Scenario {
             }
         }
         let map = WorldMap::load(def.nations.each_ref().map(|n| n.id), &def.regions)?;
+        let towns = TownRules::build(def.town.as_mut(), &def.nations, &map)?;
         if let Some(housing) = &mut def.housing {
-            housing.validate(&def.nations, &map, def.material.price_minor)?;
+            housing.validate(&def.nations, &map, &towns, def.material.price_minor)?;
         }
         Ok((
             Self {
@@ -144,6 +149,7 @@ impl Scenario {
                 material: def.material,
                 permit_fee: def.permit_fee,
                 housing: def.housing,
+                towns,
             },
             def.nations,
             def.seed,
