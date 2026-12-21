@@ -1,17 +1,17 @@
 # Current state
 
-**Task 003 complete.** The [headless sandbox](../README.md) loads a validated
-four-nation [world](systems/world.md) with land ownership, building eligibility,
-population, job and housing capacity, opening cash accounts and material stocks.
-Only time changes during the 200 steps. No random draws, graphics or benchmarks yet.
+**Task 004 complete.** The [headless sandbox](../README.md) supports a delayed
+[housing permit fee](systems/policy.md) in the four-nation [world](systems/world.md).
+The local host submits validated commands and reads receipts, facts and updated
+balances. No developer decisions, random draws, graphics or benchmarks yet.
 
-Next is Task 004, [roadmap step 3](ROADMAP.md). Add actor grants, validated
-commands and a delayed policy change with a balanced administration payment.
+Next is Task 005, [roadmap step 4](ROADMAP.md). Start with employment and unmet
+housing demand, then evaluate developer proposals and funded timed construction.
 
 ## Working assumptions
 
 - The example assigns four equal territories with a protected strip in each.
-  Plan for one governor per nation until shared governance is needed.
+  Each nation has one governor in the policy fixture.
 - Test one housing permit fee. Use household slots, construction jobs, one
   material and explicit opening endowments. Omit debt, migration and recurring
   production from this experiment.
@@ -22,10 +22,9 @@ commands and a delayed policy change with a balanced administration payment.
 
 | Decide before | Question | Lead |
 | --- | --- | --- |
-| First transactions | Which display currency and minor unit scale? | Economy |
+| Currency display | Which display currency and minor unit scale? | Economy |
 | Random draws and saves | Which generator and content identity scheme? | Simulation |
-| First commands | Which future tick window, sequence retention and actor permission model? | Simulation and network |
-| Policy experiment | Confirm first lever, delay, costs, decision threshold, expected return horizon and conversion of ticks to calendar time. | Policy, economy and game AI |
+| Policy experiment | Tune fee, delay, costs, investment threshold, return horizon and conversion of ticks to calendar time. | Policy, economy and game AI |
 | Save and host proofs | Which codecs, compatibility policy, transport and replication granularity? | Architect and network |
 | Performance sign-off | Which reference hardware, fixture sizes and regression thresholds? | Performance and QA |
 

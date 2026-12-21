@@ -163,3 +163,37 @@ impl Simulation {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn revoked_grant_blocks_a_previously_admitted_request() {
+        let mut sim = Simulation::new(42);
+        let actor = ActorId(sim.nations[0].governor.unwrap());
+        let command = Command::SetPermitFee {
+            nation: sim.nations[0].id,
+            fee_minor: 0,
+        };
+        sim.submit(
+            actor,
+            Request {
+                sequence: 1,
+                execute_at: Tick::ZERO.next().unwrap(),
+                command,
+            },
+        )
+        .unwrap();
+        // Simulate a host grant change between admission and execution.
+        Arc::make_mut(&mut sim.nations)[0].governor = None;
+        let before = sim.snapshot();
+        sim.step().unwrap();
+        assert_eq!(
+            sim.receipt(actor, 1).unwrap().outcome,
+            Err(Rejection::Unauthorized)
+        );
+        assert_eq!(sim.nations, before.nations);
+        assert!(sim.events().is_empty());
+    }
+}

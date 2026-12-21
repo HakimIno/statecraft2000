@@ -2,8 +2,12 @@ use std::process::Command;
 
 #[test]
 fn target_cannot_select_the_governor() {
-    let run = |target| Command::new(env!("CARGO_BIN_EXE_sandbox"))
-        .args(["--permit-fee", target, "2000"]).output().unwrap();
+    let run = |target| {
+        Command::new(env!("CARGO_BIN_EXE_sandbox"))
+            .args(["--permit-fee", target, "2000"])
+            .output()
+            .unwrap()
+    };
     let allowed = run("1");
     assert!(allowed.status.success());
     let report = String::from_utf8(allowed.stdout).unwrap();
@@ -12,8 +16,16 @@ fn target_cannot_select_the_governor() {
     assert!(report.contains("Treasury 149995000 | administration 5000"));
     let refused = run("2");
     assert!(!refused.status.success());
-    assert!(String::from_utf8(refused.stderr).unwrap().contains("Unauthorized"));
-    assert!(!String::from_utf8(refused.stdout).unwrap().contains("Treasury paid"));
+    assert!(
+        String::from_utf8(refused.stderr)
+            .unwrap()
+            .contains("Unauthorized")
+    );
+    assert!(
+        !String::from_utf8(refused.stdout)
+            .unwrap()
+            .contains("Treasury paid")
+    );
 }
 
 #[test]

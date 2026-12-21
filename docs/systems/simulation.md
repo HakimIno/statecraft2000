@@ -9,8 +9,10 @@ define ID validity, checked tick advancement and periodic scheduling.
   and returns errors to the host. See [world initialization](world.md).
 - `step()` advances exactly one tick at the [initial rate](../contracts/SIMULATION_ORDER.md).
   On counter exhaustion it returns `TickOverflow` and leaves state untouched.
+- Each step activates due [permit fees](policy.md) then processes the
+  [command batch](../contracts/COMMANDS.md). Read receipts and events after commit.
 - `snapshot()` returns an owned view of the last completed tick. Host reads cannot
-  mutate the session. There are no commands, emitted events or domain phases yet.
+  mutate the session. Nation writes preserve earlier views and share the map.
 
 The [sandbox](../../apps/sandbox/src/main.rs) owns reporting cadence. The
 [fixture tests](../../crates/simulation/tests/fixture.rs) exercise the public API

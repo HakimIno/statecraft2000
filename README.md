@@ -12,6 +12,7 @@ Rust 1.98.0 with rustfmt and Clippy.
 cargo run -p sandbox
 cargo run -p sandbox -- 123
 cargo run -p sandbox -- --scenario content/scenarios/four_nations.toml
+cargo run -p sandbox -- --permit-fee 1 2000
 cargo test --workspace
 ```
 
@@ -23,6 +24,15 @@ and [content validation](docs/contracts/DATA_SCHEMA.md).
 
 The sandbox reports ticks 0, 100 and 200. At 20 steps per simulated second the
 run represents ten seconds. It completes as fast as the host allows.
+
+## Try a policy change
+
+Run with `--permit-fee NATION AMOUNT` to request one change in minor units.
+The local governor controls the lowest nation ID. In the bundled scenario,
+the example above moves 5,000 from nation 1's treasury to administration on
+tick 1. The fee drops from 10,000 to 2,000 on tick 41. Another change is
+allowed from tick 141. Targeting nation 2 returns `Unauthorized`.
+Omit the flag for a baseline with no payment or fee change.
 
 See the [implementation](docs/systems/simulation.md), [roadmap](docs/ROADMAP.md)
 and [testing strategy](docs/TESTING.md).

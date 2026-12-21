@@ -26,3 +26,21 @@ impl AdministrationPayment {
         nation.administration_minor = self.administration;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credit_overflow_prevents_the_debit() {
+        let view = crate::Simulation::new(42).snapshot();
+        let mut nation = view.nation(view.nations()[0]).unwrap().clone();
+        nation.administration_minor = u64::MAX;
+        let opening = nation.treasury_minor;
+        assert!(matches!(
+            AdministrationPayment::plan(&nation, 1),
+            Err(Rejection::Overflow)
+        ));
+        assert_eq!(nation.treasury_minor, opening);
+    }
+}

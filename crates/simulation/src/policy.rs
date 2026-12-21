@@ -99,3 +99,30 @@ impl PermitFee {
         Some((pending.request, old))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use game_core::commands::ActorId;
+
+    #[test]
+    fn neither_activation_nor_cooldown_can_wrap() {
+        let rules = PermitRules {
+            initial_minor: 5,
+            min_minor: 0,
+            max_minor: 10,
+            administration_minor: 1,
+            delay_ticks: 2,
+            cooldown_ticks: 3,
+        };
+        let request = RequestId {
+            actor: ActorId(1.try_into().unwrap()),
+            sequence: 1,
+        };
+        let fee = PermitFee::initial(&rules);
+        for remaining in [1, 4] {
+            let tick = Tick::ZERO.checked_add(u64::MAX - remaining).unwrap();
+            assert_eq!(fee.plan(&rules, request, tick, 0), Err(Rejection::Overflow));
+        }
+    }
+}

@@ -11,7 +11,7 @@ and source link when a system acquires implementation details worth documenting.
 | Map, land and scenario input | [Simulation](agents/SIMULATION.md) | [World](systems/world.md), [schema](contracts/DATA_SCHEMA.md) |
 | Accounts, resource flows, activity | [Economy](agents/ECONOMY.md) | [Accounting](contracts/STATE_OWNERSHIP.md) |
 | Cohorts, employment, housing demand | [Population](agents/POPULATION.md) | [Owners](contracts/STATE_OWNERSHIP.md) |
-| Government permissions and policy timing | [Policy](agents/POLICY.md) | [Commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
+| Government permissions and policy timing | [Policy](agents/POLICY.md) | [Permit fee](systems/policy.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
 | Development rights, project lifecycle | [Construction](agents/CONSTRUCTION.md) | [Owners](contracts/STATE_OWNERSHIP.md), [events](contracts/EVENTS.md) |
 | Developer choices and future planners | [Game AI](agents/GAME_AI.md) | [Commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
 | Future units and logistics | [Military](agents/MILITARY.md) | [Vision](VISION.md), [order](contracts/SIMULATION_ORDER.md) |
@@ -31,3 +31,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0003 • TOML content](adr/0003-content.md)
 - [0004 • Rust baseline and initial state](adr/0004-rust-baseline.md)
 - [0005 • Hybrid grid and scenario loading](adr/0005-hybrid-grid.md)
+- [0006 • Session command history and nation snapshots](adr/0006-command-history.md)

@@ -111,11 +111,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     for _ in 0..RUN_TICKS {
         let tick = session.step()?;
         if let Some(id) = request_id
-            && let Some(receipt) = session.receipt(id.actor, id.sequence) {
-                receipt.outcome.map_err(|reason| {
-                    format!("tick {}: command rejected: {reason:?}", tick.get())
-                })?;
-                request_id = None;
+            && let Some(receipt) = session.receipt(id.actor, id.sequence)
+        {
+            receipt
+                .outcome
+                .map_err(|reason| format!("tick {}: command rejected: {reason:?}", tick.get()))?;
+            request_id = None;
         }
         for event in session.events() {
             let message = match event.fact {

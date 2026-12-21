@@ -1,6 +1,7 @@
 # 0002 • One authoritative tick loop
 
-Accepted. Local clock and snapshots implemented in Task 002. Commands and server hosting remain planned.
+Accepted. Local clock and snapshots implemented in Task 002. Commands implemented
+in [Task 004](0006-command-history.md). Server hosting remains planned.
 
 Local play, remote players and autonomous agents need the same rules. Allowing
 each client or planner to update components would split validation and complicate

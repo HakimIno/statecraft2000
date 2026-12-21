@@ -9,6 +9,13 @@ See [four_nations.toml](../../content/scenarios/four_nations.toml) for all
 required keys. Unknown fields fail decoding. Map geometry and tick rate are fixed
 for this version. The host can override the seed before initialization.
 
+The optional `[permit_fee]` table and per-nation `governor` grants must appear
+together. Without either, older scenarios load without policy authority.
+Governors are unique positive 32-bit actor IDs. The initial rate is within
+inclusive, distinct minimum and maximum bounds. Administration cost, delay
+and cooldown are positive. The administration account starts at zero and
+pending state is simulation-owned.
+
 - Supply four unique positive 32-bit nation IDs. Input order is immaterial.
   Residents, households, eligible workers, jobs, housing slots and stock units
   are unsigned 32-bit counts. Households and workers cannot exceed residents.

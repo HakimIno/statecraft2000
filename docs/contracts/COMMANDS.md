@@ -1,6 +1,21 @@
 # Commands
 
-Design contract. Names below describe intent and do not promise Rust signatures.
+## Local host API
+
+Use [shared contracts](../../crates/game-core/src/commands.rs) and the
+[session dispatcher](../../crates/simulation/src/commands.rs).
+
+- `submit(actor, request)` returns a request ID or an admission error. Supply a
+  positive sequence and a tick 1 through 200 steps ahead of the completed tick.
+  The host binds the actor separately. Unknown actors, unknown targets and
+  cross-nation attempts all return `Unauthorized`.
+- Admission errors leave the sequence available. Once admitted, the sequence
+  is consumed for that actor even if execution fails. Out-of-order sequences
+  are legal. [History](../adr/0006-command-history.md) lasts for the session.
+- `receipt(actor, sequence)` returns the execution result after the due step.
+  The trusted host must route it only to that actor. Gameplay rejections emit
+  no success facts. The host reads `events()` after each step before the next
+  step replaces the batch.
 
 ## Admission and execution
 
@@ -19,12 +34,12 @@ Design contract. Names below describe intent and do not promise Rust signatures.
   such as unauthorized, expired, occupied or insufficient funds. Limit details to
   the caller's permissions. A failed request can update receipt bookkeeping only.
 
-## Proposed first actions
+## Actions
 
 | Request | Authority and checks | Success |
 | --- | --- | --- |
 | Change housing permit fee | Governor with policy permission for the target nation. Fee within bounds, no pending change, cooldown met, treasury covers administration. | Transfer administration cost to the service account and schedule the new rate after a positive delay. Only subsequent approvals use the new rate once active. |
-| Propose housing | Authorized developer controls the account and has development rights. Check nation, buildable vacant parcel, allowed building, demand, margin, fee, materials, workers and capital. | Reserve parcel and workers, transfer funds and inputs, create a timed project with locked terms. |
+| Propose housing (planned) | Authorized developer controls the account and has development rights. Check nation, buildable vacant parcel, allowed building, demand, margin, fee, materials, workers and capital. | Reserve parcel and workers, transfer funds and inputs, create a timed project with locked terms. |
 
 A competing proposal can fail after a favorable evaluation. Recompute costs
 from definitions and authoritative state. Never accept client prices, balances,
