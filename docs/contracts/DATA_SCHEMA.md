@@ -82,6 +82,12 @@ from 1 to 1,000,000, `min_price_minor` and `max_price_minor` around the
 material price, with a positive minimum, and `reserve_months`. Rule costs are
 then bounded at the maximum price. See [prices and trade](../systems/business.md#prices-and-trade).
 
+The optional `[land_value]` table needs `[zoning]` and `[housing]`. It gives
+`base_ppm`, `jobs_ppm`, `clinic_ppm` and `industry_ppm`; `jobs_radius_cells`,
+`clinic_radius_cells` and `industry_radius_cells` from 1 to 120; and a
+positive `jobs_for_full`. Base plus both bonuses is at most 4,000,000, and the
+industry penalty at most the base. See [land value](../systems/land-value.md).
+
 The optional `[zoning]` table enables [roads and zones](../systems/land-use.md).
 It needs a `[town]` with structures for every nation and forbids developer
 `sites` and `site_area`. `road_cell_minor` and `zone_minor` are positive;

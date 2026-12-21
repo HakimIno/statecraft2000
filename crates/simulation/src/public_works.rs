@@ -294,12 +294,15 @@ impl Simulation {
             p.escrow.settle(n);
             let nation = n.id;
             match p.work {
-                Work::Clinic { cell } => n.clinics.push(Clinic {
-                    id: p.id,
-                    cell,
-                    completed_at: tick,
-                    capacity,
-                }),
+                Work::Clinic { cell } => {
+                    n.clinics.push(Clinic {
+                        id: p.id,
+                        cell,
+                        completed_at: tick,
+                        capacity,
+                    });
+                    self.revalue_near(i, cell);
+                }
                 Work::Road { min, max } => {
                     let area = Area::new(min, max).expect("validated at start");
                     for cell in area.cells() {

@@ -111,7 +111,13 @@ impl Simulation {
             .ok_or(Rejection::Overflow)?;
         let quote = self.quote_material(i, rules.material_units)?;
         let funding = Funding::plan(n, rules, quote)?;
-        let expected = u64::from(demand.min(rules.slots)) * rules.expected_per_slot_minor;
+        // Land value scales what each home is expected to fetch.
+        let value = self.scenario.land_value(i, n, site.cell).value_ppm;
+        let expected = (u128::from(demand.min(rules.slots))
+            * u128::from(rules.expected_per_slot_minor)
+            * u128::from(value)
+            / 1_000_000)
+            .min(u64::MAX.into()) as u64;
         let margin_minor = expected
             .checked_sub(funding.total)
             .and_then(|m| m.checked_sub(site.risk_minor))

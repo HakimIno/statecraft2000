@@ -14,6 +14,7 @@ mod developer;
 mod economy;
 mod export;
 mod land_use;
+mod land_value;
 mod policy;
 mod population;
 mod public_works;
@@ -32,6 +33,7 @@ pub use construction::Project;
 pub use developer::DeveloperDecision;
 pub use economy::Escrow;
 pub use land_use::{LandChunk, LandUse, MAX_ROAD_CELLS, MAX_ZONE_CELLS};
+pub use land_value::{LandValue, LandValueRules};
 pub use policy::{PendingFee, PermitFee, PermitRules};
 pub use population::{Carries, Demography, Employment, POPULATION_INTERVAL, Vital};
 pub use public_works::{Clinic, ClinicRules, PublicProject, PublicWorksRules};
@@ -70,6 +72,9 @@ pub struct Simulation {
     // Zoned parcels the developer may use, in its order. Derived from land
     // use and occupancy. Rebuilt by validated replay.
     candidates: land_use::Candidates,
+    // Each home candidate's current rank, so a revalued lot can move.
+    // Derived like the candidates.
+    home_ranks: [std::collections::BTreeMap<(u32, u32), u64>; 4],
     // Road cells per nation, for upkeep. Derived from land use.
     road_cells: [u32; 4],
 }
@@ -102,6 +107,7 @@ impl Simulation {
             business_decisions: [[None; 2]; 4],
             land_use,
             candidates: Default::default(),
+            home_ranks: Default::default(),
             road_cells: [0; 4],
         };
         sim.index_candidates();

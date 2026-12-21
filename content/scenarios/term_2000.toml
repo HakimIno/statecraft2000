@@ -13,8 +13,11 @@ cooldown_ticks = 900
 
 # A block of 20 homes takes 60 days, and the developer runs up to four at once,
 # so zoned land on a road fills within weeks while households want homes.
-# Expected proceeds are a planning estimate only. At the opening fee a block
-# clears the margin once 19 households want homes; above 17,000 none does.
+# Expected proceeds are a planning estimate only, scaled by land value below.
+# On a lot at full value a block clears the margin at the opening fee once 19
+# households want homes; above 17,000 none does. The best lots, at 1.1, clear
+# up to 24,600. Lots below 0.91 need a lower fee: one with nothing near, at
+# 0.8, builds only below 1,800.
 [housing]
 slots = 20
 material_units = 24
@@ -140,6 +143,20 @@ end = [100, 620]
 nation_id = 4
 min = [560, 580]
 end = [600, 620]
+
+# Homes are worth more near jobs and clinics and less beside industry. Value
+# scales each home's expected proceeds, in millionths of the price above, and
+# developers build on the most valuable lot first. Jobs count fully at the lot
+# and not at all from 60 cells (960 m) away.
+[land_value]
+base_ppm = 800000
+jobs_radius_cells = 60
+jobs_for_full = 6000
+jobs_ppm = 300000
+clinic_radius_cells = 25
+clinic_ppm = 100000
+industry_radius_cells = 6
+industry_ppm = 250000
 
 # Every 30 days employers pay wages, households pay rent and spend, the
 # developer pays property tax, and the treasury pays interest and road upkeep.

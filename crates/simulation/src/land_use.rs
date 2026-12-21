@@ -132,8 +132,9 @@ struct OpeningZone {
     end: [u32; 2],
 }
 
-/// Developer order: nearest the town centre, then row-major.
-pub(crate) type Candidate = (u64, u32, u32);
+/// Developer order: highest land value for homes, then nearest the town
+/// centre, then row-major. The first field is zero for other zones.
+pub(crate) type Candidate = (u64, u64, u32, u32);
 
 /// Candidate sets per nation: residential, commercial, industrial.
 pub(crate) type Candidates = [[BTreeSet<Candidate>; 3]; 4];
@@ -212,7 +213,7 @@ impl ZoningRules {
         Ok(())
     }
 
-    pub fn key(&self, i: usize, cell: Cell) -> Candidate {
+    pub fn key(&self, i: usize, cell: Cell) -> (u64, u32, u32) {
         let (cx, cz) = self.centres[i];
         let (x, z) = cell.coordinates();
         let d = u64::from(x).abs_diff(cx).pow(2) + u64::from(z).abs_diff(cz).pow(2);
@@ -264,11 +265,23 @@ impl Simulation {
             && self.scenario.towns[i].at(cell).is_none()
             && n.vacant(cell)
             && self.land_use.reachable(map, cell);
-        let key = rules.key(i, cell);
+        let (d, z, x) = rules.key(i, cell);
+        // A home lot's rank moves with its value, so drop the rank it held.
+        if let Some(old) = self.home_ranks[i].remove(&(x, z)) {
+            self.candidates[i][0].remove(&(old, d, z, x));
+        }
+        let rank = if eligible && zone == Some(0) {
+            let rank = u64::MAX - self.scenario.land_value(i, n, cell).value_ppm;
+            self.home_ranks[i].insert((x, z), rank);
+            rank
+        } else {
+            0
+        };
         for (k, set) in self.candidates[i].iter_mut().enumerate() {
+            let key = (if k == 0 { rank } else { 0 }, d, z, x);
             if eligible && zone == Some(k) {
                 set.insert(key);
-            } else {
+            } else if k > 0 {
                 set.remove(&key);
             }
         }
@@ -279,7 +292,7 @@ impl Simulation {
         let k = zone_index(kind)?;
         self.candidates[i][k]
             .first()
-            .map(|&(_, z, x)| Cell::new(x, z).expect("indexed cell"))
+            .map(|&(_, _, z, x)| Cell::new(x, z).expect("indexed cell"))
     }
 
     pub(super) fn build_road(

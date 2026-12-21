@@ -6,7 +6,7 @@ use game_core::{
     commands::Sector,
     grid::{Cell, CellUse},
 };
-use simulation::{DeveloperDecision, Snapshot, StructureId, StructureState};
+use simulation::{DeveloperDecision, LandValue, Snapshot, StructureId, StructureState};
 
 /// The parcel in a player's words, for the panel. `describe` keeps the
 /// technical record for logs and captures.
@@ -34,6 +34,13 @@ pub fn summary(snapshot: &Snapshot, cell: Cell) -> String {
         } else {
             zone.into()
         });
+    }
+    // Where homes could go, say what they would be worth and why.
+    if parcel.land.buildable
+        && matches!(parcel.planned, CellUse::Residential | CellUse::Unzoned)
+        && let Some(v) = snapshot.land_value(cell)
+    {
+        lines.push(land_value(&v));
     }
     let Some(s) = parcel.occupant else {
         lines.push("Vacant".into());
@@ -93,6 +100,21 @@ pub fn summary(snapshot: &Snapshot, cell: Cell) -> String {
         ),
     });
     lines.join("\n")
+}
+
+fn land_value(v: &LandValue) -> String {
+    let mut text = format!(
+        "Land value for homes {}% · {} jobs within reach",
+        v.value_ppm / 10_000,
+        grouped(u64::from(v.jobs))
+    );
+    if v.clinic {
+        text.push_str(" · clinic nearby");
+    }
+    if v.industry {
+        text.push_str(" · beside industry");
+    }
+    text
 }
 
 pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {

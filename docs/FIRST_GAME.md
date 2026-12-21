@@ -42,7 +42,7 @@ every actor going through `Simulation::submit`.
 | 16 | Art and feel | Replace placeholder boxes with the [art direction](art/phase-7-riverside.png), add sound and tune readability. No simulation changes. |
 | 17 | Growth loop | [ADR 0024](adr/0024-growth-loop.md). 17A: developers run several projects at once and count work under way against demand; zoned land on a road fills within minutes while demand lasts. 17B: public demand per zone, bars and plain reasons in the panel, and red lots no road reaches. |
 | 18 | Growth engine | [ADR 0025](adr/0025-growth-engine.md). Commerce opens jobs ahead of workers within a vacancy allowance, and arrivals can fill vacant homes within a month. A nation that keeps zoning roughly doubles in a term; an idle one stays flat and asks for land. |
-| 19 | Location | Proposed. One spatial system, such as land value from distance to jobs and services, so where the player builds matters. |
+| 19 | Location | [ADR 0026](adr/0026-land-value.md). Home lots are worth more near jobs and clinics and less beside industry. Value scales what developers expect, and they build on the best land first. The lot panel shows the value and why. |
 | 20 | Goals and rivals | Proposed. A score that separates good play, population milestones that unlock buildings or policies, and visible migration between nations. |
 
 Step 16 can start in parallel after step 11, when buildings, roads and zones

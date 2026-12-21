@@ -53,7 +53,10 @@ five buildings' worth, the projects under way and the developer's state in
 plain words ([ADR 0024](../adr/0024-growth-loop.md)). Waits the player can fix,
 missing land or margin, show in amber. Zoned lots that no road reaches are
 tinted red, and the selected lot is described without ticks or request IDs;
-captures and logs keep the technical record.
+captures and logs keep the technical record. A vacant or home-zoned lot also
+shows its [land value](land-value.md), jobs within reach, and any clinic or
+industry nearby.
+
 ## Live pacing
 
 [Pacer](../../apps/client/src/pacer.rs) turns wall time into whole 50 ms

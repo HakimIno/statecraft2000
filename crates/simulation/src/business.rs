@@ -513,6 +513,7 @@ impl Simulation {
             });
             n.jobs += p.jobs;
             let nation = n.id;
+            self.revalue_near(i, p.cell);
             self.emit(
                 tick,
                 p.id,

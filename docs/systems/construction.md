@@ -16,7 +16,8 @@ projects, one by default, and proposes at most one per evaluation
 demand and new slots times the configured proceeds per slot. Demand is unmet
 households, plus [latent households](population.md#interaction-with-housing)
 when population dynamics are on, less slots under construction.
-`Snapshot::demand` publishes the same figure.
+`Snapshot::demand` publishes the same figure. With a `[land_value]` table,
+expected proceeds are scaled by the site's [land value](land-value.md).
 Subtract material cost, wages, the active permit fee and the site's risk
 allowance. Require at least the configured minimum margin. Choose the best
 eligible margin and break ties by lowest Z then X. Risk and expected proceeds

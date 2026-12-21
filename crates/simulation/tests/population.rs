@@ -95,7 +95,7 @@ fn a_full_term_conserves_people_every_month_and_replays_exactly() {
 fn a_prohibitive_fee_stalls_the_growth_the_opening_fee_allows() {
     let ten_years = 3653 * 10;
     let mut raised = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
-    set_fee(&mut raised, 20_000);
+    set_fee(&mut raised, 30_000);
     run_to(&mut raised, ten_years);
     let mut unchanged = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
     run_to(&mut unchanged, ten_years);
@@ -159,7 +159,10 @@ fn invalid_population_definitions_fail_at_load_time() {
 fn site_areas_rank_owned_buildable_cells_nearest_the_town() {
     // The term scenario uses zoning. Swap it for site areas, as in step 10.
     let mut text = TERM_SCENARIO.to_string();
-    // Public works need zoning, so both go.
+    // Public works and land value need zoning, so all three go.
+    let start = text.find("# Homes are worth more").unwrap();
+    let end = text.find("# Every 30 days").unwrap();
+    text.replace_range(start..end, "");
     let start = text.find("# The treasury builds").unwrap();
     let end = text.find("# Yearly rates").unwrap();
     text.replace_range(start..end, "");

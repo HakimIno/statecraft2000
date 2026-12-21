@@ -331,7 +331,7 @@ pub fn zone_status(kind: Kind, decision: Option<DeveloperDecision>) -> (&'static
             Tone::Blocked,
         ),
         (BelowMargin, Kind::Homes) => (
-            "Too few buyers to pay for a block at this permit fee. Lower the fee or wait.",
+            "Homes would not sell for enough at this permit fee. Lower the fee, or zone homes near jobs and clinics.",
             Tone::Blocked,
         ),
         (BelowMargin, Kind::Shops) => (

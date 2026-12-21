@@ -48,8 +48,10 @@ A cell is reachable when one of its four side neighbours is road on the same
 nation's land. A zoned developer considers only vacant, owned, buildable,
 reachable cells of its zone: residential for housing, commercial or
 industrial for [firms](business.md). The session indexes each zone per nation by
-squared distance to the town centre, then Z and X. Each road, zone or project
-start re-checks the cells it affects, including the ring around a new road.
+squared distance to the town centre, then Z and X. With a `[land_value]` table,
+home lots order first by [land value](land-value.md), highest first. Each road,
+zone or project start re-checks the cells it affects, including the ring around
+a new road; a completed workplace or clinic re-checks the home lots it reaches.
 The first entry is the developer's site.
 
 ## Views and saves

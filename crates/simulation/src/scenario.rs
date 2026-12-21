@@ -28,6 +28,7 @@ struct Definition {
     public_works: Option<PublicWorksRules>,
     business: Option<BusinessRules>,
     trade: Option<crate::trade::TradeRules>,
+    land_value: Option<crate::LandValueRules>,
     nations: [Nation; 4],
     regions: Vec<Region>,
 }
@@ -118,6 +119,7 @@ pub(crate) struct Scenario {
     pub public_works: Option<PublicWorksRules>,
     pub business: Option<BusinessRules>,
     pub trade: Option<crate::trade::TradeRules>,
+    pub land_value: Option<crate::LandValueRules>,
     /// Score baselines by nation slot, set once at load.
     pub opening: [crate::score::Opening; 4],
 }
@@ -240,6 +242,12 @@ impl Scenario {
                 .collect();
             business.validate(&def.nations, &housing, price)?;
         }
+        if let Some(value) = &def.land_value {
+            if def.zoning.is_none() || def.housing.is_none() {
+                return Err("land_value requires [zoning] and [housing]".into());
+            }
+            value.validate()?;
+        }
         if let Some(housing) = &mut def.housing {
             housing.validate(&def.nations, &map, &towns, price)?;
             if def.zoning.is_some() && housing.lists_sites() {
@@ -261,6 +269,7 @@ impl Scenario {
                 public_works: def.public_works,
                 business: def.business,
                 trade: def.trade,
+                land_value: def.land_value,
                 opening: Default::default(),
             },
             def.nations,

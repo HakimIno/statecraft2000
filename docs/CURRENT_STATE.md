@@ -66,6 +66,9 @@ demand per zone with plain reasons, and red lots that no road reaches. Views
 are at protocol 11 and saves at ruleset 2. **Step 18 (growth engine) is
 awaiting review.** Commerce opens jobs [ahead of workers](adr/0025-growth-engine.md)
 and arrivals fill homes faster, so AI nations roughly double in a term.
+**Step 19 (location) is awaiting review.** Home lots have a
+[land value](adr/0026-land-value.md) from jobs, clinics and industry nearby;
+developers build on the best land first.
 
 ## Working assumptions
 
