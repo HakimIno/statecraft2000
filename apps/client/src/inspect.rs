@@ -52,7 +52,8 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
             text.push_str(&format!(" | developer proposes ({px}, {pz})"));
         }
         Some(DeveloperDecision::Wait(reason)) => {
-            text.push_str(&format!(" | developer waiting: {reason:?}"));
+            let decision = crate::governor::decision_text(Some(DeveloperDecision::Wait(reason)));
+            text.push_str(&format!(" | developer {decision}"));
         }
         None => {}
     }

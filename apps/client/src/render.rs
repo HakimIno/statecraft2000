@@ -289,7 +289,6 @@ impl Renderer {
                         format,
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                         view_formats: &[],
-                        texture_binding_view_dimension: None,
                     })
                     .create_view(&Default::default())
             };
@@ -381,6 +380,7 @@ pub fn capture(
     queue: &wgpu::Queue,
     renderer: &mut Renderer,
     camera: &Camera,
+    overlay: impl FnOnce(&wgpu::TextureView),
 ) -> Result<Vec<u8>, String> {
     let (width, height) = camera.viewport();
     let extent = wgpu::Extent3d {
@@ -397,14 +397,10 @@ pub fn capture(
         format: CAPTURE_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
-        texture_binding_view_dimension: None,
     });
-    renderer.render(
-        device,
-        queue,
-        &texture.create_view(&Default::default()),
-        camera,
-    );
+    let view = texture.create_view(&Default::default());
+    renderer.render(device, queue, &view, camera);
+    overlay(&view);
     let row = width * 4;
     let padded =
         row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;

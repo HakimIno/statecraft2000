@@ -13,7 +13,7 @@ or a measured build cost justifies extraction.
 | Crate | Why |
 | --- | --- |
 | winit 0.30 | Window, input and event loop lifecycle. The stable release line. |
-| wgpu 31 | Portable GPU access (Metal, Vulkan, DX12) and WGSL shaders. |
+| wgpu 31 | Portable GPU access (Metal, Vulkan, DX12) and WGSL shaders. Pinned to 30 by [0012](0012-governor-panel-ui.md). |
 | pollster 1 | Blocks on adapter and device requests. No async runtime. |
 | bytemuck 1 | Safe casts of vertex, instance and uniform structs to bytes. |
 

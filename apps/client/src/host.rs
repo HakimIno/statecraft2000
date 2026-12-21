@@ -2,73 +2,138 @@
 use crate::pacer::Pacer;
 use game_core::{
     NationId, Tick,
-    commands::{ActorId, Command, Event, Request, RequestId},
+    commands::{ActorId, Command, Event, Rejection, Request},
 };
 use simulation::{Simulation, Snapshot};
 use std::time::Duration;
 
-/// A governor request issued by the local player before the first step.
+/// A governor request issued by the local player.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FeeChange {
     pub nation: NationId,
     pub fee_minor: u64,
 }
 
-/// A session plus the one request the local player is waiting on.
+/// Where a player request stands. Only the simulation decides the outcome.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Status {
+    /// Refused at submission. Nothing was queued.
+    Refused(Rejection),
+    Queued,
+    Applied,
+    /// Admitted, then rejected when it executed.
+    Rejected(Rejection),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PlayerRequest {
+    pub sequence: u64,
+    pub change: FeeChange,
+    pub submitted_at: Tick,
+    pub execute_at: Tick,
+    pub status: Status,
+    /// Tick of the receipt once executed.
+    pub resolved_at: Option<Tick>,
+}
+
+/// A session, the local player's governor identity and their requests.
 pub struct Host {
     session: Simulation,
-    pending: Option<RequestId>,
+    actor: Option<ActorId>,
+    requests: Vec<PlayerRequest>,
 }
 
 impl Host {
-    /// The player governs the first nation, as in the sandbox.
-    pub fn new(mut session: Simulation, change: Option<FeeChange>) -> Result<Self, String> {
-        let mut pending = None;
-        if let Some(FeeChange { nation, fee_minor }) = change {
-            let start = session.snapshot();
-            let home = start.nations()[0];
-            let governor = start
-                .nation(home)
-                .and_then(|n| n.governor)
-                .ok_or("scenario has no governor")?;
-            let actor = ActorId(governor);
-            let sequence = session.next_sequence(actor).ok_or("sequence exhausted")?;
-            let execute_at = start.tick().next().ok_or("tick count overflow")?;
-            let request = Request {
-                sequence,
-                execute_at,
-                command: Command::SetPermitFee { nation, fee_minor },
-            };
-            pending = Some(
-                session
-                    .submit(actor, request)
-                    .map_err(|r| format!("command rejected: {r:?}"))?,
-            );
+    /// The local player is the governor of the first nation, as in the sandbox.
+    pub fn new(session: Simulation) -> Self {
+        let start = session.snapshot();
+        let actor = start
+            .nations()
+            .first()
+            .and_then(|&home| start.nation(home))
+            .and_then(|n| n.governor)
+            .map(ActorId);
+        Self {
+            session,
+            actor,
+            requests: Vec::new(),
         }
-        Ok(Self { session, pending })
     }
 
     pub fn snapshot(&self) -> Snapshot {
         self.session.snapshot()
     }
 
-    /// One fixed step. A rejected player request stops the host.
+    pub fn requests(&self) -> &[PlayerRequest] {
+        &self.requests
+    }
+
+    /// Submit for the next tick through `Simulation::submit`.
+    pub fn submit_fee(&mut self, change: FeeChange) -> Result<Status, String> {
+        let actor = self.actor.ok_or("scenario has no governor")?;
+        let tick = self.session.snapshot().tick();
+        let sequence = self
+            .session
+            .next_sequence(actor)
+            .ok_or("sequence exhausted")?;
+        let execute_at = tick.next().ok_or("tick count overflow")?;
+        let request = Request {
+            sequence,
+            execute_at,
+            command: Command::SetPermitFee {
+                nation: change.nation,
+                fee_minor: change.fee_minor,
+            },
+        };
+        let status = match self.session.submit(actor, request) {
+            Ok(_) => Status::Queued,
+            Err(reason) => Status::Refused(reason),
+        };
+        self.requests.push(PlayerRequest {
+            sequence,
+            change,
+            submitted_at: tick,
+            execute_at,
+            status,
+            resolved_at: None,
+        });
+        Ok(status)
+    }
+
+    /// One fixed step, then collect receipts for queued requests.
     pub fn step(&mut self, events: &mut Vec<Event>) -> Result<Tick, String> {
         let tick = self.session.step().map_err(|e| e.to_string())?;
-        if let Some(id) = self.pending
-            && let Some(receipt) = self.session.receipt(id.actor, id.sequence)
-        {
-            receipt
-                .outcome
-                .map_err(|r| format!("tick {}: command rejected: {r:?}", tick.get()))?;
-            self.pending = None;
+        if let Some(actor) = self.actor {
+            for r in self
+                .requests
+                .iter_mut()
+                .filter(|r| r.status == Status::Queued)
+            {
+                if let Some(receipt) = self.session.receipt(actor, r.sequence) {
+                    r.status = match receipt.outcome {
+                        Ok(()) => Status::Applied,
+                        Err(reason) => Status::Rejected(reason),
+                    };
+                    r.resolved_at = Some(receipt.tick);
+                }
+            }
         }
         events.extend_from_slice(self.session.events());
         Ok(tick)
     }
 }
 
+fn require_accepted(status: Status) -> Result<(), String> {
+    match status {
+        Status::Refused(reason) | Status::Rejected(reason) => {
+            Err(format!("command rejected: {reason:?}"))
+        }
+        Status::Queued | Status::Applied => Ok(()),
+    }
+}
+
 /// Run to the last requested tick and keep a snapshot at each one.
+/// A refused or rejected command-line request stops the run.
 pub fn run_review(
     session: Simulation,
     change: Option<FeeChange>,
@@ -77,7 +142,10 @@ pub fn run_review(
     let mut holds = holds.to_vec();
     holds.sort_unstable();
     holds.dedup();
-    let mut host = Host::new(session, change)?;
+    let mut host = Host::new(session);
+    if let Some(change) = change {
+        require_accepted(host.submit_fee(change)?)?;
+    }
     if holds
         .first()
         .is_some_and(|&t| t < host.snapshot().tick().get())
@@ -88,25 +156,36 @@ pub fn run_review(
     let mut events = Vec::new();
     for target in holds {
         while host.snapshot().tick().get() < target {
-            host.step(&mut events)?;
+            let tick = host.step(&mut events)?;
+            for r in host.requests() {
+                require_accepted(r.status).map_err(|e| format!("tick {}: {e}", tick.get()))?;
+            }
         }
         held.push(host.snapshot());
     }
     Ok(held)
 }
 
-/// A paced session for the live view.
+/// A paced session for the live view, with an unchanged-policy baseline
+/// stepped in lockstep for comparison.
 pub struct Live {
     host: Host,
+    baseline: Host,
     pacer: Pacer,
-    /// Every committed fact since the start, in commit order. Presentation cues only.
+    /// Every committed fact of the played session, in commit order. Presentation cues only.
     events: Vec<Event>,
 }
 
 impl Live {
-    pub fn new(session: Simulation, change: Option<FeeChange>) -> Result<Self, String> {
+    /// `make` builds identical sessions. A refused command-line request is an error.
+    pub fn new(make: impl Fn() -> Simulation, change: Option<FeeChange>) -> Result<Self, String> {
+        let mut host = Host::new(make());
+        if let Some(change) = change {
+            require_accepted(host.submit_fee(change)?)?;
+        }
         Ok(Self {
-            host: Host::new(session, change)?,
+            host,
+            baseline: Host::new(make()),
             pacer: Pacer::default(),
             events: Vec::new(),
         })
@@ -124,8 +203,21 @@ impl Live {
         self.host.snapshot()
     }
 
+    pub fn baseline(&self) -> Snapshot {
+        self.baseline.snapshot()
+    }
+
     pub fn events(&self) -> &[Event] {
         &self.events
+    }
+
+    pub fn requests(&self) -> &[PlayerRequest] {
+        self.host.requests()
+    }
+
+    /// The player's request. Refusals and rejections are reported, not fatal.
+    pub fn submit_fee(&mut self, change: FeeChange) -> Result<Status, String> {
+        self.host.submit_fee(change)
     }
 
     /// Step whatever the pacer allows. Returns a snapshot when the tick advanced,
@@ -133,8 +225,11 @@ impl Live {
     pub fn frame(&mut self, elapsed: Duration) -> Result<Option<(Snapshot, usize)>, String> {
         let steps = self.pacer.advance(elapsed);
         let first = self.events.len();
+        let mut ignored = Vec::new();
         for _ in 0..steps {
             self.host.step(&mut self.events)?;
+            self.baseline.step(&mut ignored)?;
+            ignored.clear();
         }
         Ok((steps > 0).then(|| (self.host.snapshot(), first)))
     }
@@ -144,7 +239,7 @@ impl Live {
 mod tests {
     use super::*;
     use crate::scene;
-    use simulation::StructureState;
+    use simulation::{DeveloperDecision, StructureState};
 
     fn change() -> Option<FeeChange> {
         Some(FeeChange {
@@ -153,9 +248,14 @@ mod tests {
         })
     }
 
+    fn live(change: Option<FeeChange>) -> Live {
+        Live::new(|| Simulation::new(42), change).unwrap()
+    }
+
     /// One snapshot for every tick 0..=last, stepped without pacing.
     fn reference(last: u64) -> (Vec<Snapshot>, Vec<Event>) {
-        let mut host = Host::new(Simulation::new(42), change()).unwrap();
+        let mut host = Host::new(Simulation::new(42));
+        host.submit_fee(change().unwrap()).unwrap();
         let mut events = Vec::new();
         let mut snapshots = vec![host.snapshot()];
         for _ in 0..last {
@@ -163,6 +263,12 @@ mod tests {
             snapshots.push(host.snapshot());
         }
         (snapshots, events)
+    }
+
+    fn run_to(live: &mut Live, tick: u64) {
+        while live.snapshot().tick().get() < tick {
+            live.frame(Duration::from_millis(50)).unwrap();
+        }
     }
 
     #[test]
@@ -177,7 +283,7 @@ mod tests {
             &[3_000, 70_000, 16_000, 250_000, 9_000, 33_000],
         ];
         for pattern in patterns {
-            let mut live = Live::new(Simulation::new(42), change()).unwrap();
+            let mut live = live(change());
             let mut frame = 0;
             let mut seen = Vec::new();
             while live.snapshot().tick().get() < 160 {
@@ -229,7 +335,7 @@ mod tests {
 
     #[test]
     fn paused_session_does_not_advance() {
-        let mut live = Live::new(Simulation::new(42), change()).unwrap();
+        let mut live = live(change());
         live.frame(Duration::from_millis(100)).unwrap();
         let before = live.snapshot();
         live.set_paused(true);
@@ -243,15 +349,91 @@ mod tests {
     }
 
     #[test]
-    fn rejected_request_stops_the_host() {
+    fn command_line_request_for_another_nation_is_refused() {
         let other = Some(FeeChange {
             nation: NationId::new(2).unwrap(),
             fee_minor: 2000,
         });
-        let result = Host::new(Simulation::new(42), other).and_then(|mut h| {
-            let mut events = Vec::new();
-            h.step(&mut events).map(|_| ())
-        });
-        assert!(result.unwrap_err().contains("Unauthorized"));
+        let err = run_review(Simulation::new(42), other, &[10]).unwrap_err();
+        assert!(err.contains("Unauthorized"), "{err}");
+        assert!(Live::new(|| Simulation::new(42), other).is_err());
+    }
+
+    #[test]
+    fn fee_reduction_from_the_panel_beats_the_unchanged_baseline() {
+        let mut live = live(None);
+        let home = live.snapshot().nations()[0];
+        let status = live
+            .submit_fee(FeeChange {
+                nation: home,
+                fee_minor: 2000,
+            })
+            .unwrap();
+        assert_eq!(status, Status::Queued);
+        run_to(&mut live, 141);
+        let (played, base) = (live.snapshot(), live.baseline());
+        assert_eq!(played.tick(), base.tick());
+        let (p, b) = (played.nation(home).unwrap(), base.nation(home).unwrap());
+        assert_eq!((p.unmet_households(), b.unmet_households()), (190, 200));
+        assert_eq!((p.buildings.len(), b.buildings.len()), (1, 0));
+        assert_eq!(b.permit_fee.unwrap().active_minor, 10_000);
+        assert_eq!(p.permit_fee.unwrap().active_minor, 2_000);
+        assert_eq!(p.administration_minor, 5_000);
+        assert!(matches!(
+            base.developer_decision(home),
+            Some(DeveloperDecision::Wait(Rejection::BelowMargin))
+        ));
+        let r = live.requests()[0];
+        assert_eq!(
+            (r.status, r.resolved_at.map(Tick::get)),
+            (Status::Applied, Some(1))
+        );
+        // The panel and the command-line flag share one command path.
+        let flag = run_review(Simulation::new(42), change(), &[141]).unwrap();
+        assert_eq!(played, flag[0]);
+    }
+
+    #[test]
+    fn panel_requests_report_refusals_and_rejections_without_stopping() {
+        let mut live = live(None);
+        let home = live.snapshot().nations()[0];
+        let other = live.snapshot().nations()[1];
+        let refused = live
+            .submit_fee(FeeChange {
+                nation: other,
+                fee_minor: 2000,
+            })
+            .unwrap();
+        assert_eq!(refused, Status::Refused(Rejection::Unauthorized));
+        live.submit_fee(FeeChange {
+            nation: home,
+            fee_minor: 10_000,
+        })
+        .unwrap();
+        live.submit_fee(FeeChange {
+            nation: home,
+            fee_minor: 60_000,
+        })
+        .unwrap();
+        run_to(&mut live, 3);
+        let statuses: Vec<_> = live.requests().iter().map(|r| r.status).collect();
+        assert_eq!(statuses[0], Status::Refused(Rejection::Unauthorized));
+        assert!(matches!(statuses[1], Status::Rejected(_)), "{statuses:?}");
+        assert!(matches!(statuses[2], Status::Rejected(_)), "{statuses:?}");
+        let sequences: Vec<_> = live.requests().iter().map(|r| r.sequence).collect();
+        assert_eq!(
+            sequences,
+            [1, 1, 2],
+            "a refusal does not consume a sequence"
+        );
+        assert_eq!(
+            live.snapshot()
+                .nation(home)
+                .unwrap()
+                .permit_fee
+                .unwrap()
+                .active_minor,
+            10_000
+        );
     }
 }

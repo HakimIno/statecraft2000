@@ -1,0 +1,241 @@
+//! Read-only governor summaries derived from a snapshot. No gameplay rules live here.
+use game_core::{NationId, Tick, commands::Rejection};
+use simulation::{DeveloperDecision, Snapshot};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectSummary {
+    pub cell: (u32, u32),
+    pub elapsed: u64,
+    pub duration: u64,
+    pub workers: u32,
+    pub wages_held_minor: u64,
+    pub material_units: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NationSummary {
+    pub tick: Tick,
+    pub nation: NationId,
+    pub households: u32,
+    pub housing_slots: u32,
+    pub unmet_households: u32,
+    pub workers: u32,
+    pub regular_jobs: u32,
+    pub construction_jobs: u32,
+    pub available_workers: u32,
+    pub treasury_minor: u64,
+    pub administration_minor: u64,
+    pub active_fee_minor: Option<u64>,
+    /// Pending fee and the tick it takes effect.
+    pub pending_fee: Option<(u64, Tick)>,
+    pub next_change_at: Option<Tick>,
+    pub buildings: usize,
+    pub decision: String,
+    pub project: Option<ProjectSummary>,
+}
+
+pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary> {
+    let n = snapshot.nation(nation)?;
+    let tick = snapshot.tick();
+    let employment = n.employment();
+    let fee = n.permit_fee;
+    Some(NationSummary {
+        tick,
+        nation,
+        households: n.households,
+        housing_slots: n.housing_slots,
+        unmet_households: n.unmet_households(),
+        workers: n.workers,
+        regular_jobs: employment.regular,
+        construction_jobs: employment.construction,
+        available_workers: employment.available,
+        treasury_minor: n.treasury_minor,
+        administration_minor: n.administration_minor,
+        active_fee_minor: fee.map(|f| f.active_minor),
+        pending_fee: fee
+            .and_then(|f| f.pending)
+            .map(|p| (p.fee_minor, p.effective_at)),
+        next_change_at: fee.map(|f| f.next_change_at),
+        buildings: n.buildings.len(),
+        decision: decision_text(snapshot.developer_decision(nation)),
+        project: n.project.map(|p| ProjectSummary {
+            cell: p.cell.coordinates(),
+            elapsed: tick.get().saturating_sub(p.started_at.get()),
+            duration: p.finish_at.get() - p.started_at.get(),
+            workers: p.workers,
+            wages_held_minor: p.escrow.wages_minor,
+            material_units: p.escrow.material_units,
+        }),
+    })
+}
+
+/// Plain-language reason for a refusal or a developer's wait.
+pub fn rejection_text(reason: Rejection) -> &'static str {
+    match reason {
+        Rejection::Unauthorized => "not authorized for this nation",
+        Rejection::InvalidSequence => "invalid request sequence",
+        Rejection::Duplicate => "duplicate request",
+        Rejection::Expired => "request arrived after its tick",
+        Rejection::TooFarAhead => "request scheduled too far ahead",
+        Rejection::FeeOutOfRange => "fee outside the allowed range",
+        Rejection::Unchanged => "fee is already at that level",
+        Rejection::AlreadyPending => "a change or project is already pending",
+        Rejection::Cooldown => "still in cooldown after the last change",
+        Rejection::InsufficientFunds => "not enough funds",
+        Rejection::NoDemand => "no unmet housing demand",
+        Rejection::NoEligibleSite => "no eligible site left",
+        Rejection::Occupied => "site is occupied",
+        Rejection::InsufficientMaterials => "not enough materials",
+        Rejection::InsufficientWorkers => "not enough available workers",
+        Rejection::BelowMargin => "expected margin is below the investment threshold",
+        Rejection::Overflow => "value out of range",
+    }
+}
+
+pub fn decision_text(decision: Option<DeveloperDecision>) -> String {
+    match decision {
+        None => "not evaluated yet".into(),
+        Some(DeveloperDecision::Wait(reason)) => {
+            let why = match reason {
+                Rejection::AlreadyPending => "already building a project",
+                Rejection::Cooldown => "cooling down after the last completion",
+                other => rejection_text(other),
+            };
+            format!("waiting: {why}")
+        }
+        Some(DeveloperDecision::Propose {
+            cell,
+            margin_minor,
+            execute_at,
+        }) => {
+            let (x, z) = cell.coordinates();
+            format!(
+                "proposes ({x}, {z}), margin {margin_minor}, review at tick {}",
+                execute_at.get()
+            )
+        }
+    }
+}
+
+/// Rows of (label, played, unchanged policy) for the same tick.
+pub fn compare(
+    played: &NationSummary,
+    baseline: &NationSummary,
+) -> Vec<(&'static str, String, String)> {
+    let fee = |s: &NationSummary| s.active_fee_minor.map_or("none".into(), |f| f.to_string());
+    vec![
+        ("Active fee", fee(played), fee(baseline)),
+        (
+            "Unmet households",
+            played.unmet_households.to_string(),
+            baseline.unmet_households.to_string(),
+        ),
+        (
+            "Housing slots",
+            played.housing_slots.to_string(),
+            baseline.housing_slots.to_string(),
+        ),
+        (
+            "Buildings completed",
+            played.buildings.to_string(),
+            baseline.buildings.to_string(),
+        ),
+        (
+            "Construction workers",
+            played.construction_jobs.to_string(),
+            baseline.construction_jobs.to_string(),
+        ),
+        (
+            "Treasury",
+            played.treasury_minor.to_string(),
+            baseline.treasury_minor.to_string(),
+        ),
+        (
+            "Administration spent",
+            played.administration_minor.to_string(),
+            baseline.administration_minor.to_string(),
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::{FeeChange, run_review};
+    use simulation::Simulation;
+
+    #[test]
+    fn summaries_explain_the_three_review_stages() {
+        let home = NationId::new(1).unwrap();
+        let change = FeeChange {
+            nation: home,
+            fee_minor: 2000,
+        };
+        let held = run_review(Simulation::new(42), Some(change), &[20, 30, 100, 141]).unwrap();
+        let s: Vec<_> = held.iter().map(|h| summarize(h, home).unwrap()).collect();
+
+        assert_eq!(
+            s[0].decision,
+            "waiting: expected margin is below the investment threshold"
+        );
+        assert_eq!(
+            s[1].pending_fee,
+            Some((2000, Tick::ZERO.checked_add(41).unwrap()))
+        );
+        assert_eq!(s[1].active_fee_minor, Some(10_000));
+        assert_eq!(s[1].administration_minor, 5_000);
+
+        let p = s[2].project.unwrap();
+        assert_eq!(
+            (p.cell, p.elapsed, p.duration, p.workers),
+            ((100, 100), 39, 80, 8)
+        );
+        assert_eq!(s[2].construction_jobs, 8);
+        assert_eq!(s[2].unmet_households, 200);
+        assert_eq!(s[2].pending_fee, None);
+
+        assert_eq!((s[3].unmet_households, s[3].buildings), (190, 1));
+        assert!(s[3].project.is_none());
+        assert_eq!(s[3].construction_jobs, 0);
+        assert_eq!(
+            s[2].available_workers,
+            s[2].workers - s[2].regular_jobs - s[2].construction_jobs
+        );
+    }
+
+    #[test]
+    fn comparison_rows_pair_the_same_metric() {
+        let home = NationId::new(1).unwrap();
+        let base = run_review(Simulation::new(42), None, &[141]).unwrap();
+        let played = run_review(
+            Simulation::new(42),
+            Some(FeeChange {
+                nation: home,
+                fee_minor: 2000,
+            }),
+            &[141],
+        )
+        .unwrap();
+        let rows = compare(
+            &summarize(&played[0], home).unwrap(),
+            &summarize(&base[0], home).unwrap(),
+        );
+        let row = |label| rows.iter().find(|r| r.0 == label).unwrap();
+        assert_eq!(row("Unmet households").1, "190");
+        assert_eq!(row("Unmet households").2, "200");
+        assert_eq!(row("Active fee").2, "10000");
+        assert!(
+            rows.iter().all(|r| r.0 != "Developer"),
+            "long text stays out of the grid"
+        );
+    }
+
+    #[test]
+    fn decision_text_without_an_evaluation() {
+        assert_eq!(decision_text(None), "not evaluated yet");
+        let snapshot = Simulation::new(42).snapshot();
+        let s = summarize(&snapshot, NationId::new(1).unwrap()).unwrap();
+        assert_eq!(s.decision, "not evaluated yet");
+        assert!(summarize(&snapshot, NationId::new(99).unwrap()).is_none());
+    }
+}

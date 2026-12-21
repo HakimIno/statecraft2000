@@ -2,8 +2,9 @@
 
 [apps/client](../../apps/client/src/main.rs) is the Phase 7 review client. 7A
 follows one parcel through construction. 7B adds navigation of the whole map.
-7C runs the session live at 20 ticks per second.
-Dependencies are recorded in [ADR 0011](../adr/0011-client-dependencies.md).
+7C runs the session live at 20 ticks per second. 7D adds the governor panel.
+Dependencies are recorded in [ADR 0011](../adr/0011-client-dependencies.md)
+and [ADR 0012](../adr/0012-governor-panel-ui.md).
 Buildings are placeholder boxes. Detail comes after the systems are reviewed.
 
 ```sh
@@ -11,18 +12,20 @@ cargo run -p client -- --permit-fee 1 2000 --live
 cargo run -p client -- --permit-fee 1 2000 --hold 60,100,141
 cargo run -p client -- --permit-fee 1 2000 --capture captures
 cargo run -p client -- --hold 141 --focus 500 500 --zoom 450 --capture border
+cargo run -p client -- --permit-fee 1 2000 --live --hold 30,100,141 --capture governor --panel --size 1600x1500
 ```
 
 `--focus X Z` frames and selects another cell (default 100, 100). `--zoom M`
 sets half the view height in metres (default 28, the whole map is about
-7000). `--size WxH` sets the capture size (default 1600x900). Captures are written as `tick-NNNN.png`, one
+7000). `--size WxH` sets the capture size (default 1600x900). With `--live`, captures pace the session in
+50 ms frames to each held tick. `--panel` draws the governor panel into them. Captures are written as `tick-NNNN.png`, one
 for each held tick, with the same camera, selection and lighting.
 
 | Concern | Rule |
 | --- | --- |
 | Ownership | The client owns its window, GPU resources, camera, selection and visual keys. It never writes simulation state. |
 | Reads | `Snapshot::world_view()` for `structures_in_chunk` and `parcel`, plus nation summaries and developer decisions for inspection. |
-| Commands | One optional `SetPermitFee` from the first nation's governor, submitted before tick 1 through `Simulation::submit`. A rejection stops the run. |
+| Commands | `SetPermitFee` as the first nation's governor through `Simulation::submit`, from `--permit-fee` before tick 1 or from the panel for the next tick. A refused or rejected command-line request stops the run. Panel requests report their receipt instead. |
 | Events | Live mode collects each step's facts and prints them as cues. The scene never reads them: it is rebuilt from each snapshot, so restored or skipped history draws the same result. |
 | Cadence | Review mode steps as fast as possible to the last held tick, then stops. Live mode paces 20 ticks per second from host wall time. |
 | Failure | No GPU adapter or window reports an error and exits non-zero. Surface loss reconfigures. Missing palette entries draw magenta. |
@@ -37,6 +40,18 @@ hitch, including a hidden window that stops redrawing, slows the session
 instead of bursting. Space pauses and drops partial progress, and resuming
 measures from the next frame. F follows the selected parcel, or selects and
 follows the home nation's active project. Panning stops following.
+
+## Governor panel
+
+[The panel](../../apps/client/src/ui.rs) shows the home nation from
+[read-only summaries](../../apps/client/src/governor.rs): households, slots
+and unmet demand, workers by assignment, treasury and administration spent,
+the active fee, any pending fee and its tick, when the next change is allowed,
+the fee rules, the developer's decision in plain words and project progress.
+In live mode it adds a fee control, request receipts, recent facts and a
+comparison with an unchanged-policy baseline at the same tick. The panel does
+not check policy rules itself. The simulation decides and the receipt says
+why. The camera keeps its focus centred in the area the panel leaves visible.
 
 ## Scene
 
@@ -83,5 +98,10 @@ switch and a whole-map scene under 1,300 boxes. For 7C it compares every
 snapshot produced at 24, 60 and 144 fps, at 10 fps and with an irregular
 pattern of hitches against an unpaced reference at the same tick. It also
 checks that the facts match, construction never moves backwards, pause and
-resume behave, catch-up is capped, and a rejected request stops the host. GPU output
+resume behave, catch-up is capped, and a refused command-line request stops
+the host. For 7D it checks summaries at the review ticks, a panel fee
+reduction against the baseline (190 against 200 unmet households, one
+building against none, the same snapshot as the command-line flag), refused
+and rejected panel requests that leave the session running, and the camera
+inset. GPU output
 and window input are checked manually.

@@ -53,6 +53,8 @@ pub struct Camera {
     pub half_height: f32,
     width: u32,
     height: u32,
+    /// Pixels on the left covered by UI. The focus sits at the centre of the rest.
+    inset: f32,
     home: (Vec3, f32),
 }
 
@@ -79,6 +81,7 @@ impl Camera {
             half_height,
             width: width.max(1),
             height: height.max(1),
+            inset: 0.0,
             home: (focus, half_height),
         }
     }
@@ -91,6 +94,20 @@ impl Camera {
     pub fn resize(&mut self, width: u32, height: u32) {
         self.width = width.max(1);
         self.height = height.max(1);
+    }
+
+    /// Keep the focus centred in the part of the window not covered by UI.
+    pub fn set_left_inset(&mut self, pixels: f32) {
+        self.inset = pixels.clamp(0.0, self.width as f32 - 1.0);
+    }
+
+    pub fn left_inset(&self) -> f32 {
+        self.inset
+    }
+
+    /// Horizontal clip-space position of the focus.
+    fn centre_ndc(&self) -> f32 {
+        self.inset / self.width as f32
     }
 
     pub fn reset(&mut self) {
@@ -121,6 +138,7 @@ impl Camera {
             }
             m[3][i] = -dot(eye, axis) / extent;
         }
+        m[3][0] += self.centre_ndc();
         m[3][3] = 1.0;
         m
     }
@@ -128,7 +146,7 @@ impl Camera {
     /// Point on the plane through the focus that faces the camera.
     fn screen_point(&self, px: f32, py: f32) -> Vec3 {
         let b = basis();
-        let nx = 2.0 * px / self.width as f32 - 1.0;
+        let nx = 2.0 * px / self.width as f32 - 1.0 - self.centre_ndc();
         let ny = 1.0 - 2.0 * py / self.height as f32;
         add(
             self.focus,
@@ -280,6 +298,24 @@ mod tests {
         let grabbed = c.ground_point(100.0, 100.0);
         c.pan((100.0, 100.0), (400.0, 250.0));
         assert!(close(c.ground_point(400.0, 250.0), grabbed, 1e-2));
+    }
+
+    #[test]
+    fn left_inset_centres_the_focus_in_the_uncovered_area() {
+        let mut c = camera();
+        c.set_left_inset(400.0);
+        let (px, py) = c.project(c.focus);
+        assert!((px - 1000.0).abs() < 1e-2 && (py - 450.0).abs() < 1e-2);
+        assert!(close(c.ground_point(1000.0, 450.0), c.focus, 1e-3));
+        let p = [1620.5, 0.0, 1590.25];
+        let (px, py) = c.project(p);
+        assert!(
+            close(c.ground_point(px, py), p, 1e-3),
+            "projection and picking agree"
+        );
+        let before = c.ground_point(1300.0, 200.0);
+        c.zoom_at(1300.0, 200.0, 0.5);
+        assert!(close(c.ground_point(1300.0, 200.0), before, 1e-2));
     }
 
     #[test]

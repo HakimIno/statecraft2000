@@ -1,24 +1,28 @@
 //! Phase 7 client: an in-process host, held review snapshots or a live paced session,
 //! and a fixed isometric view.
 mod camera;
+mod governor;
 mod host;
 mod inspect;
 mod land;
+mod overlay;
 mod pacer;
 mod palette;
 mod png;
 mod render;
 mod review;
 mod scene;
+mod ui;
 
 use camera::Camera;
 use game_core::{NationId, grid::Cell};
 use host::{FeeChange, Live};
+use overlay::Overlay;
 use palette::Palette;
 use render::Renderer;
 use review::Review;
 use scene::ViewParams;
-use simulation::Simulation;
+use simulation::{Simulation, Snapshot};
 use std::{
     error::Error,
     path::PathBuf,
@@ -36,9 +40,10 @@ use winit::{
 };
 
 const USAGE: &str = "usage: client [--permit-fee NATION AMOUNT] [--live | --hold T1,T2,..] \
-[--focus X Z] [--zoom METRES] [--capture DIR] [--size WxH]";
+[--focus X Z] [--zoom METRES] [--capture DIR [--panel]] [--size WxH]";
 const HOME_HALF_HEIGHT: f32 = 28.0;
 const DRAG_THRESHOLD: f32 = 4.0;
+const CAPTURE_PIXELS_PER_POINT: f32 = 1.25;
 
 struct Options {
     change: Option<FeeChange>,
@@ -47,6 +52,7 @@ struct Options {
     focus: Cell,
     half_height: f32,
     capture: Option<PathBuf>,
+    panel: bool,
     size: (u32, u32),
 }
 
@@ -58,6 +64,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         focus: Cell::new(100, 100).expect("on map"),
         half_height: HOME_HALF_HEIGHT,
         capture: None,
+        panel: false,
         size: (1600, 900),
     };
     let mut args = std::env::args().skip(1);
@@ -85,6 +92,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
                 options.focus = Cell::new(x, z).ok_or("focus cell outside map")?;
             }
             "--zoom" => options.half_height = next("half view height in metres")?.parse()?,
+            "--panel" => options.panel = true,
             "--capture" => options.capture = Some(next("capture directory")?.into()),
             "--size" => {
                 let text = next("size")?;
@@ -96,9 +104,6 @@ fn parse() -> Result<Options, Box<dyn Error>> {
     }
     if options.holds.is_empty() {
         return Err("--hold needs at least one tick".into());
-    }
-    if options.live && options.capture.is_some() {
-        return Err("--capture renders held snapshots and cannot be live".into());
     }
     Ok(options)
 }
@@ -122,7 +127,7 @@ fn main() -> ExitCode {
 fn run() -> Result<(), Box<dyn Error>> {
     let options = parse()?;
     let live = if options.live {
-        Some(Live::new(Simulation::new(42), options.change)?)
+        Some(Live::new(|| Simulation::new(42), options.change)?)
     } else {
         None
     };
@@ -138,7 +143,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some(options.focus),
     );
     match options.capture {
-        Some(dir) => capture_all(review, camera, &dir),
+        Some(dir) => capture_all(review, live, &options.holds, camera, &dir, options.panel),
         None => {
             let event_loop = EventLoop::new()?;
             event_loop.set_control_flow(ControlFlow::Wait);
@@ -153,6 +158,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 live,
                 last_frame: None,
                 follow: false,
+                panel: ui::Panel::default(),
             };
             event_loop.run_app(&mut app)?;
             app.error.map_or(Ok(()), |e| Err(e.into()))
@@ -160,22 +166,63 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 }
 
-/// Same camera, selection, lighting and scale for every held snapshot.
+/// Same camera, selection, lighting and scale for every capture.
+/// A live session is paced in 50 ms frames to each held tick.
 fn capture_all(
     mut review: Review,
-    camera: Camera,
+    mut live: Option<Live>,
+    holds: &[u64],
+    mut camera: Camera,
     dir: &std::path::Path,
+    panel: bool,
 ) -> Result<(), Box<dyn Error>> {
+    if panel {
+        camera.set_left_inset(ui::PANEL_WIDTH * CAPTURE_PIXELS_PER_POINT);
+        review.set_view(ViewParams::from_camera(&camera));
+    }
     let (adapter, device, queue) = render::headless_device()?;
     let samples = render::sample_count(&adapter, render::CAPTURE_FORMAT);
     let mut renderer = Renderer::new(&device, render::CAPTURE_FORMAT, samples);
+    let mut overlay = Overlay::new(&device, render::CAPTURE_FORMAT);
+    let mut governor_panel = ui::Panel::default();
     let palette = Palette::placeholder();
     std::fs::create_dir_all(dir)?;
     let (w, h) = camera.viewport();
-    for i in 0..review.len() {
-        review.show(i);
+    let mut holds = holds.to_vec();
+    holds.sort_unstable();
+    holds.dedup();
+    // Held snapshot index in review mode, or the tick to pace to in live mode.
+    let targets: Vec<(usize, u64)> = if live.is_some() {
+        holds.iter().map(|&tick| (0, tick)).collect()
+    } else {
+        (0..review.len()).map(|i| (i, 0)).collect()
+    };
+    for (index, tick) in targets {
+        if let Some(live) = &mut live {
+            while live.snapshot().tick().get() < tick {
+                live.frame(Duration::from_millis(50))?;
+            }
+            review.replace_current(live.snapshot());
+        } else {
+            review.show(index);
+        }
         renderer.upload(&device, &queue, review.scene(), &palette);
-        let pixels = render::capture(&device, &queue, &mut renderer, &camera)?;
+        let data = PanelData::new(review.snapshot(), live.as_ref());
+        let input = data.input(&review, live.as_ref(), false);
+        let pixels = render::capture(&device, &queue, &mut renderer, &camera, |view| {
+            if panel {
+                overlay.paint(
+                    &device,
+                    &queue,
+                    view,
+                    [w, h],
+                    || overlay::headless_input([w, h], CAPTURE_PIXELS_PER_POINT),
+                    2,
+                    &mut governor_panel,
+                    &input,
+                );
+            }
+        })?;
         let path = dir.join(format!("tick-{:04}.png", review.snapshot().tick().get()));
         std::fs::write(&path, png::encode_rgba(w, h, &pixels))?;
         println!("{}", path.display());
@@ -186,6 +233,43 @@ fn capture_all(
     Ok(())
 }
 
+/// Summaries computed once per frame so the panel can borrow them.
+struct PanelData {
+    summary: Option<governor::NationSummary>,
+    baseline: Option<governor::NationSummary>,
+}
+
+impl PanelData {
+    fn new(snapshot: &Snapshot, live: Option<&Live>) -> Self {
+        let home = snapshot.nations().first().copied();
+        let summary = home.and_then(|h| governor::summarize(snapshot, h));
+        let baseline = home
+            .zip(live.map(Live::baseline))
+            .and_then(|(h, b)| governor::summarize(&b, h));
+        Self { summary, baseline }
+    }
+
+    fn input<'a>(
+        &'a self,
+        review: &'a Review,
+        live: Option<&'a Live>,
+        following: bool,
+    ) -> ui::PanelInput<'a> {
+        ui::PanelInput {
+            live: live.map(|l| ui::LiveState {
+                paused: l.paused(),
+                following,
+                baseline: self.baseline.as_ref(),
+                requests: l.requests(),
+                recent: &l.events()[l.events().len().saturating_sub(8)..],
+            }),
+            summary: self.summary.as_ref(),
+            rules: review.snapshot().permit_rules(),
+            selection: review.describe(),
+        }
+    }
+}
+
 struct Gfx {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -193,6 +277,8 @@ struct Gfx {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
+    egui_state: egui_winit::State,
+    overlay: Overlay,
 }
 
 impl Gfx {
@@ -213,12 +299,21 @@ impl Gfx {
             .get_default_config(&adapter, width.max(1), height.max(1))
             .ok_or("surface not supported by adapter")?;
         let caps = surface.get_capabilities(&adapter);
-        if let Some(format) = caps.formats.iter().copied().find(|f| f.has_srgb_suffix()) {
+        if let Some(format) = caps.formats.iter().copied().find(|f| f.is_srgb()) {
             config.format = format;
         }
         surface.configure(&device, &config);
         let samples = render::sample_count(&adapter, config.format);
         let renderer = Renderer::new(&device, config.format, samples);
+        let overlay = Overlay::new(&device, config.format);
+        let egui_state = egui_winit::State::new(
+            overlay.ctx.clone(),
+            egui::ViewportId::ROOT,
+            &window,
+            Some(window.scale_factor() as f32),
+            None,
+            Some(device.limits().max_texture_dimension_2d as usize),
+        );
         Ok(Self {
             window,
             surface,
@@ -226,6 +321,8 @@ impl Gfx {
             queue,
             config,
             renderer,
+            egui_state,
+            overlay,
         })
     }
 
@@ -258,6 +355,7 @@ struct App {
     last_frame: Option<Instant>,
     /// Keep the selected parcel at the centre of the view.
     follow: bool,
+    panel: ui::Panel,
 }
 
 impl App {
@@ -361,27 +459,83 @@ impl App {
         self.changed(true);
     }
 
-    fn draw(&mut self) {
-        let Some(gfx) = &mut self.gfx else { return };
+    /// Draw the scene, then the governor panel on top. Returns panel intents.
+    fn draw(&mut self) -> Vec<ui::Action> {
+        let Self {
+            gfx,
+            review,
+            live,
+            panel,
+            follow,
+            camera,
+            ..
+        } = self;
+        let Some(gfx) = gfx else { return Vec::new() };
         let frame = match gfx.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 gfx.surface.configure(&gfx.device, &gfx.config);
                 gfx.window.request_redraw();
-                return;
+                return Vec::new();
             }
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return,
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                return Vec::new();
+            }
             wgpu::CurrentSurfaceTexture::Validation => {
                 eprintln!("client: surface validation error");
-                return;
+                return Vec::new();
             }
         };
         let view = frame.texture.create_view(&Default::default());
-        gfx.renderer
-            .render(&gfx.device, &gfx.queue, &view, &self.camera);
+        gfx.renderer.render(&gfx.device, &gfx.queue, &view, camera);
+
+        let data = PanelData::new(review.snapshot(), live.as_ref());
+        let input = data.input(review, live.as_ref(), *follow);
+        let size = [gfx.config.width, gfx.config.height];
+        let (state, window) = (&mut gfx.egui_state, &gfx.window);
+        let painted = gfx.overlay.paint(
+            &gfx.device,
+            &gfx.queue,
+            &view,
+            size,
+            || state.take_egui_input(window),
+            1,
+            panel,
+            &input,
+        );
+        gfx.egui_state
+            .handle_platform_output(&gfx.window, painted.platform);
         gfx.window.pre_present_notify();
         gfx.queue.present(frame);
+        if painted.repaint {
+            gfx.window.request_redraw();
+        }
+        if (painted.panel_pixels - camera.left_inset()).abs() > 0.5 {
+            camera.set_left_inset(painted.panel_pixels);
+            gfx.window.request_redraw();
+        }
+        painted.actions
+    }
+
+    fn apply(&mut self, actions: Vec<ui::Action>) {
+        for action in actions {
+            match action {
+                ui::Action::TogglePause => self.toggle_pause(),
+                ui::Action::ToggleFollow => self.toggle_follow(),
+                ui::Action::SubmitFee(fee_minor) => {
+                    let Some(live) = &mut self.live else { continue };
+                    let Some(&nation) = self.review.snapshot().nations().first() else {
+                        continue;
+                    };
+                    match live.submit_fee(FeeChange { nation, fee_minor }) {
+                        Ok(status) => println!("Fee request {fee_minor}: {status:?}"),
+                        Err(e) => eprintln!("client: {e}"),
+                    }
+                    self.changed(false);
+                }
+            }
+        }
     }
 
     fn key(&mut self, key: Key) {
@@ -485,6 +639,21 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if let Some(gfx) = &mut self.gfx {
+            let response = gfx.egui_state.on_window_event(&gfx.window, &event);
+            if response.repaint {
+                gfx.window.request_redraw();
+            }
+            let input = matches!(
+                event,
+                WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::KeyboardInput { .. }
+            );
+            if response.consumed && input {
+                return;
+            }
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -500,7 +669,8 @@ impl ApplicationHandler for App {
                     event_loop.exit();
                     return;
                 }
-                self.draw();
+                let actions = self.draw();
+                self.apply(actions);
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let now = (position.x as f32, position.y as f32);

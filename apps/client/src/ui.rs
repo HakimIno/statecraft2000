@@ -1,0 +1,267 @@
+//! Governor panel. Presents summaries and returns player intents. It never
+//! validates policy itself: the simulation decides and the receipts say why.
+use crate::{
+    governor::{self, NationSummary},
+    host::{PlayerRequest, Status},
+};
+use game_core::commands::{Event, Fact};
+use simulation::PermitRules;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+    SubmitFee(u64),
+    TogglePause,
+    ToggleFollow,
+}
+
+pub struct PanelInput<'a> {
+    /// None in review mode: no controls, no comparison.
+    pub live: Option<LiveState<'a>>,
+    pub summary: Option<&'a NationSummary>,
+    pub rules: Option<&'a PermitRules>,
+    pub selection: Option<String>,
+}
+
+pub struct LiveState<'a> {
+    pub paused: bool,
+    pub following: bool,
+    pub baseline: Option<&'a NationSummary>,
+    pub requests: &'a [PlayerRequest],
+    pub recent: &'a [Event],
+}
+
+pub const PANEL_WIDTH: f32 = 380.0;
+
+#[derive(Default)]
+pub struct Panel {
+    draft_fee: Option<u64>,
+}
+
+fn row(ui: &mut egui::Ui, label: &str, value: impl ToString) {
+    ui.label(label);
+    ui.label(value.to_string());
+    ui.end_row();
+}
+
+fn fact_text(fact: &Fact) -> String {
+    match *fact {
+        Fact::AdministrationPaid { amount_minor } => format!("administration paid {amount_minor}"),
+        Fact::PermitFeeScheduled {
+            new_minor,
+            effective_at,
+            ..
+        } => format!("fee {new_minor} scheduled for tick {}", effective_at.get()),
+        Fact::PermitFeeActivated { new_minor, .. } => format!("fee {new_minor} active"),
+        Fact::HousingStarted { cell, workers, .. } => {
+            let (x, z) = cell.coordinates();
+            format!("housing started at ({x}, {z}), {workers} workers")
+        }
+        Fact::HousingCompleted {
+            cell,
+            slots,
+            unmet_households,
+            ..
+        } => {
+            let (x, z) = cell.coordinates();
+            format!("housing completed at ({x}, {z}), +{slots} slots, unmet {unmet_households}")
+        }
+    }
+}
+
+fn status_text(r: &PlayerRequest) -> String {
+    match r.status {
+        Status::Queued => format!("queued for tick {}", r.execute_at.get()),
+        Status::Applied => format!("accepted at tick {}", r.resolved_at.map_or(0, |t| t.get())),
+        Status::Refused(reason) => format!("refused: {}", governor::rejection_text(reason)),
+        Status::Rejected(reason) => format!(
+            "rejected at tick {}: {}",
+            r.resolved_at.map_or(0, |t| t.get()),
+            governor::rejection_text(reason)
+        ),
+    }
+}
+
+impl Panel {
+    /// Returns intents and the panel width in points.
+    pub fn show(&mut self, ui: &mut egui::Ui, input: &PanelInput) -> (Vec<Action>, f32) {
+        let mut actions = Vec::new();
+        let response = egui::Panel::left("governor")
+            .exact_size(PANEL_WIDTH)
+            .resizable(false)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.contents(ui, input, &mut actions);
+                });
+            });
+        (actions, response.response.rect.width())
+    }
+
+    fn contents(&mut self, ui: &mut egui::Ui, input: &PanelInput, actions: &mut Vec<Action>) {
+        let Some(s) = input.summary else {
+            ui.label("No governed nation in this scenario.");
+            return;
+        };
+        ui.heading(format!("Nation {} · Governor", s.nation.get()));
+        let seconds = s.tick.get() as f64 / simulation::TICKS_PER_SECOND as f64;
+        ui.label(format!("Tick {} ({seconds:.1} s)", s.tick.get()));
+        if let Some(live) = &input.live {
+            ui.horizontal(|ui| {
+                let pause = if live.paused { "Resume" } else { "Pause" };
+                if ui.button(pause).clicked() {
+                    actions.push(Action::TogglePause);
+                }
+                let follow = if live.following {
+                    "Stop following"
+                } else {
+                    "Follow site"
+                };
+                if ui.button(follow).clicked() {
+                    actions.push(Action::ToggleFollow);
+                }
+            });
+        }
+        ui.separator();
+
+        egui::Grid::new("housing").num_columns(2).show(ui, |ui| {
+            ui.strong("Housing");
+            ui.end_row();
+            row(ui, "Households", s.households);
+            row(ui, "Housing slots", s.housing_slots);
+            row(ui, "Unmet households", s.unmet_households);
+            ui.strong("Labour");
+            ui.end_row();
+            row(ui, "Workers", s.workers);
+            row(ui, "Regular jobs", s.regular_jobs);
+            row(ui, "Construction", s.construction_jobs);
+            row(ui, "Available", s.available_workers);
+            ui.strong("Treasury (minor units)");
+            ui.end_row();
+            row(ui, "Balance", s.treasury_minor);
+            row(ui, "Administration spent", s.administration_minor);
+        });
+        ui.separator();
+
+        ui.strong("Permit fee");
+        egui::Grid::new("fee").num_columns(2).show(ui, |ui| {
+            row(
+                ui,
+                "Active",
+                s.active_fee_minor.map_or("none".into(), |f| f.to_string()),
+            );
+            let pending = match s.pending_fee {
+                Some((fee, at)) => format!(
+                    "{fee} from tick {} (in {})",
+                    at.get(),
+                    at.get().saturating_sub(s.tick.get())
+                ),
+                None => "none".into(),
+            };
+            row(ui, "Pending", pending);
+            if let Some(next) = s.next_change_at {
+                let text = if next <= s.tick {
+                    "now".to_string()
+                } else {
+                    format!("tick {}", next.get())
+                };
+                row(ui, "Next change allowed", text);
+            }
+        });
+        if let Some(r) = input.rules {
+            egui::CollapsingHeader::new("Fee rules").show(ui, |ui| {
+                egui::Grid::new("rules").num_columns(2).show(ui, |ui| {
+                    row(
+                        ui,
+                        "Allowed range",
+                        format!("{} – {}", r.min_minor, r.max_minor),
+                    );
+                    row(ui, "Cost per change", r.administration_minor);
+                    row(ui, "Delay", format!("{} ticks", r.delay_ticks));
+                    row(ui, "Cooldown", format!("{} ticks", r.cooldown_ticks));
+                });
+            });
+        }
+        if let (Some(_), Some(r)) = (&input.live, input.rules) {
+            let draft = self
+                .draft_fee
+                .get_or_insert(s.active_fee_minor.unwrap_or(r.min_minor));
+            ui.horizontal(|ui| {
+                ui.label("New fee");
+                ui.add(
+                    egui::DragValue::new(draft)
+                        .range(r.min_minor..=r.max_minor)
+                        .speed(100.0),
+                );
+                if ui.button("Submit change").clicked() {
+                    actions.push(Action::SubmitFee(*draft));
+                }
+            });
+        }
+        if let Some(base) = input.live.as_ref().and_then(|l| l.baseline) {
+            ui.separator();
+            ui.strong("Compared with unchanged policy");
+            egui::Grid::new("compare")
+                .num_columns(3)
+                .striped(true)
+                .show(ui, |ui| {
+                    ui.label("");
+                    ui.label("Yours");
+                    ui.label("Unchanged");
+                    ui.end_row();
+                    for (label, played, unchanged) in governor::compare(s, base) {
+                        ui.label(label);
+                        ui.label(played);
+                        ui.label(unchanged);
+                        ui.end_row();
+                    }
+                });
+            ui.label(format!("Unchanged developer: {}", base.decision));
+        }
+        ui.separator();
+
+        ui.strong("Developer");
+        ui.label(&s.decision);
+        if let Some(p) = s.project {
+            ui.label(format!(
+                "Building at ({}, {}): {}/{} ticks, {} workers, {} wages held, {} material units",
+                p.cell.0,
+                p.cell.1,
+                p.elapsed,
+                p.duration,
+                p.workers,
+                p.wages_held_minor,
+                p.material_units
+            ));
+            ui.add(egui::ProgressBar::new(
+                p.elapsed as f32 / p.duration.max(1) as f32,
+            ));
+        }
+        ui.label(format!("Buildings completed: {}", s.buildings));
+
+        if let Some(text) = &input.selection {
+            ui.separator();
+            ui.strong("Selected parcel");
+            ui.label(text);
+        }
+
+        let Some(live) = &input.live else { return };
+        ui.separator();
+        ui.strong("Requests");
+        if live.requests.is_empty() {
+            ui.label("None yet.");
+        }
+        for r in live.requests.iter().rev().take(8) {
+            ui.label(format!(
+                "#{} fee {} at tick {}: {}",
+                r.sequence,
+                r.change.fee_minor,
+                r.submitted_at.get(),
+                status_text(r)
+            ));
+        }
+        ui.separator();
+        ui.strong("Recent facts");
+        for e in live.recent.iter().rev() {
+            ui.label(format!("[{}] {}", e.tick.get(), fact_text(&e.fact)));
+        }
+    }
+}
