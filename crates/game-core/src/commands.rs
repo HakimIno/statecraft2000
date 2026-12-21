@@ -1,5 +1,5 @@
 //! Local command and fact contracts. The host supplies the authenticated actor.
-use crate::{NationId, Tick};
+use crate::{NationId, Tick, grid::Cell};
 use std::num::NonZeroU32;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -21,6 +21,7 @@ pub struct Request {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     SetPermitFee { nation: NationId, fee_minor: u64 },
+    ProposeHousing { nation: NationId, cell: Cell },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,6 +36,12 @@ pub enum Rejection {
     AlreadyPending,
     Cooldown,
     InsufficientFunds,
+    NoDemand,
+    NoEligibleSite,
+    Occupied,
+    InsufficientMaterials,
+    InsufficientWorkers,
+    BelowMargin,
     Overflow,
 }
 
@@ -67,5 +74,20 @@ pub enum Fact {
     PermitFeeActivated {
         old_minor: u64,
         new_minor: u64,
+    },
+    HousingStarted {
+        cell: Cell,
+        fee_minor: u64,
+        materials_minor: u64,
+        wages_minor: u64,
+        workers: u32,
+        finish_at: Tick,
+    },
+    HousingCompleted {
+        cell: Cell,
+        slots: u32,
+        materials_consumed: u32,
+        wages_paid_minor: u64,
+        unmet_households: u32,
     },
 }

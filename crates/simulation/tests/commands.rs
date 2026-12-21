@@ -153,7 +153,12 @@ fn payment_is_balanced_once_and_activation_precedes_commands() {
     let last = after.nation(nation(1)).unwrap();
     assert_eq!(last.permit_fee.unwrap().active_minor, 50000);
     assert_eq!(last.administration_minor, 10000);
-    assert_eq!(last.treasury_minor + last.administration_minor, 150000000);
+    // The developer paid the active fee before the second rate took effect.
+    assert_eq!(
+        last.treasury_minor + last.administration_minor,
+        150000000 + 2000
+    );
+    assert_eq!(last.developer_minor, 5000000 - 2000 - 24000 - 8000);
     assert_eq!(before.nation(nation(1)).unwrap().treasury_minor, 150000000);
     assert!(std::ptr::eq(before.map(), after.map()));
     for &other in &before.nations()[1..] {

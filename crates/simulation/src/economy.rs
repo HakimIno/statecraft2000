@@ -1,6 +1,64 @@
 use crate::Nation;
 use game_core::commands::Rejection;
 
+#[derive(Debug, Eq, PartialEq, Copy, Clone)]
+pub struct Escrow {
+    pub material_units: u32,
+    pub wages_minor: u64,
+}
+
+pub(crate) struct Funding {
+    pub fee: u64,
+    pub materials: u64,
+    pub escrow: Escrow,
+    pub total: u64,
+}
+
+impl Funding {
+    pub fn plan(
+        n: &Nation,
+        rules: &crate::developer::HousingRules,
+        price: u64,
+    ) -> Result<Self, Rejection> {
+        if n.stock.units < rules.material_units {
+            return Err(Rejection::InsufficientMaterials);
+        }
+        let fee = n.permit_fee.ok_or(Rejection::Unauthorized)?.active_minor;
+        // Products and their sum are checked when loading immutable rules.
+        let materials = price * u64::from(rules.material_units);
+        let wages_minor = rules.wage_per_worker_minor * u64::from(rules.workers);
+        let total = (materials + wages_minor)
+            .checked_add(fee)
+            .ok_or(Rejection::Overflow)?;
+        if n.developer_minor < total {
+            return Err(Rejection::InsufficientFunds);
+        }
+        Ok(Self {
+            fee,
+            materials,
+            total,
+            escrow: Escrow {
+                material_units: rules.material_units,
+                wages_minor,
+            },
+        })
+    }
+
+    pub fn commit(&self, n: &mut Nation) {
+        // The validated global cash total bounds every recipient. No new cash is issued.
+        n.developer_minor -= self.total;
+        n.treasury_minor += self.fee;
+        n.supplier_minor += self.materials;
+        n.stock.units -= self.escrow.material_units;
+    }
+}
+
+impl Escrow {
+    pub(crate) fn settle(self, n: &mut Nation) {
+        n.households_minor += self.wages_minor;
+    }
+}
+
 /// Preflight both account balances before either can be committed.
 pub(crate) struct AdministrationPayment {
     treasury: u64,

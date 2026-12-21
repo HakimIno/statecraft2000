@@ -4,15 +4,22 @@ use game_core::{NationId, Tick};
 use std::{fmt, sync::Arc};
 
 mod commands;
+mod construction;
+mod developer;
 mod economy;
 mod policy;
+mod population;
 mod scenario;
 mod world;
 pub use commands::COMMAND_WINDOW;
+pub use construction::Project;
+pub use developer::DeveloperDecision;
+pub use economy::Escrow;
 pub use policy::{PendingFee, PermitFee, PermitRules};
+pub use population::Employment;
 use scenario::Scenario;
 pub use scenario::{Material, Nation, Stock};
-pub use world::{Land, LandCounts, WorldMap};
+pub use world::{Building, Land, LandCounts, WorldMap};
 
 pub const TICKS_PER_SECOND: u64 = 20;
 
@@ -24,6 +31,7 @@ pub struct Simulation {
     scenario: Arc<Scenario>,
     nations: Arc<[Nation; 4]>,
     commands: commands::Commands,
+    decisions: [Option<DeveloperDecision>; 4],
 }
 
 impl Simulation {
@@ -41,6 +49,7 @@ impl Simulation {
             scenario: Arc::new(scenario),
             nations: Arc::new(nations),
             commands: commands::Commands::default(),
+            decisions: [None; 4],
         })
     }
 
@@ -48,7 +57,9 @@ impl Simulation {
     pub fn step(&mut self) -> Result<Tick, TickOverflow> {
         let next = self.tick.next().ok_or(TickOverflow)?;
         self.process_commands(next);
+        self.advance_housing(next);
         self.tick = next;
+        self.decide_housing();
         Ok(next)
     }
 
@@ -58,6 +69,7 @@ impl Simulation {
             tick: self.tick,
             scenario: Arc::clone(&self.scenario),
             nations: Arc::clone(&self.nations),
+            decisions: self.decisions,
         }
     }
 }
@@ -69,6 +81,7 @@ pub struct Snapshot {
     tick: Tick,
     scenario: Arc<Scenario>,
     nations: Arc<[Nation; 4]>,
+    decisions: [Option<DeveloperDecision>; 4],
 }
 
 impl Snapshot {
@@ -90,6 +103,14 @@ impl Snapshot {
 
     pub fn permit_rules(&self) -> Option<&PermitRules> {
         self.scenario.permit_fee.as_ref()
+    }
+
+    /// Last periodic evaluation. A proposal still needs an execution receipt.
+    pub fn developer_decision(&self, id: NationId) -> Option<DeveloperDecision> {
+        self.nations()
+            .iter()
+            .position(|&n| n == id)
+            .and_then(|i| self.decisions[i])
     }
 
     pub fn map(&self) -> &WorldMap {

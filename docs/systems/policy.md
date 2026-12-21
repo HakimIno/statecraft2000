@@ -19,8 +19,8 @@ pending rates and the next allowed change tick per nation. It reads
 The sandbox reports cost, delay, cooldown and current rate. A lower fee is
 intended to improve a developer's margin at the expense of potential public
 revenue per project. This could favor developers over other budget priorities.
-Project pricing, construction revenue and political reactions remain future work.
+Approved projects pay the active fee. Political reactions remain future work.
 
 [Integration tests](../../crates/simulation/tests/commands.rs) cover timing,
-balance conservation, refusals, snapshot isolation and input order. Add
-approval pricing tests on both sides of activation with construction.
+balance conservation, refusals, snapshot isolation and input order.
+[Housing tests](../../crates/simulation/tests/housing.rs) verify prices at approval and locked terms.

@@ -1,5 +1,6 @@
 use crate::{
-    PermitFee, PermitRules,
+    Building, PermitFee, PermitRules, Project,
+    developer::HousingRules,
     world::{Region, WorldMap},
 };
 use game_core::NationId;
@@ -13,6 +14,7 @@ struct Definition {
     seed: u64,
     material: Material,
     permit_fee: Option<PermitRules>,
+    housing: Option<HousingRules>,
     nations: [Nation; 4],
     regions: Vec<Region>,
 }
@@ -42,6 +44,10 @@ pub struct Nation {
     pub permit_fee: Option<PermitFee>,
     #[serde(skip)]
     pub administration_minor: u64,
+    #[serde(skip)]
+    pub project: Option<Project>,
+    #[serde(skip)]
+    pub buildings: Vec<Building>,
     pub residents: u32,
     pub households: u32,
     pub workers: u32,
@@ -64,6 +70,7 @@ pub(crate) struct Scenario {
     pub map: WorldMap,
     pub material: Material,
     pub permit_fee: Option<PermitRules>,
+    pub housing: Option<HousingRules>,
 }
 
 impl Scenario {
@@ -128,11 +135,15 @@ impl Scenario {
             }
         }
         let map = WorldMap::load(def.nations.each_ref().map(|n| n.id), &def.regions)?;
+        if let Some(housing) = &mut def.housing {
+            housing.validate(&def.nations, &map, def.material.price_minor)?;
+        }
         Ok((
             Self {
                 map,
                 material: def.material,
                 permit_fee: def.permit_fee,
+                housing: def.housing,
             },
             def.nations,
             def.seed,

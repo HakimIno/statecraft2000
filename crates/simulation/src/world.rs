@@ -1,8 +1,50 @@
+use crate::{Nation, Project};
 use game_core::{
-    NationId,
+    NationId, Tick,
+    commands::{Rejection, RequestId},
     grid::{CELLS_PER_CHUNK, CELLS_PER_SIDE, CHUNK_COUNT, Cell},
 };
 use serde::Deserialize;
+
+/// The originating request remains the stable ID after completion.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Building {
+    pub id: RequestId,
+    pub cell: Cell,
+    pub completed_at: Tick,
+    pub slots: u32,
+    pub materials_consumed: u32,
+    pub output_minor: u64,
+}
+
+impl WorldMap {
+    pub(crate) fn check_site(&self, nation: &Nation, cell: Cell) -> Result<(), Rejection> {
+        let land = self.land(cell);
+        if land.owner != nation.id || !land.buildable {
+            return Err(Rejection::NoEligibleSite);
+        }
+        if nation.buildings.iter().any(|b| b.cell == cell)
+            || nation.project.is_some_and(|p| p.cell == cell)
+        {
+            return Err(Rejection::Occupied);
+        }
+        Ok(())
+    }
+}
+
+impl Nation {
+    pub(crate) fn occupy(&mut self, p: Project) {
+        self.buildings.push(Building {
+            id: p.id,
+            cell: p.cell,
+            completed_at: p.finish_at,
+            slots: p.slots,
+            materials_consumed: p.escrow.material_units,
+            output_minor: p.materials_minor + p.escrow.wages_minor,
+        });
+        self.housing_slots += p.slots;
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

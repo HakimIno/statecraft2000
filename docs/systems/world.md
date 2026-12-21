@@ -12,16 +12,18 @@ the upper edge excluded. Negative and off-map positions fail construction.
 
 Keep the full `WorldPosition` for movement or drawing. Use `position.cell()`
 for `snapshot.map().land(cell)`. That lookup returns the sovereign owner and
-initial permission to build. A chunk can contain multiple nations. Occupancy,
-terrain elevation, development rights and construction approval come later.
+initial permission to build. A chunk can contain multiple nations. The current
+project reserves a cell and completed buildings record occupied cells on
+each nation. [Construction](construction.md) checks both layers at approval.
+Terrain elevation remains future work.
 
 ## Initialization
 
 The [loader](../../crates/simulation/src/scenario.rs) reads a
 [versioned definition](../contracts/DATA_SCHEMA.md) once before tick zero.
 [World](../../crates/simulation/src/world.rs) owns territory and cell flags.
-The opening population and monetary amounts are immutable inputs for future
-population and economy systems. There are no gameplay commands, emitted events
+Opening balances and population initialize live nation state.
+There are no gameplay commands, emitted events
 or recurring updates for this initialization step.
 
 Reject unknown owners, missing or duplicate claims, invalid bounds or a nation

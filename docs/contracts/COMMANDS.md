@@ -39,7 +39,12 @@ Use [shared contracts](../../crates/game-core/src/commands.rs) and the
 | Request | Authority and checks | Success |
 | --- | --- | --- |
 | Change housing permit fee | Governor with policy permission for the target nation. Fee within bounds, no pending change, cooldown met, treasury covers administration. | Transfer administration cost to the service account and schedule the new rate after a positive delay. Only subsequent approvals use the new rate once active. |
-| Propose housing (planned) | Authorized developer controls the account and has development rights. Check nation, buildable vacant parcel, allowed building, demand, margin, fee, materials, workers and capital. | Reserve parcel and workers, transfer funds and inputs, create a timed project with locked terms. |
+| Propose housing | Authorized developer controls the account and has development rights. Check nation, buildable vacant parcel, demand, margin, fee, materials, workers and capital. | Reserve parcel and workers, transfer funds and inputs, create a timed project with locked terms. |
+
+Only the internal developer may enqueue `ProposeHousing`. Even a host request
+that supplies its actor ID is rejected. The developer uses the evaluation
+tick as sequence and can send at most one proposal per evaluation. The same
+admission records, ordered execution and receipts apply to both actions.
 
 A competing proposal can fail after a favorable evaluation. Recompute costs
 from definitions and authoritative state. Never accept client prices, balances,

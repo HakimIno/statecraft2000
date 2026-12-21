@@ -3,7 +3,7 @@ use game_core::{
     commands::{ActorId, Command, Fact, Request},
     grid::{CELL_METRES, CELLS_PER_SIDE, CHUNK_COUNT, WORLD_METRES},
 };
-use simulation::{DEFAULT_SCENARIO, Simulation, TICKS_PER_SECOND};
+use simulation::{DEFAULT_SCENARIO, DeveloperDecision, Simulation, TICKS_PER_SECOND};
 use std::{env, error::Error, fs, num::NonZeroU64};
 
 const RUN_TICKS: u64 = 200;
@@ -71,6 +71,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             land.buildable,
             land.total
         );
+        println!(
+            "  Employed {}/{} | housing {}/{} households | unmet {}",
+            nation.employment().employed(),
+            nation.workers,
+            nation.housing_slots,
+            nation.households,
+            nation.unmet_households()
+        );
     }
     println!("Tick Rate: {TICKS_PER_SECOND} Hz");
     report(initial.tick(), "World initialized");
@@ -108,6 +116,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
     }
 
+    let mut last_decision = None;
     for _ in 0..RUN_TICKS {
         let tick = session.step()?;
         if let Some(id) = request_id
@@ -134,17 +143,79 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Fact::PermitFeeActivated { new_minor, .. } => {
                     format!("Permit fee active: {new_minor}")
                 }
+                Fact::HousingStarted {
+                    cell,
+                    fee_minor,
+                    materials_minor,
+                    wages_minor,
+                    workers,
+                    finish_at,
+                } => format!(
+                    "Nation {} started housing at {:?} | permit {fee_minor} | materials {materials_minor} | wages held {wages_minor} | {workers} workers | due tick {}",
+                    event.nation.get(),
+                    cell.coordinates(),
+                    finish_at.get()
+                ),
+                Fact::HousingCompleted {
+                    cell,
+                    slots,
+                    materials_consumed,
+                    wages_paid_minor,
+                    unmet_households,
+                } => format!(
+                    "Nation {} completed housing at {:?} | +{slots} slots | used {materials_consumed} units | wages paid {wages_paid_minor} | unmet {unmet_households}",
+                    event.nation.get(),
+                    cell.coordinates()
+                ),
             };
             report(tick, &message);
         }
+        let view = session.snapshot();
+        let decision = view.developer_decision(home);
+        if decision != last_decision {
+            let message = match decision {
+                Some(DeveloperDecision::Wait(reason)) => format!("Developer waiting: {reason:?}"),
+                Some(DeveloperDecision::Propose {
+                    cell,
+                    margin_minor,
+                    execute_at,
+                }) => format!(
+                    "Developer proposes {:?} | expected margin {margin_minor} | review tick {}",
+                    cell.coordinates(),
+                    execute_at.get()
+                ),
+                None => unreachable!("a developer remains assigned for the session"),
+            };
+            report(tick, &message);
+            last_decision = decision;
+        }
         if tick.is_due(REPORT_INTERVAL) && tick.get() < RUN_TICKS {
             report(tick, "Simulation running");
+            let n = view.nation(home).unwrap();
+            if let Some(p) = n.project {
+                println!(
+                    "  Construction {}/{} ticks | employed {} | {} material units reserved",
+                    tick.get() - p.started_at.get(),
+                    p.finish_at.get() - p.started_at.get(),
+                    n.employment().employed(),
+                    p.escrow.material_units
+                );
+            }
         }
     }
 
     let final_view = session.snapshot();
+    let nation = final_view.nation(home).unwrap();
+    println!(
+        "Nation {} | buildings completed {} | slots {} | unmet {} | employed {} | material stock {}",
+        home.get(),
+        nation.buildings.len(),
+        nation.housing_slots,
+        nation.unmet_households(),
+        nation.employment().employed(),
+        nation.stock.units
+    );
     if change.is_some() {
-        let nation = final_view.nation(home).unwrap();
         println!(
             "Treasury {} | administration {} | active fee {}",
             nation.treasury_minor,

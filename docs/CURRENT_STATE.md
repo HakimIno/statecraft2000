@@ -1,12 +1,13 @@
 # Current state
 
-**Task 004 complete.** The [headless sandbox](../README.md) supports a delayed
-[housing permit fee](systems/policy.md) in the four-nation [world](systems/world.md).
-The local host submits validated commands and reads receipts, facts and updated
-balances. No developer decisions, random draws, graphics or benchmarks yet.
+**Task 005 complete.** The [headless sandbox](../README.md) demonstrates
+employment, unmet housing demand, private investment and funded construction
+in response to a delayed [permit fee](systems/policy.md). The [housing model](systems/construction.md)
+uses one developer and two candidate cells per nation in the default scenario.
+No random draws, graphics, persistence or benchmarks yet.
 
-Next is Task 005, [roadmap step 4](ROADMAP.md). Start with employment and unmet
-housing demand, then evaluate developer proposals and funded timed construction.
+Next is Task 006, [roadmap step 5](ROADMAP.md). Restore a queued proposal,
+pending policy and partially built project and compare with uninterrupted runs.
 
 ## Working assumptions
 

@@ -10,6 +10,11 @@ describes current state at a completed tick.
 | Construction | Project started, housing completed | Project, parcel, developer, building ID when available |
 | Population | Employment or unmet housing changed | Nation or district, before and after counts |
 
+The current [housing facts](../../crates/game-core/src/commands.rs) combine
+settlement and construction details in `HousingStarted` and `HousingCompleted`.
+Use the request ID to correlate both. Read employment and inventory in the
+completed snapshot. Separate population and ledger events are future work.
+
 - Stamp each fact with completed tick and ordinal in commit order. Include the
   originating request ID when applicable. Use stable IDs and immutable values.
 - Deliver acceptance or rejection privately to the issuer. A rejection produces

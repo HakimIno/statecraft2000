@@ -21,22 +21,22 @@ political systems until the civilian loop works.
 ## First playable acceptance scenario
 
 Use the same seeded fixture for the headless assertions and client demonstration.
-The housing permit fee is a proposed first policy. Choose fixture values that
-put one project close to the investment threshold.
+The first five checks have headless coverage in the [housing tests](../crates/simulation/tests/housing.rs)
+and [sandbox](../README.md). Repeat them in the client when it exists.
 
-- [ ] Start with exactly four sovereign nations sharing a map. Inspect distinct
+- [x] Start with exactly four sovereign nations sharing a map. Inspect distinct
   territories, population and government balances. Show material definitions,
   opening stock, housing slots, jobs and both eligible and ineligible land.
-- [ ] Run a baseline with unmet housing demand, available workers and a fee that
+- [x] Run a baseline with unmet housing demand, available workers and a fee that
   leaves the project below the required margin. Observe employment, shortage
   and the developer's reason for waiting.
-- [ ] In a second run, lower the fee as the authorized governor. Observe the
+- [x] In a second run, lower the fee as the authorized governor. Observe the
   administration cost, unchanged active rate during the delay and eventual
   activation. A different governor cannot change this nation's policy.
-- [ ] Observe a developer choose a feasible site without player placement.
+- [x] Observe a developer choose a feasible site without player placement.
   Insufficient funds, missing inputs or an occupied parcel prevent approval.
   Removing the last eligible site keeps the project from starting even at the low fee.
-- [ ] Inspect reserved labor, materials, payments and the unfinished site. At
+- [x] Inspect reserved labor, materials, payments and the unfinished site. At
   the earliest valid completion tick, verify one new building, increased slots,
   reduced unmet demand, paid wages and recorded output. Reconcile all accounts,
   stocks and population across the run.

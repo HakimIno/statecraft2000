@@ -96,8 +96,8 @@ fn rejects_ambiguous_or_incomplete_territory() {
 #[test]
 fn rejects_invalid_nations_references_and_amounts() {
     rejects("schema_version = 1", "schema_version = 2", "schema_version");
-    rejects("id = 1", "id = 2", "duplicate");
-    rejects("id = 1", "id = 0", "positive");
+    rejects("\nid = 1", "\nid = 2", "duplicate");
+    rejects("\nid = 1", "\nid = 0", "positive");
     rejects("workers = 7200", "workers = 12001", "workers");
     rejects("households = 4000", "households = 0", "households");
     rejects("units = 1600", "units = -1", "units");

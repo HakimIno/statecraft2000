@@ -34,5 +34,16 @@ tick 1. The fee drops from 10,000 to 2,000 on tick 41. Another change is
 allowed from tick 141. Targeting nation 2 returns `Unauthorized`.
 Omit the flag for a baseline with no payment or fee change.
 
+## Compare private development
+
+With the original fee, the developer waits because the margin falls below the
+investment threshold. With the reduced fee, the same developer chooses a site
+on tick 60. On tick 61 it pays the 2,000 permit fee and 24,000 for materials,
+reserves 8,000 for wages and employs eight workers. On tick 141 ten housing
+slots open. The shortage falls from 200 households to 190. The treasury
+finishes 3,000 below its starting balance after the administration cost.
+
+See the [housing rules](docs/systems/construction.md) for the model and its limits.
+
 See the [implementation](docs/systems/simulation.md), [roadmap](docs/ROADMAP.md)
 and [testing strategy](docs/TESTING.md).

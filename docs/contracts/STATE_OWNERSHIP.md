@@ -15,7 +15,7 @@ inputs. Commands, receipts and facts follow [commands](COMMANDS.md) and
 | Construction — projects, locked requirements, progress, completion status | Parcel reservation, escrow, workforce, elapsed ticks | Propose housing → started and completed | Command and every tick | No early or duplicate completion. Block progress if required backing is missing and report the invariant failure. |
 | Developer decisions — simulated agent cooldown and prior choice | Authorized demand, land, policy, cost, risk and capital view | No external command → housing proposal or abstention | After economy step | No direct spending or placement. Skip infeasible options and break ties by stable ID. |
 
-## Proposed accounting for one building
+## Accounting for one building
 
 1. Scenario opening balances and stocks are explicit endowments. Give each
    nation distinct accounts. The treasury is an economy account. A developer
@@ -31,6 +31,6 @@ inputs. Commands, receipts and facts follow [commands](COMMANDS.md) and
    the positive difference between households and slots. Completion creates
    no residents. Refresh affected employment and capacity views on commit.
 
-These are proposed MVP rules. Later infrastructure, politics, diplomacy and
+See [private housing](../systems/construction.md). Later infrastructure, politics, diplomacy and
 military systems need their own rows before introduction. They request financial
 postings through economy and territory changes through world.

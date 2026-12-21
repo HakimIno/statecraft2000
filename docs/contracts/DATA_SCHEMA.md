@@ -16,6 +16,14 @@ inclusive, distinct minimum and maximum bounds. Administration cost, delay
 and cooldown are positive. The administration account starts at zero and
 pending state is simulation-owned.
 
+The optional `[housing]` section enables [private housing](../systems/construction.md).
+It requires the fee policy and one distinct developer actor per nation, separate
+from governor IDs. Each developer lists its optioned cells and per-site risk
+allowances. Site coordinates must be unique within the list and inside the
+assigned territory. Lists may be empty. Check buildability at proposal time.
+Project quantities, duration, cooldown, wage, expected proceeds per slot and
+minimum margin are positive. Reject overflowing costs or gross estimates.
+
 - Supply four unique positive 32-bit nation IDs. Input order is immaterial.
   Residents, households, eligible workers, jobs, housing slots and stock units
   are unsigned 32-bit counts. Households and workers cannot exceed residents.

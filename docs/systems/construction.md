@@ -1,0 +1,42 @@
+# Private housing
+
+## Employment and investment
+
+[Population](../../crates/simulation/src/population.rs) derives regular jobs
+filled as the smaller of jobs and eligible workers. A live project employs
+its reserved workers. The remainder is available. Unmet households equal
+households minus completed slots, floored at zero. These counts reflect each
+commit immediately and are read at every economic evaluation.
+
+Every 20 ticks a [developer](../../crates/simulation/src/developer.rs) compares
+its permitted sites with waiting. Expected proceeds equal the smaller of
+unmet households and new slots times the configured proceeds per slot.
+Subtract material cost, wages, the active permit fee and the site's risk
+allowance. Require at least the configured minimum margin. Choose the best
+eligible margin and break ties by lowest Z then X. Risk and expected proceeds
+are estimates. Neither posts a transfer. The cooldown sets the earliest next
+start relative to the last completion.
+
+The last evaluation is visible through `Snapshot::developer_decision`. A
+proposal goes through [command validation](../contracts/COMMANDS.md) on the
+next tick. Recompute costs and eligibility at that tick. A failed proposal
+leaves all inputs available for later evaluation.
+
+## Approval and completion
+
+[Construction](../../crates/simulation/src/construction.rs) checks exclusivity,
+[land](world.md), capacity bounds, labor, timing and investment conditions.
+[Economy](../../crates/simulation/src/economy.rs) checks funding and applies
+the [accounting contract](../contracts/STATE_OWNERSHIP.md). Only a complete
+commit can emit `HousingStarted`. A grant alone never reserves a site.
+
+The active project holds the inputs until its due tick. Due projects settle in
+request ID order after commands and before economic decisions. A single
+`HousingCompleted` fact identifies the site and settlement. The new building
+records actual output at material plus labor cost. Its permit fee is a transfer
+to government. The building adds capacity once and keeps its site occupied.
+No new residents, rent, sale proceeds or recurring payroll are generated.
+
+The [scenario tests](../../crates/simulation/tests/housing.rs) compare two
+runs, reconcile every tick and verify that stale quotes, ineligible land,
+missing inputs and duplicate occupation cannot produce free buildings.

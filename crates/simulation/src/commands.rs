@@ -2,6 +2,7 @@ use crate::{Simulation, economy::AdministrationPayment};
 use game_core::{
     NationId, Tick,
     commands::{ActorId, Command, Event, Fact, Receipt, Rejection, Request, RequestId},
+    grid::Cell,
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -24,6 +25,30 @@ impl Simulation {
     /// Trusted host entry point. Bind the actor from the session, never from the payload.
     /// Success means queued. Check the issuer's receipt after execution.
     pub fn submit(&mut self, actor: ActorId, request: Request) -> Result<RequestId, Rejection> {
+        if matches!(request.command, Command::ProposeHousing { .. }) {
+            return Err(Rejection::Unauthorized);
+        }
+        self.enqueue(actor, request)
+    }
+
+    pub(super) fn queue_development(
+        &mut self,
+        actor: ActorId,
+        nation: NationId,
+        cell: Cell,
+        at: Tick,
+    ) -> Result<RequestId, Rejection> {
+        self.enqueue(
+            actor,
+            Request {
+                sequence: self.tick.get(),
+                execute_at: at,
+                command: Command::ProposeHousing { nation, cell },
+            },
+        )
+    }
+
+    fn enqueue(&mut self, actor: ActorId, request: Request) -> Result<RequestId, Rejection> {
         let id = RequestId {
             actor,
             sequence: request.sequence,
@@ -40,8 +65,10 @@ impl Simulation {
         if request.execute_at.get() - self.tick.get() > COMMAND_WINDOW {
             return Err(Rejection::TooFarAhead);
         }
-        let Command::SetPermitFee { nation, .. } = request.command;
-        self.governor_slot(actor, nation)?;
+        match request.command {
+            Command::SetPermitFee { nation, .. } => self.governor_slot(actor, nation)?,
+            Command::ProposeHousing { nation, .. } => self.developer_slot(actor, nation)?,
+        };
         self.commands.records.insert(
             id,
             Record {
@@ -106,6 +133,9 @@ impl Simulation {
                 Command::SetPermitFee { nation, fee_minor } => {
                     self.change_fee(tick, id, nation, fee_minor)
                 }
+                Command::ProposeHousing { nation, cell } => {
+                    self.start_housing(tick, id, nation, cell)
+                }
             };
             self.commands
                 .records
@@ -153,7 +183,7 @@ impl Simulation {
         Ok(())
     }
 
-    fn emit(&mut self, tick: Tick, request: RequestId, nation: NationId, fact: Fact) {
+    pub(super) fn emit(&mut self, tick: Tick, request: RequestId, nation: NationId, fact: Fact) {
         self.commands.events.push(Event {
             tick,
             ordinal: self.commands.events.len() as u64,
@@ -167,6 +197,39 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn competing_proposals_reserve_one_parcel_and_one_workforce() {
+        let text = crate::DEFAULT_SCENARIO.replace("initial_minor = 10000", "initial_minor = 2000");
+        let mut sim = Simulation::from_toml(&text, None).unwrap();
+        let actor = ActorId(201.try_into().unwrap());
+        let nation = sim.nations[0].id;
+        let cell = Cell::new(100, 100).unwrap();
+        let command = Command::ProposeHousing { nation, cell };
+        for sequence in [2, 1] {
+            sim.enqueue(
+                actor,
+                Request {
+                    sequence,
+                    execute_at: Tick::ZERO.next().unwrap(),
+                    command,
+                },
+            )
+            .unwrap();
+        }
+        sim.step().unwrap();
+        assert_eq!(sim.receipt(actor, 1).unwrap().outcome, Ok(()));
+        assert_eq!(
+            sim.receipt(actor, 2).unwrap().outcome,
+            Err(Rejection::AlreadyPending)
+        );
+        let n = &sim.nations[0];
+        assert_eq!(n.project.unwrap().cell, cell);
+        assert_eq!(n.stock.units, 1584);
+        assert_eq!(n.developer_minor, 4966000);
+        assert_eq!(n.employment().construction, 8);
+        assert_eq!(sim.events().len(), 1);
+    }
 
     #[test]
     fn revoked_grant_blocks_a_previously_admitted_request() {
