@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod acceptance;
 mod camera;
+mod city;
 mod governor;
 mod host;
 mod inspect;
@@ -16,6 +17,7 @@ mod render;
 mod review;
 mod saves;
 mod scene;
+mod shadows;
 mod terrain;
 mod tools;
 mod ui;
@@ -48,7 +50,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-const USAGE: &str = "usage: client [--scenario FILE] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
+const USAGE: &str = "usage: client [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
 [--focus X Z] [--zoom METRES] [--capture DIR [--panel]] [--size WxH] [--no-assets] [--profile]";
 const HOME_HALF_HEIGHT: f32 = 28.0;
 const DRAG_THRESHOLD: f32 = 4.0;
@@ -86,6 +88,8 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         size: (1600, 900),
     };
     let mut explicit_zoom = false;
+    let mut explicit_focus = false;
+    let mut riverside = false;
     let mut args = std::env::args().skip(1);
     let mut next = |what: &str| {
         args.next()
@@ -108,12 +112,18 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             "--live" => options.live = true,
             "--spectate" => options.seats = AiSeats::All,
             "--no-ai" => options.seats = AiSeats::Off,
+            "--riverside" => {
+                riverside = true;
+                options.scenario = include_str!("../../../content/scenarios/riverside.toml").to_owned();
+            }
             "--scenario" => {
+                riverside = false;
                 let path = next("scenario file")?;
                 options.scenario =
                     std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
             }
             "--focus" => {
+                explicit_focus = true;
                 let (x, z) = (next("focus X")?.parse()?, next("focus Z")?.parse()?);
                 options.focus = Cell::new(x, z).ok_or("focus cell outside map")?;
             }
@@ -136,8 +146,13 @@ fn parse() -> Result<Options, Box<dyn Error>> {
     if options.holds.is_empty() {
         return Err("--hold needs at least one tick".into());
     }
-    if options.live && !explicit_zoom {
-        options.half_height = 220.0;
+    if riverside && !explicit_focus {
+        options.focus = Cell::new(77,489).expect("riverfront");
+    }
+    if riverside && !explicit_zoom {
+        options.half_height = 62.0;
+    } else if options.live && !explicit_zoom {
+        options.half_height = 135.0;
     }
     Ok(options)
 }
@@ -279,7 +294,7 @@ fn capture_all(
         let debug = ui::DebugStats {
             frame_ms: 0.0,
             // The panel's own draws are known only after painting.
-            draw_calls: Renderer::DRAW_CALLS,
+            draw_calls: Renderer::draw_calls(&camera),
             instances: renderer.instances(),
             chunks: review.params().chunks.len(),
             far_detail: review.params().detail == scene::Detail::Far,
@@ -624,7 +639,7 @@ impl App {
             .handle_platform_output(&gfx.window, painted.platform);
         gfx.window.pre_present_notify();
         gfx.queue.present(frame);
-        debug.draw_calls = Renderer::DRAW_CALLS + painted.draw_calls;
+        debug.draw_calls = Renderer::draw_calls(camera) + painted.draw_calls;
         if painted.repaint {
             gfx.window.request_redraw();
         }
@@ -734,6 +749,16 @@ impl App {
                 self.camera.reset();
                 self.changed(false);
             }
+            Key::Named(NamedKey::F3) => {
+                self.panel.show_debug = !self.panel.show_debug;
+                self.changed(false);
+            }
+            Key::Character("h") => {
+                self.panel.hide_panel = !self.panel.hide_panel;
+                self.tool = None;
+                self.review.set_plan(None);
+                self.changed(true);
+            }
             Key::Named(NamedKey::Space) => self.toggle_pause(),
             Key::Character("f") => self.toggle_follow(),
             Key::Character("m") => {
@@ -790,7 +815,7 @@ impl ApplicationHandler for App {
                 };
                 println!(
                     "Controls: drag or arrows pan | wheel zooms at cursor | click selects | \
-                     {mode} | R resets | M shows the map | Esc clears selection"
+                     {mode} | R resets | M shows the map | H toggles panel | F3 stats | Esc clears selection"
                 );
                 self.changed(true);
             }

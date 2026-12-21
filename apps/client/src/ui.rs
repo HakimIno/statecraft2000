@@ -60,6 +60,8 @@ pub const PANEL_WIDTH: f32 = 380.0;
 
 #[derive(Default)]
 pub struct Panel {
+    pub show_debug: bool,
+    pub hide_panel: bool,
     draft_fee: Option<u64>,
     /// Drafts in tenths of a percent for income and property tax.
     draft_tax: [Option<u64>; 2],
@@ -444,6 +446,7 @@ impl Panel {
     /// Returns intents and the panel width in points.
     pub fn show(&mut self, ui: &mut egui::Ui, input: &PanelInput) -> (Vec<Action>, f32) {
         let mut actions = Vec::new();
+        let width = if self.hide_panel { 0.0 } else {
         let response = egui::Panel::left("governor")
             .exact_size(PANEL_WIDTH)
             .resizable(false)
@@ -452,17 +455,18 @@ impl Panel {
                     self.contents(ui, input, &mut actions);
                 });
             });
-        let width = response.response.rect.width();
+        response.response.rect.width() };
         if let Some(report) = input.report {
             term_report(ui.ctx(), report, input.summary.map(|s| s.nation));
         }
-        egui::Area::new(egui::Id::unique("debug overlay"))
+        if self.show_debug { egui::Area::new(egui::Id::unique("debug overlay"))
             .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
             .interactable(false)
             .fade_in(false)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| debug(ui, &input.debug));
             });
+        }
         (actions, width)
     }
 

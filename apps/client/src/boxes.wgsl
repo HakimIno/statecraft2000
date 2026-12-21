@@ -4,9 +4,13 @@ struct Globals {
     sun: vec4<f32>,     // xyz toward the sun, w intensity
     sky: vec4<f32>,     // w metres per pixel
     ground: vec4<f32>,
+    focus: vec4<f32>, // xyz camera focus, w half height
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var<storage, read> heights: array<f32>;
+
+@group(1) @binding(0) var sun_depth: texture_depth_2d;
+@group(1) @binding(1) var sun_filter: sampler_comparison;
 
 struct VertexIn {
     @location(0) position: vec3<f32>,
@@ -48,18 +52,65 @@ fn noise(p: vec2<f32>) -> f32 {
                mix(hash(i+vec2(0.,1.)), hash(i+vec2(1.)), u.x), u.y);
 }
 
-fn light(n: vec3<f32>) -> vec3<f32> {
-    let direct = max(dot(n, g.sun.xyz), 0.) * g.sun.w;
-    return mix(g.ground.rgb, g.sky.rgb, n.y * 0.5 + 0.5) + direct * vec3(1., 0.94, 0.81);
+// Project along the sun onto a horizontal plane. Snap the origin to
+// the shadow texel grid to keep still objects stable while panning.
+fn sun_clip(world: vec3<f32>) -> vec4<f32> {
+    let radius = max(55., g.focus.w * 2.5);
+    let step = 2.*radius / g.ground.w;
+    let slant = g.sun.xz / g.sun.y;
+    let origin = round((g.focus.xz-g.focus.y*slant) / step)*step;
+    let uv = (world.xz - world.y*slant - origin) / radius;
+    return vec4(uv.x,-uv.y,0.5 - (world.y-g.focus.y)/4096.,1.);
+}
+
+fn visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    if g.focus.w >= 620. { return 1.; }
+    let clip = sun_clip(world + n * (0.038 + g.focus.w*0.0011));
+    let uv = clip.xy*vec2(0.5,-0.5)+0.5;
+    let fade = max(smoothstep(0.83,1.,max(abs(clip.x),abs(clip.y))),smoothstep(400.,620.,g.focus.w));
+    var total = 0.;
+    let offset = 0.68 / f32(textureDimensions(sun_depth).x);
+    for (var j=0u; j<4u; j++) {
+        let pos = uv + (vec2<f32>(f32(j & 1u), f32(j >> 1u))*2.-1.)*offset;
+        total += textureSampleCompareLevel(sun_depth, sun_filter, pos, clip.z-0.00002);
+    }
+    return mix(total * 0.25,1.,fade);
+}
+
+fn light(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    let vis = visibility(world, n);
+    let direct = max(dot(n, g.sun.xyz),0.) * g.sun.w * vis;
+    let ambient = mix(g.ground.rgb, g.sky.rgb, n.y*0.5+0.5);
+    return ambient * mix(vec3(0.58,0.64,0.79),vec3(0.92),vis) + direct*vec3(1.26,1.16,1.04);
+}
+
+fn air(c: vec3<f32>, pos: vec3<f32>) -> vec3<f32> {
+    let distance = dot(g.focus.xyz-pos,vec3(0.711,0.53,0.462));
+    let amount = smoothstep(-0.45,2.25,distance / max(g.focus.w,50.));
+    return mix(c, vec3(0.43,0.54,0.68),0.018+amount*0.19*(1.-smoothstep(420.,1600.,g.focus.w)));
 }
 
 fn missing(c: vec4<f32>) -> bool {
     return all(c.rgb == vec3(0.8, 0., 0.8));
 }
 
+fn solid_position(v: VertexIn) -> vec3<f32> {
+    var p = v.center + v.position * v.half_size;
+    if v.kind >= 8u && v.kind <= 11u {
+        let t = select(v.position.z,v.position.x,v.kind>=10u);
+        p.y += select(-0.8,0.8,(v.kind & 1u)==1u)*t;
+    }
+    return p;
+}
+
+@vertex
+fn vs_caster(v: VertexIn) -> @builtin(position) vec4<f32> {
+    return sun_clip(solid_position(v));
+}
+
 @vertex
 fn vs_main(v: VertexIn) -> VertexOut {
-    var out = vertex(v, v.center + v.position * v.half_size, v.normal);
+    var out = vertex(v, solid_position(v), v.normal);
     if v.kind == 5u || v.kind == 6u { out.contact = hash(v.center.xz); }
     return out;
 }
@@ -68,38 +119,51 @@ fn vs_main(v: VertexIn) -> VertexOut {
 fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     if missing(i.color) { return i.color; }
     let n = i.normal;
+    let shell = i.kind==5u || i.kind==6u;
     let y = i.local.y + i.size.y;
-    let occlusion = mix(1., clamp(0.58 + y * 0.12, 0.58, 1.), select(i.contact,1.,i.kind >= 5u));
+    var occlusion = mix(1., clamp(0.60 + y*0.13,0.60,1.),select(i.contact,1.,shell));
     var c = i.color.rgb;
-    if i.kind == 5u || i.kind == 6u {
+    if shell {
         let seed = i.contact;
-        c *= 0.75 + seed * 0.36;
         let detail = 1. - smoothstep(0.45, 2., g.sky.w);
-        if n.y > 0.5 {
+        let homes = i.kind == 5u;
+        let stone = mix(vec3(0.57,0.48,0.41),vec3(0.86,0.83,0.74),seed);
+        let stucco = mix(vec3(0.32,0.38,0.42),vec3(0.78,0.78,0.73),seed);
+        c = select(stucco,stone,homes);
+        if seed<0.16 { c = vec3(0.49,0.31,0.23); }
+        if n.y>0.5 {
             let edge = min(i.size.x - abs(i.local.x), i.size.z - abs(i.local.z));
-            let roof = mix(vec3(0.29,0.31,0.30), c, 0.34);
-            c = mix(c,roof, smoothstep(0.24,0.48,edge));
-            if edge > 0.35 && edge < 0.7 { c *= 0.73; }
-            let hatch = abs(i.local.xz - vec2((seed-0.5)*6., 2.));
-            if all(hatch < vec2(1.65,1.1)) { c *= vec3(0.49,0.51,0.54); }
-            if all(hatch < vec2(1.45,0.93)) { c += vec3(0.31); }
+            c = mix(vec3(0.20,0.23,0.25),vec3(0.68,0.66,0.60),fract(seed*5.3));
+            c *= (0.84+0.14*noise(i.world.xz*2.1)) * (0.7+0.3*smoothstep(0.,0.86,edge));
         } else {
-            let x = i.local.x + i.local.z - 7. * (n.x+n.z);
-            let uv = fract(vec2(x / 2.8, (i.local.y - i.size.y) / 3.));
-            let glass = vec3(0.055,0.124,0.16) * (0.72 + 0.47*uv.y + 0.4*seed);
-            let width = select(0.29,0.44,i.kind == 6u);
-            if abs(uv.x-0.5) < width && abs(uv.y-0.54) < 0.28 {
-                c = mix(c,glass,detail);
-                if abs(uv.x-0.5)<0.016 { c += vec3(0.16*detail); }
+            let width = select(i.size.x,i.size.z,abs(n.x)>0.5);
+            let u = select(i.local.x,i.local.z,abs(n.x)>0.5);
+            let row = (i.local.y-i.size.y)/3.;
+            let bay = (u/width + 1.) * select(3.,2.,homes);
+            let uv = fract(vec2(bay,row));
+            let pane = hash(floor(vec2(bay,row))+seed*19.);
+            let ribbon = !homes && seed>0.42;
+            let size = select(vec2(0.305,0.305),vec2(0.457,0.367),ribbon);
+            let edge = size - abs(uv-vec2(0.5,0.545));
+            let trim = min(edge.x,edge.y);
+            let reflection = 0.65+0.22*n.z+0.35*uv.y+0.45*pane;
+            let glass = mix(vec3(0.038,0.078,0.105),vec3(0.16,0.24,0.28),seed)*reflection;
+            let blind = select(glass, glass*1.35+vec3(0.075,0.069,0.045),pane>0.67 && uv.y>0.46);
+            if trim > -0.028 { c=mix(c,c*0.53,detail); }
+            if trim > 0. {
+                c=mix(c,blind*(0.63+0.37*smoothstep(0.,0.085,trim)),detail);
+                if abs(uv.x-0.5)<0.017 || abs(uv.y-0.74)<0.014 { c*=0.52; }
             }
-            if uv.y > 0.91 { c *= 1. - 0.33 * detail; }
+            if uv.y>0.958 {c*=0.82;}
+            if y<2.7 && abs(u)<1.6 {c=glass*0.72;}
+            if y<0.48 {c*=0.61;}
+            occlusion *= 0.87 + 0.13*smoothstep(0.,1.,width-abs(u));
         }
     }
-    return vec4(c * light(n) * occlusion, i.color.a);
+    return vec4(air(c * light(n,i.world) * occlusion,i.world), i.color.a);
 }
 
-@vertex
-fn vs_tree(v: VertexIn) -> VertexOut {
+fn tree_vertex(v: VertexIn) -> VertexOut {
     let seed = hash(v.center.xz);
     let spin = seed * 6.28318;
     let rot = mat2x2<f32>(cos(spin),sin(spin),-sin(spin),cos(spin));
@@ -116,11 +180,19 @@ fn vs_tree(v: VertexIn) -> VertexOut {
     return out;
 }
 
+@vertex
+fn vs_canopy(v: VertexIn) -> @builtin(position) vec4<f32> {
+    return sun_clip(tree_vertex(v).world);
+}
+
+@vertex
+fn vs_tree(v: VertexIn) -> VertexOut { return tree_vertex(v); }
+
 @fragment
 fn fs_tree(i: VertexOut) -> @location(0) vec4<f32> {
     if missing(i.color) { return i.color; }
     let grain = noise((i.world.xz + i.world.y)*2.);
-    return vec4(i.color.rgb * light(normalize(i.normal)) * (0.82 + grain*0.36),1.);
+    return vec4(air(i.color.rgb * light(normalize(i.normal),i.world) * (0.65 + grain*0.70),i.world),1.);
 }
 
 // Each merged rectangle covers at most one chunk. Use the same world grid
@@ -177,7 +249,7 @@ fn landscape(i: VertexOut) -> vec3<f32> {
     c *= 0.88 + 0.28*clumps + 0.32*grain + 0.43*fine;
     // Stronger light on the western ridges, cool fill in the valleys.
     let hill = normalize(vec3(n.x*3.6,n.y,n.z*3.6));
-    c *= light(hill);
+    c *= light(hill,i.world);
     let strategic = smoothstep(1.1,9.,scale);
     let tint = mix(vec3(1.),0.18 + i.color.rgb*3.4,0.09 + strategic*0.83);
     c *= tint;
@@ -198,15 +270,40 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
     if (i.kind == 0u || i.kind == 4u) && any(abs(i.local.xz) > i.size.xz) { discard; }
     if missing(i.color) { return i.color; }
     if i.kind == 1u || i.kind == 2u {
-        return vec4(landscape(i),1.);
+        return vec4(air(landscape(i),i.world),1.);
     }
-    if i.kind == 3u {
-        let uv = select(i.local.zx, i.local.xz, i.size.x >= i.size.z);
+    if i.kind == 3u || i.kind == 7u || i.kind >= 16u {
+        let pos = i.world.xz;
+        let uv = select(i.local.zx,i.local.xz,i.size.x >= i.size.z);
         let d = abs(uv.y);
-        var asphalt = mix(vec3(0.087,0.098,0.11),vec3(0.39,0.38,0.35),smoothstep(5.4,5.6,d));
-        if abs(d-5.5)<0.24 { asphalt *= 0.53; }
-        if abs(d-4.84)<0.1 || (d<0.1 && fract(uv.x/6.)<0.52) { asphalt += vec3(0.51,0.46,0.31); }
-        return vec4(asphalt * (0.86+0.23*noise(i.world.xz*2.)),1.);
+        let tile = fract(pos * 0.63);
+        let seam = min(tile.x,tile.y)<0.023;
+        let concrete = vec3(0.445,0.442,0.418)*select(1.,0.84,seam);
+        let tar = vec3(0.145,0.155,0.165)*(0.91+0.16*noise(pos*0.44));
+        let white = vec3(0.74,0.72,0.64);
+        var c = select(tar,concrete,d>5.4);
+        if i.kind == 7u {
+            c = concrete*0.82;
+            let edge = max(abs(uv.x),abs(uv.y));
+            c *= 0.61+0.39*smoothstep(5.4,7.9,edge);
+        } else if i.kind >= 16u {
+            let mask = i.kind-16u;
+            let q = abs(i.local.xz);
+            let x = (mask & select(1u,2u,i.local.x>0.))!=0u;
+            let z = (mask & select(4u,8u,i.local.z>0.))!=0u;
+            c = concrete;
+            if (q.x<5.4 || x) && (q.y<5.4 || z) && min(q.x,q.y)<5.4 {
+                c=tar;
+                if (x && abs(q.x-6.6)<0.9 && q.y<4.7 && fract(pos.y)>0.54) ||
+                   (z && abs(q.y-6.6)<0.9 && q.x<4.7 && fract(pos.x)>0.54) {c=white;}
+            }
+        } else {
+            if abs(d-5.4)<0.16 {c*=0.51;}
+            if abs(d-4.92)<0.074 || (abs(d-2.53)<0.068 && fract(uv.x/6.)<0.45) { c=white; }
+            if abs(d-0.122)<0.066 { c=vec3(0.71,0.51,0.18); }
+        }
+        c *= 0.88+0.22*noise(pos*3.);
+        return vec4(air(c*light(normalize(i.normal),i.world),i.world),1.);
     }
     if i.kind == 4u {
         let uv = i.local.xz / i.size.xz;

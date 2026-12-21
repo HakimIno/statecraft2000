@@ -20,6 +20,13 @@ pub enum VisualKey {
         palette: u8,
         buildable: bool,
     },
+    Limestone,
+    Steel,
+    Balcony,
+    Crane,
+    Brace { up: bool, east: bool },
+    Paving,
+    Crossing(u8),
     Foundation,
     Frame,
     Scaffold,
@@ -125,9 +132,9 @@ pub enum Detail {
 }
 
 /// Thin scaffold members stay above about one pixel at near detail.
-const NEAR_METRES_PER_PIXEL: f32 = 0.2;
+const NEAR_METRES_PER_PIXEL: f32 = 0.40;
 /// Structures can rise above ground outside the view and still be visible.
-const CULL_MARGIN: f32 = 80.0;
+const CULL_MARGIN: f32 = 135.0;
 const OUTLINE_PIXELS: f32 = 3.0;
 
 /// Presentation inputs derived from the camera. Rebuild when they change.
@@ -182,7 +189,7 @@ const WORKPLACE_FLOORS: u64 = 2;
 const SCAFFOLD_DEPTH: f32 = 0.8;
 const OUTLINE: f32 = 0.35;
 /// Direction toward the sun, shared with the shader.
-pub const SUN: Vec3 = [-0.5, 0.75, 0.3];
+pub const SUN: Vec3 = [-0.72, 0.9, 0.48];
 const SHADOW_REACH: f32 = 0.45;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -274,8 +281,8 @@ fn construction(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u64) -> f32 {
     let inner = i + 0.3;
     for k in 1..=floors {
         let y = k as f32 * FLOOR_HEIGHT;
-        frame(out, [-i, y - 0.06, inner], [s, y, s], VisualKey::Scaffold);
-        frame(out, [inner, y - 0.06, -i], [s, y, s], VisualKey::Scaffold);
+        frame(out, [-i, y - 0.15, inner], [s, y+0.43, s], VisualKey::Scaffold);
+        frame(out, [inner, y - 0.15, -i], [s, y+0.43, s], VisualKey::Scaffold);
         let r = y + 1.0;
         frame(
             out,
@@ -312,19 +319,22 @@ fn construction_far(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u64) -> f
     h + 1.2
 }
 
-/// Visual only: opening homes vary from 3 to 6 floors by cell, so the
+/// Visual only: opening homes vary from 3 to 9 floors by cell, so the
 /// skyline is stable across runs without any gameplay meaning.
 fn opening_floors(cell: Cell) -> u64 {
     let (x, z) = cell.coordinates();
     let mixed = (x.wrapping_mul(73_856_093) ^ z.wrapping_mul(19_349_663)) >> 4;
-    3 + u64::from(mixed % 4)
+    3 + u64::from(mixed % 7)
 }
 
 fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene) {
     let instances = &mut scene.instances;
     for s in view.structures_in_chunk(chunk) {
-        let start = instances.len();
         let (x, z) = cell_origin(s.cell);
+        if detail == Detail::Near {
+            crate::city::plaza(instances,x,z);
+        }
+        let start = instances.len();
         let (cx, cz) = (x + LOT / 2.0, z + LOT / 2.0);
         let f = FOOTPRINT_HALF;
         let top = match s.state {
@@ -383,7 +393,7 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
                 h
             }
             StructureState::Workplace { .. } => {
-                let (w, h) = (WORKPLACE_HALF, WORKPLACE_FLOORS as f32 * FLOOR_HEIGHT);
+                let (w, h) = (WORKPLACE_HALF, (opening_floors(s.cell)-1) as f32 * FLOOR_HEIGHT);
                 instances.push(boxed(
                     [cx - w, 0.0, cz - w],
                     [cx + w, h, cz + w],
@@ -393,6 +403,10 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
                 h
             }
         };
+        if matches!(instances[start].key,VisualKey::Apartment | VisualKey::Workplace) {
+            let shell = instances.pop().expect("one completed shell");
+            crate::city::building(instances,s.cell,shell,detail==Detail::Near);
+        }
         let (low, high) = terrain::pad(cx, cz);
         for part in &mut instances[start..] {
             part.center[1] += high;
@@ -411,6 +425,9 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
             cell: s.cell,
         });
         if detail == Detail::Near {
+            if matches!(s.state, StructureState::UnderConstruction {..}) {
+                crate::city::crane(instances,cx,high,cz,top);
+            }
             let sun = normalize(SUN);
             let reach = top * SHADOW_REACH / sun[1];
             let (ox, oz) = (-sun[0] * reach, -sun[2] * reach);
@@ -443,6 +460,9 @@ pub fn build(
         scene.instances.extend_from_slice(tiles);
         let plan = land.plan(snapshot.land_use(), chunk);
         scene.instances.extend_from_slice(plan);
+        if params.detail == Detail::Near {
+            crate::city::streets(&mut scene.instances,snapshot.land_use(),chunk);
+        }
         let first = scene.pickables.len();
         structures(&view, chunk, params.detail, &mut scene);
         if params.trees {

@@ -29,9 +29,9 @@ pub fn normalize(a: Vec3) -> Vec3 {
 }
 
 /// Yaw measured from south toward east: the camera sits southeast of its focus.
-pub const YAW_DEGREES: f32 = 45.0;
-/// The classic isometric elevation, atan(1 / sqrt 2).
-pub const ELEVATION_DEGREES: f32 = 35.264;
+pub const YAW_DEGREES: f32 = 57.0;
+/// Keep both terrain axes monotone when projecting the steepest slopes.
+pub const ELEVATION_DEGREES: f32 = 32.0;
 /// Distance from the focus back to the near plane and on to the far plane.
 /// Exceeds the map diagonal so the whole map fits in the depth range.
 const EYE_DISTANCE: f32 = 24_000.0;

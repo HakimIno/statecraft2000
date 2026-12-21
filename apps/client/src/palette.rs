@@ -39,21 +39,32 @@ impl Palette {
                 map.insert(key, srgb(hex, 1.0));
             }
         }
+        for east in [true, false] {
+            for up in [true,false] {
+                map.insert(VisualKey::Brace {up,east}, srgb(0xbe762e,1.0));
+            }
+        }
+        for mask in 0..16 { map.insert(VisualKey::Crossing(mask),srgb(0x71767c,1.0)); }
+        map.insert(VisualKey::Crane, srgb(0xe49f42,1.0));
+        map.insert(VisualKey::Paving, srgb(0xc7c5bb,1.0));
+        map.insert(VisualKey::Limestone, srgb(0xe4e2dc,1.0));
+        map.insert(VisualKey::Steel, srgb(0x485059,1.0));
+        map.insert(VisualKey::Balcony, srgb(0x566775,1.0));
         map.insert(VisualKey::Foundation, srgb(0x8c8a86, 1.0));
         map.insert(VisualKey::Frame, srgb(0xb4b2ac, 1.0));
-        map.insert(VisualKey::Scaffold, srgb(0xd9a521, 1.0));
+        map.insert(VisualKey::Scaffold, srgb(0xd96637, 1.0));
         map.insert(VisualKey::Apartment, srgb(0xd8c8b0, 1.0));
         map.insert(VisualKey::Workplace, srgb(0x9aa7b4, 1.0));
         map.insert(VisualKey::Tree, srgb(0x50753a, 1.0));
-        map.insert(VisualKey::TreeShadow, [0.008, 0.019, 0.022, 0.56]);
-        map.insert(VisualKey::ContactShadow, [0.0, 0.0, 0.0, 0.35]);
+        map.insert(VisualKey::TreeShadow, [0.008, 0.019, 0.022, 0.24]);
+        map.insert(VisualKey::ContactShadow, [0.0, 0.0, 0.0, 0.085]);
         map.insert(VisualKey::Selection, srgb(0xf2f2ee, 1.0));
         map.insert(VisualKey::Road, srgb(0x5d5f61, 1.0));
         map.insert(VisualKey::RoadWorks, srgb(0xa3815a, 1.0));
         map.insert(VisualKey::Clinic, srgb(0xf4f4f0, 1.0));
-        map.insert(VisualKey::Residential, srgb(0xe0b84a, 0.28));
-        map.insert(VisualKey::Commercial, srgb(0x4a8fe0, 0.28));
-        map.insert(VisualKey::Industrial, srgb(0xa05ad0, 0.28));
+        map.insert(VisualKey::Residential, srgb(0xe0b84a, 0.17));
+        map.insert(VisualKey::Commercial, srgb(0x4a8fe0, 0.17));
+        map.insert(VisualKey::Industrial, srgb(0xa05ad0, 0.17));
         map.insert(VisualKey::Factory, srgb(0x8f6b5a, 1.0));
         map.insert(VisualKey::Preview, srgb(0xffffff, 0.4));
         Self(map)

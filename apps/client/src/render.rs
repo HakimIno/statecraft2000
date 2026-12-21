@@ -3,7 +3,7 @@ use crate::{
     camera::Camera,
     palette::Palette,
     scene::{Layer, SUN, Scene, VisualKey},
-    terrain,
+    shadows::{self, Shadows}, terrain,
 };
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -41,6 +41,7 @@ struct Globals {
     sun: [f32; 4],
     sky: [f32; 4],
     ground: [f32; 4],
+    focus: [f32; 4],
 }
 
 // Boundaries between the five fixed batches. Material numbers are shared with WGSL.
@@ -67,6 +68,9 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Land {
                 buildable: false, ..
             } => 2,
+            VisualKey::Paving => 7,
+            VisualKey::Crossing(mask) => 16 + u32::from(mask),
+            VisualKey::Brace{up,east} => 8 + u32::from(up) + 2*u32::from(east),
             VisualKey::Road => 3,
             VisualKey::TreeShadow => 4,
             VisualKey::Apartment => 5,
@@ -87,7 +91,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                         | VisualKey::Road
                         | VisualKey::RoadWorks
                         | VisualKey::Selection => 2,
-                        VisualKey::ContactShadow | VisualKey::TreeShadow => 4,
+                        VisualKey::ContactShadow | VisualKey::TreeShadow | VisualKey::Paving | VisualKey::Crossing(_) => 4,
                         _ if i.layer == Layer::Overlay => 3,
                         _ => 0,
                     };
@@ -250,6 +254,9 @@ struct Targets {
 pub struct Renderer {
     format: wgpu::TextureFormat,
     samples: u32,
+    shadows: Shadows,
+    shadow_solid: wgpu::RenderPipeline,
+    shadow_tree: wgpu::RenderPipeline,
     opaque_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
     terrain_pipeline: wgpu::RenderPipeline,
@@ -322,14 +329,20 @@ impl Renderer {
                 },
             ],
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("boxes"),
+        let shadows = Shadows::new(device);
+        let depth_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("caster"),
             bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("lit scene"),
+            bind_group_layouts: &[Some(&layout), Some(&shadows.layout)],
             immediate_size: 0,
         });
         let vertex_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
         let instance_attrs = wgpu::vertex_attr_array![2 => Float32x3, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Uint32];
-        let pipeline = |vs, fs, overlay: bool| {
+        let pipeline = |vs, fs: Option<&str>, overlay: bool| {
             let buffers = [
                 Some(wgpu::VertexBufferLayout {
                     array_stride: size_of::<Vertex>() as u64,
@@ -342,9 +355,18 @@ impl Renderer {
                     attributes: &instance_attrs,
                 }),
             ];
+            let targets = &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(if overlay {
+                            wgpu::BlendState::ALPHA_BLENDING
+                        } else {
+                            wgpu::BlendState::REPLACE
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(if overlay { "overlay" } else { "opaque" }),
-                layout: Some(&pipeline_layout),
+                layout: Some(if fs.is_none() { &depth_layout } else { &pipeline_layout }),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some(vs),
@@ -364,22 +386,14 @@ impl Renderer {
                     bias: Default::default(),
                 }),
                 multisample: wgpu::MultisampleState {
-                    count: samples,
+                    count: if fs.is_none() { 1 } else { samples },
                     ..Default::default()
                 },
-                fragment: Some(wgpu::FragmentState {
+                fragment: fs.map(|fs| wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(if overlay {
-                            wgpu::BlendState::ALPHA_BLENDING
-                        } else {
-                            wgpu::BlendState::REPLACE
-                        }),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
+                    targets: targets,
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -389,10 +403,13 @@ impl Renderer {
         Self {
             format,
             samples,
-            opaque_pipeline: pipeline("vs_main", "fs_main", false),
-            overlay_pipeline: pipeline("vs_ground", "fs_ground", true),
-            terrain_pipeline: pipeline("vs_ground", "fs_ground", false),
-            tree_pipeline: pipeline("vs_tree", "fs_tree", false),
+            opaque_pipeline: pipeline("vs_main", Some("fs_main"), false),
+            overlay_pipeline: pipeline("vs_ground", Some("fs_ground"), true),
+            terrain_pipeline: pipeline("vs_ground", Some("fs_ground"), false),
+            tree_pipeline: pipeline("vs_tree", Some("fs_tree"), false),
+            shadow_solid: pipeline("vs_caster", None, false),
+            shadow_tree: pipeline("vs_canopy", None, false),
+            shadows,
             cube: Mesh::new(device, cube()),
             grid: Mesh::new(device, grid()),
             tree: Mesh::new(device, tree()),
@@ -407,7 +424,9 @@ impl Renderer {
     }
 
     /// Structures, trees, land, previews/zones, small contact shadows.
-    pub const DRAW_CALLS: u32 = 5;
+    pub fn draw_calls(camera: &Camera) -> u32 {
+        if camera.half_height < 620.0 {7} else {5}
+    }
 
     pub fn instances(&self) -> u32 {
         self.total
@@ -425,7 +444,7 @@ impl Renderer {
             // Depth32Float plus an optional multisampled colour target, 4 bytes each.
             pixels * 4 * if t.msaa.is_some() { 2 } else { 1 }
         });
-        instances + mesh + targets
+        instances + mesh + targets + shadows::BYTES
     }
 
     fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
@@ -496,10 +515,37 @@ impl Renderer {
             view_proj: camera.view_proj(),
             sun: [sun[0], sun[1], sun[2], 0.85],
             sky: [0.42, 0.47, 0.56, camera.metres_per_pixel()],
-            ground: [0.24, 0.22, 0.20, 1.0],
+            ground: [0.22, 0.23, 0.27, shadows::SIZE as f32],
+            focus: [camera.focus[0],camera.focus[1],camera.focus[2],camera.half_height],
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         let mut encoder = device.create_command_encoder(&Default::default());
+        if Self::draw_calls(camera) == 7 {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sun depth"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadows.view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_vertex_buffer(1, self.instances.slice(..));
+            for (mesh, pipeline, range) in [
+                (&self.cube, &self.shadow_solid, 0..self.batches.solid),
+                (&self.tree, &self.shadow_tree, self.batches.solid..self.batches.trees),
+            ] {
+                pass.set_pipeline(pipeline);
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
+                pass.draw_indexed(0..mesh.count,0,range);
+            }
+        }
         let targets = self.targets(device, camera.viewport());
         let (view, resolve) = match &targets.msaa {
             Some(msaa) => (msaa, Some(target)),
@@ -534,6 +580,7 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_bind_group(1, &self.shadows.textures, &[]);
             pass.set_vertex_buffer(1, self.instances.slice(..));
             let b = &self.batches;
             let mut draw = |mesh: &Mesh, pipeline: &wgpu::RenderPipeline, range, count| {

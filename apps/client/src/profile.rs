@@ -162,7 +162,7 @@ pub fn run(
                 scene.push(ms(t1, t2));
                 draw.push(ms(t2, t3));
                 frame.push(ms(t0, t3));
-                draws = draws.max(Renderer::DRAW_CALLS + painted.draw_calls);
+                draws = draws.max(Renderer::draw_calls(&camera) + painted.draw_calls);
                 max_items = max_items.max(renderer.instances());
             }
         }

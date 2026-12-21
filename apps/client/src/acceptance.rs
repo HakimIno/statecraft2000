@@ -226,8 +226,11 @@ fn first_playable_scenario_through_the_client() {
 }
 
 #[test]
-fn debug_overlay_reports_constant_scene_draw_calls() {
-    assert_eq!(render::Renderer::DRAW_CALLS, 5);
+fn debug_overlay_counts_shadow_passes_at_street_scale() {
+    let mut camera = Camera::new(crate::focus_point(site()), 75.0, 1600, 900);
+    assert_eq!(render::Renderer::draw_calls(&camera), 7);
+    camera.overview();
+    assert_eq!(render::Renderer::draw_calls(&camera), 5);
     let stats = ui::DebugStats::default();
     assert_eq!((stats.instances, stats.chunks), (0, 0));
 }
