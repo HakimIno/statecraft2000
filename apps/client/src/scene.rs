@@ -30,8 +30,12 @@ pub enum VisualKey {
     /// A road under construction.
     RoadWorks,
     Clinic,
+    /// A workplace industry built.
+    Factory,
     /// Translucent tint over residential zones.
     Residential,
+    Commercial,
+    Industrial,
     /// The rectangle a map tool would change.
     Preview,
 }
@@ -340,6 +344,25 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
                     [cx - f, 0.0, cz - f],
                     [cx + f, h, cz + f],
                     VisualKey::Apartment,
+                    Layer::Opaque,
+                ));
+                h
+            }
+            StructureState::Firm { sector, .. } => {
+                let (w, h, key) = match sector {
+                    game_core::commands::Sector::Commerce => (
+                        WORKPLACE_HALF,
+                        WORKPLACE_FLOORS as f32 * FLOOR_HEIGHT,
+                        VisualKey::Workplace,
+                    ),
+                    game_core::commands::Sector::Industry => {
+                        (FOOTPRINT_HALF, 1.5 * FLOOR_HEIGHT, VisualKey::Factory)
+                    }
+                };
+                instances.push(boxed(
+                    [cx - w, 0.0, cz - w],
+                    [cx + w, h, cz + w],
+                    key,
                     Layer::Opaque,
                 ));
                 h

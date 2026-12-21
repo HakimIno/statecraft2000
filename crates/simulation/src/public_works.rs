@@ -119,6 +119,8 @@ impl Nation {
     pub(crate) fn vacant(&self, cell: Cell) -> bool {
         self.buildings.at(cell).is_none()
             && self.project.is_none_or(|p| p.cell != cell)
+            && self.workplace_at(cell).is_none()
+            && self.business_project.is_none_or(|p| p.cell != cell)
             && self.clinic_at(cell).is_none()
             && self.clinic_works().is_none_or(|(_, c)| c != cell)
     }
@@ -181,8 +183,7 @@ impl Simulation {
         let n = &mut Arc::make_mut(&mut self.nations)[i];
         // The validated map total bounds every recipient.
         n.treasury_minor -= plan.total;
-        n.supplier_minor += plan.materials;
-        n.stock.units -= plan.units;
+        n.sell_material(plan.units, plan.materials);
         n.public_project = Some(PublicProject {
             id,
             work,

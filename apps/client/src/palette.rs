@@ -50,6 +50,9 @@ impl Palette {
         map.insert(VisualKey::RoadWorks, srgb(0xa3815a, 1.0));
         map.insert(VisualKey::Clinic, srgb(0xf4f4f0, 1.0));
         map.insert(VisualKey::Residential, srgb(0xe0b84a, 0.28));
+        map.insert(VisualKey::Commercial, srgb(0x4a8fe0, 0.28));
+        map.insert(VisualKey::Industrial, srgb(0xa05ad0, 0.28));
+        map.insert(VisualKey::Factory, srgb(0x8f6b5a, 1.0));
         map.insert(VisualKey::Preview, srgb(0xffffff, 0.4));
         Self(map)
     }

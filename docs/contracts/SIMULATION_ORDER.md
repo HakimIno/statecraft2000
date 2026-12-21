@@ -11,12 +11,12 @@ and tick rate. A change affecting replay requires a version decision.
 | 1. Begin | 1 | Freeze the input batch. Activate due permit fees, then due tax rates, before pricing requests. |
 | 2. Commands | 1 | Sort by actor ID then actor sequence. Revalidate and commit each request serially. |
 | 3. Military, future | 1 | Movement then combat using previously committed orders. |
-| 4. Construction | 1 | Advance backed projects started before this tick. Commit housing completions, then public works completions, each in request ID order. |
+| 4. Construction | 1 | Advance backed projects started before this tick. Commit housing, then workplace, then public works completions, each in request ID order. |
 | 5. Economy, future periodic work | 20 | Settle periodic activity and update job assignments, employment and housing demand. |
 | 6. Population | 300 | With a `[population]` table: demography, derived totals and migration. |
-| 6b. Budget | 300 | With a `[budget]` table: wages, rent, consumption, property tax, interest, upkeep and the crisis count. |
+| 6b. Budget | 300 | With a `[budget]` table: production, sector wages, rent, consumption, property tax, interest, upkeep, staff, material use and the crisis count. |
 | 7. Politics, future | 200 | Evaluate pressures and warnings. |
-| 8. Decisions | 4 / 20 / 200 | Tactical unit decisions (future), developer evaluation, then nation strategy (future), each when due. |
+| 8. Decisions | 4 / 20 / 200 | Tactical unit decisions (future), housing then business developer evaluation, then nation strategy (future), each when due. |
 | 9. Finish | 1 | Finalize receipts, facts and completed tick. Allow read-only views and saves. |
 
 [Simulation::step](../../crates/simulation/src/lib.rs) runs begin, commands

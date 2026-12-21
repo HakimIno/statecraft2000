@@ -41,7 +41,8 @@ Use [shared contracts](../../crates/game-core/src/commands.rs) and the
 | Change housing permit fee | Governor with policy permission for the target nation. Fee within bounds, no pending change, cooldown met, treasury covers administration. | Transfer administration cost to the service account and schedule the new rate after a positive delay. Only subsequent approvals use the new rate once active. |
 | Propose housing | Authorized developer controls the account and has development rights. Check nation, buildable vacant parcel, demand, margin, fee, materials, workers and capital. With zoning, the parcel must be the developer's first reachable residential candidate. | Reserve parcel and workers, transfer funds and inputs, create a timed project with locked terms. |
 | Build road | Governor of the target nation and `[zoning]` rules. Ordered corners, at most 256 cells, all owned and buildable. Non-road cells vacant, at least one new cell, contains or touches a road of the nation, treasury covers the cost per new cell. | New cells become road. The cost moves from the treasury to administration spending. With `[public_works]` there is no administration cost. The treasury starts a road project instead, and the cells are reserved as road works until it finishes. |
-| Set zone | Governor of the target nation and `[zoning]` rules. Ordered corners, at most 4,096 cells, all owned and buildable, at least one non-road cell changes, treasury covers the fixed cost. | Non-road cells become residential or unzoned. Buildings and the live project stay. |
+| Set zone | Governor of the target nation and `[zoning]` rules. Ordered corners, at most 4,096 cells, all owned and buildable, at least one non-road cell changes, treasury covers the fixed cost. | Non-road cells become residential, commercial, industrial or unzoned. Buildings and live projects stay. |
+| Propose workplace | The nation's business developer under `[business]` rules. The cell is the sector's first commercial or industrial candidate. Check demand, margin, fee, materials, crew and the sector's account. | Reserve the parcel and crew, pay the fee and materials from the sector, and hold wages in escrow until the workplace opens. |
 
 | Set tax rate | Governor of the target nation and `[budget]` rules. Rate within bounds, no pending change for that tax, cooldown met, treasury covers administration. | Pay administration and schedule the rate after the delay. |
 | Borrow | Governor, `[budget]` rules, no crisis, positive amount, debt within the ceiling, creditors can lend. | Creditors pay the treasury and debt rises. |
@@ -50,7 +51,8 @@ Use [shared contracts](../../crates/game-core/src/commands.rs) and the
 
 [Roads and zones](../systems/land-use.md) describes both map commands and
 [budget](../systems/budget.md) the fiscal ones.
-[Public works](../systems/public-works.md) describes road and clinic projects. After a nation's term ends,
+[Public works](../systems/public-works.md) describes road and clinic projects,
+and [firms](../systems/business.md) the workplace proposals. After a nation's term ends,
 its governor's commands are refused as `TermEnded`.
 
 Only the internal developer may enqueue `ProposeHousing`. Even a host request

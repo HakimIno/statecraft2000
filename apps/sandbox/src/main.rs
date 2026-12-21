@@ -228,6 +228,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                     event.nation.get(),
                     cell.coordinates()
                 ),
+                Fact::WorkplaceStarted {
+                    cell,
+                    sector,
+                    materials_minor,
+                    finish_at,
+                    ..
+                } => format!(
+                    "Nation {} started {sector:?} workplace at {:?} | materials {materials_minor} | due tick {}",
+                    event.nation.get(),
+                    cell.coordinates(),
+                    finish_at.get()
+                ),
+                Fact::WorkplaceCompleted {
+                    cell, sector, jobs, ..
+                } => format!(
+                    "Nation {} opened {sector:?} workplace at {:?} | +{jobs} jobs",
+                    event.nation.get(),
+                    cell.coordinates()
+                ),
                 Fact::WorksStarted {
                     work,
                     materials_minor,

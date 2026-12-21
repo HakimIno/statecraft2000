@@ -40,7 +40,8 @@ was about 0.2 µs, monthly p95 1.6 to 3.6 µs and the worst step 45 µs. Restore
 took 8 to 16 ms, with no step over 50 ms. With zoning in step 11 a run took
 about 14 ms and restore about 5 ms. With the budget in step 12A a run took
 about 21 ms, monthly p95 9 µs and the worst step 64 µs. With public works in
-step 12B the same run took 14 to 21 ms, with no misses.
+step 12B the same run took 14 to 21 ms, with no misses. With firms in step 13A
+it took about 21 ms, and the late-game worst step was 114 µs.
 
 Begin with four active nations. Scale cohort counts, thousands of buildings,
 competing proposals, economic transactions, AI decisions and snapshot size

@@ -2,7 +2,7 @@ use crate::{Simulation, economy::AdministrationPayment};
 use game_core::{
     NationId, Tick,
     commands::{ActorId, Command, Event, Fact, Receipt, Rejection, Request, RequestId},
-    grid::{Area, Cell},
+    grid::Area,
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -41,19 +41,19 @@ impl Simulation {
         self.enqueue(actor, request)
     }
 
-    pub(super) fn queue_development(
+    /// A developer's own request. Its sequence is the deciding tick.
+    pub(super) fn queue_command(
         &mut self,
         actor: ActorId,
-        nation: NationId,
-        cell: Cell,
         at: Tick,
+        command: Command,
     ) -> Result<RequestId, Rejection> {
         self.enqueue(
             actor,
             Request {
                 sequence: self.tick.get(),
                 execute_at: at,
-                command: Command::ProposeHousing { nation, cell },
+                command,
             },
         )
     }
@@ -84,6 +84,7 @@ impl Simulation {
             | Command::Repay { nation, .. }
             | Command::BuildService { nation, .. } => self.governor_slot(actor, nation)?,
             Command::ProposeHousing { nation, .. } => self.developer_slot(actor, nation)?,
+            Command::ProposeWorkplace { nation, .. } => self.business_slot(actor, nation)?,
         };
         self.commands.records.insert(
             id,
@@ -184,6 +185,11 @@ impl Simulation {
                 Command::ProposeHousing { nation, cell } => {
                     self.start_housing(tick, id, nation, cell)
                 }
+                Command::ProposeWorkplace {
+                    nation,
+                    cell,
+                    sector,
+                } => self.start_workplace(tick, id, nation, cell, sector),
                 Command::BuildRoad { nation, min, max } => Area::new(min, max)
                     .ok_or(Rejection::InvalidArea)
                     .and_then(|area| self.build_road(tick, id, nation, area)),
@@ -323,7 +329,7 @@ mod tests {
         let mut sim = Simulation::from_toml(&text, None).unwrap();
         let actor = ActorId(201.try_into().unwrap());
         let nation = sim.nations[0].id;
-        let cell = Cell::new(100, 100).unwrap();
+        let cell = game_core::grid::Cell::new(100, 100).unwrap();
         let command = Command::ProposeHousing { nation, cell };
         for sequence in [2, 1] {
             sim.enqueue(

@@ -27,8 +27,9 @@ impl Employment {
 
 impl Nation {
     pub fn employment(&self) -> Employment {
-        let reserved =
-            self.project.map_or(0, |p| p.workers) + self.public_project.map_or(0, |p| p.workers);
+        let reserved = self.project.map_or(0, |p| p.workers)
+            + self.public_project.map_or(0, |p| p.workers)
+            + self.business_project.map_or(0, |p| p.workers);
         let construction = reserved.min(self.workers);
         let regular = self.jobs.min(self.workers - construction);
         Employment {

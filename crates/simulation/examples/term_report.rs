@@ -1,7 +1,7 @@
 //! Yearly population and housing report for the 20-year term.
 //! `cargo run --release -p simulation --example term_report [FEE]` lowers
 //! nation 1's permit fee to FEE at tick 1 when given. With `ZONE=1`, nation 1
-//! also zones the empty southern half of its town at tick 1. `TAX=PPM` sets
+//! also zones the empty blocks south of its shops and industry at tick 1. `TAX=PPM` sets
 //! nation 1's income tax and `BORROW=AMOUNT` borrows at tick 1.
 use game_core::{
     Tick,
@@ -34,7 +34,7 @@ fn main() {
             execute_at: Tick::ZERO.next().unwrap(),
             command: Command::SetZone {
                 nation: home,
-                min: Cell::new(60, 100).unwrap(),
+                min: Cell::new(60, 105).unwrap(),
                 max: Cell::new(99, 119).unwrap(),
                 zone: Zone::Residential,
             },
@@ -74,7 +74,7 @@ fn main() {
     let clinics = env("CLINICS").unwrap_or(0) as u32;
     let mut ordered = 0;
     println!(
-        "date        nation residents children adults seniors households slots unmet workers jobs avail buildings births deaths in out   treasury     debt crisis ended clinics cover"
+        "date        nation residents children adults seniors households slots unmet workers jobs avail buildings births deaths in out   treasury     debt crisis ended clinics cover firms stock"
     );
     let mut printed = 0;
     loop {
@@ -92,13 +92,15 @@ fn main() {
                 let b = n.budget;
                 let fiscal = b.map_or(String::new(), |b| {
                     format!(
-                        " {:>10} {:>8} {:>6} {:>5} {:>7} {:>4}%",
+                        " {:>10} {:>8} {:>6} {:>5} {:>7} {:>4}% {:>5} {:>5}",
                         n.treasury_minor,
                         b.debt_minor,
                         b.crisis_months,
                         b.ended_at.map_or("-".into(), |t| Date::of(t).to_string()),
                         n.clinics.len(),
-                        n.coverage_ppm() / 10_000
+                        n.coverage_ppm() / 10_000,
+                        n.workplaces.len(),
+                        n.stock.units
                     )
                 });
                 println!(

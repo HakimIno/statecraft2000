@@ -1,5 +1,5 @@
 use crate::{Nation, Simulation, WorldMap, town::Town};
-use game_core::grid::CELLS_PER_SIDE;
+use game_core::grid::{CELLS_PER_SIDE, CellUse};
 use game_core::{
     Tick,
     commands::{ActorId, Rejection},
@@ -227,11 +227,13 @@ impl Simulation {
     pub(super) fn current_site(&mut self, i: usize) -> Option<Site> {
         let rules = self.scenario.housing.as_ref()?;
         if let Some(zoning) = &self.scenario.zoning {
-            return self.first_candidate(i).map(|cell| Site {
-                cell,
-                risk_minor: zoning.risk_minor,
-                rank: 0,
-            });
+            return self
+                .first_candidate(i, CellUse::Residential)
+                .map(|cell| Site {
+                    cell,
+                    risk_minor: zoning.risk_minor,
+                    rank: 0,
+                });
         }
         let dev = &rules.developers[i];
         let nation = &self.nations[i];
@@ -276,7 +278,12 @@ impl Simulation {
             }
             let decision = quote.and_then(|plan| {
                 let cell = plan.cell;
-                self.queue_development(actor, self.nations[i].id, cell, at)?;
+                let nation = self.nations[i].id;
+                self.queue_command(
+                    actor,
+                    at,
+                    game_core::commands::Command::ProposeHousing { nation, cell },
+                )?;
                 Ok(DeveloperDecision::Propose {
                     cell,
                     margin_minor: plan.margin_minor,

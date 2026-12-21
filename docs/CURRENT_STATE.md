@@ -39,7 +39,10 @@ interest; governors set income and property tax, borrow and repay; a year of
 unpaid obligations ends a nation's term. **Step 12B (public works) is
 awaiting review.** Roads are treasury projects that take time and a crew, and
 governors can build clinics that lower death rates for a monthly staff cost.
-Step 13 (firms and the economy) is next.
+**Step 13A (firms and workplaces) is awaiting review.** Commerce and industry
+own workplaces, build more on commercial and industrial zones under the
+housing investment rule, and pay their own wages; industry makes
+construction material. Step 13B (posted prices and trade) is next.
 
 ## Working assumptions
 

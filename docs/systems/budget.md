@@ -18,22 +18,26 @@ scenario has a `[budget]` table.
 ## Accounts
 
 Each nation keeps its treasury, administration, households, developer and
-supplier accounts. A budget adds **employers**, which stand in for firms until
-step 13, and **creditors**, who are lenders outside the map. Their opening
+supplier accounts. A budget adds **employers** and **creditors**, who are
+lenders outside the map. With [firms](business.md) employers is the commerce
+sector's account and the supplier is industry's. Their opening
 balances are `employers_minor` and `creditors_minor` in the nation table.
 
 ## The month
 
 For each nation in ID order:
 
-1. **Wages.** Employers pay `wage_minor` per regular employed worker, up to
-   their balance. Income tax at the active rate is withheld to the treasury.
+1. **Production and wages.** With [firms](business.md), employed industrial
+   workers make material first and the supplier pays their wages. Employers
+   pay `wage_minor` per other regular employed worker. Each payer pays up to
+   its balance. Income tax at the active rate is withheld to the treasury.
 2. **Rent.** Opening homes are owner-occupied and fill first. Households in
    developer buildings pay `rent_per_slot_minor` per occupied slot.
 3. **Consumption.** Households spend `consumption_ppm` of their balance at
    employers.
 4. **Property tax.** The developer pays the yearly rate, one twelfth a month,
-   on the recorded output of its buildings.
+   on the recorded output of its buildings. Each sector pays on its own
+   workplaces.
 5. **Interest.** The treasury pays the yearly rate on debt to creditors.
    Unpaid interest is added to the debt.
 6. **Upkeep.** The treasury pays `road_upkeep_minor` per road cell to
@@ -43,7 +47,8 @@ For each nation in ID order:
 
 Yearly rates carry their remainders between months, so a year's total is
 exact. `last_month` keeps each line, due and paid, for the panel. `revenue`
-keeps 12 months of income and property tax.
+keeps 12 months of income and property tax, and `material_use` 12 months of
+units bought.
 
 ## Taxes and debt
 

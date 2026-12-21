@@ -145,6 +145,7 @@ mod tests {
             active_fee_minor: Some(1),
             pending_fee: None,
             buildings: 0,
+            workplaces: 0,
             clinics: 0,
             coverage_ppm: 0,
             budget: None,

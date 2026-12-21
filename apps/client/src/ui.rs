@@ -113,6 +113,16 @@ fn fact_text(fact: &Fact) -> String {
             format!("housing completed at ({x}, {z}), +{slots} slots, unmet {unmet_households}")
         }
         Fact::RoadBuilt { cells, .. } => format!("road built, {cells} cells"),
+        Fact::WorkplaceStarted {
+            sector, finish_at, ..
+        } => format!(
+            "{} workplace started, due tick {}",
+            sector_name(sector),
+            finish_at.get()
+        ),
+        Fact::WorkplaceCompleted { sector, jobs, .. } => {
+            format!("{} workplace opened, +{jobs} jobs", sector_name(sector))
+        }
         Fact::WorksStarted {
             work, finish_at, ..
         } => format!("{} started, due tick {}", work_name(work), finish_at.get()),
@@ -141,8 +151,17 @@ fn fact_text(fact: &Fact) -> String {
         } => format!("repaid {amount_minor}, debt {debt_minor}"),
         Fact::ZoneChanged { zone, cells, .. } => match zone {
             game_core::commands::Zone::Residential => format!("{cells} cells zoned for homes"),
+            game_core::commands::Zone::Commercial => format!("{cells} cells zoned for shops"),
+            game_core::commands::Zone::Industrial => format!("{cells} cells zoned for industry"),
             game_core::commands::Zone::Unzoned => format!("{cells} cells unzoned"),
         },
+    }
+}
+
+pub fn sector_name(sector: game_core::commands::Sector) -> &'static str {
+    match sector {
+        game_core::commands::Sector::Commerce => "commerce",
+        game_core::commands::Sector::Industry => "industry",
     }
 }
 
@@ -468,6 +487,51 @@ impl Panel {
             ui.separator();
             self.budget(ui, &b, input.live.is_some(), s.tick, actions);
         }
+        if let Some(e) = &s.economy {
+            ui.separator();
+            ui.strong("Economy (last month)");
+            egui::Grid::new("economy").num_columns(3).show(ui, |ui| {
+                ui.label("");
+                ui.label("Commerce");
+                ui.label("Industry");
+                ui.end_row();
+                let pair = |ui: &mut egui::Ui, label: &str, a: String, b: String| {
+                    ui.label(label);
+                    ui.label(a);
+                    ui.label(b);
+                    ui.end_row();
+                };
+                pair(ui, "Sales", e.sales[0].to_string(), e.sales[1].to_string());
+                pair(ui, "Wages", e.wages[0].to_string(), e.wages[1].to_string());
+                pair(
+                    ui,
+                    "Balance",
+                    e.balance[0].to_string(),
+                    e.balance[1].to_string(),
+                );
+                pair(
+                    ui,
+                    "Workplaces built",
+                    e.workplaces[0].to_string(),
+                    e.workplaces[1].to_string(),
+                );
+            });
+            ui.label(format!("Commerce developer: {}", e.decisions[0]));
+            ui.label(format!("Industry developer: {}", e.decisions[1]));
+            egui::Grid::new("material").num_columns(2).show(ui, |ui| {
+                row(
+                    ui,
+                    "Material made · used",
+                    format!("{} · {}", e.produced, e.used),
+                );
+                row(
+                    ui,
+                    "Stock cover",
+                    e.cover_months
+                        .map_or("no recent use".into(), |m| format!("{m} months")),
+                );
+            });
+        }
         if let Some(w) = &s.works {
             ui.separator();
             ui.strong("Public works");
@@ -489,7 +553,7 @@ impl Panel {
         {
             ui.separator();
             ui.strong("Map tools");
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.selectable_label(live.tool.is_none(), "Select").clicked() {
                     actions.push(Action::SetTool(None));
                 }

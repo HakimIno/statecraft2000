@@ -49,8 +49,7 @@ impl Funding {
         // The validated global cash total bounds every recipient. No new cash is issued.
         n.developer_minor -= self.total;
         n.treasury_minor += self.fee;
-        n.supplier_minor += self.materials;
-        n.stock.units -= self.escrow.material_units;
+        n.sell_material(self.escrow.material_units, self.materials);
     }
 }
 

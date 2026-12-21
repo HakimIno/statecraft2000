@@ -55,6 +55,8 @@ pub struct NationView {
     pub active_fee_minor: Option<u64>,
     pub pending_fee: Option<PendingFeeView>,
     pub buildings: u32,
+    /// Workplaces built by firms, not the opening ones.
+    pub workplaces: u32,
     pub clinics: u32,
     /// Residents a working clinic serves, over all residents, at most a million.
     pub coverage_ppm: u64,
@@ -123,5 +125,10 @@ pub enum BuiltState {
     Clinic {
         completed_at: Tick,
         capacity: u32,
+    },
+    Workplace {
+        sector: crate::commands::Sector,
+        completed_at: Tick,
+        jobs: u32,
     },
 }

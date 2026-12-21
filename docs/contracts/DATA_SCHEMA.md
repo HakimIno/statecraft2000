@@ -66,6 +66,17 @@ All quantities are positive. The largest road's cost and duration, and a
 clinic's cost, must not overflow at the material price. See
 [public works](../systems/public-works.md).
 
+The optional `[business]` table needs `[zoning]`, `[budget]` and
+`[permit_fee]`. It gives positive `units_per_worker`, `target_cover_months`
+and `cooldown_ticks`, `sales_cover_ppm` at most 1,000,000, and `commerce`
+and `industry` rules. Each set of rules has positive `jobs`, `material_units`,
+`workers`, `wage_per_worker_minor`, `duration_ticks`,
+`expected_per_job_minor` and `minimum_margin_minor`, whose products must not
+overflow. `[[business.developers]]` lists one `nation_id` and `actor` per
+nation in nation order. Actors must differ from governors and housing
+developers. `[[zoning.commercial]]` and `[[zoning.industrial]]` rectangles
+follow the residential form. See [firms](../systems/business.md).
+
 The optional `[zoning]` table enables [roads and zones](../systems/land-use.md).
 It needs a `[town]` with structures for every nation and forbids developer
 `sites` and `site_area`. `road_cell_minor` and `zone_minor` are positive;

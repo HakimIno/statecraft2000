@@ -1,6 +1,7 @@
 use crate::{
     Buildings, PermitFee, PermitRules, Project,
     budget::{Budget, BudgetRules},
+    business::{BusinessRules, Workplace, WorkplaceProject},
     developer::HousingRules,
     land_use::ZoningRules,
     population::{Demography, PopulationRules},
@@ -25,6 +26,7 @@ struct Definition {
     zoning: Option<ZoningRules>,
     budget: Option<BudgetRules>,
     public_works: Option<PublicWorksRules>,
+    business: Option<BusinessRules>,
     nations: [Nation; 4],
     regions: Vec<Region>,
 }
@@ -85,6 +87,11 @@ pub struct Nation {
     pub public_project: Option<PublicProject>,
     #[serde(skip)]
     pub clinics: Vec<Clinic>,
+    #[serde(skip)]
+    pub business_project: Option<WorkplaceProject>,
+    /// Built by firms, in completion order. Shared between snapshots.
+    #[serde(skip)]
+    pub workplaces: std::sync::Arc<Vec<Workplace>>,
     pub stock: Stock,
 }
 
@@ -106,6 +113,7 @@ pub(crate) struct Scenario {
     pub zoning: Option<ZoningRules>,
     pub budget: Option<BudgetRules>,
     pub public_works: Option<PublicWorksRules>,
+    pub business: Option<BusinessRules>,
 }
 
 impl Scenario {
@@ -201,6 +209,17 @@ impl Scenario {
             }
             works.validate(def.material.price_minor)?;
         }
+        if let Some(business) = &def.business {
+            if def.zoning.is_none() || def.budget.is_none() || def.permit_fee.is_none() {
+                return Err("business requires [zoning], [budget] and [permit_fee]".into());
+            }
+            let housing: Vec<_> = def
+                .housing
+                .iter()
+                .flat_map(|h| h.developers.iter().map(|d| d.actor))
+                .collect();
+            business.validate(&def.nations, &housing, def.material.price_minor)?;
+        }
         if let Some(housing) = &mut def.housing {
             housing.validate(&def.nations, &map, &towns, def.material.price_minor)?;
             if def.zoning.is_some() && housing.lists_sites() {
@@ -220,6 +239,7 @@ impl Scenario {
                 zoning: def.zoning,
                 budget: def.budget,
                 public_works: def.public_works,
+                business: def.business,
             },
             def.nations,
             def.seed,

@@ -563,4 +563,23 @@ mod tests {
                 .is_none()
         );
     }
+
+    #[test]
+    fn zone_tools_plan_shops_and_industry() {
+        use crate::tools::Tool;
+        use game_core::grid::{Cell, CellUse};
+        let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let mut live = Live::new(make, None).unwrap();
+        let home = live.snapshot().nations()[0];
+        let c = |x, z| Cell::new(x, z).unwrap();
+        for (tool, x) in [(Tool::ZoneShops, 90), (Tool::ZoneIndustry, 95)] {
+            let area = tool.area(c(x, 100), c(x + 3, 103));
+            live.submit(tool.command(home, area)).unwrap();
+        }
+        run_to(&mut live, 2);
+        assert!(live.requests().iter().all(|r| r.status == Status::Applied));
+        let s = live.snapshot();
+        assert_eq!(s.land_use().at(c(91, 101)), CellUse::Commercial);
+        assert_eq!(s.land_use().at(c(96, 101)), CellUse::Industrial);
+    }
 }

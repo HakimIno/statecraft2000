@@ -7,7 +7,7 @@ use crate::{
 };
 use game_core::{
     NationId, Tick,
-    commands::{Fact, Rejection, RequestId, Tax},
+    commands::{Fact, Rejection, RequestId, Sector, Tax},
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -116,6 +116,18 @@ pub struct Month {
     pub staff_due: u64,
     #[serde(default)]
     pub staff_paid: u64,
+    /// The industrial share of the wages above, paid from the supplier.
+    #[serde(default)]
+    pub industry_wages_due: u64,
+    #[serde(default)]
+    pub industry_wages_paid: u64,
+    /// Material made by industry, and material and sales used since the last month.
+    #[serde(default)]
+    pub produced: u64,
+    #[serde(default)]
+    pub used: u64,
+    #[serde(default)]
+    pub material_sales: u64,
 }
 
 impl Month {
@@ -150,6 +162,16 @@ pub struct Budget {
     pub last_month: Month,
     /// Remainders of yearly rates applied monthly, in millionths of a unit.
     carries: [u64; 2],
+    /// Property tax remainders for commerce and industry.
+    #[serde(default)]
+    firm_carries: [u64; 2],
+    /// Material used in each of the last 12 months, oldest first.
+    #[serde(default)]
+    pub material_use: [u64; MONTHS],
+    #[serde(default)]
+    pub used_this_month: u64,
+    #[serde(default)]
+    pub sales_this_month: u64,
 }
 
 impl Budget {
@@ -165,6 +187,10 @@ impl Budget {
             revenue: [0; MONTHS],
             last_month: Month::default(),
             carries: [0; 2],
+            firm_carries: [0; 2],
+            material_use: [0; MONTHS],
+            used_this_month: 0,
+            sales_this_month: 0,
         }
     }
 
@@ -204,14 +230,35 @@ fn share(base: u64, ppm: u64) -> u64 {
 
 impl BudgetRules {
     /// One nation's month, in the order of the budget contract.
-    fn month(&self, n: &mut Nation, road_cells: u32, opening_slots: u32, staff_minor: u64) {
+    fn month(
+        &self,
+        n: &mut Nation,
+        road_cells: u32,
+        opening_slots: u32,
+        staff_minor: u64,
+        units_per_worker: u32,
+    ) {
         let mut b = n.budget.expect("enabled with the rules");
         let mut m = Month::default();
 
-        m.wages_due = u64::from(n.employment().regular).saturating_mul(self.wage_minor);
-        m.wages_paid = m.wages_due.min(b.employers_minor);
+        // Workers fill industrial jobs first. Each makes material before pay.
+        let regular = n.employment().regular;
+        let industrial = n.industry_jobs().min(regular);
+        m.produced = u64::from(industrial) * u64::from(units_per_worker);
+        n.stock.units = n
+            .stock
+            .units
+            .saturating_add(u32::try_from(m.produced).unwrap_or(u32::MAX));
+
+        m.industry_wages_due = u64::from(industrial).saturating_mul(self.wage_minor);
+        m.industry_wages_paid = m.industry_wages_due.min(n.supplier_minor);
+        n.supplier_minor -= m.industry_wages_paid;
+        let commerce_due = u64::from(regular - industrial).saturating_mul(self.wage_minor);
+        let commerce_paid = commerce_due.min(b.employers_minor);
+        b.employers_minor -= commerce_paid;
+        m.wages_due = commerce_due + m.industry_wages_due;
+        m.wages_paid = commerce_paid + m.industry_wages_paid;
         m.income_tax = share(m.wages_paid, b.income_tax.active_minor);
-        b.employers_minor -= m.wages_paid;
         n.households_minor += m.wages_paid - m.income_tax;
         n.treasury_minor += m.income_tax;
 
@@ -232,6 +279,24 @@ impl BudgetRules {
         m.property_tax = due.min(n.developer_minor);
         n.developer_minor -= m.property_tax;
         n.treasury_minor += m.property_tax;
+        // Firms pay on their own workplaces from their own accounts.
+        for (k, sector) in [Sector::Commerce, Sector::Industry].into_iter().enumerate() {
+            let value: u64 = n
+                .workplaces
+                .iter()
+                .filter(|w| w.sector == sector)
+                .map(|w| w.output_minor)
+                .sum();
+            let due = monthly(&mut b.firm_carries[k], value, b.property_tax.active_minor);
+            let account = match sector {
+                Sector::Commerce => &mut b.employers_minor,
+                Sector::Industry => &mut n.supplier_minor,
+            };
+            let paid = due.min(*account);
+            *account -= paid;
+            n.treasury_minor += paid;
+            m.property_tax += paid;
+        }
 
         // Creditors first. Unpaid interest is added to the debt.
         m.interest_due = monthly(&mut b.carries[1], b.debt_minor, self.interest_ppm);
@@ -254,6 +319,12 @@ impl BudgetRules {
 
         b.revenue.rotate_left(1);
         b.revenue[MONTHS - 1] = m.taxes();
+        b.material_use.rotate_left(1);
+        b.material_use[MONTHS - 1] = b.used_this_month;
+        m.used = b.used_this_month;
+        m.material_sales = b.sales_this_month;
+        b.used_this_month = 0;
+        b.sales_this_month = 0;
         b.crisis_months = if m.shortfall() > 0 {
             b.crisis_months + 1
         } else {
@@ -279,9 +350,14 @@ impl Simulation {
             .public_works
             .as_ref()
             .map_or(0, |w| w.clinic.staff_minor);
+        let units = self
+            .scenario
+            .business
+            .as_ref()
+            .map_or(0, |b| b.units_per_worker);
         let nations = Arc::make_mut(&mut self.nations);
         for (i, n) in nations.iter_mut().enumerate() {
-            rules.month(n, road_cells[i], towns[i].slots() as u32, staff);
+            rules.month(n, road_cells[i], towns[i].slots() as u32, staff, units);
             let b = n.budget.as_mut().expect("enabled with the rules");
             if b.ended_at.is_none() && b.crisis_months >= rules.crisis_months {
                 b.ended_at = Some(tick);

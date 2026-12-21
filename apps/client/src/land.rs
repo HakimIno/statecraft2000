@@ -122,6 +122,8 @@ fn plan_instances(data: &LandChunk, chunk: usize) -> Arc<[Instance]> {
             CellUse::Road => Some(VisualKey::Road),
             CellUse::RoadWorks => Some(VisualKey::RoadWorks),
             CellUse::Residential => Some(VisualKey::Residential),
+            CellUse::Commercial => Some(VisualKey::Commercial),
+            CellUse::Industrial => Some(VisualKey::Industrial),
         })
         .collect();
     merge(&keys)

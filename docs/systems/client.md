@@ -93,6 +93,14 @@ In live play each tax has a rate control in tenths of a percent, enabled when
 no change is pending and the cooldown has passed, and a loan amount can be
 borrowed or repaid. The comparison table adds debt.
 
+## Economy
+
+With `[business]` the panel shows last month's sales, wages and balance for
+commerce and industry, workplaces built by each, both developers' decisions,
+material made and used, and how many months the stock covers. Commercial
+zones tint blue and industrial zones purple. Commercial workplaces draw as
+blue-grey blocks and industrial ones as low brown sheds.
+
 ## Public works
 
 With `[public_works]` the panel shows the treasury's current project with its
@@ -104,7 +112,8 @@ brown slabs and clinics as low white blocks.
 ## Map tools
 
 In a live session with a `[zoning]` scenario, the panel's Map tools section
-offers Select, Road, Zone homes and Unzone. With a tool active, a left drag
+offers Select, Road, Zone homes, Zone shops, Zone industry, Unzone and,
+with public works, Clinic. With a tool active, a left drag
 previews a rectangle and its release submits one governor command; arrows
 still pan and Esc returns to Select. Roads follow the longer side of the drag,
 one cell wide. The request list shows each command and its receipt, such as

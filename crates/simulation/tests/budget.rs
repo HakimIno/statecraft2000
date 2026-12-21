@@ -75,6 +75,7 @@ fn money(s: &Snapshot) -> u128 {
                 b.creditors_minor,
                 n.project.map_or(0, |p| p.escrow.wages_minor),
                 n.public_project.map_or(0, |p| p.escrow.wages_minor),
+                n.business_project.map_or(0, |p| p.escrow.wages_minor),
             ]
             .into_iter()
             .map(u128::from)
@@ -152,9 +153,11 @@ fn a_month_pays_wages_withholds_tax_and_pays_upkeep() {
     assert_eq!(m.upkeep_due, roads * 500);
     assert_eq!(m.upkeep_paid, m.upkeep_due);
     assert_eq!((m.interest_due, m.shortfall()), (0, 0));
+    // A commercial workplace started in the first month paid its permit fee.
+    let fee = n.business_project.map_or(0, |p| p.fee_minor);
     assert_eq!(
         n.treasury_minor,
-        n0.treasury_minor + m.income_tax - m.upkeep_paid
+        n0.treasury_minor + m.income_tax - m.upkeep_paid + fee
     );
     assert_eq!(n.budget.unwrap().revenue[11], m.income_tax);
     // Nothing happens between months.

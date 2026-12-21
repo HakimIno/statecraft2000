@@ -64,7 +64,32 @@ impl Snapshot {
                         workers: p.workers,
                     },
                 });
-                built.chain(active).chain(clinics).chain(works)
+                let firms = n.workplaces.iter().map(|w| BuiltView {
+                    id: w.id,
+                    owner: n.id,
+                    cell: w.cell,
+                    state: BuiltState::Workplace {
+                        sector: w.sector,
+                        completed_at: w.completed_at,
+                        jobs: w.jobs,
+                    },
+                });
+                let firm_works = n.business_project.map(|p| BuiltView {
+                    id: p.id,
+                    owner: n.id,
+                    cell: p.cell,
+                    state: BuiltState::UnderConstruction {
+                        started_at: p.started_at,
+                        finish_at: p.finish_at,
+                        workers: p.workers,
+                    },
+                });
+                built
+                    .chain(active)
+                    .chain(clinics)
+                    .chain(works)
+                    .chain(firms)
+                    .chain(firm_works)
             })
             .collect();
         structures.sort_by_key(|s| s.id);
@@ -95,6 +120,7 @@ fn nation_view(n: &Nation, private: Option<Option<DeveloperDecision>>) -> Nation
             effective_at: p.effective_at,
         }),
         buildings: n.buildings.len() as u32,
+        workplaces: n.workplaces.len() as u32,
         clinics: n.clinics.len() as u32,
         coverage_ppm: n.coverage_ppm(),
         budget: n.budget.map(|b| BudgetView {

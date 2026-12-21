@@ -14,6 +14,7 @@ and source link when a system acquires implementation details worth documenting.
 | Roads, zones, reachable parcels | [Simulation](agents/SIMULATION.md), [Construction](agents/CONSTRUCTION.md) | [Roads and zones](systems/land-use.md), [commands](contracts/COMMANDS.md), [owners](contracts/STATE_OWNERSHIP.md) |
 | Accounts, resource flows, activity | [Economy](agents/ECONOMY.md) | [Accounting](contracts/STATE_OWNERSHIP.md) |
 | Taxes, monthly money cycle, debt, fiscal crisis | [Economy](agents/ECONOMY.md), [Policy](agents/POLICY.md) | [Budget](systems/budget.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
+| Firms, workplaces, commercial and industrial zones, material production | [Economy](agents/ECONOMY.md), [Construction](agents/CONSTRUCTION.md) | [Firms](systems/business.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
 | Road projects, clinics, health coverage | [Economy](agents/ECONOMY.md), [Policy](agents/POLICY.md) | [Public works](systems/public-works.md), [commands](contracts/COMMANDS.md) |
 | Cohorts, employment, housing demand, calendar | [Population](agents/POPULATION.md) | [Population](systems/population.md), [owners](contracts/STATE_OWNERSHIP.md) |
 | Government permissions and policy timing | [Policy](agents/POLICY.md) | [Permit fee](systems/policy.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
@@ -48,3 +49,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0015 • Calendar and cohort population](adr/0015-calendar-and-population.md)
 - [0016 • Roads and residential zoning](adr/0016-roads-and-zoning.md)
 - [0017 • Budget, borrowing and public works](adr/0017-budget-and-public-works.md)
+- [0018 • Firms, workplaces and material trade](adr/0018-firms-and-jobs.md)

@@ -15,6 +15,20 @@ pub struct ProjectSummary {
     pub material_units: u32,
 }
 
+/// Commerce first, then industry, in each pair.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EconomySummary {
+    pub sales: [u64; 2],
+    pub wages: [u64; 2],
+    pub balance: [u64; 2],
+    pub workplaces: [usize; 2],
+    pub decisions: [String; 2],
+    pub produced: u64,
+    pub used: u64,
+    /// Months of trailing use the stock covers.
+    pub cover_months: Option<u64>,
+}
+
 /// The treasury's current project and the clinics it runs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorksSummary {
@@ -77,6 +91,7 @@ pub struct NationSummary {
     pub project: Option<ProjectSummary>,
     pub budget: Option<BudgetSummary>,
     pub works: Option<WorksSummary>,
+    pub economy: Option<EconomySummary>,
 }
 
 pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary> {
@@ -120,6 +135,7 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
             material_units: p.escrow.material_units,
         }),
         budget: budget_summary(snapshot, nation),
+        economy: economy_summary(snapshot, nation),
         works: snapshot.public_works_rules().map(|_| WorksSummary {
             project: n.public_project.map(|p| {
                 let label = match p.work {
@@ -141,6 +157,27 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
             clinics: n.clinics.len(),
             coverage_ppm: n.coverage_ppm(),
         }),
+    })
+}
+
+fn economy_summary(snapshot: &Snapshot, nation: NationId) -> Option<EconomySummary> {
+    use game_core::commands::Sector;
+    snapshot.business_rules()?;
+    let n = snapshot.nation(nation)?;
+    let b = n.budget?;
+    let m = b.last_month;
+    let count = |s: Sector| n.workplaces.iter().filter(|w| w.sector == s).count();
+    let used: u64 = b.material_use.iter().sum();
+    Some(EconomySummary {
+        sales: [m.consumption, m.material_sales],
+        wages: [m.wages_paid - m.industry_wages_paid, m.industry_wages_paid],
+        balance: [b.employers_minor, n.supplier_minor],
+        workplaces: [count(Sector::Commerce), count(Sector::Industry)],
+        decisions: [Sector::Commerce, Sector::Industry]
+            .map(|s| decision_text(snapshot.business_decision(nation, s))),
+        produced: m.produced,
+        used: m.used,
+        cover_months: (used > 0).then(|| u64::from(n.stock.units) * 12 / used),
     })
 }
 

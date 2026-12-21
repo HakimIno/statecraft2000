@@ -6,6 +6,7 @@ use std::{fmt, sync::Arc};
 
 mod budget;
 mod buildings;
+mod business;
 mod checkpoint;
 mod commands;
 mod construction;
@@ -22,6 +23,7 @@ mod world;
 mod world_view;
 pub use budget::{BUDGET_INTERVAL, Budget, BudgetRules, Month, RateRules};
 pub use buildings::Buildings;
+pub use business::{BusinessRules, Workplace, WorkplaceProject, WorkplaceRules};
 pub use checkpoint::{Checkpoint, MAX_SAVE_TICK};
 pub use commands::COMMAND_WINDOW;
 pub use construction::Project;
@@ -44,6 +46,9 @@ pub const DEFAULT_SCENARIO: &str = include_str!("../../../content/scenarios/four
 /// The 20-year term with calendar-scaled durations and population dynamics.
 pub const TERM_SCENARIO: &str = include_str!("../../../content/scenarios/term_2000.toml");
 
+/// Per nation: industry, then commerce.
+pub type BusinessDecisions = [[Option<DeveloperDecision>; 2]; 4];
+
 pub struct Simulation {
     scenario_source: Box<str>,
     seed: u64,
@@ -54,11 +59,13 @@ pub struct Simulation {
     // Derived from permanently occupied sites. Rebuilt by validated replay.
     site_cursors: [usize; 4],
     decisions: [Option<DeveloperDecision>; 4],
+    /// Each business developer's last decision for industry, then commerce.
+    business_decisions: BusinessDecisions,
     /// Roads and zones. Only governor commands write it.
     land_use: LandUse,
     // Zoned parcels the developer may use, in its order. Derived from land
     // use and occupancy. Rebuilt by validated replay.
-    candidates: [std::collections::BTreeSet<land_use::Candidate>; 4],
+    candidates: land_use::Candidates,
     // Road cells per nation, for upkeep. Derived from land use.
     road_cells: [u32; 4],
 }
@@ -86,6 +93,7 @@ impl Simulation {
             commands: commands::Commands::default(),
             site_cursors: [0; 4],
             decisions: [None; 4],
+            business_decisions: [[None; 2]; 4],
             land_use,
             candidates: Default::default(),
             road_cells: [0; 4],
@@ -102,12 +110,14 @@ impl Simulation {
         self.activate_taxes(next);
         self.process_commands(next);
         self.advance_housing(next);
+        self.advance_workplaces(next);
         self.advance_public_works(next);
         self.advance_population(next);
         self.advance_budget(next);
         self.tick = next;
         if next.is_due(DEVELOPER_INTERVAL) {
             self.decide_housing();
+            self.decide_business();
         }
         Ok(next)
     }
@@ -119,6 +129,7 @@ impl Simulation {
             scenario: Arc::clone(&self.scenario),
             nations: Arc::clone(&self.nations),
             decisions: self.decisions,
+            business_decisions: self.business_decisions,
             land_use: self.land_use.clone(),
         }
     }
@@ -132,6 +143,7 @@ pub struct Snapshot {
     scenario: Arc<Scenario>,
     nations: Arc<[Nation; 4]>,
     decisions: [Option<DeveloperDecision>; 4],
+    business_decisions: BusinessDecisions,
     land_use: LandUse,
 }
 
@@ -157,6 +169,26 @@ impl Snapshot {
     }
 
     /// Last periodic evaluation. A proposal still needs an execution receipt.
+    /// The business developer's last decision for one sector.
+    pub fn business_decision(
+        &self,
+        id: NationId,
+        sector: game_core::commands::Sector,
+    ) -> Option<DeveloperDecision> {
+        let k = match sector {
+            game_core::commands::Sector::Industry => 0,
+            game_core::commands::Sector::Commerce => 1,
+        };
+        self.nations()
+            .iter()
+            .position(|&n| n == id)
+            .and_then(|i| self.business_decisions[i][k])
+    }
+
+    pub fn business_rules(&self) -> Option<&BusinessRules> {
+        self.scenario.business.as_ref()
+    }
+
     pub fn developer_decision(&self, id: NationId) -> Option<DeveloperDecision> {
         self.nations()
             .iter()

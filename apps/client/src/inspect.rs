@@ -24,6 +24,10 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
         CellUse::RoadWorks => text.push_str(" | road under construction"),
         CellUse::Residential if parcel.reachable => text.push_str(" | zoned for homes"),
         CellUse::Residential => text.push_str(" | zoned for homes, no road"),
+        CellUse::Commercial if parcel.reachable => text.push_str(" | zoned for shops"),
+        CellUse::Commercial => text.push_str(" | zoned for shops, no road"),
+        CellUse::Industrial if parcel.reachable => text.push_str(" | zoned for industry"),
+        CellUse::Industrial => text.push_str(" | zoned for industry, no road"),
         CellUse::Unzoned => {}
     }
     match parcel.occupant {
@@ -56,6 +60,15 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
                     completed_at.get()
                 ),
                 StructureState::Workplace { jobs } => format!(" | workplace | {jobs} jobs | {id}"),
+                StructureState::Firm {
+                    sector,
+                    completed_at,
+                    jobs,
+                } => format!(
+                    " | {} workplace opened at tick {} | {jobs} jobs | {id}",
+                    crate::ui::sector_name(sector),
+                    completed_at.get()
+                ),
                 StructureState::Clinic {
                     completed_at,
                     capacity,

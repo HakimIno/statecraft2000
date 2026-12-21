@@ -119,3 +119,8 @@ Roads are public works that take time, a crew and treasury money. The Clinic
 tool builds a clinic that lowers death rates for a monthly staff cost.
 `CLINICS=4` in the report builds four for nation 1. See
 [public works](docs/systems/public-works.md).
+
+Commerce and industry build workplaces on shop and industry zones when
+idle workers and demand allow, and industry makes construction material.
+The panel's Economy section shows both sectors. See
+[firms](docs/systems/business.md).

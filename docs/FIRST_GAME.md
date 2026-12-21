@@ -62,8 +62,12 @@ types wait until a system reads them. Since step 12B roads are public works
 in `term_2000.toml`.
 
 Step 12A's employers account recirculates only what households spend, while
-taxes flow to the treasury. Without public spending, wages paid drift down
-over decades until firms arrive in step 13. Income tax lowers immigration only
+taxes flow to the treasury. In step 13A it became the commerce sector's
+account, but the drift remains: commerce spends about 0.4 million a month
+more than it sells, and in nation 1 its balance falls from 102 million to
+about 16 million by 2020. An industrial workplace makes far more material
+than a nation uses, and its account drains while stock piles up until 13B
+lets it sell abroad. Income tax lowers immigration only
 slightly, because vacant homes limit arrivals more than the rate does. The
 score in step 15 should count household income so that taxes have a clear
 cost.

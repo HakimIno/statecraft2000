@@ -30,6 +30,17 @@ pub enum Work {
 pub enum Zone {
     Unzoned,
     Residential,
+    Commercial,
+    Industrial,
+}
+
+/// The business sector that owns and staffs a workplace.
+#[derive(
+    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+pub enum Sector {
+    Commerce,
+    Industry,
 }
 use std::num::NonZeroU32;
 
@@ -66,6 +77,12 @@ pub enum Command {
     ProposeHousing {
         nation: NationId,
         cell: Cell,
+    },
+    /// From a nation's business developer, on a commercial or industrial lot.
+    ProposeWorkplace {
+        nation: NationId,
+        cell: Cell,
+        sector: Sector,
     },
     /// Inclusive corners, `min` at or before `max` on both axes.
     BuildRoad {
@@ -178,6 +195,21 @@ pub enum Fact {
         materials_consumed: u32,
         wages_paid_minor: u64,
         unmet_households: u32,
+    },
+    WorkplaceStarted {
+        cell: Cell,
+        sector: Sector,
+        fee_minor: u64,
+        materials_minor: u64,
+        wages_minor: u64,
+        workers: u32,
+        finish_at: Tick,
+    },
+    WorkplaceCompleted {
+        cell: Cell,
+        sector: Sector,
+        jobs: u32,
+        wages_paid_minor: u64,
     },
     /// Follows the `AdministrationPaid` that covered it.
     RoadBuilt {

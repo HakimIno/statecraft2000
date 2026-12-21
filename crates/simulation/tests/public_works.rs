@@ -63,6 +63,7 @@ fn money(s: &Snapshot) -> u128 {
                 b.creditors_minor,
                 n.project.map_or(0, |p| p.escrow.wages_minor),
                 n.public_project.map_or(0, |p| p.escrow.wages_minor),
+                n.business_project.map_or(0, |p| p.escrow.wages_minor),
             ]
             .into_iter()
             .map(u128::from)
@@ -132,7 +133,7 @@ fn a_clinic_is_funded_built_staffed_and_serves_residents() {
     assert_eq!(n.clinics.len(), 1);
     assert_eq!(
         n.employment().construction,
-        n.project.map_or(0, |p| p.workers)
+        n.project.map_or(0, |p| p.workers) + n.business_project.map_or(0, |p| p.workers)
     );
     let expected = 3000 * 1_000_000 / u64::from(n.residents);
     assert_eq!(n.coverage_ppm(), expected);

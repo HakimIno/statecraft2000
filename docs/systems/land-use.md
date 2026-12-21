@@ -37,15 +37,17 @@ for a client.
   [public works](public-works.md) the road is a treasury project instead.
   Its cells are `RoadWorks` until it finishes, and road works are never
   vacant.
-- **`SetZone`**: at most 4,096 cells, all owned and buildable. Road and road
-  works cells are skipped. At least one cell must change. Each command costs `zone_minor`.
+- **`SetZone`**: residential, commercial, industrial or unzoned. At most
+  4,096 cells, all owned and buildable. Road and road works cells are
+  skipped. At least one cell must change. Each command costs `zone_minor`.
   Unzoning keeps existing buildings and the live project.
 
 ## Reachability and the developer
 
 A cell is reachable when one of its four side neighbours is road on the same
 nation's land. A zoned developer considers only vacant, owned, buildable,
-residential and reachable cells. The session indexes them per nation by
+reachable cells of its zone: residential for housing, commercial or
+industrial for [firms](business.md). The session indexes each zone per nation by
 squared distance to the town centre, then Z and X. Each road, zone or project
 start re-checks the cells it affects, including the ring around a new road.
 The first entry is the developer's site.

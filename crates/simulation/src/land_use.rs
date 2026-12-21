@@ -113,6 +113,10 @@ pub(crate) struct ZoningRules {
     pub risk_minor: u64,
     #[serde(default)]
     residential: Vec<OpeningZone>,
+    #[serde(default)]
+    commercial: Vec<OpeningZone>,
+    #[serde(default)]
+    industrial: Vec<OpeningZone>,
     #[serde(skip)]
     pub opening: LandUse,
     /// Each nation's town centre, for ranking parcels.
@@ -130,6 +134,19 @@ struct OpeningZone {
 
 /// Developer order: nearest the town centre, then row-major.
 pub(crate) type Candidate = (u64, u32, u32);
+
+/// Candidate sets per nation: residential, commercial, industrial.
+pub(crate) type Candidates = [[BTreeSet<Candidate>; 3]; 4];
+
+/// The candidate set a zoned cell belongs to.
+pub(crate) fn zone_index(kind: CellUse) -> Option<usize> {
+    match kind {
+        CellUse::Residential => Some(0),
+        CellUse::Commercial => Some(1),
+        CellUse::Industrial => Some(2),
+        CellUse::Unzoned | CellUse::Road | CellUse::RoadWorks => None,
+    }
+}
 
 impl ZoningRules {
     /// The gaps between town blocks become roads. Listed rectangles become
@@ -163,26 +180,30 @@ impl ZoningRules {
             }
             self.centres[i] = town.centre();
         }
-        for (k, zone) in self.residential.iter().enumerate() {
-            let [x0, z0] = zone.min;
-            let [x1, z1] = zone.end;
-            if x0 >= x1 || z0 >= z1 || x1 > CELLS_PER_SIDE || z1 > CELLS_PER_SIDE {
-                return Err(format!(
-                    "zoning.residential[{k}]: invalid min/end cell bounds"
-                ));
-            }
-            let owner = NationId::new(zone.nation_id);
-            for z in z0..z1 {
-                for x in x0..x1 {
-                    let cell = Cell::new(x, z).expect("validated zone");
-                    if Some(map.land(cell).owner) != owner {
-                        return Err(format!(
-                            "zoning.residential[{k}]: ({x}, {z}) is not nation {}'s land",
-                            zone.nation_id
-                        ));
-                    }
-                    if opening.at(cell) != CellUse::Road {
-                        opening.set(cell, CellUse::Residential);
+        for (name, zones, kind) in [
+            ("residential", &self.residential, CellUse::Residential),
+            ("commercial", &self.commercial, CellUse::Commercial),
+            ("industrial", &self.industrial, CellUse::Industrial),
+        ] {
+            for (k, zone) in zones.iter().enumerate() {
+                let [x0, z0] = zone.min;
+                let [x1, z1] = zone.end;
+                if x0 >= x1 || z0 >= z1 || x1 > CELLS_PER_SIDE || z1 > CELLS_PER_SIDE {
+                    return Err(format!("zoning.{name}[{k}]: invalid min/end cell bounds"));
+                }
+                let owner = NationId::new(zone.nation_id);
+                for z in z0..z1 {
+                    for x in x0..x1 {
+                        let cell = Cell::new(x, z).expect("validated zone");
+                        if Some(map.land(cell).owner) != owner {
+                            return Err(format!(
+                                "zoning.{name}[{k}]: ({x}, {z}) is not nation {}'s land",
+                                zone.nation_id
+                            ));
+                        }
+                        if opening.at(cell) != CellUse::Road {
+                            opening.set(cell, kind);
+                        }
                     }
                 }
             }
@@ -200,7 +221,7 @@ impl ZoningRules {
 }
 
 impl Simulation {
-    /// Every residential cell of the opening plan, checked once.
+    /// Every zoned cell of the opening plan, checked once.
     pub(super) fn index_candidates(&mut self) {
         let Some(rules) = &self.scenario.zoning else {
             return;
@@ -208,7 +229,7 @@ impl Simulation {
         let opening = rules.opening.clone();
         for (&chunk, data) in opening.chunks.iter() {
             for (offset, &kind) in data.0.iter().enumerate() {
-                if kind == CellUse::Residential {
+                if zone_index(kind).is_some() {
                     self.refresh_candidate(cell_of(chunk, offset));
                 }
             }
@@ -237,23 +258,26 @@ impl Simulation {
         let land = map.land(cell);
         let i = map.slot(land.owner);
         let n = &self.nations[i];
+        let zone = zone_index(self.land_use.at(cell));
         let eligible = land.buildable
-            && self.land_use.at(cell) == CellUse::Residential
+            && zone.is_some()
             && self.scenario.towns[i].at(cell).is_none()
             && n.vacant(cell)
             && self.land_use.reachable(map, cell);
         let key = rules.key(i, cell);
-        let set: &mut BTreeSet<Candidate> = &mut self.candidates[i];
-        if eligible {
-            set.insert(key);
-        } else {
-            set.remove(&key);
+        for (k, set) in self.candidates[i].iter_mut().enumerate() {
+            if eligible && zone == Some(k) {
+                set.insert(key);
+            } else {
+                set.remove(&key);
+            }
         }
     }
 
-    /// The developer's best parcel under zoning.
-    pub(super) fn first_candidate(&self, i: usize) -> Option<Cell> {
-        self.candidates[i]
+    /// The developer's best parcel in a zone under zoning.
+    pub(super) fn first_candidate(&self, i: usize, kind: CellUse) -> Option<Cell> {
+        let k = zone_index(kind)?;
+        self.candidates[i][k]
             .first()
             .map(|&(_, z, x)| Cell::new(x, z).expect("indexed cell"))
     }
@@ -358,6 +382,8 @@ impl Simulation {
         let target = match zone {
             Zone::Unzoned => CellUse::Unzoned,
             Zone::Residential => CellUse::Residential,
+            Zone::Commercial => CellUse::Commercial,
+            Zone::Industrial => CellUse::Industrial,
         };
         let map = &self.scenario.map;
         let mut changed = 0_u32;

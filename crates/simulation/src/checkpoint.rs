@@ -1,7 +1,7 @@
 //! Versioned save contract. A checkpoint is never installed as unchecked runtime state.
 use crate::{
     Budget, Building, Clinic, Demography, DeveloperDecision, Nation, PermitFee, Project,
-    PublicProject, Simulation, TICKS_PER_SECOND, commands::Record,
+    PublicProject, Simulation, TICKS_PER_SECOND, Workplace, WorkplaceProject, commands::Record,
 };
 use game_core::{NationId, Tick, commands::Command, view::LandRow};
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,9 @@ pub struct Checkpoint {
     tick: Tick,
     nations: [SavedNation; 4],
     decisions: [Option<DeveloperDecision>; 4],
+    /// Absent unless the scenario has business developers.
+    #[serde(default, skip_serializing_if = "no_decisions")]
+    business_decisions: crate::BusinessDecisions,
     history: Vec<Record>,
     /// Rows whose roads or zones differ from the opening plan. Absent when none do.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -52,6 +55,10 @@ struct SavedNation {
     public_project: Option<PublicProject>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     clinics: Vec<Clinic>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    business_project: Option<WorkplaceProject>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    workplaces: Vec<Workplace>,
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -90,8 +97,14 @@ impl From<&Nation> for SavedNation {
             budget: n.budget,
             public_project: n.public_project,
             clinics: n.clinics.clone(),
+            business_project: n.business_project,
+            workplaces: n.workplaces.to_vec(),
         }
     }
+}
+
+fn no_decisions(d: &crate::BusinessDecisions) -> bool {
+    d.iter().flatten().all(Option::is_none)
 }
 
 impl Checkpoint {
@@ -114,6 +127,7 @@ impl Simulation {
             tick: self.tick,
             nations: self.nations.each_ref().map(SavedNation::from),
             decisions: self.decisions,
+            business_decisions: self.business_decisions,
             history: self.commands.history(),
             land: self.land_use.rows(&self.snapshot().opening_land_use()),
         })
@@ -136,7 +150,12 @@ impl Simulation {
         let mut inputs: Vec<_> = saved
             .history
             .iter()
-            .filter(|record| !matches!(record.request.command, Command::ProposeHousing { .. }))
+            .filter(|record| {
+                !matches!(
+                    record.request.command,
+                    Command::ProposeHousing { .. } | Command::ProposeWorkplace { .. }
+                )
+            })
             .collect();
         inputs.sort_by_key(|record| (record.admitted_at, record.actor, record.request.sequence));
         for record in inputs {

@@ -95,7 +95,9 @@ fn the_opening_plan_turns_town_gaps_into_roads_and_zones_one_block() {
     assert!(!view.parcel(cell(76, 101)).reachable, "inner lot");
     assert_eq!(view.parcel(cell(76, 101)).planned, CellUse::Residential);
     assert!(view.parcel(cell(80, 100)).reachable);
-    assert_eq!(view.parcel(cell(80, 100)).planned, CellUse::Unzoned);
+    assert_eq!(view.parcel(cell(80, 100)).planned, CellUse::Commercial);
+    assert_eq!(view.parcel(cell(85, 100)).planned, CellUse::Industrial);
+    assert_eq!(view.parcel(cell(90, 100)).planned, CellUse::Unzoned);
     assert_eq!(s.view_for(None).land, []);
     // Fixtures without [zoning] have no roads or zones at all.
     let fixture = Simulation::new(42).snapshot();

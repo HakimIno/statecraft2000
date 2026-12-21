@@ -48,6 +48,8 @@ pub enum CellUse {
     Residential,
     /// A road under construction. Reserved, not yet usable.
     RoadWorks,
+    Commercial,
+    Industrial,
 }
 
 /// An inclusive rectangle of cells.

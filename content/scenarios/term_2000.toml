@@ -41,9 +41,10 @@ actor = 203
 nation_id = 4
 actor = 204
 
-# Developers build only on residential parcels that touch a road. The gaps
-# between town blocks are the opening roads. Each nation starts with one empty
-# block zoned beside its town: 12 lots touch a road, 4 inner lots do not.
+# Developers build only on zoned parcels that touch a road. The gaps between
+# town blocks are the opening roads. Each nation starts with three empty
+# blocks beside its town, zoned for homes, shops and industry: in each, 12
+# lots touch a road and 4 inner lots do not.
 [zoning]
 road_cell_minor = 20000
 zone_minor = 5000
@@ -68,6 +69,46 @@ end = [79, 609]
 nation_id = 4
 min = [575, 600]
 end = [579, 604]
+
+[[zoning.commercial]]
+nation_id = 1
+min = [80, 100]
+end = [84, 104]
+
+[[zoning.commercial]]
+nation_id = 2
+min = [580, 100]
+end = [584, 104]
+
+[[zoning.commercial]]
+nation_id = 3
+min = [80, 605]
+end = [84, 609]
+
+[[zoning.commercial]]
+nation_id = 4
+min = [580, 600]
+end = [584, 604]
+
+[[zoning.industrial]]
+nation_id = 1
+min = [85, 100]
+end = [89, 104]
+
+[[zoning.industrial]]
+nation_id = 2
+min = [585, 100]
+end = [589, 104]
+
+[[zoning.industrial]]
+nation_id = 3
+min = [85, 605]
+end = [89, 609]
+
+[[zoning.industrial]]
+nation_id = 4
+min = [585, 600]
+end = [589, 604]
 
 # Opening homes and workplaces fill each district row by row, homes first.
 # Blocks of 4 × 4 lots are separated by one-cell gaps. Each nation's
@@ -100,7 +141,7 @@ end = [600, 620]
 # Every 30 days employers pay wages, households pay rent and spend, the
 # developer pays property tax, and the treasury pays interest and road upkeep.
 # Rates are parts per million: tax and interest per year, consumption per month.
-# Employers stand in for the firms of step 13.
+# Employers is the commerce sector's account; the supplier is industry's.
 [budget]
 wage_minor = 1000
 rent_per_slot_minor = 30
@@ -123,6 +164,36 @@ road_ticks_per_cell = 20
 road_material_per_cell = 1
 road_wage_per_cell_minor = 4000
 clinic = { material_units = 60, wage_minor = 60000, duration_ticks = 1800, capacity = 3000, staff_minor = 80000, death_reduction_ppm = 300000 }
+
+# Firms build workplaces on the housing investment rule, paid from their own
+# accounts: commerce from employers, industry from the supplier. Only jobs that
+# workers would fill count toward expected proceeds. Industry builds while
+# stock covers fewer than 60 months of use and its output is below use;
+# commerce while last month's sales covered 90% of its wages. Each industrial
+# worker makes one unit a month.
+[business]
+units_per_worker = 1
+target_cover_months = 60
+sales_cover_ppm = 900000
+cooldown_ticks = 300
+commerce = { jobs = 50, material_units = 40, workers = 20, wage_per_worker_minor = 1000, duration_ticks = 1800, expected_per_job_minor = 2500, minimum_margin_minor = 10000 }
+industry = { jobs = 20, material_units = 40, workers = 20, wage_per_worker_minor = 1000, duration_ticks = 1800, expected_per_job_minor = 6000, minimum_margin_minor = 10000 }
+
+[[business.developers]]
+nation_id = 1
+actor = 301
+
+[[business.developers]]
+nation_id = 2
+actor = 302
+
+[[business.developers]]
+nation_id = 3
+actor = 303
+
+[[business.developers]]
+nation_id = 4
+actor = 304
 
 # Yearly rates in parts per million, applied monthly. Unhoused households and
 # unemployment above the threshold push households out. Nations with vacant
