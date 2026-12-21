@@ -376,8 +376,10 @@ fn party_windows(i: ModelOut, c: vec3<f32>) -> vec3<f32> {
 }
 
 // Orthographic view direction, taken from the depth row of the camera matrix.
-fn eye_direction() -> vec3<f32> {
-    return -normalize(vec3(g.view_proj[0].z,g.view_proj[1].z,g.view_proj[2].z));
+// Toward the eye from a world point. The camera has perspective, so the
+// direction differs per fragment.
+fn eye_direction(world: vec3<f32>) -> vec3<f32> {
+    return normalize(g.eye.xyz - world);
 }
 
 fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
@@ -386,7 +388,7 @@ fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
     let level = fract(i.height/3.);
     let blind = pane > 0.72 && level > 0.58 && level < 0.85;
     let inside = select(vec3(0.012,0.026,0.032),vec3(0.23,0.19,0.13),blind);
-    let view = eye_direction();
+    let view = eye_direction(i.world);
     let ray = reflect(-view,n);
     let fresnel = 0.12+0.88*pow(1.-clamp(dot(n,view),0.,1.),5.);
     // Approximate the reflected skyline in world space. Higher panes see more sky.
@@ -444,7 +446,7 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
         rough = clamp(detail.b,0.15,1.);
         metal = detail.a;
     }
-    let view = eye_direction();
+    let view = eye_direction(i.world);
     let h = normalize(g.sun.xyz + view);
     let spec = pow(max(dot(n,h),0.),mix(160.,5.,rough*rough));
     let f0 = mix(vec3(0.04),c,metal);
