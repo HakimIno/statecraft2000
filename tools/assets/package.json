@@ -1,0 +1,12 @@
+{
+  "name": "statecraft-asset-tools",
+  "private": true,
+  "scripts": {
+    "build": "node downtown.cjs",
+    "test": "node downtown.cjs --check"
+  },
+  "devDependencies": {
+    "gltf-validator": "2.0.0-dev.3.10",
+    "mikktspace": "1.1.1"
+  }
+}

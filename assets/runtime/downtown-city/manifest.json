@@ -1,0 +1,956 @@
+{
+  "pack": "downtown-city",
+  "author": "Quaternius",
+  "license": "CC0-1.0",
+  "models": [
+    {
+      "id": "brick_90angle_l",
+      "file": "modules/brick/brick_90angle_l.glb",
+      "source": "Brick_90Angle_L.gltf",
+      "triangles": 18
+    },
+    {
+      "id": "brick_90angle_r",
+      "file": "modules/brick/brick_90angle_r.glb",
+      "source": "Brick_90Angle_R.gltf",
+      "triangles": 18
+    },
+    {
+      "id": "brick_bottomtrim",
+      "file": "modules/brick/brick_bottomtrim.glb",
+      "source": "Brick_BottomTrim.gltf",
+      "triangles": 52
+    },
+    {
+      "id": "brick_column_redbricks",
+      "file": "modules/brick/brick_column_redbricks.glb",
+      "source": "Brick_Column_RedBricks.gltf",
+      "triangles": 380
+    },
+    {
+      "id": "brick_column_small",
+      "file": "modules/brick/brick_column_small.glb",
+      "source": "Brick_Column_Small.gltf",
+      "triangles": 32
+    },
+    {
+      "id": "brick_column_trimbricks",
+      "file": "modules/brick/brick_column_trimbricks.glb",
+      "source": "Brick_Column_TrimBricks.gltf",
+      "triangles": 298
+    },
+    {
+      "id": "brick_cornercolumn_bottom",
+      "file": "modules/brick/brick_cornercolumn_bottom.glb",
+      "source": "Brick_CornerColumn_Bottom.gltf",
+      "triangles": 80
+    },
+    {
+      "id": "brick_cornercolumn_cap",
+      "file": "modules/brick/brick_cornercolumn_cap.glb",
+      "source": "Brick_CornerColumn_Cap.gltf",
+      "triangles": 108
+    },
+    {
+      "id": "brick_cornercolumn_capshort",
+      "file": "modules/brick/brick_cornercolumn_capshort.glb",
+      "source": "Brick_CornerColumn_CapShort.gltf",
+      "triangles": 60
+    },
+    {
+      "id": "brick_cornercolumn_center",
+      "file": "modules/brick/brick_cornercolumn_center.glb",
+      "source": "Brick_CornerColumn_Center.gltf",
+      "triangles": 32
+    },
+    {
+      "id": "brick_cornercolumn_center_half",
+      "file": "modules/brick/brick_cornercolumn_center_half.glb",
+      "source": "Brick_CornerColumn_Center_Half.gltf",
+      "triangles": 32
+    },
+    {
+      "id": "brick_cornercolumn_top",
+      "file": "modules/brick/brick_cornercolumn_top.glb",
+      "source": "Brick_CornerColumn_Top.gltf",
+      "triangles": 80
+    },
+    {
+      "id": "brick_corner_plain",
+      "file": "modules/brick/brick_corner_plain.glb",
+      "source": "Brick_Corner_Plain.gltf",
+      "triangles": 12
+    },
+    {
+      "id": "brick_halfcolumn_bottom",
+      "file": "modules/brick/brick_halfcolumn_bottom.glb",
+      "source": "Brick_HalfColumn_Bottom.gltf",
+      "triangles": 84
+    },
+    {
+      "id": "brick_halfcolumn_center",
+      "file": "modules/brick/brick_halfcolumn_center.glb",
+      "source": "Brick_HalfColumn_Center.gltf",
+      "triangles": 48
+    },
+    {
+      "id": "brick_halfcolumn_top",
+      "file": "modules/brick/brick_halfcolumn_top.glb",
+      "source": "Brick_HalfColumn_Top.gltf",
+      "triangles": 84
+    },
+    {
+      "id": "brick_halftrim",
+      "file": "modules/brick/brick_halftrim.glb",
+      "source": "Brick_HalfTrim.gltf",
+      "triangles": 24
+    },
+    {
+      "id": "brick_inset",
+      "file": "modules/brick/brick_inset.glb",
+      "source": "Brick_Inset.gltf",
+      "triangles": 72
+    },
+    {
+      "id": "brick_inset_window",
+      "file": "modules/brick/brick_inset_window.glb",
+      "source": "Brick_Inset_Window.gltf",
+      "triangles": 488
+    },
+    {
+      "id": "brick_inset_window_curved",
+      "file": "modules/brick/brick_inset_window_curved.glb",
+      "source": "Brick_Inset_Window_Curved.gltf",
+      "triangles": 656
+    },
+    {
+      "id": "brick_inset_window_curved_small",
+      "file": "modules/brick/brick_inset_window_curved_small.glb",
+      "source": "Brick_Inset_Window_Curved_Small.gltf",
+      "triangles": 568
+    },
+    {
+      "id": "brick_interiorwall_1",
+      "file": "modules/brick/brick_interiorwall_1.glb",
+      "source": "Brick_InteriorWall_1.gltf",
+      "triangles": 2
+    },
+    {
+      "id": "brick_interiorwall_3",
+      "file": "modules/brick/brick_interiorwall_3.glb",
+      "source": "Brick_InteriorWall_3.gltf",
+      "triangles": 4
+    },
+    {
+      "id": "brick_interiorwall_4",
+      "file": "modules/brick/brick_interiorwall_4.glb",
+      "source": "Brick_InteriorWall_4.gltf",
+      "triangles": 4
+    },
+    {
+      "id": "brick_ornament_horizontal",
+      "file": "modules/brick/brick_ornament_horizontal.glb",
+      "source": "Brick_Ornament_Horizontal.gltf",
+      "triangles": 312
+    },
+    {
+      "id": "brick_plain_1",
+      "file": "modules/brick/brick_plain_1.glb",
+      "source": "Brick_Plain_1.gltf",
+      "triangles": 4
+    },
+    {
+      "id": "brick_plain_3",
+      "file": "modules/brick/brick_plain_3.glb",
+      "source": "Brick_Plain_3.gltf",
+      "triangles": 6
+    },
+    {
+      "id": "brick_plain_3_nowear",
+      "file": "modules/brick/brick_plain_3_nowear.glb",
+      "source": "Brick_Plain_3_noWear.gltf",
+      "triangles": 6
+    },
+    {
+      "id": "brick_plain_4",
+      "file": "modules/brick/brick_plain_4.glb",
+      "source": "Brick_Plain_4.gltf",
+      "triangles": 8
+    },
+    {
+      "id": "brick_redwhite_doublewindow",
+      "file": "modules/brick/brick_redwhite_doublewindow.glb",
+      "source": "Brick_RedWhite_DoubleWindow.gltf",
+      "triangles": 794
+    },
+    {
+      "id": "brick_toptrim",
+      "file": "modules/brick/brick_toptrim.glb",
+      "source": "Brick_TopTrim.gltf",
+      "triangles": 16
+    },
+    {
+      "id": "brick_toptrim_90angle_l",
+      "file": "modules/brick/brick_toptrim_90angle_l.glb",
+      "source": "Brick_TopTrim_90Angle_L.gltf",
+      "triangles": 38
+    },
+    {
+      "id": "brick_toptrim_90angle_r",
+      "file": "modules/brick/brick_toptrim_90angle_r.glb",
+      "source": "Brick_TopTrim_90Angle_R.gltf",
+      "triangles": 38
+    },
+    {
+      "id": "brick_toptrim_corner",
+      "file": "modules/brick/brick_toptrim_corner.glb",
+      "source": "Brick_TopTrim_Corner.gltf",
+      "triangles": 24
+    },
+    {
+      "id": "brick_window_curveddouble",
+      "file": "modules/brick/brick_window_curveddouble.glb",
+      "source": "Brick_Window_CurvedDouble.gltf",
+      "triangles": 1137
+    },
+    {
+      "id": "brick_window_square_single",
+      "file": "modules/brick/brick_window_square_single.glb",
+      "source": "Brick_Window_Square_Single.gltf",
+      "triangles": 190
+    },
+    {
+      "id": "brick_window_trim",
+      "file": "modules/brick/brick_window_trim.glb",
+      "source": "Brick_Window_Trim.gltf",
+      "triangles": 652
+    },
+    {
+      "id": "brick_window_trim_single",
+      "file": "modules/brick/brick_window_trim_single.glb",
+      "source": "Brick_Window_Trim_Single.gltf",
+      "triangles": 426
+    },
+    {
+      "id": "building_large_2",
+      "file": "buildings/building_large_2.glb",
+      "source": "Building_Large_2.gltf",
+      "triangles": 45122
+    },
+    {
+      "id": "building_medium_2_001",
+      "file": "buildings/building_medium_2_001.glb",
+      "source": "Building_Medium_2_001.gltf",
+      "triangles": 25612
+    },
+    {
+      "id": "building_small_1",
+      "file": "buildings/building_small_1.glb",
+      "source": "Building_Small_1.gltf",
+      "triangles": 18344
+    },
+    {
+      "id": "cornice_brick_90angle_l",
+      "file": "modules/cornice/cornice_brick_90angle_l.glb",
+      "source": "Cornice_Brick_90Angle_L.gltf",
+      "triangles": 29
+    },
+    {
+      "id": "cornice_brick_90angle_r",
+      "file": "modules/cornice/cornice_brick_90angle_r.glb",
+      "source": "Cornice_Brick_90Angle_R.gltf",
+      "triangles": 29
+    },
+    {
+      "id": "cornice_brick_center",
+      "file": "modules/cornice/cornice_brick_center.glb",
+      "source": "Cornice_Brick_Center.gltf",
+      "triangles": 6
+    },
+    {
+      "id": "cornice_brick_l",
+      "file": "modules/cornice/cornice_brick_l.glb",
+      "source": "Cornice_Brick_L.gltf",
+      "triangles": 6
+    },
+    {
+      "id": "cornice_brick_r",
+      "file": "modules/cornice/cornice_brick_r.glb",
+      "source": "Cornice_Brick_R.gltf",
+      "triangles": 6
+    },
+    {
+      "id": "cornice_metal_90angle_l",
+      "file": "modules/cornice/cornice_metal_90angle_l.glb",
+      "source": "Cornice_Metal_90Angle_L.gltf",
+      "triangles": 90
+    },
+    {
+      "id": "cornice_metal_90angle_r",
+      "file": "modules/cornice/cornice_metal_90angle_r.glb",
+      "source": "Cornice_Metal_90Angle_R.gltf",
+      "triangles": 90
+    },
+    {
+      "id": "cornice_metal_center",
+      "file": "modules/cornice/cornice_metal_center.glb",
+      "source": "Cornice_Metal_Center.gltf",
+      "triangles": 30
+    },
+    {
+      "id": "cornice_metal_l",
+      "file": "modules/cornice/cornice_metal_l.glb",
+      "source": "Cornice_Metal_L.gltf",
+      "triangles": 72
+    },
+    {
+      "id": "cornice_metal_r",
+      "file": "modules/cornice/cornice_metal_r.glb",
+      "source": "Cornice_Metal_R.gltf",
+      "triangles": 72
+    },
+    {
+      "id": "cornice_trim_90angle_l",
+      "file": "modules/cornice/cornice_trim_90angle_l.glb",
+      "source": "Cornice_Trim_90Angle_L.gltf",
+      "triangles": 160
+    },
+    {
+      "id": "cornice_trim_90angle_r",
+      "file": "modules/cornice/cornice_trim_90angle_r.glb",
+      "source": "Cornice_Trim_90Angle_R.gltf",
+      "triangles": 160
+    },
+    {
+      "id": "cornice_trim_center",
+      "file": "modules/cornice/cornice_trim_center.glb",
+      "source": "Cornice_Trim_Center.gltf",
+      "triangles": 112
+    },
+    {
+      "id": "cornice_trim_l",
+      "file": "modules/cornice/cornice_trim_l.glb",
+      "source": "Cornice_Trim_L.gltf",
+      "triangles": 116
+    },
+    {
+      "id": "cornice_trim_r",
+      "file": "modules/cornice/cornice_trim_r.glb",
+      "source": "Cornice_Trim_R.gltf",
+      "triangles": 116
+    },
+    {
+      "id": "decal_arrowforwardleft",
+      "file": "decals/decal_arrowforwardleft.glb",
+      "source": "Decal_ArrowForwardLeft.gltf",
+      "triangles": 10
+    },
+    {
+      "id": "decal_arrowforwardright",
+      "file": "decals/decal_arrowforwardright.glb",
+      "source": "Decal_ArrowForwardRight.gltf",
+      "triangles": 10
+    },
+    {
+      "id": "decal_arrowstraight",
+      "file": "decals/decal_arrowstraight.glb",
+      "source": "Decal_ArrowStraight.gltf",
+      "triangles": 2
+    },
+    {
+      "id": "decal_arrowturnleft",
+      "file": "decals/decal_arrowturnleft.glb",
+      "source": "Decal_ArrowTurnLeft.gltf",
+      "triangles": 4
+    },
+    {
+      "id": "decal_arrowturnright",
+      "file": "decals/decal_arrowturnright.glb",
+      "source": "Decal_ArrowTurnRight.gltf",
+      "triangles": 4
+    },
+    {
+      "id": "decal_bikelane",
+      "file": "decals/decal_bikelane.glb",
+      "source": "Decal_Bikelane.gltf",
+      "triangles": 8
+    },
+    {
+      "id": "decal_brokenline_straight",
+      "file": "decals/decal_brokenline_straight.glb",
+      "source": "Decal_BrokenLine_Straight.gltf",
+      "triangles": 2
+    },
+    {
+      "id": "decal_crosswalk",
+      "file": "decals/decal_crosswalk.glb",
+      "source": "Decal_Crosswalk.gltf",
+      "triangles": 2
+    },
+    {
+      "id": "decal_crosswalk_wide",
+      "file": "decals/decal_crosswalk_wide.glb",
+      "source": "Decal_Crosswalk_Wide.gltf",
+      "triangles": 4
+    },
+    {
+      "id": "decal_curve_2lane_stripe",
+      "file": "decals/decal_curve_2lane_stripe.glb",
+      "source": "Decal_Curve_2Lane_Stripe.gltf",
+      "triangles": 32
+    },
+    {
+      "id": "decal_curve_4laneshort",
+      "file": "decals/decal_curve_4laneshort.glb",
+      "source": "Decal_Curve_4LaneShort.gltf",
+      "triangles": 48
+    },
+    {
+      "id": "decal_curve_4laneshort_doubleyellow",
+      "file": "decals/decal_curve_4laneshort_doubleyellow.glb",
+      "source": "Decal_Curve_4LaneShort_DoubleYellow.gltf",
+      "triangles": 48
+    },
+    {
+      "id": "decal_curve_4laneshort_stripe",
+      "file": "decals/decal_curve_4laneshort_stripe.glb",
+      "source": "Decal_Curve_4LaneShort_Stripe.gltf",
+      "triangles": 48
+    },
+    {
+      "id": "decal_doubleyellow_straight",
+      "file": "decals/decal_doubleyellow_straight.glb",
+      "source": "Decal_DoubleYellow_Straight.gltf",
+      "triangles": 2
+    },
+    {
+      "id": "decal_only",
+      "file": "decals/decal_only.glb",
+      "source": "Decal_Only.gltf",
+      "triangles": 2
+    },
+    {
+      "id": "decal_slow",
+      "file": "decals/decal_slow.glb",
+      "source": "Decal_Slow.gltf",
+      "triangles": 2
+    },
+    {
+      "id": "decal_stop",
+      "file": "decals/decal_stop.glb",
+      "source": "Decal_Stop.gltf",
+      "triangles": 2
+    },
+    {
+      "id": "doorframe_metal_single",
+      "file": "modules/doorframe/doorframe_metal_single.glb",
+      "source": "DoorFrame_Metal_Single.gltf",
+      "triangles": 239
+    },
+    {
+      "id": "doorframe_trim",
+      "file": "modules/doorframe/doorframe_trim.glb",
+      "source": "DoorFrame_Trim.gltf",
+      "triangles": 860
+    },
+    {
+      "id": "doorframe_wooden",
+      "file": "modules/doorframe/doorframe_wooden.glb",
+      "source": "DoorFrame_Wooden.gltf",
+      "triangles": 438
+    },
+    {
+      "id": "door_1",
+      "file": "modules/door/door_1.glb",
+      "source": "Door_1.gltf",
+      "triangles": 676
+    },
+    {
+      "id": "door_2",
+      "file": "modules/door/door_2.glb",
+      "source": "Door_2.gltf",
+      "triangles": 186
+    },
+    {
+      "id": "door_3",
+      "file": "modules/door/door_3.glb",
+      "source": "Door_3.gltf",
+      "triangles": 278
+    },
+    {
+      "id": "entrance_concrete_2x1",
+      "file": "modules/entrance/entrance_concrete_2x1.glb",
+      "source": "Entrance_Concrete_2x1.gltf",
+      "triangles": 12
+    },
+    {
+      "id": "entrance_concrete_2x2",
+      "file": "modules/entrance/entrance_concrete_2x2.glb",
+      "source": "Entrance_Concrete_2x2.gltf",
+      "triangles": 12
+    },
+    {
+      "id": "floor_2x2",
+      "file": "modules/floor/floor_2x2.glb",
+      "source": "Floor_2x2.gltf",
+      "triangles": 4
+    },
+    {
+      "id": "floor_4x4",
+      "file": "modules/floor/floor_4x4.glb",
+      "source": "Floor_4x4.gltf",
+      "triangles": 16
+    },
+    {
+      "id": "floor_inset",
+      "file": "modules/floor/floor_inset.glb",
+      "source": "Floor_Inset.gltf",
+      "triangles": 8
+    },
+    {
+      "id": "metal_column_bottom",
+      "file": "modules/metal/metal_column_bottom.glb",
+      "source": "Metal_Column_Bottom.gltf",
+      "triangles": 112
+    },
+    {
+      "id": "metal_column_center",
+      "file": "modules/metal/metal_column_center.glb",
+      "source": "Metal_Column_Center.gltf",
+      "triangles": 16
+    },
+    {
+      "id": "metal_column_small_bottom",
+      "file": "modules/metal/metal_column_small_bottom.glb",
+      "source": "Metal_Column_Small_Bottom.gltf",
+      "triangles": 112
+    },
+    {
+      "id": "metal_column_small_center",
+      "file": "modules/metal/metal_column_small_center.glb",
+      "source": "Metal_Column_Small_Center.gltf",
+      "triangles": 16
+    },
+    {
+      "id": "metal_column_small_top",
+      "file": "modules/metal/metal_column_small_top.glb",
+      "source": "Metal_Column_Small_Top.gltf",
+      "triangles": 120
+    },
+    {
+      "id": "metal_column_top",
+      "file": "modules/metal/metal_column_top.glb",
+      "source": "Metal_Column_Top.gltf",
+      "triangles": 120
+    },
+    {
+      "id": "metal_firstfloor_wall",
+      "file": "modules/metal/metal_firstfloor_wall.glb",
+      "source": "Metal_FirstFloor_Wall.gltf",
+      "triangles": 36
+    },
+    {
+      "id": "metal_firstfloor_wall_1",
+      "file": "modules/metal/metal_firstfloor_wall_1.glb",
+      "source": "Metal_FirstFloor_Wall_1.gltf",
+      "triangles": 8
+    },
+    {
+      "id": "metal_firstfloor_window",
+      "file": "modules/metal/metal_firstfloor_window.glb",
+      "source": "Metal_FirstFloor_Window.gltf",
+      "triangles": 156
+    },
+    {
+      "id": "metal_fullwindow",
+      "file": "modules/metal/metal_fullwindow.glb",
+      "source": "Metal_FullWindow.gltf",
+      "triangles": 210
+    },
+    {
+      "id": "metal_plain_1",
+      "file": "modules/metal/metal_plain_1.glb",
+      "source": "Metal_Plain_1.gltf",
+      "triangles": 6
+    },
+    {
+      "id": "metal_plain_3",
+      "file": "modules/metal/metal_plain_3.glb",
+      "source": "Metal_Plain_3.gltf",
+      "triangles": 18
+    },
+    {
+      "id": "metal_window",
+      "file": "modules/metal/metal_window.glb",
+      "source": "Metal_Window.gltf",
+      "triangles": 578
+    },
+    {
+      "id": "metal_window_half",
+      "file": "modules/metal/metal_window_half.glb",
+      "source": "Metal_Window_Half.gltf",
+      "triangles": 312
+    },
+    {
+      "id": "prop_acunit",
+      "file": "props/prop_acunit.glb",
+      "source": "Prop_ACUnit.gltf",
+      "triangles": 136
+    },
+    {
+      "id": "prop_bollard",
+      "file": "props/prop_bollard.glb",
+      "source": "Prop_Bollard.gltf",
+      "triangles": 190
+    },
+    {
+      "id": "prop_drain",
+      "file": "props/prop_drain.glb",
+      "source": "Prop_Drain.gltf",
+      "triangles": 10
+    },
+    {
+      "id": "prop_manholecover",
+      "file": "props/prop_manholecover.glb",
+      "source": "Prop_ManholeCover.gltf",
+      "triangles": 118
+    },
+    {
+      "id": "prop_planter_single",
+      "file": "props/prop_planter_single.glb",
+      "source": "Prop_Planter_Single.gltf",
+      "triangles": 118
+    },
+    {
+      "id": "roof_2x2",
+      "file": "modules/roof/roof_2x2.glb",
+      "source": "Roof_2x2.gltf",
+      "triangles": 2
+    },
+    {
+      "id": "roof_2x2_90angle_center",
+      "file": "modules/roof/roof_2x2_90angle_center.glb",
+      "source": "Roof_2x2_90Angle_Center.gltf",
+      "triangles": 2
+    },
+    {
+      "id": "roof_2x2_90angle_l",
+      "file": "modules/roof/roof_2x2_90angle_l.glb",
+      "source": "Roof_2x2_90Angle_L.gltf",
+      "triangles": 6
+    },
+    {
+      "id": "roof_2x2_90angle_r",
+      "file": "modules/roof/roof_2x2_90angle_r.glb",
+      "source": "Roof_2x2_90Angle_R.gltf",
+      "triangles": 6
+    },
+    {
+      "id": "roof_4x4",
+      "file": "modules/roof/roof_4x4.glb",
+      "source": "Roof_4x4.gltf",
+      "triangles": 8
+    },
+    {
+      "id": "roof_slatecornice_center",
+      "file": "modules/roof/roof_slatecornice_center.glb",
+      "source": "Roof_SlateCornice_Center.gltf",
+      "triangles": 26
+    },
+    {
+      "id": "roof_slatecornice_corner",
+      "file": "modules/roof/roof_slatecornice_corner.glb",
+      "source": "Roof_SlateCornice_Corner.gltf",
+      "triangles": 76
+    },
+    {
+      "id": "roof_slatecornice_innercorner",
+      "file": "modules/roof/roof_slatecornice_innercorner.glb",
+      "source": "Roof_SlateCornice_InnerCorner.gltf",
+      "triangles": 42
+    },
+    {
+      "id": "roof_slatecornice_window_1",
+      "file": "modules/roof/roof_slatecornice_window_1.glb",
+      "source": "Roof_SlateCornice_Window_1.gltf",
+      "triangles": 390
+    },
+    {
+      "id": "roof_slate_center",
+      "file": "modules/roof/roof_slate_center.glb",
+      "source": "Roof_Slate_Center.gltf",
+      "triangles": 6
+    },
+    {
+      "id": "roof_slate_corner",
+      "file": "modules/roof/roof_slate_corner.glb",
+      "source": "Roof_Slate_Corner.gltf",
+      "triangles": 44
+    },
+    {
+      "id": "roof_slate_innercorner",
+      "file": "modules/roof/roof_slate_innercorner.glb",
+      "source": "Roof_Slate_InnerCorner.gltf",
+      "triangles": 10
+    },
+    {
+      "id": "roof_slate_window_1",
+      "file": "modules/roof/roof_slate_window_1.glb",
+      "source": "Roof_Slate_Window_1.gltf",
+      "triangles": 370
+    },
+    {
+      "id": "sidewalk_corner_flat_3m",
+      "file": "sidewalks/sidewalk_corner_flat_3m.glb",
+      "source": "Sidewalk_Corner_Flat_3m.gltf",
+      "triangles": 97
+    },
+    {
+      "id": "sidewalk_corner_flat_3m_stripe",
+      "file": "sidewalks/sidewalk_corner_flat_3m_stripe.glb",
+      "source": "Sidewalk_Corner_Flat_3m_Stripe.gltf",
+      "triangles": 14
+    },
+    {
+      "id": "sidewalk_corner_round_3m",
+      "file": "sidewalks/sidewalk_corner_round_3m.glb",
+      "source": "Sidewalk_Corner_Round_3m.gltf",
+      "triangles": 177
+    },
+    {
+      "id": "sidewalk_corner_round_3m_stripe",
+      "file": "sidewalks/sidewalk_corner_round_3m_stripe.glb",
+      "source": "Sidewalk_Corner_Round_3m_Stripe.gltf",
+      "triangles": 24
+    },
+    {
+      "id": "sidewalk_nocurb_3m",
+      "file": "sidewalks/sidewalk_nocurb_3m.glb",
+      "source": "Sidewalk_NoCurb_3m.gltf",
+      "triangles": 42
+    },
+    {
+      "id": "sidewalk_planter",
+      "file": "sidewalks/sidewalk_planter.glb",
+      "source": "Sidewalk_Planter.gltf",
+      "triangles": 598
+    },
+    {
+      "id": "sidewalk_straight_3m",
+      "file": "sidewalks/sidewalk_straight_3m.glb",
+      "source": "Sidewalk_Straight_3m.gltf",
+      "triangles": 60
+    },
+    {
+      "id": "sidewalk_straight_3m_stripe",
+      "file": "sidewalks/sidewalk_straight_3m_stripe.glb",
+      "source": "Sidewalk_Straight_3m_Stripe.gltf",
+      "triangles": 2
+    },
+    {
+      "id": "stairs_entrance_concrete",
+      "file": "modules/stairs/stairs_entrance_concrete.glb",
+      "source": "Stairs_Entrance_Concrete.gltf",
+      "triangles": 128
+    },
+    {
+      "id": "stairs_rails_metal",
+      "file": "modules/stairs/stairs_rails_metal.glb",
+      "source": "Stairs_Rails_Metal.gltf",
+      "triangles": 564
+    },
+    {
+      "id": "stairs_rails_metal_straight_1",
+      "file": "modules/stairs/stairs_rails_metal_straight_1.glb",
+      "source": "Stairs_Rails_Metal_Straight_1.gltf",
+      "triangles": 168
+    },
+    {
+      "id": "stairs_rails_metal_straight_2",
+      "file": "modules/stairs/stairs_rails_metal_straight_2.glb",
+      "source": "Stairs_Rails_Metal_Straight_2.gltf",
+      "triangles": 320
+    },
+    {
+      "id": "street_2lane",
+      "file": "roads/street_2lane.glb",
+      "source": "Street_2Lane.gltf",
+      "triangles": 220
+    },
+    {
+      "id": "street_2lane_nosidewalk",
+      "file": "roads/street_2lane_nosidewalk.glb",
+      "source": "Street_2Lane_noSidewalk.gltf",
+      "triangles": 16
+    },
+    {
+      "id": "street_4lane",
+      "file": "roads/street_4lane.glb",
+      "source": "Street_4Lane.gltf",
+      "triangles": 252
+    },
+    {
+      "id": "street_4lane_nosidewalk",
+      "file": "roads/street_4lane_nosidewalk.glb",
+      "source": "Street_4Lane_noSidewalk.gltf",
+      "triangles": 12
+    },
+    {
+      "id": "street_4wayintersection",
+      "file": "roads/street_4wayintersection.glb",
+      "source": "Street_4WayIntersection.gltf",
+      "triangles": 892
+    },
+    {
+      "id": "street_asphalt_6x6",
+      "file": "roads/street_asphalt_6x6.glb",
+      "source": "Street_Asphalt_6x6.gltf",
+      "triangles": 2
+    },
+    {
+      "id": "street_asphalt_9x9",
+      "file": "roads/street_asphalt_9x9.glb",
+      "source": "Street_Asphalt_9x9.gltf",
+      "triangles": 2
+    },
+    {
+      "id": "street_asphalt_curve_2lane",
+      "file": "roads/street_asphalt_curve_2lane.glb",
+      "source": "Street_Asphalt_Curve_2Lane.gltf",
+      "triangles": 48
+    },
+    {
+      "id": "street_asphalt_curve_4lane_short",
+      "file": "roads/street_asphalt_curve_4lane_short.glb",
+      "source": "Street_Asphalt_Curve_4Lane_Short.gltf",
+      "triangles": 49
+    },
+    {
+      "id": "street_curve_2lane",
+      "file": "roads/street_curve_2lane.glb",
+      "source": "Street_Curve_2Lane.gltf",
+      "triangles": 505
+    },
+    {
+      "id": "street_curve_2lane_curb",
+      "file": "roads/street_curve_2lane_curb.glb",
+      "source": "Street_Curve_2Lane_Curb.gltf",
+      "triangles": 224
+    },
+    {
+      "id": "street_curve_4laneshort",
+      "file": "roads/street_curve_4laneshort.glb",
+      "source": "Street_Curve_4LaneShort.gltf",
+      "triangles": 634
+    },
+    {
+      "id": "street_curve_4lane_short_curb",
+      "file": "roads/street_curve_4lane_short_curb.glb",
+      "source": "Street_Curve_4Lane_Short_Curb.gltf",
+      "triangles": 336
+    },
+    {
+      "id": "street_tintersection",
+      "file": "roads/street_tintersection.glb",
+      "source": "Street_TIntersection.gltf",
+      "triangles": 858
+    },
+    {
+      "id": "trim_90angle_topcover",
+      "file": "modules/trim/trim_90angle_topcover.glb",
+      "source": "Trim_90Angle_TopCover.gltf",
+      "triangles": 10
+    },
+    {
+      "id": "trim_column_bottom",
+      "file": "modules/trim/trim_column_bottom.glb",
+      "source": "Trim_Column_Bottom.gltf",
+      "triangles": 216
+    },
+    {
+      "id": "trim_column_center",
+      "file": "modules/trim/trim_column_center.glb",
+      "source": "Trim_Column_Center.gltf",
+      "triangles": 64
+    },
+    {
+      "id": "trim_column_top",
+      "file": "modules/trim/trim_column_top.glb",
+      "source": "Trim_Column_Top.gltf",
+      "triangles": 216
+    },
+    {
+      "id": "trim_corner",
+      "file": "modules/trim/trim_corner.glb",
+      "source": "Trim_Corner.gltf",
+      "triangles": 68
+    },
+    {
+      "id": "trim_firstfloor_wall",
+      "file": "modules/trim/trim_firstfloor_wall.glb",
+      "source": "Trim_FirstFloor_Wall.gltf",
+      "triangles": 50
+    },
+    {
+      "id": "trim_firstfloor_window_001",
+      "file": "modules/trim/trim_firstfloor_window_001.glb",
+      "source": "Trim_FirstFloor_Window_001.gltf",
+      "triangles": 160
+    },
+    {
+      "id": "trim_firstfloor_window_columns",
+      "file": "modules/trim/trim_firstfloor_window_columns.glb",
+      "source": "Trim_FirstFloor_Window_Columns.gltf",
+      "triangles": 32
+    },
+    {
+      "id": "trim_plain_3",
+      "file": "modules/trim/trim_plain_3.glb",
+      "source": "Trim_Plain_3.gltf",
+      "triangles": 34
+    },
+    {
+      "id": "trim_wall_guard",
+      "file": "modules/trim/trim_wall_guard.glb",
+      "source": "Trim_Wall_Guard.gltf",
+      "triangles": 32
+    },
+    {
+      "id": "trim_window",
+      "file": "modules/trim/trim_window.glb",
+      "source": "Trim_Window.gltf",
+      "triangles": 574
+    }
+  ],
+  "textures": [
+    "textures/t_concrete_asphalt_basecolor.png",
+    "textures/t_concrete_basecolor.png",
+    "textures/t_concrete_normal.png",
+    "textures/t_concrete_orm.png",
+    "textures/t_dark_interior.png",
+    "textures/t_dirt_basecolor.png",
+    "textures/t_dirt_normal.png",
+    "textures/t_dirt_orm.png",
+    "textures/t_lit_interior_1.png",
+    "textures/t_lit_interior_2.png",
+    "textures/t_marblefloor_basecolor.png",
+    "textures/t_marblefloor_normal.png",
+    "textures/t_marblefloor_orm.png",
+    "textures/t_metalconcrete_basecolor.png",
+    "textures/t_metalconcrete_normal.png",
+    "textures/t_metalconcrete_orm.png",
+    "textures/t_ornaments_basecolor.png",
+    "textures/t_ornaments_normal.png",
+    "textures/t_ornaments_orm.png",
+    "textures/t_redbrick_basecolor.png",
+    "textures/t_redbrick_normal.png",
+    "textures/t_redbrick_orm.png",
+    "textures/t_roofslate_basecolor.png",
+    "textures/t_roofslate_normal.png",
+    "textures/t_roofslate_orm.png",
+    "textures/t_street_decals.png",
+    "textures/t_trim_basecolor.png",
+    "textures/t_trim_normal.png",
+    "textures/t_trim_orm.png"
+  ]
+}

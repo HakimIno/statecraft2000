@@ -23,6 +23,7 @@ and source link when a system acquires implementation details worth documenting.
 | Score, warnings, end-of-term report | [QA](agents/QA.md), [Graphics](agents/GRAPHICS.md) | [Game frame](systems/game-frame.md), [views](contracts/EVENTS.md) |
 | AI governors for nations without a player | [Game AI](agents/GAME_AI.md) | [AI governors](systems/ai.md), [commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
 | Future units and logistics | [Military](agents/MILITARY.md) | [Vision](VISION.md), [order](contracts/SIMULATION_ORDER.md) |
+| Downtown models and shared textures | [Graphics](agents/GRAPHICS.md) | [Asset pack and validation](../assets/README.md) |
 | Client, UI, visuals | [Graphics](agents/GRAPHICS.md) | [Phase 7 brief](PHASE_7.md), [review client](systems/client.md), [views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
 | Server, replication, session identity | [Network](agents/NETWORK.md) | [Network proof](systems/network.md), [commands](contracts/COMMANDS.md), [data](contracts/DATA_SCHEMA.md) |
 | Benchmarks and profiling | [Performance](agents/PERFORMANCE.md) | [Measurements](TESTING.md), [Phase 6.5 audit](PHASE_6_5.md) |
@@ -54,3 +55,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0018 • Firms, workplaces and material trade](adr/0018-firms-and-jobs.md)
 - [0019 • Rule-based AI governors](adr/0019-ai-governors.md)
 - [0020 • Game frame](adr/0020-game-frame.md)
+- [0021 • Offline Downtown City assets](adr/0021-downtown-assets.md)

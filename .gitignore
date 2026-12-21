@@ -1,2 +1,5 @@
 /target/
 *.sc2k
+
+.DS_Store
+/tools/assets/node_modules/
