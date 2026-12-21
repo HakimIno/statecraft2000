@@ -4,11 +4,13 @@
 follows one parcel through construction. 7B adds navigation of the whole map.
 7C runs the session live at 20 ticks per second. 7D adds the governor panel.
 7E repeats the playable scenario through the client and profiles it.
-Dependencies are recorded in [ADR 0011](../adr/0011-client-dependencies.md)
-and [ADR 0012](../adr/0012-governor-panel-ui.md). The view is a
+Dependencies are recorded in [ADR 0011](../adr/0011-client-dependencies.md),
+[ADR 0012](../adr/0012-governor-panel-ui.md) and
+[ADR 0022](../adr/0022-building-models.md). The view is a
 [perspective orbit camera](../adr/0023-perspective-camera.md) with sky, haze
-and ambient traffic.
-Buildings use simple box geometry with shaded facades. The terrain is visual only.
+and ambient traffic. Finished homes and selected workplaces use
+[building models](#building-models) up close. The other structures use
+box geometry with shaded facades. The terrain is visual only.
 
 ```sh
 cargo run --release -p client
@@ -108,16 +110,16 @@ Rock, water, vegetation and elevation have no authority over land use or cost.
 Only the snapshot decides whether the player can build.
 
 The renderer batches structures, trees, draped terrain and roads, translucent
-zones and previews, and contact shadows in five draws. Building bases extend
-down from the highest parcel corner to the lowest. Above 0.2 m per pixel,
+zones and previews, and contact shadows. Building bases extend
+down from the highest parcel corner to the lowest. Above 0.4 m per pixel,
 construction collapses to a block with a scaffold band and loses its contact
 shadow. [Trees](../../apps/client/src/woods.rs) follow stable coordinate
 hashes and clear occupied, planned or selected parcels. At 2.5 m per pixel
 and beyond only the terrain shading represents forest. The selection ring
 grows outward with zoom.
 
-A full-screen pass draws the sky before the scene, and muted country below
-the horizon around the map. Colour fades into the horizon with distance from
+After opaque geometry a full-screen pass fills the uncovered pixels with sky,
+and with muted country below the horizon around the map. Colour fades into the horizon with distance from
 the eye, completely before the view distance. Facade, water and grass detail
 follow the scale at each fragment.
 
@@ -161,8 +163,8 @@ commerce and industry, workplaces built by each, both developers' decisions,
 material made and used, and how many months the stock covers. With trade it
 adds units imported and exported and the other nations' posted prices. The
 material price row and the tool hint use the nation's posted price. Commercial
-zones tint blue and industrial zones purple. Commercial workplaces draw as
-blue-grey blocks and industrial ones as low brown sheds.
+zones tint blue and industrial zones purple. Commercial firms use a two-storey arcade
+and industrial ones use low brown sheds.
 
 ## Public works
 
@@ -183,12 +185,40 @@ one cell wide. The request list shows each command and its receipt, such as
 `a new road must touch an existing road`. Roads draw as grey slabs and zones
 as a translucent yellow tint, remeshed only for chunks whose land use changed.
 
+## Building models
+
+The [catalog](../../apps/client/src/models.rs) loads two Downtown City GLBs
+and builds [six original meshes](../../apps/client/src/models/buildings.rs)
+once at startup ([ADR 0022](../adr/0022-building-models.md)). It skips textures
+and interiors behind opaque glass. The shader varies plaster, roof tiles,
+timber, glass and blinds by location. Moving the camera or restoring a
+snapshot preserves the choice.
+
+| Structure | Near detail |
+| --- | --- |
+| Homes in the lower height band, including new housing | Low-rise GLB, paired houses with hip roofs or stepped garden terraces |
+| Homes in the upper band | Mid-rise GLB, rounded balconies with a rooftop pergola or two staggered wings |
+| Opening workplaces | Shopfront arcades, glazed offices with vertical fins or individually sized blocks |
+| New commercial workplaces | Shopfront arcade |
+
+The front faces south toward a road there, else east toward a road there,
+else south or east by cell. A plinth levels the centred mesh over sloping
+terrain. Each occupied model batch draws once per pass. Distant models use
+one block with matching bounds and wall tint. If the catalog fails to load,
+the client warns and uses detailed boxes. Missing materials draw magenta.
+
+To review housing and commerce at street scale, run from the repository root.
+
+```sh
+cargo run --release -p client -- --scenario content/scenarios/term_2000.toml --hold 1 --focus 68 86 --zoom 55
+cargo run --release -p client -- --scenario content/scenarios/term_2000.toml --hold 1 --focus 66 96 --zoom 44
+```
+
 ## Opening city
 
-Opening homes use the apartment key and vary from three to six floors by
-cell. The height is visual only. Workplaces are two-floor blocks with their
-own key. Inspection names each structure as opening or request and reports
-its slots or jobs.
+Opening homes and workplaces use visual height bands derived from the cell.
+Inspection names each structure as opening or request and reports its slots
+or jobs. Models never change these values.
 
 ## Validation and profile
 
@@ -294,6 +324,11 @@ reduction against the baseline (190 against 200 unmet households, one
 building against none, the same snapshot as the command-line flag), refused
 and rejected panel requests that leave the session running, and the camera
 inset. For 7E the acceptance test repeats the playable scenario end to end.
+For step 16A the model tests load both GLBs, check generated triangle winding,
+materials, dropped interiors and lot fit for every facing. A street view of
+the opening city places all eight styles inside their lots on the pads,
+facing south or east and toward a road on those sides. It checks that heights
+match the distant blocks and verifies the fallback without a catalog.
 For step 15B the [menu tests](../../apps/client/src/menu.rs) list the nations,
 towns and empty slots, keep the menu usable after a bad slot, and play a whole
 term through the start screen: nation 3 at 2×, a save, a load and 4× to the

@@ -4,13 +4,14 @@
 use crate::{
     camera::{Camera, Ray, Vec3, normalize},
     land::LandCache,
+    models::{CATALOG, Catalog, Facing, Model},
     terrain,
 };
 use game_core::{
     Tick,
-    grid::{Area, CELL_METRES, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, WorldPosition},
+    grid::{Area, CELL_METRES, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse, WorldPosition},
 };
-use simulation::{Snapshot, StructureId, StructureState, WorldView};
+use simulation::{LandUse, Snapshot, StructureId, StructureState, WorldView};
 
 /// Asset key. Independent of entity, nation and definition IDs.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -34,6 +35,12 @@ pub enum VisualKey {
     Frame,
     Scaffold,
     Apartment,
+    /// A finished structure drawn with a building model. Its box is the model's
+    /// bounds after the turn.
+    Building {
+        model: Model,
+        facing: Facing,
+    },
     Workplace,
     Tree,
     Palm,
@@ -437,7 +444,33 @@ fn opening_floors(cell: Cell) -> u64 {
     3 + u64::from(mixed % 7)
 }
 
-fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene) {
+/// The models' glazed fronts must stay on the south and east faces the
+/// fixed camera sees: their backs are plain. Face a road on either side,
+/// south first. Otherwise a stable hash picks one.
+fn facing(plan: &LandUse, cell: Cell) -> Facing {
+    let (x, z) = cell.coordinates();
+    let road = |x: u32, z: u32| {
+        Cell::new(x, z).is_some_and(|c| matches!(plan.at(c), CellUse::Road | CellUse::RoadWorks))
+    };
+    if road(x, z + 1) {
+        Facing::SOUTH
+    } else if road(x + 1, z) {
+        Facing::EAST
+    } else if (x.wrapping_mul(31) ^ z.wrapping_mul(17)) & 4 == 0 {
+        Facing::SOUTH
+    } else {
+        Facing::EAST
+    }
+}
+
+fn structures(
+    view: &WorldView,
+    plan: &LandUse,
+    catalog: Option<&Catalog>,
+    chunk: usize,
+    detail: Detail,
+    scene: &mut Scene,
+) {
     let instances = &mut scene.instances;
     for s in view.structures_in_chunk(chunk) {
         let (x, z) = cell_origin(s.cell);
@@ -447,6 +480,42 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
         let start = instances.len();
         let (cx, cz) = (x + LOT / 2.0, z + LOT / 2.0);
         let f = FOOTPRINT_HALF;
+        let mut finished = |style: Option<Model>, key, floors: u64| {
+            let near = detail == Detail::Near;
+            let Some((model, catalog)) = style.zip(catalog) else {
+                let h = floors as f32 * FLOOR_HEIGHT;
+                let shell = boxed(
+                    [cx - f, 0., cz - f],
+                    [cx + f, h, cz + f],
+                    key,
+                    Layer::Opaque,
+                );
+                crate::city::building(instances, s.cell, shell, near);
+                return h;
+            };
+            let facing = facing(plan, s.cell);
+            let half = facing.extents(catalog.mesh(model).half);
+            let center = [cx, half[1], cz];
+            let key = if near {
+                // A plinth fills the slope under the model's level base.
+                instances.push(Instance {
+                    center: [cx, 0.01, cz],
+                    half: [half[0], 0.01, half[2]],
+                    key: VisualKey::Foundation,
+                    layer: Layer::Opaque,
+                });
+                VisualKey::Building { model, facing }
+            } else {
+                key
+            };
+            instances.push(Instance {
+                center,
+                half,
+                key,
+                layer: Layer::Opaque,
+            });
+            2. * half[1]
+        };
         let top = match s.state {
             StructureState::UnderConstruction {
                 started_at,
@@ -459,35 +528,15 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
                     Detail::Far => construction_far(instances, cx, cz, floors),
                 }
             }
-            StructureState::Completed { .. } => {
-                let floors = match s.id {
-                    StructureId::Opening(_) => opening_floors(s.cell),
-                    StructureId::Request(_) => FLOORS,
-                };
-                let h = floors as f32 * FLOOR_HEIGHT;
+            StructureState::Firm {
+                sector: game_core::commands::Sector::Industry,
+                ..
+            } => {
+                let h = 1.5 * FLOOR_HEIGHT;
                 instances.push(boxed(
                     [cx - f, 0.0, cz - f],
                     [cx + f, h, cz + f],
-                    VisualKey::Apartment,
-                    Layer::Opaque,
-                ));
-                h
-            }
-            StructureState::Firm { sector, .. } => {
-                let (w, h, key) = match sector {
-                    game_core::commands::Sector::Commerce => (
-                        WORKPLACE_HALF,
-                        WORKPLACE_FLOORS as f32 * FLOOR_HEIGHT,
-                        VisualKey::Workplace,
-                    ),
-                    game_core::commands::Sector::Industry => {
-                        (FOOTPRINT_HALF, 1.5 * FLOOR_HEIGHT, VisualKey::Factory)
-                    }
-                };
-                instances.push(boxed(
-                    [cx - w, 0.0, cz - w],
-                    [cx + w, h, cz + w],
-                    key,
+                    VisualKey::Factory,
                     Layer::Opaque,
                 ));
                 h
@@ -502,31 +551,37 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
                 ));
                 h
             }
-            StructureState::Workplace { .. } => {
-                let (w, h) = (
-                    WORKPLACE_HALF,
-                    (opening_floors(s.cell) - 1) as f32 * FLOOR_HEIGHT,
-                );
-                instances.push(boxed(
-                    [cx - w, 0.0, cz - w],
-                    [cx + w, h, cz + w],
-                    VisualKey::Workplace,
-                    Layer::Opaque,
-                ));
-                h
+            StructureState::Completed { .. } => {
+                let floors = match s.id {
+                    StructureId::Opening(_) => opening_floors(s.cell),
+                    StructureId::Request(_) => FLOORS,
+                };
+                finished(
+                    Some(Model::home(floors, s.cell)),
+                    VisualKey::Apartment,
+                    floors,
+                )
             }
+            StructureState::Workplace { .. } => {
+                let floors = opening_floors(s.cell) - 1;
+                let style = match floors {
+                    2 | 3 => Some(Model::Arcade),
+                    6 | 7 => Some(Model::Office),
+                    // Keep the original individually sized office blocks too.
+                    _ => None,
+                };
+                finished(style, VisualKey::Workplace, floors)
+            }
+            StructureState::Firm {
+                sector: game_core::commands::Sector::Commerce,
+                ..
+            } => finished(Some(Model::Arcade), VisualKey::Workplace, WORKPLACE_FLOORS),
         };
-        if matches!(
-            instances[start].key,
-            VisualKey::Apartment | VisualKey::Workplace
-        ) {
-            let shell = instances.pop().expect("one completed shell");
-            crate::city::building(instances, s.cell, shell, detail == Detail::Near);
-        }
         let (low, high) = terrain::pad(cx, cz);
         for part in &mut instances[start..] {
             part.center[1] += high;
-            if (part.center[1] - part.half[1] - high).abs() < 0.001 {
+            let model = matches!(part.key, VisualKey::Building { .. });
+            if !model && (part.center[1] - part.half[1] - high).abs() < 0.001 {
                 part.center[1] -= (high - low) * 0.5;
                 part.half[1] += (high - low) * 0.5;
             }
@@ -565,6 +620,18 @@ pub fn build(
     params: &ViewParams,
     selected: Option<Cell>,
 ) -> Scene {
+    build_with(snapshot, land, params, selected, CATALOG.as_ref())
+}
+
+/// `catalog` is `None` when the building models failed to load: completed
+/// buildings then fall back to detailed boxes.
+pub fn build_with(
+    snapshot: &Snapshot,
+    land: &mut LandCache,
+    params: &ViewParams,
+    selected: Option<Cell>,
+    catalog: Option<&Catalog>,
+) -> Scene {
     let view = snapshot.world_view();
     let mut scene = Scene {
         tick: view.tick(),
@@ -587,7 +654,14 @@ pub fn build(
             crate::city::streets(&mut scene.instances, snapshot.land_use(), chunk, activity);
         }
         let first = scene.pickables.len();
-        structures(&view, chunk, detail, &mut scene);
+        structures(
+            &view,
+            snapshot.land_use(),
+            catalog,
+            chunk,
+            detail,
+            &mut scene,
+        );
         if trees {
             crate::woods::populate(
                 snapshot,
@@ -858,6 +932,89 @@ mod tests {
             |v| v.key == VisualKey::Tree && cell_at(v.center[0], v.center[2]) == Some(selected)
         ));
         assert_eq!(original, build(&snapshot, &mut cache, &params, None));
+    }
+
+    #[test]
+    fn finished_buildings_use_models_inside_their_lots_facing_the_street() {
+        let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let snapshot = sim.snapshot();
+        let home = snapshot.nations()[0];
+        let town = snapshot.town(home).unwrap();
+        let first = town.iter().next().unwrap().cell;
+        let (x, z) = cell_origin(first);
+        let camera = Camera::new(terrain::point(x + 8.0, z + 8.0), 60.0, 1600, 900);
+        let near = ViewParams::from_camera(&camera);
+        assert_eq!(near.detail, Detail::Near);
+        let catalog = crate::models::Catalog::load().unwrap();
+        let mut cache = LandCache::default();
+        let scene = build_with(&snapshot, &mut cache, &near, None, Some(&catalog));
+        let plan = snapshot.land_use();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut facings = std::collections::BTreeSet::new();
+        for i in &scene.instances {
+            let VisualKey::Building { model, facing } = i.key else {
+                continue;
+            };
+            seen.insert(model);
+            let b = Aabb::of(i);
+            let cell = cell_at(i.center[0], i.center[2]).unwrap();
+            let (x, z) = cell_origin(cell);
+            assert!(b.min[0] >= x && b.max[0] <= x + LOT, "{cell:?}");
+            assert!(b.min[2] >= z && b.max[2] <= z + LOT, "{cell:?}");
+            assert_eq!(i.half, facing.extents(catalog.mesh(model).half));
+            assert!((b.min[1] - terrain::pad(x + 8.0, z + 8.0).1).abs() < 1e-3);
+            // The glazed front faces the camera, toward a road on that side.
+            let front = facing.rotate([0.0, 0.0, 1.0]);
+            assert!(
+                front[0] >= 0.0 && front[2] >= 0.0,
+                "{cell:?} turns its back"
+            );
+            let road = |dx: f32, dz: f32| {
+                cell_at(x + 8.0 + dx * LOT, z + 8.0 + dz * LOT)
+                    .is_some_and(|c| matches!(plan.at(c), CellUse::Road | CellUse::RoadWorks))
+            };
+            if road(0.0, 1.0) || road(1.0, 0.0) {
+                assert!(
+                    road(front[0], front[2]),
+                    "{cell:?} faces away from its road"
+                );
+            }
+            facings.insert(facing);
+            let pick = scene.pickables.iter().find(|p| p.cell == cell).unwrap();
+            assert!(pick.bounds.max[1] >= b.max[1] && pick.bounds.min[1] <= b.min[1]);
+        }
+        assert_eq!(seen, Model::ALL.into_iter().collect());
+        assert_eq!(
+            facings.into_iter().collect::<Vec<_>>(),
+            [Facing::SOUTH, Facing::EAST]
+        );
+        let boxes = build_with(&snapshot, &mut cache, &near, None, None);
+        assert!(
+            !boxes
+                .instances
+                .iter()
+                .any(|i| matches!(i.key, VisualKey::Building { .. }))
+        );
+        assert_eq!(boxes.pickables.len(), scene.pickables.len());
+        // From afar each model is one block with the model's height.
+        let far = ViewParams {
+            detail: Detail::Far,
+            ..near
+        };
+        let blocks = build_with(&snapshot, &mut cache, &far, None, Some(&catalog));
+        let top = |s: &Scene, cell| {
+            s.pickables
+                .iter()
+                .find(|p| p.cell == cell)
+                .map(|p| p.bounds.max[1])
+                .unwrap()
+        };
+        for i in &scene.instances {
+            if matches!(i.key, VisualKey::Building { .. }) {
+                let cell = cell_at(i.center[0], i.center[2]).unwrap();
+                assert!((top(&blocks, cell) - top(&scene, cell)).abs() < 1e-3);
+            }
+        }
     }
 
     #[test]

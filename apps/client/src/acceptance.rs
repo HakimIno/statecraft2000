@@ -229,11 +229,36 @@ fn first_playable_scenario_through_the_client() {
 
 #[test]
 fn debug_overlay_counts_shadow_passes_at_street_scale() {
-    let mut camera = Camera::new(crate::focus_point(site()), 75.0, 1600, 900);
-    assert_eq!(render::Renderer::draw_calls(&camera), 10);
+    let mut camera = Camera::new(
+        crate::focus_point(Cell::new(500, 500).unwrap()),
+        75.0,
+        1600,
+        900,
+    );
+    let snapshot = Simulation::new(42).snapshot();
+    let mut land = LandCache::default();
+    let mut draws = |camera: &Camera| {
+        let params = ViewParams::from_camera(camera);
+        let scene = scene::build(&snapshot, &mut land, &params, None);
+        let (_, batches) = render::gpu_instances(&scene, &Palette::placeholder());
+        batches.draw_calls(camera)
+    };
+    // The sky and six colour batches, plus three box casters. The isolated
+    // parcel has no models. The town has all styles and their casters.
+    assert_eq!(draws(&camera), 10);
+    camera = Camera::new(
+        crate::focus_point(Cell::new(88, 93).unwrap()),
+        75.,
+        1600,
+        900,
+    );
+    assert_eq!(
+        draws(&camera),
+        10 + 2 * crate::models::Model::ALL.len() as u32
+    );
     camera.overview();
     camera.settle();
-    assert_eq!(render::Renderer::draw_calls(&camera), 7);
+    assert_eq!(draws(&camera), 7);
     let stats = ui::DebugStats::default();
     assert_eq!((stats.instances, stats.chunks), (0, 0));
 }

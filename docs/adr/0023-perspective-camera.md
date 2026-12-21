@@ -68,9 +68,9 @@ screen and in unpaused play, and stops on pause. Captures keep it at zero.
 - The view looks like a 3D city builder at every scale, from street level
   to the whole valley.
 - Any face of a building can turn toward the camera. Scaffold still stands on
-  the south and east faces only. Models that are detailed on one side only,
-  such as those proposed in parallel for step 16A, will show their plain
-  backs.
+  the south and east faces only. The [building models](0022-building-models.md)
+  keep their glazed fronts toward a road, which faced the old camera. Their
+  side and back walls carry a quiet grid of windows, so no face is blank.
 - Traffic is cosmetic. It reflects aggregate activity, as the
   [vision](../VISION.md) allows, but no car is a simulated trip. Cars pass
   through each other at crossings.

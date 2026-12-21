@@ -10,6 +10,7 @@ mod host;
 mod inspect;
 mod land;
 mod menu;
+mod models;
 mod overlay;
 mod pacer;
 mod palette;
@@ -59,6 +60,8 @@ const USAGE: &str = "usage: client [--menu] [--saves DIR] \
 [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--panel]] [--size WxH] [--no-assets] [--profile]\n\
 Without a development flag the client opens the start screen.";
 const HOME_HALF_HEIGHT: f32 = 28.0;
+/// The dense riverside town, for review and the client profile.
+const RIVERSIDE: &str = include_str!("../../../content/scenarios/riverside.toml");
 /// Opening view of a played town.
 const TOWN_HALF_HEIGHT: f32 = 135.0;
 /// Nation labels appear from the scale where trees give way to terrain shading.
@@ -182,8 +185,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             "--no-ai" => options.seats = AiSeats::Off,
             "--riverside" => {
                 riverside = true;
-                options.scenario =
-                    include_str!("../../../content/scenarios/riverside.toml").to_owned();
+                options.scenario = RIVERSIDE.to_owned();
             }
             "--scenario" => {
                 riverside = false;
@@ -428,7 +430,7 @@ fn capture_all(
         let debug = ui::DebugStats {
             frame_ms: 0.0,
             // The panel's own draws are known only after painting.
-            draw_calls: Renderer::draw_calls(&camera),
+            draw_calls: renderer.draw_calls(&camera),
             instances: renderer.instances(),
             chunks: review.params().chunks.len(),
             far_detail: review.params().detail == scene::Detail::Far,
@@ -1055,7 +1057,7 @@ impl App {
             .handle_platform_output(&gfx.window, painted.platform);
         gfx.window.pre_present_notify();
         gfx.queue.present(frame);
-        debug.draw_calls = Renderer::draw_calls(camera) + painted.draw_calls;
+        debug.draw_calls = gfx.renderer.draw_calls(camera) + painted.draw_calls;
         if painted.repaint {
             gfx.window.request_redraw();
         }

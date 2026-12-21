@@ -2,6 +2,7 @@
 mod foliage;
 use crate::{
     camera::Camera,
+    models::{CATALOG, Model, ModelVertex},
     palette::Palette,
     scene::{Layer, SUN, Scene, VisualKey},
     shadows::{self, Shadows},
@@ -56,15 +57,44 @@ struct Globals {
     forward: [f32; 4],
 }
 
-// Boundaries between the six fixed batches. Material numbers are shared with WGSL.
+// Boundaries between the fixed batches. Material numbers are shared with WGSL.
 #[derive(Debug, Default, PartialEq)]
 pub struct Batches {
+    /// One batch per building model, in `Model::ALL` order, before the boxes.
+    models: [u32; Model::ALL.len()],
     solid: u32,
     trees: u32,
     palms: u32,
     terrain: u32,
     overlays: u32,
 }
+
+impl Batches {
+    /// Skip absent styles in both passes, including all models at far detail.
+    fn model_ranges(&self) -> impl Iterator<Item = (usize, std::ops::Range<u32>)> {
+        let mut start = 0;
+        self.models
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, &end)| {
+                let range = start..end;
+                start = end;
+                (!range.is_empty()).then_some((index, range))
+            })
+    }
+
+    /// The sky, six colour batches and one per model, plus three box
+    /// caster batches and one per model at district scale.
+    pub fn draw_calls(&self, camera: &Camera) -> u32 {
+        let models = self.model_ranges().count() as u32;
+        if Renderer::casts_shadows(camera) {
+            10 + 2 * models
+        } else {
+            7 + models
+        }
+    }
+}
+
 pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches) {
     let convert = |i: &crate::scene::Instance| GpuBox {
         center: i.center,
@@ -100,6 +130,8 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::TreeShadow => 4,
             VisualKey::Apartment => 5,
             VisualKey::Workplace | VisualKey::Factory | VisualKey::Clinic => 6,
+            // Quarter turns for the model shader.
+            VisualKey::Building { facing, .. } => u32::from(facing.0 % 4),
             _ => 0,
         },
     };
@@ -111,6 +143,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                 .iter()
                 .filter(|i| {
                     let group = match i.key {
+                        VisualKey::Building { model, .. } => 10 + model as u32,
                         VisualKey::Tree => 1,
                         VisualKey::Palm => 5,
                         VisualKey::Land { .. }
@@ -131,6 +164,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         out.len() as u32
     };
     let ends = Batches {
+        models: Model::ALL.map(|m| batch(10 + m as u32)),
         solid: batch(0),
         trees: batch(1),
         palms: batch(5),
@@ -200,7 +234,7 @@ struct Mesh {
 }
 
 impl Mesh {
-    fn new(device: &wgpu::Device, (v, i): (Vec<Vertex>, Vec<u16>)) -> Self {
+    fn new<V: Pod>(device: &wgpu::Device, (v, i): (Vec<V>, Vec<u16>)) -> Self {
         let buffer = |label, contents, usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
@@ -255,6 +289,10 @@ pub struct Renderer {
     overlay_pipeline: wgpu::RenderPipeline,
     terrain_pipeline: wgpu::RenderPipeline,
     tree_pipeline: wgpu::RenderPipeline,
+    model_pipeline: wgpu::RenderPipeline,
+    shadow_model: wgpu::RenderPipeline,
+    /// Building meshes in `Model::ALL` order. Empty if they failed to load.
+    models: Vec<Mesh>,
     cube: Mesh,
     grid: Mesh,
     tree: Mesh,
@@ -339,13 +377,23 @@ impl Renderer {
             immediate_size: 0,
         });
         let vertex_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        let model_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 7 => Float32x4];
         let instance_attrs = wgpu::vertex_attr_array![2 => Float32x3, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Uint32];
-        let pipeline = |vs, fs: Option<&str>, overlay: bool| {
+        let pipeline = |vs: &str, fs: Option<&str>, overlay: bool| {
+            let model = vs.starts_with("vs_model");
             let buffers = [
                 Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Vertex>() as u64,
+                    array_stride: if model {
+                        size_of::<ModelVertex>()
+                    } else {
+                        size_of::<Vertex>()
+                    } as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &vertex_attrs,
+                    attributes: if model {
+                        &model_attrs[..]
+                    } else {
+                        &vertex_attrs[..]
+                    },
                 }),
                 Some(wgpu::VertexBufferLayout {
                     array_stride: size_of::<GpuBox>() as u64,
@@ -449,6 +497,17 @@ impl Renderer {
             tree_pipeline: pipeline("vs_tree", Some("fs_tree"), false),
             shadow_solid: pipeline("vs_caster", None, false),
             shadow_tree: pipeline("vs_canopy", None, false),
+            model_pipeline: pipeline("vs_model", Some("fs_model"), false),
+            shadow_model: pipeline("vs_model_caster", None, false),
+            models: CATALOG.as_ref().map_or_else(Vec::new, |catalog| {
+                Model::ALL
+                    .iter()
+                    .map(|&m| {
+                        let mesh = catalog.mesh(m);
+                        Mesh::new(device, (mesh.vertices.clone(), mesh.indices.clone()))
+                    })
+                    .collect()
+            }),
             shadows,
             cube: Mesh::new(device, cube()),
             grid: Mesh::new(device, grid()),
@@ -475,9 +534,8 @@ impl Renderer {
         camera.half_height() < 620.0
     }
 
-    /// The sky, six colour batches, and three caster batches at district scale.
-    pub fn draw_calls(camera: &Camera) -> u32 {
-        if Self::casts_shadows(camera) { 10 } else { 7 }
+    pub fn draw_calls(&self, camera: &Camera) -> u32 {
+        self.batches.draw_calls(camera)
     }
 
     pub fn instances(&self) -> u32 {
@@ -492,6 +550,7 @@ impl Renderer {
             + self.palm.bytes()
             + self.canopy.bytes()
             + self.tree.bytes()
+            + self.models.iter().map(Mesh::bytes).sum::<u64>()
             + (size_of::<Globals>() + terrain::GRID.len() * size_of::<f32>()) as u64;
         let targets = self.targets.as_ref().map_or(0, |t| {
             let pixels = u64::from(t.size.0) * u64::from(t.size.1) * u64::from(self.samples);
@@ -609,8 +668,16 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_vertex_buffer(1, self.instances.slice(..));
+            for (index, range) in self.batches.model_ranges() {
+                let mesh = &self.models[index];
+                pass.set_pipeline(&self.shadow_model);
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
+                pass.draw_indexed(0..mesh.count, 0, range);
+            }
+            let boxes = self.batches.models.last().copied().unwrap_or(0);
             for (mesh, pipeline, range) in [
-                (&self.cube, &self.shadow_solid, 0..self.batches.solid),
+                (&self.cube, &self.shadow_solid, boxes..self.batches.solid),
                 (
                     if detailed { &self.canopy } else { &self.tree },
                     &self.shadow_tree,
@@ -675,11 +742,16 @@ impl Renderer {
                 pass.set_pipeline(pipeline);
                 pass.draw_indexed(0..count, 0, range);
             };
+            for (index, range) in b.model_ranges() {
+                let mesh = &self.models[index];
+                draw(&mut pass, mesh, &self.model_pipeline, range, mesh.count);
+            }
+            let boxes = b.models.last().copied().unwrap_or(0);
             draw(
                 &mut pass,
                 &self.cube,
                 &self.opaque_pipeline,
-                0..b.solid,
+                boxes..b.solid,
                 self.cube.count,
             );
             let canopy = if detailed { &self.canopy } else { &self.tree };
