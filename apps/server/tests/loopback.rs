@@ -279,3 +279,40 @@ fn a_remote_road_reaches_every_view_as_land_rows() {
         Outcome::Rejected(Rejection::Unauthorized)
     );
 }
+
+#[test]
+fn a_claimed_seat_stops_its_ai_and_the_other_seats_keep_deciding() {
+    let session = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let grants = governor_credentials(&session.snapshot());
+    let host = Host::with_ai(session, TERM_SCENARIO, grants);
+    assert_eq!(host.ai_seats(), [1, 2, 3, 4].map(nation));
+    let mut net = Net {
+        host,
+        remotes: Vec::new(),
+    };
+    net.remotes.push(Remote::join(&mut net.host, "nation-2"));
+    net.pump();
+    assert_eq!(net.host.ai_seats(), [1, 3, 4].map(nation));
+    net.run_to(3_601);
+    let s = net.host.snapshot();
+    let active = |id: u32| {
+        s.nation(nation(id))
+            .unwrap()
+            .permit_fee
+            .unwrap()
+            .active_minor
+    };
+    assert_eq!(active(2), 10_000, "the claimed seat made no decision");
+    assert!([1, 3, 4].iter().all(|&id| active(id) != 10_000));
+    assert!(net.view_matches_host(0));
+
+    // A late claim numbers after the requests its AI governor already made.
+    net.remotes.push(Remote::join(&mut net.host, "nation-3"));
+    net.pump();
+    assert_eq!(net.host.ai_seats(), [1, 4].map(nation));
+    let sequence = net.submit(1, fee(3, 4_000));
+    assert!(sequence > 1, "the AI used the first sequences");
+    assert_eq!(net.outcome(1, sequence), Outcome::Admitted);
+    net.run_to(3_603);
+    assert!(matches!(net.outcome(1, sequence), Outcome::Executed(_)));
+}

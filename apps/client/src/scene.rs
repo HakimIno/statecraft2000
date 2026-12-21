@@ -24,7 +24,10 @@ pub enum VisualKey {
     Steel,
     Balcony,
     Crane,
-    Brace { up: bool, east: bool },
+    Brace {
+        up: bool,
+        east: bool,
+    },
     Paving,
     Crossing(u8),
     Foundation,
@@ -33,6 +36,7 @@ pub enum VisualKey {
     Apartment,
     Workplace,
     Tree,
+    Palm,
     TreeShadow,
     ContactShadow,
     Selection,
@@ -281,8 +285,18 @@ fn construction(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u64) -> f32 {
     let inner = i + 0.3;
     for k in 1..=floors {
         let y = k as f32 * FLOOR_HEIGHT;
-        frame(out, [-i, y - 0.15, inner], [s, y+0.43, s], VisualKey::Scaffold);
-        frame(out, [inner, y - 0.15, -i], [s, y+0.43, s], VisualKey::Scaffold);
+        frame(
+            out,
+            [-i, y - 0.15, inner],
+            [s, y + 0.43, s],
+            VisualKey::Scaffold,
+        );
+        frame(
+            out,
+            [inner, y - 0.15, -i],
+            [s, y + 0.43, s],
+            VisualKey::Scaffold,
+        );
         let r = y + 1.0;
         frame(
             out,
@@ -332,7 +346,7 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
     for s in view.structures_in_chunk(chunk) {
         let (x, z) = cell_origin(s.cell);
         if detail == Detail::Near {
-            crate::city::plaza(instances,x,z);
+            crate::city::plaza(instances, x, z);
         }
         let start = instances.len();
         let (cx, cz) = (x + LOT / 2.0, z + LOT / 2.0);
@@ -393,7 +407,10 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
                 h
             }
             StructureState::Workplace { .. } => {
-                let (w, h) = (WORKPLACE_HALF, (opening_floors(s.cell)-1) as f32 * FLOOR_HEIGHT);
+                let (w, h) = (
+                    WORKPLACE_HALF,
+                    (opening_floors(s.cell) - 1) as f32 * FLOOR_HEIGHT,
+                );
                 instances.push(boxed(
                     [cx - w, 0.0, cz - w],
                     [cx + w, h, cz + w],
@@ -403,9 +420,12 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
                 h
             }
         };
-        if matches!(instances[start].key,VisualKey::Apartment | VisualKey::Workplace) {
+        if matches!(
+            instances[start].key,
+            VisualKey::Apartment | VisualKey::Workplace
+        ) {
             let shell = instances.pop().expect("one completed shell");
-            crate::city::building(instances,s.cell,shell,detail==Detail::Near);
+            crate::city::building(instances, s.cell, shell, detail == Detail::Near);
         }
         let (low, high) = terrain::pad(cx, cz);
         for part in &mut instances[start..] {
@@ -425,8 +445,8 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
             cell: s.cell,
         });
         if detail == Detail::Near {
-            if matches!(s.state, StructureState::UnderConstruction {..}) {
-                crate::city::crane(instances,cx,high,cz,top);
+            if matches!(s.state, StructureState::UnderConstruction { .. }) {
+                crate::city::crane(instances, cx, high, cz, top);
             }
             let sun = normalize(SUN);
             let reach = top * SHADOW_REACH / sun[1];
@@ -461,7 +481,7 @@ pub fn build(
         let plan = land.plan(snapshot.land_use(), chunk);
         scene.instances.extend_from_slice(plan);
         if params.detail == Detail::Near {
-            crate::city::streets(&mut scene.instances,snapshot.land_use(),chunk);
+            crate::city::streets(&mut scene.instances, snapshot.land_use(), chunk);
         }
         let first = scene.pickables.len();
         structures(&view, chunk, params.detail, &mut scene);

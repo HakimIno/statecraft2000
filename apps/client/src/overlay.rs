@@ -1,5 +1,5 @@
 //! egui layer painted over the scene, for the window and for captures.
-use crate::ui::{Action, Panel, PanelInput};
+use crate::ui::Action;
 
 pub struct Overlay {
     pub ctx: egui::Context,
@@ -34,8 +34,8 @@ impl Overlay {
         }
     }
 
-    /// Run the panel `passes` times (captures need a layout pass) and paint
-    /// the last result over `view`.
+    /// Run `show` `passes` times (captures need a layout pass) and paint the
+    /// last result over `view`. `show` returns intents and the panel width in points.
     #[allow(clippy::too_many_arguments)]
     pub fn paint(
         &mut self,
@@ -45,17 +45,14 @@ impl Overlay {
         size: [u32; 2],
         mut input: impl FnMut() -> egui::RawInput,
         passes: usize,
-        panel: &mut Panel,
-        panel_input: &PanelInput,
+        mut show: impl FnMut(&mut egui::Ui) -> (Vec<Action>, f32),
     ) -> Painted {
         let mut actions = Vec::new();
         let mut width = 0.0;
         let mut output = None;
         let mut freed = Vec::new();
         for _ in 0..passes.max(1) {
-            let mut full = self
-                .ctx
-                .run_ui(input(), |ui| (actions, width) = panel.show(ui, panel_input));
+            let mut full = self.ctx.run_ui(input(), |ui| (actions, width) = show(ui));
             for (id, deltas) in &full.textures_delta.set {
                 for delta in deltas {
                     self.renderer.update_texture(device, queue, *id, delta);

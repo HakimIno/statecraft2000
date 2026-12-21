@@ -228,3 +228,30 @@ fn another_actors_view_or_an_ended_term_yields_nothing() {
     nation(&mut view).budget.as_mut().unwrap().ended_at = Some(Tick::ZERO);
     assert_eq!(run(&rules, &view), []);
 }
+
+#[test]
+fn a_released_seat_stops_deciding_and_the_others_continue() {
+    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut driver = ai::Driver::all(&sim);
+    let s = sim.snapshot();
+    let actor = |id: u32| {
+        ActorId(
+            s.nation(NationId::new(id).unwrap())
+                .unwrap()
+                .governor
+                .unwrap(),
+        )
+    };
+    assert_eq!(driver.release(actor(2)), NationId::new(2));
+    assert_eq!(driver.release(actor(2)), None, "already released");
+    assert_eq!(driver.seats().len(), 3);
+    while sim.snapshot().tick().get() < 3_601 {
+        sim.step().unwrap();
+        driver.after_step(&mut sim);
+    }
+    // Nation 2's governor never submitted; the AI governors of the others did.
+    assert_eq!(sim.next_sequence(actor(2)), Some(1));
+    for id in [1, 3, 4] {
+        assert!(sim.next_sequence(actor(id)).unwrap() > 1, "nation {id}");
+    }
+}

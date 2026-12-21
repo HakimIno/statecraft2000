@@ -1,10 +1,10 @@
 # 0020 • Game frame: score, warnings, end of term, menus and saves
 
-Part 15A is **accepted and implemented**; part 15B is **proposed**, for step 15 of the [first complete game](../FIRST_GAME.md).
+Parts 15A and 15B are **accepted and implemented**, for step 15 of the [first complete game](../FIRST_GAME.md).
 Part 15A is the score, warnings and the end of the term. Part 15B is the
 start screen, nation choice, speed, save slots and AI seats on the server.
-The step adds no package. Its one new dependency edge is
-`client → persistence`, for save slots (see 15B).
+The step adds no package. It adds two dependency edges:
+`client → persistence` for save slots and `server → ai` for AI seats (see 15B).
 
 Exit check: a tester runs `cargo run --release -p client`, picks a nation,
 plays to 1 January 2021 at any speed, saves and loads along the way, and sees
@@ -141,6 +141,33 @@ The loopback host seats AI governors for every nation and releases a seat
 when a client claims that nation's credential. The AI is stateless, so the
 handover needs no transfer. A released seat is not taken back on
 disconnect in this step.
+
+### As implemented (15B)
+
+- **Start screen or development mode.** Without a development flag
+  (`--live`, `--hold`, `--capture`, `--spectate`, `--no-ai`, `--permit-fee`,
+  `--scenario`, `--riverside`, `--profile`) the client opens the start
+  screen. `--menu` forces it, so `--menu --capture DIR` writes `start.png`.
+  `--saves DIR` moves the slots.
+- **Town view.** The start screen draws the scenario at tick zero and moves
+  the camera to the highlighted nation's town, the mean cell of its opening
+  structures. A refused load shows its reason and the menu stays usable.
+- **Speed.** A speed button or key also resumes a paused session. Keys 1, 2
+  and 3 choose 1×, 2× and 4× in live play and still switch snapshots in review.
+- **Saving and leaving.** The panel has Save 1–3 while playing. Pausing
+  opens a menu that saves, returns to the start screen or quits. The term
+  report adds Main menu and Quit. Leaving drops unsaved progress without a
+  confirmation.
+- **The player is the chosen nation.** Panel summaries, commands, following
+  and the material price use the player's nation instead of the first.
+- **A handover needs the next sequence.** The AI keeps no state, but its
+  requests use the governor's sequence numbers. A client that claimed a seat
+  after the AI had acted would start at 1 and be refused as a duplicate.
+  `Welcome` now carries the actor's next free sequence, protocol 10, and the
+  client never numbers below it. This also covers a second connection with
+  the same credential.
+- **Opt-in seats.** `server::Host::with_ai` seats the AI. `Host::new` seats
+  none, so the loopback proof and its demonstration are unchanged.
 
 ## Tests
 

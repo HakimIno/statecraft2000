@@ -1881,6 +1881,7 @@ dependencies = [
 name = "server"
 version = "0.1.0"
 dependencies = [
+ "ai",
  "game-core",
  "network",
  "simulation",

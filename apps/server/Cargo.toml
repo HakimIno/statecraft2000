@@ -8,3 +8,4 @@ publish.workspace = true
 game-core.workspace = true
 simulation.workspace = true
 network.workspace = true
+ai.workspace = true

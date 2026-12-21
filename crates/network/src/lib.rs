@@ -17,8 +17,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 /// Bump on any change to message shape or meaning.
 /// Version 2 adds residents and cohorts to nation views. Version 3 adds
 /// roads and zones to views and the map commands. Version 4 adds public
-/// budgets to nation views and the tax and debt commands.
-pub const PROTOCOL_VERSION: u16 = 9;
+/// budgets to nation views and the tax and debt commands. Version 10 adds
+/// the actor's next free sequence to the welcome.
+pub const PROTOCOL_VERSION: u16 = 10;
 /// Larger frames are refused before decoding.
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 
@@ -41,9 +42,12 @@ pub enum ToHost {
 #[serde(deny_unknown_fields)]
 pub enum ToClient {
     /// The scenario document supplies the static map and opening city.
+    /// `next_sequence` follows every request the actor already has, such as
+    /// those of an AI governor that held the seat before this client.
     Welcome {
         actor: ActorId,
         scenario: String,
+        next_sequence: u64,
     },
     Refused(Refusal),
     /// Admission result for a submitted sequence. Execution comes later as a receipt.
@@ -136,13 +140,13 @@ mod tests {
         assert_eq!(decode::<ToHost>(&bytes), Ok(ToHost::Submit(request)));
         let future = String::from_utf8(bytes)
             .unwrap()
-            .replace("\"version\":9", "\"version\":8");
+            .replace("\"version\":10", "\"version\":9");
         assert_eq!(
             decode::<ToHost>(future.as_bytes()),
-            Err(DecodeError::Version(8))
+            Err(DecodeError::Version(9))
         );
         assert!(matches!(
-            decode::<ToHost>(b"{\"version\":9,\"body\":{\"Submit\":{}}}"),
+            decode::<ToHost>(b"{\"version\":10,\"body\":{\"Submit\":{}}}"),
             Err(DecodeError::Malformed(_))
         ));
         assert!(matches!(
@@ -153,7 +157,7 @@ mod tests {
 
     #[test]
     fn a_submission_cannot_name_an_actor() {
-        let forged = br#"{"version":9,"body":{"Submit":{"actor":102,"sequence":1,"execute_at":5,"command":{"SetPermitFee":{"nation":2,"fee_minor":2000}}}}}"#;
+        let forged = br#"{"version":10,"body":{"Submit":{"actor":102,"sequence":1,"execute_at":5,"command":{"SetPermitFee":{"nation":2,"fee_minor":2000}}}}}"#;
         assert!(matches!(
             decode::<ToHost>(forged),
             Err(DecodeError::Malformed(_))

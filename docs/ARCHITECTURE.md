@@ -12,9 +12,11 @@ apps/sandbox ──► crates/simulation ──► crates/game-core
       └──────────────────────────────► crates/game-core
 apps/client ───► crates/simulation
       ├────────► crates/ai ──────────► crates/simulation, crates/game-core
+      ├────────► crates/persistence
       └──────────────────────────────► crates/game-core
 apps/server ───► crates/simulation
       ├────────► crates/network ─────► crates/game-core
+      ├────────► crates/ai
       └──────────────────────────────► crates/game-core
 ```
 
@@ -26,8 +28,8 @@ apps/server ───► crates/simulation
 | sandbox | Headless executable, scenario selection, command input, stepping, save and load, reports | simulation, game-core, persistence |
 | network | Versioned envelope, JSON codec, view deltas and remote client state for the [loopback proof](systems/network.md) | game-core |
 | ai | [Rule-based governors](systems/ai.md): static scenario data and a governor's view in, ordinary commands out ([ADR 0019](adr/0019-ai-governors.md)) | simulation, game-core |
-| server | Loopback host: credentials, connections, receipts routing and view delivery | simulation, network, game-core |
-| client | Phase 7 [client](systems/client.md): in-process host and pacing, winit window, wgpu boxes, egui governor panel, camera, picking and captures, AI seats in live play | simulation, ai, game-core |
+| server | Loopback host: credentials, connections, receipts routing, view delivery and AI seats until a client claims them | simulation, network, ai, game-core |
+| client | Phase 7 [client](systems/client.md): in-process host and pacing, winit window, wgpu boxes, egui governor panel and start screen, camera, picking and captures, AI seats in live play, save slots | simulation, ai, persistence, game-core |
 
 The sandbox can run a fixed number of ticks as fast as possible. A real-time host
 will pace the same steps. Hosts have no direct write access to simulation state. See

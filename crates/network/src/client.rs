@@ -110,9 +110,15 @@ impl Client {
             return vec![self.resync()];
         };
         match message {
-            ToClient::Welcome { actor, scenario } => {
+            ToClient::Welcome {
+                actor,
+                scenario,
+                next_sequence,
+            } => {
                 self.actor = Some(actor);
                 self.scenario = Some(scenario);
+                // Never reuse a sequence this client has already sent.
+                self.next_sequence = self.next_sequence.max(next_sequence);
             }
             ToClient::Refused(r) => self.refusals.push(r),
             ToClient::Admission { sequence, outcome } => {

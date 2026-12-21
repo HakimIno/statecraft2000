@@ -164,6 +164,13 @@ impl Driver {
         &self.seats
     }
 
+    /// Stop deciding for `actor`'s nation, as when a player claims the seat.
+    /// The driver holds no per-seat state, so nothing is handed over.
+    pub fn release(&mut self, actor: ActorId) -> Option<NationId> {
+        let i = self.seats.iter().position(|&(_, a)| a == actor)?;
+        Some(self.seats.remove(i).0)
+    }
+
     /// Requests the simulation refused at admission. Rules avoid these.
     pub fn refused(&self) -> u64 {
         self.refused

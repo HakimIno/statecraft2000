@@ -1,5 +1,7 @@
 /target/
 *.sc2k
+# Client save slots
+/saves/
 
 .DS_Store
 /tools/assets/node_modules/

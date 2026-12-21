@@ -4,10 +4,12 @@
 mod acceptance;
 mod camera;
 mod city;
+mod format;
 mod governor;
 mod host;
 mod inspect;
 mod land;
+mod menu;
 mod overlay;
 mod pacer;
 mod palette;
@@ -27,6 +29,7 @@ mod woods;
 use camera::Camera;
 use game_core::{NationId, grid::Cell};
 use host::{AiSeats, FeeChange, Live};
+use menu::Menu;
 use overlay::Overlay;
 use palette::Palette;
 use render::Renderer;
@@ -50,9 +53,15 @@ use winit::{
     window::{Window, WindowId},
 };
 
-const USAGE: &str = "usage: client [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--focus X Z] [--zoom METRES] [--capture DIR [--panel]] [--size WxH] [--no-assets] [--profile]";
+const USAGE: &str = "usage: client [--menu] [--saves DIR] \
+[--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
+[--focus X Z] [--zoom METRES] [--capture DIR [--panel]] [--size WxH] [--no-assets] [--profile]\n\
+Without a development flag the client opens the start screen.";
 const HOME_HALF_HEIGHT: f32 = 28.0;
+/// Opening view of a played town.
+const TOWN_HALF_HEIGHT: f32 = 135.0;
+/// Nation labels appear from the scale where trees give way to terrain shading.
+const LABEL_METRES_PER_PIXEL: f32 = 2.5;
 const DRAG_THRESHOLD: f32 = 4.0;
 const CAPTURE_PIXELS_PER_POINT: f32 = 1.25;
 
@@ -70,6 +79,9 @@ struct Options {
     no_assets: bool,
     profile: bool,
     size: (u32, u32),
+    /// Open the start screen for the term scenario instead of a review or live session.
+    menu: bool,
+    saves: PathBuf,
 }
 
 fn parse() -> Result<Options, Box<dyn Error>> {
@@ -86,7 +98,12 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         no_assets: false,
         profile: false,
         size: (1600, 900),
+        menu: false,
+        saves: PathBuf::from("saves"),
     };
+    // Flags that choose a development mode instead of the start screen.
+    let mut development = false;
+    let mut force_menu = false;
     let mut explicit_zoom = false;
     let mut explicit_focus = false;
     let mut riverside = false;
@@ -96,7 +113,21 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             .ok_or_else(|| format!("missing {what}\n{USAGE}"))
     };
     while let Ok(arg) = next("option") {
+        development |= matches!(
+            arg.as_str(),
+            "--permit-fee"
+                | "--hold"
+                | "--live"
+                | "--spectate"
+                | "--no-ai"
+                | "--riverside"
+                | "--scenario"
+                | "--capture"
+                | "--profile"
+        );
         match arg.as_str() {
+            "--menu" => force_menu = true,
+            "--saves" => options.saves = next("save directory")?.into(),
             "--permit-fee" => {
                 let nation =
                     NationId::new(next("nation ID")?.parse()?).ok_or("invalid nation ID")?;
@@ -114,7 +145,8 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             "--no-ai" => options.seats = AiSeats::Off,
             "--riverside" => {
                 riverside = true;
-                options.scenario = include_str!("../../../content/scenarios/riverside.toml").to_owned();
+                options.scenario =
+                    include_str!("../../../content/scenarios/riverside.toml").to_owned();
             }
             "--scenario" => {
                 riverside = false;
@@ -146,13 +178,17 @@ fn parse() -> Result<Options, Box<dyn Error>> {
     if options.holds.is_empty() {
         return Err("--hold needs at least one tick".into());
     }
+    options.menu = force_menu || !development;
+    if options.menu && !explicit_zoom {
+        options.half_height = TOWN_HALF_HEIGHT;
+    }
     if riverside && !explicit_focus {
-        options.focus = Cell::new(77,489).expect("riverfront");
+        options.focus = Cell::new(77, 489).expect("riverfront");
     }
     if riverside && !explicit_zoom {
         options.half_height = 62.0;
     } else if options.live && !explicit_zoom {
-        options.half_height = 135.0;
+        options.half_height = TOWN_HALF_HEIGHT;
     }
     Ok(options)
 }
@@ -185,6 +221,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     let options = parse()?;
     if options.profile {
         return profile::run(options.change, options.size, options.no_assets);
+    }
+    if options.menu {
+        return start_screen(options);
     }
     // Validate once so the live factory below cannot fail.
     Simulation::from_toml(&options.scenario, None)?;
@@ -241,11 +280,93 @@ fn run() -> Result<(), Box<dyn Error>> {
                 debug: ui::DebugStats::default(),
                 last_draw: None,
                 tool: None,
+                menu: None,
+                quit: false,
             };
             event_loop.run_app(&mut app)?;
             app.error.map_or(Ok(()), |e| Err(e.into()))
         }
     }
+}
+
+/// The game frame: the start screen over the chosen town, then a played term.
+fn start_screen(options: Options) -> Result<(), Box<dyn Error>> {
+    let menu = Menu::new(simulation::TERM_SCENARIO, options.saves)?;
+    let town = menu.town(menu.chosen());
+    let (w, h) = options.size;
+    let camera = Camera::new(focus_point(town), options.half_height, w, h);
+    let review = Review::new(
+        vec![menu.opening().clone()],
+        ViewParams::from_camera(&camera),
+        None,
+    );
+    if let Some(dir) = options.capture {
+        return capture_start(review, &menu, camera, &dir, options.no_assets);
+    }
+    let event_loop = EventLoop::new()?;
+    event_loop.set_control_flow(ControlFlow::Wait);
+    let mut app = App {
+        review,
+        camera,
+        palette: palette(options.no_assets),
+        gfx: None,
+        cursor: (0.0, 0.0),
+        press: None,
+        error: None,
+        live: None,
+        last_frame: None,
+        follow: false,
+        panel: ui::Panel::default(),
+        debug: ui::DebugStats::default(),
+        last_draw: None,
+        tool: None,
+        menu: Some(menu),
+        quit: false,
+    };
+    event_loop.run_app(&mut app)?;
+    app.error.map_or(Ok(()), |e| Err(e.into()))
+}
+
+fn menu_input(menu: &Menu) -> ui::MenuInput<'_> {
+    ui::MenuInput {
+        cards: menu.cards(),
+        chosen: menu.chosen(),
+        slots: menu.slots(),
+        message: menu.message(),
+    }
+}
+
+/// One offscreen frame of the start screen, written to `start.png`.
+fn capture_start(
+    review: Review,
+    menu: &Menu,
+    camera: Camera,
+    dir: &std::path::Path,
+    no_assets: bool,
+) -> Result<(), Box<dyn Error>> {
+    let (adapter, device, queue) = render::headless_device()?;
+    let samples = render::sample_count(&adapter, render::CAPTURE_FORMAT);
+    let mut renderer = Renderer::new(&device, render::CAPTURE_FORMAT, samples);
+    let mut overlay = Overlay::new(&device, render::CAPTURE_FORMAT);
+    std::fs::create_dir_all(dir)?;
+    let (w, h) = camera.viewport();
+    renderer.upload(&device, &queue, review.scene(), &palette(no_assets));
+    let input = menu_input(menu);
+    let pixels = render::capture(&device, &queue, &mut renderer, &camera, |view| {
+        overlay.paint(
+            &device,
+            &queue,
+            view,
+            [w, h],
+            || overlay::headless_input([w, h], CAPTURE_PIXELS_PER_POINT),
+            2,
+            |ui| (ui::start_screen(ui, &input), 0.0),
+        );
+    })?;
+    let path = dir.join("start.png");
+    std::fs::write(&path, png::encode_rgba(w, h, &pixels))?;
+    println!("{}", path.display());
+    Ok(())
 }
 
 /// Same camera, selection, lighting and scale for every capture.
@@ -282,7 +403,8 @@ fn capture_all(
     };
     for (index, tick) in targets {
         if let Some(live) = &mut live {
-            while live.snapshot().tick().get() < tick {
+            // A hold past the end of the term captures the final report.
+            while live.snapshot().tick().get() < tick && !live.finished() {
                 live.frame(Duration::from_millis(50))?;
             }
             review.replace_current(live.snapshot());
@@ -300,7 +422,8 @@ fn capture_all(
             far_detail: review.params().detail == scene::Detail::Far,
             gpu_bytes: renderer.gpu_bytes(),
         };
-        let input = data.input(&review, live.as_ref(), false, None, debug);
+        let labels = nation_labels(review.snapshot(), &camera, &palette, data.home);
+        let input = data.input(&review, live.as_ref(), false, None, debug, None, &labels);
         let pixels = render::capture(&device, &queue, &mut renderer, &camera, |view| {
             if panel {
                 overlay.paint(
@@ -310,8 +433,7 @@ fn capture_all(
                     [w, h],
                     || overlay::headless_input([w, h], CAPTURE_PIXELS_PER_POINT),
                     2,
-                    &mut governor_panel,
-                    &input,
+                    |ui| governor_panel.show(ui, &input),
                 );
             }
         })?;
@@ -327,14 +449,68 @@ fn capture_all(
 
 /// Summaries computed once per frame so the panel can borrow them.
 struct PanelData {
+    home: Option<NationId>,
     summary: Option<governor::NationSummary>,
     baseline: Option<governor::NationSummary>,
     report: Option<simulation::TermReport>,
 }
 
+/// Each nation's name, score and rank over its town, at national scale only.
+fn nation_labels(
+    snapshot: &Snapshot,
+    camera: &Camera,
+    palette: &Palette,
+    player: Option<NationId>,
+) -> Vec<ui::MapLabel> {
+    if camera.metres_per_pixel() < LABEL_METRES_PER_PIXEL {
+        return Vec::new();
+    }
+    let scores = snapshot.scores();
+    let (w, h) = camera.viewport();
+    let to_srgb = |c: f32| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
+    snapshot
+        .nations()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &id)| {
+            if snapshot.town(id).is_none_or(|t| t.is_empty()) {
+                return None;
+            }
+            let (x, y) = camera.project(focus_point(menu::town_centre(snapshot, id)));
+            if x < camera.left_inset() || x > w as f32 || !(0.0..=h as f32).contains(&y) {
+                return None;
+            }
+            let player = Some(id) == player;
+            let mut text = format!("Nation {}", id.get());
+            if player {
+                text += " (you)";
+            }
+            if let Some(s) = scores.map(|s| s[i]) {
+                text += &format!(" · {} · rank {}", simulation::points(s.index_ppm), s.rank);
+            }
+            let [r, g, b, _] = palette.resolve(scene::VisualKey::Land {
+                palette: i as u8,
+                buildable: true,
+            });
+            Some(ui::MapLabel {
+                at: [x, y],
+                text,
+                color: egui::Color32::from_rgb(to_srgb(r), to_srgb(g), to_srgb(b)),
+                player,
+            })
+        })
+        .collect()
+}
+
+/// The live player's nation, or the first nation in review mode.
+fn home_nation(snapshot: &Snapshot, live: Option<&Live>) -> Option<NationId> {
+    live.map(Live::player)
+        .or_else(|| snapshot.nations().first().copied())
+}
+
 impl PanelData {
     fn new(snapshot: &Snapshot, live: Option<&Live>) -> Self {
-        let home = snapshot.nations().first().copied();
+        let home = home_nation(snapshot, live);
         let summary = home.and_then(|h| governor::summarize(snapshot, h));
         let baseline = home
             .zip(live.map(Live::baseline))
@@ -343,12 +519,15 @@ impl PanelData {
             .filter(|l| l.finished())
             .and_then(|_| simulation::TermReport::new(snapshot));
         Self {
+            home,
             summary,
             baseline,
             report,
         }
     }
 
+    /// `menu` is present for a game started from the start screen.
+    #[allow(clippy::too_many_arguments)]
     fn input<'a>(
         &'a self,
         review: &'a Review,
@@ -356,11 +535,14 @@ impl PanelData {
         following: bool,
         tool: Option<Tool>,
         debug: ui::DebugStats,
+        menu: Option<&'a Menu>,
+        labels: &'a [ui::MapLabel],
     ) -> ui::PanelInput<'a> {
         ui::PanelInput {
             debug,
             live: live.map(|l| ui::LiveState {
                 paused: l.paused(),
+                speed: l.speed(),
                 following,
                 baseline: self.baseline.as_ref(),
                 requests: l.requests(),
@@ -369,13 +551,17 @@ impl PanelData {
                 zoning_costs: review.snapshot().zoning_costs(),
                 works: review.snapshot().public_works_rules().map(|w| {
                     let s = review.snapshot();
-                    (w, s.material_price(s.nations()[0]))
+                    let home = self.home.unwrap_or(s.nations()[0]);
+                    (w, s.material_price(home))
                 }),
             }),
             summary: self.summary.as_ref(),
             rules: review.snapshot().permit_rules(),
             selection: review.describe(),
             report: self.report.as_ref(),
+            slots: menu.map(Menu::slots),
+            message: menu.and_then(Menu::message),
+            labels,
         }
     }
 }
@@ -471,6 +657,10 @@ struct App {
     last_draw: Option<Instant>,
     /// Active map tool. A left drag then plans an area instead of panning.
     tool: Option<Tool>,
+    /// Present in the game frame. Without a live session the start screen shows.
+    menu: Option<Menu>,
+    /// Set by the Quit button; the event loop exits after the frame.
+    quit: bool,
 }
 
 impl App {
@@ -503,6 +693,7 @@ impl App {
             }
             let params = self.review.params();
             let mode = match &self.live {
+                None if self.menu.is_some() => "start screen".to_string(),
                 Some(live) if live.paused() => "paused".to_string(),
                 Some(_) if self.follow => "live, following".to_string(),
                 Some(_) => "live".to_string(),
@@ -554,6 +745,65 @@ impl App {
         self.changed(true);
     }
 
+    /// Pacing changes only how many steps run. A speed also resumes.
+    fn set_speed(&mut self, speed: u32) {
+        let Some(live) = &mut self.live else { return };
+        live.set_speed(speed);
+        if live.paused() {
+            live.set_paused(false);
+            self.last_frame = None;
+        }
+        println!("Speed {}×", live.speed());
+        self.changed(false);
+    }
+
+    /// Start playing `live`, opening on its player's town.
+    fn begin(&mut self, live: Live) {
+        if let Some(menu) = &self.menu {
+            let town = menu.town(live.player());
+            self.camera.go_home(focus_point(town), TOWN_HALF_HEIGHT);
+        }
+        println!(
+            "Playing nation {} from {}",
+            live.player().get(),
+            game_core::calendar::Date::of(live.snapshot().tick())
+        );
+        self.review.replace_current(live.snapshot());
+        self.review.select(None);
+        self.review.set_plan(None);
+        self.live = Some(live);
+        self.last_frame = None;
+        self.follow = false;
+        self.tool = None;
+        self.changed(true);
+    }
+
+    /// Leave the played term for the start screen. Unsaved progress is dropped.
+    fn main_menu(&mut self) {
+        let Some(menu) = &mut self.menu else { return };
+        menu.refresh();
+        let town = menu.town(menu.chosen());
+        self.review.replace_current(menu.opening().clone());
+        self.camera.go_home(focus_point(town), TOWN_HALF_HEIGHT);
+        self.review.select(None);
+        self.review.set_plan(None);
+        self.live = None;
+        self.follow = false;
+        self.tool = None;
+        self.changed(true);
+    }
+
+    fn save(&mut self, slot: usize) {
+        let (Some(menu), Some(live)) = (&mut self.menu, &self.live) else {
+            return;
+        };
+        match menu.save(live, slot) {
+            Ok(()) => println!("Saved slot {slot}"),
+            Err(e) => eprintln!("client: {e}"),
+        }
+        self.changed(false);
+    }
+
     /// Follow the selected parcel, or the home nation's active project.
     fn toggle_follow(&mut self) {
         if self.follow {
@@ -561,10 +811,8 @@ impl App {
         } else {
             if self.review.selected().is_none() {
                 let snapshot = self.review.snapshot();
-                let site = snapshot
-                    .nations()
-                    .first()
-                    .and_then(|&home| snapshot.nation(home))
+                let site = home_nation(snapshot, self.live.as_ref())
+                    .and_then(|home| snapshot.nation(home))
                     .and_then(|n| n.project)
                     .map(|p| p.cell);
                 self.review.select(site);
@@ -586,6 +834,8 @@ impl App {
             debug,
             last_draw,
             tool,
+            menu,
+            palette,
             ..
         } = self;
         let Some(gfx) = gfx else { return Vec::new() };
@@ -609,6 +859,7 @@ impl App {
         gfx.renderer.render(&gfx.device, &gfx.queue, &view, camera);
 
         let data = PanelData::new(review.snapshot(), live.as_ref());
+        let start = menu.as_ref().filter(|_| live.is_none()).map(menu_input);
         let now = Instant::now();
         if let Some(previous) = last_draw.replace(now) {
             let ms = (now - previous).as_secs_f32() * 1000.0;
@@ -622,7 +873,16 @@ impl App {
         debug.chunks = review.params().chunks.len();
         debug.far_detail = review.params().detail == scene::Detail::Far;
         debug.gpu_bytes = gfx.renderer.gpu_bytes();
-        let input = data.input(review, live.as_ref(), *follow, *tool, *debug);
+        let labels = nation_labels(review.snapshot(), camera, palette, data.home);
+        let input = data.input(
+            review,
+            live.as_ref(),
+            *follow,
+            *tool,
+            *debug,
+            menu.as_ref(),
+            &labels,
+        );
         let size = [gfx.config.width, gfx.config.height];
         let (state, window) = (&mut gfx.egui_state, &gfx.window);
         let painted = gfx.overlay.paint(
@@ -632,8 +892,10 @@ impl App {
             size,
             || state.take_egui_input(window),
             1,
-            panel,
-            &input,
+            |ui| match &start {
+                Some(start) => (ui::start_screen(ui, start), 0.0),
+                None => panel.show(ui, &input),
+            },
         );
         gfx.egui_state
             .handle_platform_output(&gfx.window, painted.platform);
@@ -679,11 +941,35 @@ impl App {
                     self.changed(false);
                 }
                 ui::Action::ToggleFollow => self.toggle_follow(),
+                ui::Action::SetSpeed(speed) => self.set_speed(speed),
+                ui::Action::Save(slot) => self.save(slot),
+                ui::Action::Choose(nation) => {
+                    let Some(menu) = &mut self.menu else { continue };
+                    menu.choose(nation);
+                    let town = menu.town(menu.chosen());
+                    self.camera.go_home(focus_point(town), TOWN_HALF_HEIGHT);
+                    self.changed(false);
+                }
+                ui::Action::NewGame => {
+                    let Some(menu) = &mut self.menu else { continue };
+                    let live = menu.new_game();
+                    self.begin(live);
+                }
+                ui::Action::Load(slot) => {
+                    let Some(menu) = &mut self.menu else { continue };
+                    match menu.load(slot) {
+                        Some(live) => self.begin(live),
+                        None => {
+                            eprintln!("client: {}", menu.message().unwrap_or("load failed"));
+                            self.changed(false);
+                        }
+                    }
+                }
+                ui::Action::MainMenu => self.main_menu(),
+                ui::Action::Quit => self.quit = true,
                 ui::Action::SubmitFee(fee_minor) => {
                     let Some(live) = &mut self.live else { continue };
-                    let Some(&nation) = self.review.snapshot().nations().first() else {
-                        continue;
-                    };
+                    let nation = live.player();
                     match live.submit_fee(FeeChange { nation, fee_minor }) {
                         Ok(status) => println!("Fee request {fee_minor}: {status:?}"),
                         Err(e) => eprintln!("client: {e}"),
@@ -710,13 +996,10 @@ impl App {
         self.submit_governor(|nation| tool.command(nation, area));
     }
 
-    /// Submit a command for the home nation and report the admission.
+    /// Submit a command for the player's nation and report the admission.
     fn submit_governor(&mut self, make: impl FnOnce(NationId) -> game_core::commands::Command) {
         let Some(live) = &mut self.live else { return };
-        let Some(&nation) = self.review.snapshot().nations().first() else {
-            return;
-        };
-        let command = make(nation);
+        let command = make(live.player());
         match live.submit(command) {
             Ok(status) => println!("{}: {status:?}", tools::command_text(&command)),
             Err(e) => eprintln!("client: {e}"),
@@ -731,7 +1014,12 @@ impl App {
         match key.as_ref() {
             Key::Character(c) if c.len() == 1 && c.as_bytes()[0].is_ascii_digit() => {
                 let n = (c.as_bytes()[0] - b'0') as usize;
-                if n > 0 && self.review.show(n - 1) {
+                if self.live.is_some() {
+                    // 1, 2 and 3 choose 1×, 2× and 4×.
+                    if let Some(&speed) = n.checked_sub(1).and_then(|i| pacer::SPEEDS.get(i)) {
+                        self.set_speed(speed);
+                    }
+                } else if n > 0 && self.review.show(n - 1) {
                     self.changed(true);
                 }
             }
@@ -808,8 +1096,13 @@ impl ApplicationHandler for App {
                 let size = gfx.window.inner_size();
                 self.camera.resize(size.width, size.height);
                 self.gfx = Some(gfx);
-                let mode = if self.live.is_some() {
-                    "Space pauses | F follows the site | Map tools in the panel".to_string()
+                let mode = if self.menu.is_some() {
+                    "Start screen picks a nation | in play Space pauses and opens the game menu, \
+                     1 2 3 set 1× 2× 4× | F follows the site"
+                        .to_string()
+                } else if self.live.is_some() {
+                    "Space pauses | 1 2 3 set 1× 2× 4× | F follows the site | Map tools in the panel"
+                        .to_string()
                 } else {
                     format!("1-{} or [ ] switch snapshot", self.review.len())
                 };
@@ -868,6 +1161,9 @@ impl ApplicationHandler for App {
                 }
                 let actions = self.draw();
                 self.apply(actions);
+                if self.quit {
+                    event_loop.exit();
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let now = (position.x as f32, position.y as f32);

@@ -141,7 +141,15 @@ pub fn run(
             let t2 = Instant::now();
             renderer.render(&device, &queue, &target, &camera);
             let data = PanelData::new(review.snapshot(), Some(&live));
-            let input = data.input(&review, Some(&live), false, None, ui::DebugStats::default());
+            let input = data.input(
+                &review,
+                Some(&live),
+                false,
+                None,
+                ui::DebugStats::default(),
+                None,
+                &[],
+            );
             let painted = overlay.paint(
                 &device,
                 &queue,
@@ -149,8 +157,7 @@ pub fn run(
                 [width, height],
                 || overlay::headless_input([width, height], PIXELS_PER_POINT),
                 1,
-                &mut panel,
-                &input,
+                |ui| panel.show(ui, &input),
             );
             device
                 .poll(wgpu::PollType::wait_indefinitely())

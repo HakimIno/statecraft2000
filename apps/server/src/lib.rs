@@ -1,6 +1,7 @@
 //! Authoritative host for remote clients. It binds each connection to an actor
 //! from a host-side credential, forwards requests through `Simulation::submit`,
 //! routes receipts only to their issuer and sends each client its own view.
+//! Optionally, AI governors hold every seat until a client claims it.
 use game_core::{Tick, commands::ActorId, view::View};
 use network::{Client, Delta, Refusal, ToClient, ToHost, decode, encode, loopback::Link};
 use simulation::{Simulation, Snapshot, TickOverflow};
@@ -24,6 +25,8 @@ pub struct Host {
     scenario: String,
     credentials: BTreeMap<String, ActorId>,
     connections: Vec<Connection>,
+    /// AI governors for the seats no client has claimed.
+    ai: Option<ai::Driver>,
 }
 
 impl Host {
@@ -37,7 +40,30 @@ impl Host {
             scenario: scenario.into(),
             credentials,
             connections: Vec::new(),
+            ai: None,
         }
+    }
+
+    /// AI governors take every nation's seat. A client's hello releases its
+    /// nation's seat for the rest of the session, even after a disconnect.
+    pub fn with_ai(
+        session: Simulation,
+        scenario: impl Into<String>,
+        credentials: BTreeMap<String, ActorId>,
+    ) -> Self {
+        let driver = ai::Driver::all(&session);
+        Self {
+            ai: Some(driver),
+            ..Self::new(session, scenario, credentials)
+        }
+    }
+
+    /// Nations whose governor is still an AI.
+    pub fn ai_seats(&self) -> Vec<game_core::NationId> {
+        self.ai
+            .as_ref()
+            .map(|d| d.seats().iter().map(|&(n, _)| n).collect())
+            .unwrap_or_default()
     }
 
     pub fn connect(&mut self) -> ConnectionId {
@@ -70,13 +96,10 @@ impl Host {
                 None => Some(ToClient::Refused(Refusal::UnknownCredential)),
                 Some(&actor) => {
                     self.connections[id.0].actor = Some(actor);
-                    self.send(
-                        id,
-                        &ToClient::Welcome {
-                            actor,
-                            scenario: self.scenario.clone(),
-                        },
-                    );
+                    if let Some(driver) = &mut self.ai {
+                        driver.release(actor);
+                    }
+                    self.send_welcome(id, actor);
                     self.send_baseline(id);
                     None
                 }
@@ -84,13 +107,7 @@ impl Host {
             (Ok(_), None) => Some(ToClient::Refused(Refusal::NotIdentified)),
             (Ok(ToHost::Resync { welcome }), Some(actor)) => {
                 if welcome {
-                    self.send(
-                        id,
-                        &ToClient::Welcome {
-                            actor,
-                            scenario: self.scenario.clone(),
-                        },
-                    );
+                    self.send_welcome(id, actor);
                 }
                 self.send_baseline(id);
                 None
@@ -111,9 +128,13 @@ impl Host {
         }
     }
 
-    /// Advance one tick, then send receipts and each client's view changes.
+    /// Advance one tick and let AI seats decide, then send receipts and each
+    /// client's view changes.
     pub fn step(&mut self) -> Result<Tick, TickOverflow> {
         let tick = self.session.step()?;
+        if let Some(driver) = &mut self.ai {
+            driver.after_step(&mut self.session);
+        }
         let snapshot = self.session.snapshot();
         for i in 0..self.connections.len() {
             let Some(actor) = self.connections[i].actor else {
@@ -142,6 +163,18 @@ impl Host {
             }
         }
         Ok(tick)
+    }
+
+    /// The next sequence follows any request the actor already has, such as
+    /// those an AI governor made before the client claimed the seat.
+    fn send_welcome(&mut self, id: ConnectionId, actor: ActorId) {
+        let next_sequence = self.session.next_sequence(actor).unwrap_or(u64::MAX);
+        let welcome = ToClient::Welcome {
+            actor,
+            scenario: self.scenario.clone(),
+            next_sequence,
+        };
+        self.send(id, &welcome);
     }
 
     fn send_baseline(&mut self, id: ConnectionId) {

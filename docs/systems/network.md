@@ -14,10 +14,10 @@ received, resyncs and whether each view matches the host.
 
 | Concern | Rule |
 | --- | --- |
-| Ownership | [Host](../../apps/server/src/lib.rs) owns connections, credentials and pacing calls. Simulation owns admission, execution and [view filtering](../../crates/simulation/src/export.rs). [Network](../../crates/network/src/lib.rs) owns envelopes, codec, deltas and the client's copy. |
-| Version | Protocol 9. Version 2 added residents and cohorts, version 3 roads and zones as land rows, version 4 public budgets in nation views with the tax and debt commands, version 5 public works: road works cells, clinics, coverage and `BuildService`, version 6 firms: commercial and industrial zones, workplaces and `ProposeWorkplace`, version 7 posted material prices and `MaterialImported`, version 9 the public term score, and version 8 the governor's own budget, business decisions and public works state for AI and remote governors. Other versions are refused. |
+| Ownership | [Host](../../apps/server/src/lib.rs) owns connections, credentials, pacing calls and, with `Host::with_ai`, AI seats that a client's hello releases. Simulation owns admission, execution and [view filtering](../../crates/simulation/src/export.rs). [Network](../../crates/network/src/lib.rs) owns envelopes, codec, deltas and the client's copy. |
+| Version | Protocol 10. Version 2 added residents and cohorts, version 3 roads and zones as land rows, version 4 public budgets in nation views with the tax and debt commands, version 5 public works: road works cells, clinics, coverage and `BuildService`, version 6 firms: commercial and industrial zones, workplaces and `ProposeWorkplace`, version 7 posted material prices and `MaterialImported`, version 9 the public term score, version 10 the actor's next free sequence in the welcome, and version 8 the governor's own budget, business decisions and public works state for AI and remote governors. Other versions are refused. |
 | Messages to host | `Hello { credential }`, `Submit(Request)`, `Resync { welcome }`. |
-| Messages to client | `Welcome { actor, scenario }`, `Refused`, `Admission`, `Receipt`, `Baseline(View)`, `Delta`. |
+| Messages to client | `Welcome { actor, scenario, next_sequence }`, `Refused`, `Admission`, `Receipt`, `Baseline(View)`, `Delta`. |
 | Identity | Only the host's credential map binds an actor. Unknown credentials, requests before hello and a second hello are refused. |
 | Cadence | Admission is immediate. Each step sends due receipts, then one delta per identified client. |
 | Failure | Malformed or wrong-version frames are refused. A client discards deltas until a requested baseline arrives. Nothing a client sends changes state outside `Simulation::submit`. |
@@ -35,5 +35,7 @@ received, resyncs and whether each view matches the host.
 - a lost welcome and baseline
 - a stalled client that resynchronizes
 - payload bounds
+- a claimed seat that stops its AI while the other seats keep deciding, and
+  a late claim that numbers after the AI's requests
 
 Unit tests cover the codec, version refusal and deltas.

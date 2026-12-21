@@ -173,8 +173,8 @@ fn tree_vertex(v: VertexIn) -> VertexOut {
     var out = vertex(v,vec3(xz.x, v.center.y + p.y * v.half_size.y, xz.y),
                      vec3(n.x, v.normal.y, n.y));
     if !missing(v.color) {
-        let leaf = mix(vec3(0.026,0.103,0.060),vec3(0.22,0.31,0.063), seed * seed);
-        let trunk = length(p.xz) < 0.09 && p.y < 0.55;
+        let leaf = mix(vec3(0.018,0.066,0.036),vec3(0.15,0.235,0.046),seed*seed);
+        let trunk = abs(v.normal.y)<0.01;
         out.color = vec4(select(leaf * (0.47 + p.y*0.88),vec3(0.14,0.084,0.04),trunk),1.);
     }
     return out;
@@ -191,8 +191,9 @@ fn vs_tree(v: VertexIn) -> VertexOut { return tree_vertex(v); }
 @fragment
 fn fs_tree(i: VertexOut) -> @location(0) vec4<f32> {
     if missing(i.color) { return i.color; }
-    let grain = noise((i.world.xz + i.world.y)*2.);
-    return vec4(air(i.color.rgb * light(normalize(i.normal),i.world) * (0.65 + grain*0.70),i.world),1.);
+    let grain = noise((i.world.xz + i.world.y)*3.5);
+    let sunlight = normalize(i.normal + (grain-0.5)*vec3(0.8,0.9,-0.8));
+    return vec4(air(i.color.rgb * light(sunlight,i.world) * (0.40 + grain*1.20),i.world),1.);
 }
 
 // Each merged rectangle covers at most one chunk. Use the same world grid
@@ -220,10 +221,11 @@ fn river(p: vec2<f32>, base: vec3<f32>) -> vec3<f32> {
     let mid = (floor(p.y / 8000.)+1.) * 8000.-80.;
     let bank = abs(p.y - mid - bend) - 36. - 6.*sin(p.x*0.012)
         + 5.*(noise(p*0.08)-0.5) + 1.5*(noise(p*0.45)-0.5);
-    let ripples = mix(noise(p*vec2(0.24,1.8)) + 0.6*noise(p*vec2(0.05,0.6)),0.8,smoothstep(0.4,3.,g.sky.w));
-    let deep = mix(vec3(0.019,0.135,0.185), vec3(0.048,0.32,0.35),noise(p*0.014));
-    var water = mix(deep,vec3(0.15,0.48,0.43),smoothstep(-13.,0.,bank));
-    water += (ripples-0.8)*vec3(0.05,0.09,0.12) + 0.26*smoothstep(1.23,1.52,ripples);
+    let ripples = mix(noise(p*vec2(0.67,1.75)) + 0.6*noise(p*vec2(0.13,0.6)),0.8,smoothstep(0.4,3.,g.sky.w));
+    let deep = mix(vec3(0.041,0.134,0.212), vec3(0.073,0.265,0.345),noise(p*0.014));
+    var water = mix(deep,vec3(0.15,0.48,0.43),smoothstep(-19.,1.,bank));
+    water += (ripples-0.8)*vec3(0.05,0.09,0.12) + 0.40*smoothstep(1.24,1.52,ripples);
+    water *= mix(vec3(0.57,0.69,0.77),vec3(1.),visibility(vec3(p.x,0.,p.y),vec3(0.,1.,0.)));
     let beach = mix(vec3(0.69,0.63,0.41), base, smoothstep(0.,6.,bank));
     return mix(water,beach,smoothstep(-1.1,0.35,bank));
 }

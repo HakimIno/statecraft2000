@@ -116,6 +116,12 @@ impl Camera {
         (self.focus, self.half_height) = self.home;
     }
 
+    /// Move to a new home view, the one `reset` returns to.
+    pub fn go_home(&mut self, focus: Vec3, half_height: f32) {
+        self.home = (focus, half_height);
+        self.reset();
+    }
+
     fn half_width(&self) -> f32 {
         self.half_height * self.width as f32 / self.height as f32
     }
@@ -242,7 +248,6 @@ impl Camera {
     }
 
     /// Project a world point to pixels.
-    #[cfg(test)]
     pub fn project(&self, p: Vec3) -> (f32, f32) {
         let m = self.view_proj();
         let clip = |i: usize| m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2] + m[3][i];

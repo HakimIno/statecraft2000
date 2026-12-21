@@ -6,7 +6,7 @@ Rule-based governors for nations without a player
 
 | Concern | Rule |
 | --- | --- |
-| Ownership | The `ai` package owns no simulation state. A `Driver` holds the seats it governs and a count of admission refusals. |
+| Ownership | The `ai` package owns no simulation state. A `Driver` holds the seats it governs and a count of admission refusals. `Driver::release` gives a seat to a player. |
 | Reads | `Static`, built from a snapshot's static parts: opening land use, town blocks, rule bounds and the scenario material price. Each month, `Snapshot::view_for(governor)`, the same `View` a remote governor receives. |
 | Writes | None. It returns `Command`s that the driver submits through `Simulation::submit` under the governor's actor, for the next tick. |
 | Commands | `Borrow`, `Repay`, `SetTaxRate` (income only), `SetPermitFee`, `SetZone` and `BuildService`. They are validated like a player's and kept in history, so checkpoints replay them without the AI. |
@@ -69,6 +69,7 @@ that each rule fires and holds:
 - distinct zoned blocks
 - clinic reserves and busy crews
 - empty results for public views and ended terms
+- a released seat that stops deciding while the others continue
 
 [Term tests](../../crates/ai/tests/term.rs) check that:
 

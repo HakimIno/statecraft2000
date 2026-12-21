@@ -9,6 +9,8 @@ and [ADR 0012](../adr/0012-governor-panel-ui.md).
 Buildings use simple box geometry with shaded facades. The terrain is visual only.
 
 ```sh
+cargo run --release -p client
+cargo run --release -p client -- --menu --capture captures
 cargo run -p client -- --permit-fee 1 2000 --live
 cargo run -p client -- --permit-fee 1 2000 --hold 60,100,141
 cargo run -p client -- --permit-fee 1 2000 --capture captures
@@ -16,8 +18,10 @@ cargo run -p client -- --hold 141 --focus 500 500 --zoom 450 --capture border
 cargo run -p client -- --permit-fee 1 2000 --live --hold 30,100,141 --capture governor --panel --size 1600x1500
 ```
 
+Without a development flag the client opens the [start screen](#start-screen-and-saves).
 The panel shows warnings, then the [score](game-frame.md) with every rival's
 index. A live session stops at the end of the term and opens the term report.
+A hold past the end captures that report.
 
 With `--live`, nations 2–4 have [AI governors](ai.md) in the played session
 and in its baseline. `--spectate` seats all four and `--no-ai` seats none.
@@ -32,7 +36,7 @@ for each held tick, with the same camera, selection and lighting.
 | --- | --- |
 | Ownership | The client owns its window, GPU resources, camera, selection and visual keys. It never writes simulation state. |
 | Reads | `Snapshot::world_view()` for `structures_in_chunk` and `parcel`, plus nation summaries and developer decisions for inspection. |
-| Commands | `SetPermitFee` as the first nation's governor through `Simulation::submit`, from `--permit-fee` before tick 1 or from the panel for the next tick. A refused or rejected command-line request stops the run. Panel requests report their receipt instead. |
+| Commands | `SetPermitFee` as the player's governor through `Simulation::submit`, from `--permit-fee` before tick 1 or from the panel for the next tick. A refused or rejected command-line request stops the run. Panel requests report their receipt instead. |
 | Events | Live mode collects each step's facts and prints them as cues. The scene never reads them: it is rebuilt from each snapshot, so restored or skipped history draws the same result. |
 | Cadence | Review mode steps as fast as possible to the last held tick, then stops. Live mode paces 20 ticks per second from host wall time. |
 | Failure | No GPU adapter or window reports an error and exits non-zero. Surface loss reconfigures. Missing palette entries draw magenta. |
@@ -45,8 +49,26 @@ a frame. The [host](../../apps/client/src/host.rs) steps through the same
 `Simulation::step` as the sandbox. Each frame runs at most 8 steps. A longer
 hitch, including a hidden window that stops redrawing, slows the session
 instead of bursting. Space pauses and drops partial progress, and resuming
-measures from the next frame. F follows the selected parcel, or selects and
-follows the home nation's active project. Panning stops following.
+measures from the next frame. The panel and keys 1, 2 and 3 set 1×, 2× and
+4×, which also resumes. Speed multiplies wall time only. F follows the
+selected parcel, or selects and follows the home nation's active project.
+Panning stops following.
+
+## Start screen and saves
+
+[The menu](../../apps/client/src/menu.rs) builds games for `term_2000.toml`
+([ADR 0020](../adr/0020-game-frame.md#15b--start-screen-speed-saves-and-server-seats)).
+It lists each governed nation with its opening residents, treasury and town,
+and the three slots. Highlighting a nation moves the camera to its town. The
+chosen nation's governor is the player. The other three have AI seats in the
+played session and its baseline. Every panel command goes out as the
+player's governor.
+
+[Slots](../../apps/client/src/saves.rs) are `saves/slot-N.json`, or under
+`--saves DIR`. The panel saves while playing. Pausing opens a menu that
+saves, returns to the start screen or quits, and the term report offers
+the last two. Loading validates the checkpoint against the scenario,
+seats the AI again and rebuilds the baseline. A refused slot shows why.
 
 ## Governor panel
 
@@ -237,5 +259,9 @@ the host. For 7D it checks summaries at the review ticks, a panel fee
 reduction against the baseline (190 against 200 unmet households, one
 building against none, the same snapshot as the command-line flag), refused
 and rejected panel requests that leave the session running, and the camera
-inset. For 7E the acceptance test repeats the playable scenario end to end. GPU output
+inset. For 7E the acceptance test repeats the playable scenario end to end.
+For step 15B the [menu tests](../../apps/client/src/menu.rs) list the nations,
+towns and empty slots, keep the menu usable after a bad slot, and play a whole
+term through the start screen: nation 3 at 2×, a save, a load and 4× to the
+report. Host tests cover the chosen nation, speed and saves. GPU output
 and window input are checked manually.

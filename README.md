@@ -93,6 +93,17 @@ One host serves two remote governors in one process through the same command
 path. The run reports each client's traffic, resyncs and whether its view
 matches the host. See the [network proof](docs/systems/network.md).
 
+## Playing a term
+
+```sh
+cargo run --release -p client
+```
+
+The start screen lists the four nations. Pick one and play from 1 January
+2000 to 1 January 2021 while AI governors run the other three. Space pauses
+and opens the game menu, and keys 1, 2 and 3 set 1×, 2× and 4×. Three save
+slots live in `saves/`. See [game frame](docs/systems/game-frame.md).
+
 ## The 20-year term
 
 ```sh

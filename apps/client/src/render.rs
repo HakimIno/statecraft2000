@@ -1,9 +1,11 @@
 //! Instanced terrain patches, trees, structures and overlays. Owns no gameplay state.
+mod foliage;
 use crate::{
     camera::Camera,
     palette::Palette,
     scene::{Layer, SUN, Scene, VisualKey},
-    shadows::{self, Shadows}, terrain,
+    shadows::{self, Shadows},
+    terrain,
 };
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -44,11 +46,12 @@ struct Globals {
     focus: [f32; 4],
 }
 
-// Boundaries between the five fixed batches. Material numbers are shared with WGSL.
+// Boundaries between the six fixed batches. Material numbers are shared with WGSL.
 #[derive(Debug, Default, PartialEq)]
 pub struct Batches {
     solid: u32,
     trees: u32,
+    palms: u32,
     terrain: u32,
     overlays: u32,
 }
@@ -68,9 +71,10 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Land {
                 buildable: false, ..
             } => 2,
+            VisualKey::Palm => 12,
             VisualKey::Paving => 7,
             VisualKey::Crossing(mask) => 16 + u32::from(mask),
-            VisualKey::Brace{up,east} => 8 + u32::from(up) + 2*u32::from(east),
+            VisualKey::Brace { up, east } => 8 + u32::from(up) + 2 * u32::from(east),
             VisualKey::Road => 3,
             VisualKey::TreeShadow => 4,
             VisualKey::Apartment => 5,
@@ -87,11 +91,15 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                 .filter(|i| {
                     let group = match i.key {
                         VisualKey::Tree => 1,
+                        VisualKey::Palm => 5,
                         VisualKey::Land { .. }
                         | VisualKey::Road
                         | VisualKey::RoadWorks
                         | VisualKey::Selection => 2,
-                        VisualKey::ContactShadow | VisualKey::TreeShadow | VisualKey::Paving | VisualKey::Crossing(_) => 4,
+                        VisualKey::ContactShadow
+                        | VisualKey::TreeShadow
+                        | VisualKey::Paving
+                        | VisualKey::Crossing(_) => 4,
                         _ if i.layer == Layer::Overlay => 3,
                         _ => 0,
                     };
@@ -104,6 +112,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
     let ends = Batches {
         solid: batch(0),
         trees: batch(1),
+        palms: batch(5),
         terrain: batch(2),
         overlays: batch(3),
     };
@@ -160,43 +169,6 @@ fn grid() -> (Vec<Vertex>, Vec<u16>) {
             }
         }
     }
-    (vertices, indices)
-}
-
-/// One low-poly trunk and three overlapping, staggered crowns.
-fn tree() -> (Vec<Vertex>, Vec<u16>) {
-    let (mut vertices, mut indices) = (Vec::new(), Vec::new());
-    let mut rings = |cx: f32, cz: f32, profile: &[(f32, f32)]| {
-        let start = vertices.len() as u16;
-        for (level, &(y, radius)) in profile.iter().enumerate() {
-            for j in 0..7 {
-                let theta = (j as f32 + 0.35 * level as f32) * std::f32::consts::TAU / 7.0;
-                let (s, c) = theta.sin_cos();
-                let tilt = if y < 0.45 { -0.6 } else { level as f32 - 1.1 };
-                vertices.push(Vertex {
-                    position: [cx + radius * c, y, cz + radius * s],
-                    normal: [c, tilt, s],
-                });
-                if level > 0 {
-                    let prev = start + (level as u16 - 1) * 7;
-                    let (a, b) = (prev + j, prev + (j + 1) % 7);
-                    indices.extend([a, a + 7, b, b, a + 7, b + 7]);
-                }
-            }
-        }
-    };
-    rings(0., 0., &[(-0.1, 0.07), (0.52, 0.045)]);
-    rings(0., 0., &[(0.31, 0.), (0.54, 0.92), (0.81, 0.7), (1., 0.)]);
-    rings(
-        0.48,
-        0.13,
-        &[(0.27, 0.), (0.48, 0.61), (0.7, 0.46), (0.8, 0.)],
-    );
-    rings(
-        -0.32,
-        0.41,
-        &[(0.3, 0.), (0.53, 0.64), (0.76, 0.49), (0.86, 0.)],
-    );
     (vertices, indices)
 }
 
@@ -264,6 +236,8 @@ pub struct Renderer {
     cube: Mesh,
     grid: Mesh,
     tree: Mesh,
+    canopy: Mesh,
+    palm: Mesh,
     globals: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
@@ -356,17 +330,21 @@ impl Renderer {
                 }),
             ];
             let targets = &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(if overlay {
-                            wgpu::BlendState::ALPHA_BLENDING
-                        } else {
-                            wgpu::BlendState::REPLACE
-                        }),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })];
+                format,
+                blend: Some(if overlay {
+                    wgpu::BlendState::ALPHA_BLENDING
+                } else {
+                    wgpu::BlendState::REPLACE
+                }),
+                write_mask: wgpu::ColorWrites::ALL,
+            })];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(if overlay { "overlay" } else { "opaque" }),
-                layout: Some(if fs.is_none() { &depth_layout } else { &pipeline_layout }),
+                layout: Some(if fs.is_none() {
+                    &depth_layout
+                } else {
+                    &pipeline_layout
+                }),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some(vs),
@@ -412,7 +390,9 @@ impl Renderer {
             shadows,
             cube: Mesh::new(device, cube()),
             grid: Mesh::new(device, grid()),
-            tree: Mesh::new(device, tree()),
+            tree: Mesh::new(device, foliage::tree(false)),
+            canopy: Mesh::new(device, foliage::tree(true)),
+            palm: Mesh::new(device, foliage::palm()),
             globals,
             bind_group,
             instances: Self::instance_buffer(device, capacity),
@@ -423,9 +403,13 @@ impl Renderer {
         }
     }
 
-    /// Structures, trees, land, previews/zones, small contact shadows.
+    fn casts_shadows(camera: &Camera) -> bool {
+        camera.half_height < 620.0
+    }
+
+    /// Six colour batches plus three caster batches at district scale.
     pub fn draw_calls(camera: &Camera) -> u32 {
-        if camera.half_height < 620.0 {7} else {5}
+        if Self::casts_shadows(camera) { 9 } else { 6 }
     }
 
     pub fn instances(&self) -> u32 {
@@ -437,6 +421,8 @@ impl Renderer {
         let instances = (self.capacity * size_of::<GpuBox>()) as u64;
         let mesh = self.cube.bytes()
             + self.grid.bytes()
+            + self.palm.bytes()
+            + self.canopy.bytes()
             + self.tree.bytes()
             + (size_of::<Globals>() + terrain::GRID.len() * size_of::<f32>()) as u64;
         let targets = self.targets.as_ref().map_or(0, |t| {
@@ -516,11 +502,17 @@ impl Renderer {
             sun: [sun[0], sun[1], sun[2], 0.85],
             sky: [0.42, 0.47, 0.56, camera.metres_per_pixel()],
             ground: [0.22, 0.23, 0.27, shadows::SIZE as f32],
-            focus: [camera.focus[0],camera.focus[1],camera.focus[2],camera.half_height],
+            focus: [
+                camera.focus[0],
+                camera.focus[1],
+                camera.focus[2],
+                camera.half_height,
+            ],
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         let mut encoder = device.create_command_encoder(&Default::default());
-        if Self::draw_calls(camera) == 7 {
+        let detailed = camera.half_height < 160.0;
+        if Self::casts_shadows(camera) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("sun depth"),
                 color_attachments: &[],
@@ -532,18 +524,29 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_vertex_buffer(1, self.instances.slice(..));
             for (mesh, pipeline, range) in [
                 (&self.cube, &self.shadow_solid, 0..self.batches.solid),
-                (&self.tree, &self.shadow_tree, self.batches.solid..self.batches.trees),
+                (
+                    if detailed { &self.canopy } else { &self.tree },
+                    &self.shadow_tree,
+                    self.batches.solid..self.batches.trees,
+                ),
+                (
+                    &self.palm,
+                    &self.shadow_tree,
+                    self.batches.trees..self.batches.palms,
+                ),
             ] {
                 pass.set_pipeline(pipeline);
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
-                pass.draw_indexed(0..mesh.count,0,range);
+                pass.draw_indexed(0..mesh.count, 0, range);
             }
         }
         let targets = self.targets(device, camera.viewport());
@@ -595,16 +598,18 @@ impl Renderer {
                 0..b.solid,
                 self.cube.count,
             );
+            let canopy = if detailed { &self.canopy } else { &self.tree };
+            draw(canopy, &self.tree_pipeline, b.solid..b.trees, canopy.count);
             draw(
-                &self.tree,
+                &self.palm,
                 &self.tree_pipeline,
-                b.solid..b.trees,
-                self.tree.count,
+                b.trees..b.palms,
+                self.palm.count,
             );
             draw(
                 &self.grid,
                 &self.terrain_pipeline,
-                b.trees..b.terrain,
+                b.palms..b.terrain,
                 self.grid.count,
             );
             draw(

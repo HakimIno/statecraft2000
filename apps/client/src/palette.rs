@@ -40,21 +40,24 @@ impl Palette {
             }
         }
         for east in [true, false] {
-            for up in [true,false] {
-                map.insert(VisualKey::Brace {up,east}, srgb(0xbe762e,1.0));
+            for up in [true, false] {
+                map.insert(VisualKey::Brace { up, east }, srgb(0xbe762e, 1.0));
             }
         }
-        for mask in 0..16 { map.insert(VisualKey::Crossing(mask),srgb(0x71767c,1.0)); }
-        map.insert(VisualKey::Crane, srgb(0xe49f42,1.0));
-        map.insert(VisualKey::Paving, srgb(0xc7c5bb,1.0));
-        map.insert(VisualKey::Limestone, srgb(0xe4e2dc,1.0));
-        map.insert(VisualKey::Steel, srgb(0x485059,1.0));
-        map.insert(VisualKey::Balcony, srgb(0x566775,1.0));
+        for mask in 0..16 {
+            map.insert(VisualKey::Crossing(mask), srgb(0x71767c, 1.0));
+        }
+        map.insert(VisualKey::Crane, srgb(0xe49f42, 1.0));
+        map.insert(VisualKey::Paving, srgb(0xc7c5bb, 1.0));
+        map.insert(VisualKey::Limestone, srgb(0xe4e2dc, 1.0));
+        map.insert(VisualKey::Steel, srgb(0x485059, 1.0));
+        map.insert(VisualKey::Balcony, srgb(0x566775, 1.0));
         map.insert(VisualKey::Foundation, srgb(0x8c8a86, 1.0));
         map.insert(VisualKey::Frame, srgb(0xb4b2ac, 1.0));
         map.insert(VisualKey::Scaffold, srgb(0xd96637, 1.0));
         map.insert(VisualKey::Apartment, srgb(0xd8c8b0, 1.0));
         map.insert(VisualKey::Workplace, srgb(0x9aa7b4, 1.0));
+        map.insert(VisualKey::Palm, srgb(0x5a7837, 1.0));
         map.insert(VisualKey::Tree, srgb(0x50753a, 1.0));
         map.insert(VisualKey::TreeShadow, [0.008, 0.019, 0.022, 0.24]);
         map.insert(VisualKey::ContactShadow, [0.0, 0.0, 0.0, 0.085]);

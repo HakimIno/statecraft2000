@@ -43,7 +43,7 @@ pub fn populate(
         let patch = (hash(x / 6, z / 6) & 63) + (hash(x / 3, z / 3) & 63);
         let bank = !snapshot.map().land(cell).buildable && z % 500 >= 490;
         let density = if bank {
-            82
+            100
         } else {
             (patch + (level * 0.06) as u32).saturating_sub(53)
         };
@@ -60,14 +60,33 @@ pub fn populate(
                 continue;
             }
         }
-        let h = 5.5 + (seed >> 24) as f32 / 32.0;
+        let palm = bank && seed % 5 < 3;
+        let h = if palm { 10.5 } else { 6. } + (seed >> 24) as f32 / 32.0;
         let r = (h * 0.38).min(4.0);
         out.push(Instance {
             center: terrain::point(cx, cz),
             half: [r, h, r],
-            key: VisualKey::Tree,
+            key: if palm {
+                VisualKey::Palm
+            } else {
+                VisualKey::Tree
+            },
             layer: Layer::Opaque,
         });
+        if bank {
+            // Keep the smaller understorey in the same unoccupied parcel.
+            for j in 0..3 {
+                let theta = (seed % 100) as f32 + j as f32 * 2.4;
+                let (s, c) = theta.sin_cos();
+                let radius = 1.0 + 0.6 * c.abs();
+                out.push(Instance {
+                    center: terrain::point(cx + s * 2.2, cz + c * 2.2),
+                    half: [radius, radius * (1.45 + 0.55 * s), radius],
+                    key: VisualKey::Tree,
+                    layer: Layer::Opaque,
+                });
+            }
+        }
         out.push(Instance {
             center: [cx + h * 0.25, 0.045, cz - h * 0.15],
             half: [r * 1.6, 0.0, r * 1.3],

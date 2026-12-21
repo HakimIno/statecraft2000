@@ -1,8 +1,10 @@
 # Game frame
 
-Score, warnings and the end of the term ([ADR 0020](../adr/0020-game-frame.md)).
+Score, warnings, the end of the term, the start screen, speed, saves and
+server seats ([ADR 0020](../adr/0020-game-frame.md)).
 Source: [`score.rs`](../../crates/simulation/src/score.rs) and the client's
-[`warnings.rs`](../../apps/client/src/warnings.rs).
+[`warnings.rs`](../../apps/client/src/warnings.rs) and
+[`menu.rs`](../../apps/client/src/menu.rs).
 
 ## Score
 
@@ -49,6 +51,18 @@ The client derives warnings from the governor's own view, most urgent first:
 Fiscal warnings are red and the rest amber. Another nation's view has no
 private section, so it yields no warnings.
 
+## Start screen, speed and saves
+
+`cargo run --release -p client` opens the start screen for `term_2000.toml`.
+The player chooses a nation, and AI governors take the other three. Play runs
+at 1×, 2× or 4× and pauses on Space. Three save slots hold the played
+session's checkpoint and the player's nation. These are presentation and host
+concerns. Saves and replays hold only the checkpoint, and speed never changes
+what a step does. See the [client](client.md#start-screen-and-saves).
+
+The [loopback host](network.md) can seat AI governors for every nation and
+release a seat when a client claims it.
+
 ## Tests
 
 - [Score tests](../../crates/simulation/tests/score.rs):
@@ -61,3 +75,9 @@ private section, so it yields no warnings.
   order, and none for a healthy nation or a public view.
 - A host test plays a live term with AI rivals to the end, checks that it
   stops at `TERM_END`, and builds the report.
+- [Menu tests](../../apps/client/src/menu.rs) play a whole term from the start
+  screen with a save and a load. Host tests check the chosen nation, speed,
+  exact resumption from a save on a budget tick and refusal of damaged, foreign
+  and newer slots.
+- A [loopback test](../../apps/server/tests/loopback.rs) checks that a claimed
+  seat stops its AI while the others keep deciding.

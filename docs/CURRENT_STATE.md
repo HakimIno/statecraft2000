@@ -52,8 +52,12 @@ live play, and four AI nations finish a term headless with identical replays.
 **Step 15A (score, warnings and term end) is awaiting review.** Every nation
 has a public score of four components that starts at 50 points. The panel
 shows the score and warnings, and the live term stops on 1 January 2021 with
-a report that ranks the nations and explains the result. Step 15B (start
-screen, speed, saves and server seats) is next.
+a report that ranks the nations and explains the result. **Step 15B (start
+screen, speed, saves and server seats) is awaiting review.**
+`cargo run --release -p client` opens a start screen. The player picks a nation
+and plays the term at 1×, 2× or 4×, saving to and loading from three slots. The
+loopback host can seat AI governors until clients claim their nations, at
+protocol 10. Step 16 (art and feel) is next.
 
 ## Working assumptions
 
