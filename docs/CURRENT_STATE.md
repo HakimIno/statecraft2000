@@ -9,9 +9,9 @@ policies, active projects and completed housing. The [architecture audit](PHASE_
 records the migration, release measurements and limits. [Parcel and chunk
 queries](systems/world.md) are available. No random draws or graphics yet.
 
-Task 007 (Phase 7, [roadmap step 6](ROADMAP.md)) has not started. The proposed
-first client increment is a read-only 3D map with navigation and parcel
-selection, followed by the policy control.
+Task 007 (Phase 7, [roadmap step 6](ROADMAP.md)) has a [3D isometric
+direction](adr/0010-isometric-3d.md). Client implementation has not started.
+The [first review](PHASE_7.md) follows one parcel from proposal to occupancy.
 
 ## Working assumptions
 
