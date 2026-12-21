@@ -2,7 +2,7 @@
 //! Visual keys and dimensions are presentation choices. They never feed back
 //! into a footprint, tick or save.
 use crate::{
-    camera::{Camera, Ray, Vec3, normalize},
+    camera::{Camera, Ray, Vec3},
     land::LandCache,
     models::{CATALOG, Catalog, Facing, Model},
     terrain,
@@ -200,8 +200,7 @@ const WORKPLACE_FLOORS: u64 = 2;
 const SCAFFOLD_DEPTH: f32 = 0.8;
 const OUTLINE: f32 = 0.35;
 /// Direction toward the sun, shared with the shader.
-pub const SUN: Vec3 = [-0.72, 0.9, 0.48];
-const SHADOW_REACH: f32 = 0.45;
+pub const SUN: Vec3 = [-0.55, 0.88, 0.68];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -470,6 +469,7 @@ fn structures(
                 let floors = opening_floors(s.cell) - 1;
                 let style = match floors {
                     2 | 3 => Some(Model::Arcade),
+                    4 | 5 => Some(Model::Exchange),
                     6 | 7 => Some(Model::Office),
                     // Keep the original individually sized office blocks too.
                     _ => None,
@@ -503,12 +503,11 @@ fn structures(
             if matches!(s.state, StructureState::UnderConstruction { .. }) {
                 crate::city::crane(instances, cx, high, cz, top);
             }
-            let sun = normalize(SUN);
-            let reach = top * SHADOW_REACH / sun[1];
-            let (ox, oz) = (-sun[0] * reach, -sun[2] * reach);
+            // The sun pass supplies the cast shadow. Only soften the joint
+            // between the building footprint and the pavement here.
             instances.push(boxed(
-                [cx - f + ox.min(0.0), 0.01, cz - f + oz.min(0.0)],
-                [cx + f + ox.max(0.0), 0.03, cz + f + oz.max(0.0)],
+                [bounds.min[0] - 1.5, 0.01, bounds.min[2] - 1.5],
+                [bounds.max[0] + 1.5, 0.03, bounds.max[2] + 1.5],
                 VisualKey::ContactShadow,
                 Layer::Overlay,
             ));

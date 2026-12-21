@@ -9,6 +9,7 @@ mod governor;
 mod host;
 mod inspect;
 mod land;
+mod material_maps;
 mod menu;
 mod models;
 mod overlay;
@@ -348,7 +349,7 @@ fn capture_start(
 ) -> Result<(), Box<dyn Error>> {
     let (adapter, device, queue) = render::headless_device()?;
     let samples = render::sample_count(&adapter, render::CAPTURE_FORMAT);
-    let mut renderer = Renderer::new(&device, render::CAPTURE_FORMAT, samples);
+    let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, samples);
     let mut overlay = Overlay::new(&device, render::CAPTURE_FORMAT);
     std::fs::create_dir_all(dir)?;
     let (w, h) = camera.viewport();
@@ -388,7 +389,7 @@ fn capture_all(
     }
     let (adapter, device, queue) = render::headless_device()?;
     let samples = render::sample_count(&adapter, render::CAPTURE_FORMAT);
-    let mut renderer = Renderer::new(&device, render::CAPTURE_FORMAT, samples);
+    let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, samples);
     let mut overlay = Overlay::new(&device, render::CAPTURE_FORMAT);
     let mut governor_panel = ui::Panel::default();
     let palette = palette(no_assets);
@@ -602,7 +603,7 @@ impl Gfx {
         }
         surface.configure(&device, &config);
         let samples = render::sample_count(&adapter, config.format);
-        let renderer = Renderer::new(&device, config.format, samples);
+        let renderer = Renderer::new(&device, &queue, config.format, samples);
         let overlay = Overlay::new(&device, config.format);
         let egui_state = egui_winit::State::new(
             overlay.ctx.clone(),

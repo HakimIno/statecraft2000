@@ -144,7 +144,7 @@ pub fn run(
             ViewParams::from_camera(&camera),
             Some(cell),
         );
-        let mut renderer = Renderer::new(&device, render::CAPTURE_FORMAT, samples);
+        let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, samples);
         let mut overlay = Overlay::new(&device, render::CAPTURE_FORMAT);
         let mut panel = ui::Panel::default();
         renderer.upload(&device, &queue, review.scene(), &palette);

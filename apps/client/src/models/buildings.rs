@@ -40,11 +40,29 @@ impl Building {
         let [r, g, b] = srgb(hex);
         let start = self.vertices.len();
         let end = start + points.len();
+        // Project concrete in local metres, keeping the same texel density
+        // on vertical facades, roof decks and recessed side walls.
+        let textured =
+            matches!(class, PLASTER | STUCCO) || (hex, class) == DECK || (hex, class) == IVORY;
+        let layer = if textured { 0. } else { -1. };
+        let axis = if normal[0].abs() > 0.8 {
+            [0., 0., 1.]
+        } else {
+            [1., 0., 0.]
+        };
+        let t = normalize(cross(cross(normal, axis), normal));
+        let bitangent = cross(normal, t);
         for &position in points {
             self.vertices.push(ModelVertex {
                 position,
                 normal,
                 color: [r, g, b, class],
+                uv_layer: [
+                    crate::camera::dot(t, position) / 4.,
+                    crate::camera::dot(bitangent, position) / 4.,
+                    layer,
+                ],
+                tangent: [t[0], t[1], t[2], 1.],
             });
         }
         if end <= u16::MAX as usize + 1 {

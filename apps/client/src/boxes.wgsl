@@ -11,6 +11,9 @@ struct Globals {
 
 @group(1) @binding(0) var sun_depth: texture_depth_2d;
 @group(1) @binding(1) var sun_filter: sampler_comparison;
+@group(2) @binding(0) var albedo_ao: texture_2d_array<f32>;
+@group(2) @binding(1) var normal_rm: texture_2d_array<f32>;
+@group(2) @binding(2) var material_filter: sampler;
 
 struct VertexIn {
     @location(0) position: vec3<f32>,
@@ -65,23 +68,26 @@ fn sun_clip(world: vec3<f32>) -> vec4<f32> {
 
 fn visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
     if g.focus.w >= 620. { return 1.; }
-    let clip = sun_clip(world + n * (0.038 + g.focus.w*0.0011));
+    let clip = sun_clip(world + n * (0.024 + g.focus.w*0.00085));
     let uv = clip.xy*vec2(0.5,-0.5)+0.5;
     let fade = max(smoothstep(0.83,1.,max(abs(clip.x),abs(clip.y))),smoothstep(400.,620.,g.focus.w));
     var total = 0.;
     let offset = 0.68 / f32(textureDimensions(sun_depth).x);
     for (var j=0u; j<4u; j++) {
         let pos = uv + (vec2<f32>(f32(j & 1u), f32(j >> 1u))*2.-1.)*offset;
-        total += textureSampleCompareLevel(sun_depth, sun_filter, pos, clip.z-0.00002);
+        total += textureSampleCompareLevel(sun_depth, sun_filter, pos, clip.z-0.000009);
     }
     return mix(total * 0.25,1.,fade);
 }
 
-fn light(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
-    let vis = visibility(world, n);
+fn diffuse(n: vec3<f32>, vis: f32) -> vec3<f32> {
     let direct = max(dot(n, g.sun.xyz),0.) * g.sun.w * vis;
     let ambient = mix(g.ground.rgb, g.sky.rgb, n.y*0.5+0.5);
-    return ambient * mix(vec3(0.58,0.64,0.79),vec3(0.92),vis) + direct*vec3(1.26,1.16,1.04);
+    return ambient * mix(vec3(0.66,0.73,0.88),vec3(0.93),vis) + direct*vec3(1.28,1.15,1.01);
+}
+
+fn light(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    return diffuse(n, visibility(world, n));
 }
 
 fn air(c: vec3<f32>, pos: vec3<f32>) -> vec3<f32> {
@@ -167,12 +173,14 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     return vec4(air(c * light(n,i.world) * occlusion,i.world), i.color.a);
 }
 
-// Building models carry their own geometry and flat material colours.
+// All models use a shared array of mipmapped materials.
 // Instances hold the turned bounds' centre and a quarter turn in `kind`.
 struct ModelIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    @location(7) shade: vec4<f32>, // linear rgb, surface: 0 plain, 1 kit wall, 2 glass, 3 plaster, 4 trim, 5 tile, 6 stucco
+    @location(7) shade: vec4<f32>, // linear rgb, surface: 0 plain, 1 kit wall, 2 glass, 3 plaster, 4 trim, 5 tile, 6 stucco, 7 modular brick
+    @location(8) uv_layer: vec3<f32>,
+    @location(9) tangent: vec4<f32>,
     @location(2) center: vec3<f32>,
     @location(3) contact: f32,
     @location(4) half_size: vec3<f32>,
@@ -191,6 +199,8 @@ struct ModelOut {
     @location(6) local: vec3<f32>,  // model space, before the turn
     @location(7) facade: vec3<f32>, // model-space normal
     @location(8) @interpolate(flat) extent: vec3<f32>, // model-space half size
+    @location(9) uv_layer: vec3<f32>,
+    @location(10) tangent: vec4<f32>,
 };
 
 // Matches `Facing::rotate`: the front turns from +Z toward +X, -Z, -X.
@@ -215,7 +225,7 @@ fn vs_model(v: ModelIn) -> ModelOut {
     let extent = select(v.half_size, v.half_size.zyx, (v.kind & 1u) == 1u);
     return ModelOut(g.view_proj * vec4(world, 1.), turn(v.normal, v.kind), v.color, world,
                     v.shade, hash(v.center.xz), v.position.y + v.half_size.y,
-                    v.position, v.normal, extent);
+                    v.position, v.normal, extent, v.uv_layer, vec4(turn(v.tangent.xyz,v.kind), v.tangent.w));
 }
 
 // The kit's side and back walls are blank party walls. A quiet grid of whole
@@ -236,37 +246,83 @@ fn party_windows(i: ModelOut, c: vec3<f32>) -> vec3<f32> {
     return mix(vec3(0.038,0.078,0.105),vec3(0.16,0.24,0.28),i.seed) * (0.8 + 0.4*pane + 0.15*uv.y);
 }
 
+// Orthographic view direction, taken from the depth row of the camera matrix.
+fn eye_direction() -> vec3<f32> {
+    return -normalize(vec3(g.view_proj[0].z,g.view_proj[1].z,g.view_proj[2].z));
+}
+
+fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
+    let along = select(i.local.x,i.local.z,abs(i.facade.x)>0.5);
+    let pane = hash(vec2(floor(along/1.5),floor(i.height/3.)) + i.seed*41.);
+    let level = fract(i.height/3.);
+    let blind = pane > 0.72 && level > 0.58 && level < 0.85;
+    let inside = select(vec3(0.012,0.026,0.032),vec3(0.23,0.19,0.13),blind);
+    let view = eye_direction();
+    let ray = reflect(-view,n);
+    let fresnel = 0.12+0.88*pow(1.-clamp(dot(n,view),0.,1.),5.);
+    // Approximate the reflected skyline in world space. Higher panes see more sky.
+    let u = dot(i.world.xz,vec2(-ray.z,ray.x));
+    let horizon = 3.+12.*hash(vec2(floor(u/5.),i.seed));
+    let sky = smoothstep(horizon-2.,horizon+5.,i.height);
+    let env = mix(vec3(0.075,0.14,0.17),vec3(0.41,0.63,0.79),sky);
+    let reflection = env*(0.63+0.58*pane+0.29*n.z+0.35*noise(vec2(u,i.height)*0.3));
+    let glare = pow(max(dot(ray,g.sun.xyz),0.),80.)*vis;
+    return vec3(1.,0.85,0.69)*glare + inside*(0.58+0.38*vis) + reflection*(fresnel+0.13)*(0.7+0.3*vis);
+}
+
 @fragment
 fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let layer = i32(round(i.uv_layer.z));
+    let uv = i.uv_layer.xy;
+    // Sample before divergent material branches so derivatives select the right mip.
+    let base = textureSample(albedo_ao,material_filter,uv,max(layer,0));
+    let detail = textureSample(normal_rm,material_filter,uv,max(layer,0));
     if missing(i.color) { return i.color; }
-    var n = normalize(i.normal);
-    if !front { n = -n; }
-    var c = i.shade.rgb;
+    let geometric = normalize(i.normal)*select(-1.,1.,front);
+    let vis = visibility(i.world,geometric);
     let surface = u32(round(i.shade.a));
-    if surface == 1u || surface == 3u || surface == 6u {
-        c = facade_color(i.seed, surface != 6u);
-        c *= 0.92 + 0.12*noise(i.world.xz*1.7 + i.world.y*0.9);
-        if surface == 1u { c = party_windows(i, c); }
-    } else if surface == 2u {
-        let along = select(i.local.x, i.local.z, abs(i.facade.x) > 0.5);
-        let pane = hash(vec2(floor(along*0.7),floor(i.height/3.)) + i.seed*19.);
-        let sky = 0.63 + 0.22*n.z + 0.44*i.height/(2.*i.extent.y)
-                  + 0.23*noise(vec2(along*0.28,i.height*0.45));
-        c = mix(vec3(0.038,0.078,0.105),vec3(0.16,0.24,0.28),i.seed) * sky * (0.8+0.4*pane);
-        let level = fract(i.height/3.);
-        let blind = hash(vec2(floor(along/1.5), floor(i.height/3.)) + i.seed*41.);
-        if blind > 0.72 && level > 0.58 && level < 0.85 {
-            c = mix(c,vec3(0.39,0.37,0.31),0.46);
-        }
+    let contact = mix(0.56,1.,smoothstep(0.,2.7,i.height));
+    if surface == 2u {
+        return vec4(air(glazing(i,geometric,vis)*contact,i.world),1.);
+    }
+    var c = i.shade.rgb;
+    if surface == 1u || surface == 7u {
+        // Keep the brick bond and mortar visible under the district tint.
+        let tint = mix(vec3(1.6,1.2,0.93),vec3(3.05,4.2,5.15),i.seed);
+        c = base.rgb*tint;
+        if surface == 1u { c = party_windows(i,c); }
+    } else if surface == 3u || surface == 6u {
+        c = facade_color(i.seed,surface != 6u)*(0.42+base.rgb*2.55);
     } else if surface == 4u {
         if i.seed < 0.28 { c = vec3(0.12,0.21,0.21); }
         if i.seed > 0.72 { c = vec3(0.22,0.13,0.075); }
     } else if surface == 5u {
         if i.seed < 0.35 { c = vec3(0.11,0.16,0.19); }
         c *= 0.82 + 0.32*noise(i.local.xz*4.);
+    } else if layer >= 0 {
+        c = mix(c,base.rgb*1.6,0.64);
     }
-    let occlusion = clamp(0.60 + i.height*0.13, 0.60, 1.);
-    return vec4(air(c * light(n, i.world) * occlusion, i.world), 1.);
+    var n = geometric;
+    var ao = 1.;
+    var rough = 0.8;
+    var metal = 0.;
+    if layer >= 0 {
+        let t = normalize(i.tangent.xyz - geometric*dot(i.tangent.xyz,geometric));
+        let b = cross(geometric,t)*i.tangent.w;
+        let xy = detail.rg*2.-1.;
+        n = normalize(t*xy.x+b*xy.y+geometric*sqrt(max(0.01,1.-dot(xy,xy))));
+        ao = base.a;
+        rough = clamp(detail.b,0.15,1.);
+        metal = detail.a;
+    }
+    let view = eye_direction();
+    let h = normalize(g.sun.xyz + view);
+    let spec = pow(max(dot(n,h),0.),mix(160.,5.,rough*rough));
+    let f0 = mix(vec3(0.04),c,metal);
+    let sun = spec*vis*max(0.,dot(g.sun.xyz,n))*(1.-rough)*3.;
+    let ambient = vec3(0.32,0.46,0.6)*(0.3+0.5*n.y)*(1.-rough*0.8);
+    let lit = c*(1.-metal)*diffuse(n,vis) + f0*(sun+ambient);
+    return vec4(air(lit*ao*contact,i.world),1.);
 }
 
 fn tree_vertex(v: VertexIn) -> VertexOut {
@@ -412,6 +468,11 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
         }
         c *= 0.88+0.22*noise(pos*3.);
         return vec4(air(c*light(normalize(i.normal),i.world),i.world),1.);
+    }
+    if i.kind == 13u {
+        let edge = abs(i.local.xz)-i.size.xz+1.5;
+        let d = length(max(edge,vec2(0.)))+min(max(edge.x,edge.y),0.);
+        return vec4(i.color.rgb,i.color.a*(1.-smoothstep(-0.6,1.5,d)));
     }
     if i.kind == 4u {
         let uv = i.local.xz / i.size.xz;

@@ -1,12 +1,11 @@
 //! Building meshes, including the [Downtown City pack](../../../assets/README.md).
-//! Only geometry is read. Each glTF material becomes a flat colour class in
-//! the art direction's warm plaster, pale concrete and dark glass. Textures
-//! and interiors behind the glass are skipped. Model choice and facing are
-//! presentation only: they never reach a footprint, tick or save.
+//! Shared materials follow the GLB image references. Assemblies keep the
+//! original module pivots until the whole building is centred for placement.
 use crate::camera::Vec3;
 use std::sync::LazyLock;
 
 mod buildings;
+mod kit;
 
 /// Visual model key. Independent of entity, structure and definition IDs.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, PartialOrd, Ord)]
@@ -21,10 +20,13 @@ pub enum Model {
     TwinTower,
     Arcade,
     Office,
+    Mansard,
+    Lofts,
+    Exchange,
 }
 
 impl Model {
-    pub const ALL: [Model; 8] = [
+    pub const ALL: [Model; 11] = [
         Self::LowRise,
         Self::MidRise,
         Self::Villas,
@@ -33,19 +35,25 @@ impl Model {
         Self::TwinTower,
         Self::Arcade,
         Self::Office,
+        Self::Mansard,
+        Self::Lofts,
+        Self::Exchange,
     ];
 
     /// Mix styles within each height band, including new five-floor projects.
     pub fn home(floors: u64, cell: game_core::grid::Cell) -> Self {
         let (x, z) = cell.coordinates();
-        let variant = (x.wrapping_mul(0x9e3779b9) ^ z.wrapping_mul(0x85ebca6b)) % 3;
+        let hash = x.wrapping_mul(0x9e3779b9) ^ z.wrapping_mul(0x85ebca6b);
+        let variant = (hash >> 8) % 4;
         match (floors <= 5, variant) {
             (true, 0) => Self::LowRise,
-            (true, 1) => Self::Villas,
-            (true, _) => Self::Garden,
+            (true, 1) => Self::Mansard,
+            (true, 2) => Self::Garden,
+            (true, _) => Self::Villas,
             (false, 0) => Self::MidRise,
             (false, 1) => Self::Crescent,
-            (false, _) => Self::TwinTower,
+            (false, 2) => Self::TwinTower,
+            (false, _) => Self::Lofts,
         }
     }
 
@@ -63,6 +71,9 @@ impl Model {
             Self::TwinTower => buildings::twin_tower(),
             Self::Arcade => buildings::arcade(),
             Self::Office => buildings::office(),
+            Self::Mansard => kit::mansard(),
+            Self::Lofts => kit::lofts(),
+            Self::Exchange => kit::exchange(),
         }
     }
 }
@@ -97,6 +108,7 @@ pub const PLAIN: f32 = 0.0;
 /// Facade walls take a per-building tint.
 pub const WALL: f32 = 1.0;
 pub const GLASS: f32 = 2.0;
+const MODULAR_BRICK: f32 = 7.;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -105,6 +117,9 @@ pub struct ModelVertex {
     pub normal: [f32; 3],
     /// Linear RGB and the shading class in alpha.
     pub color: [f32; 4],
+    /// TEXCOORD_0 and shared layer (-1 for an untextured finish).
+    pub uv_layer: [f32; 3],
+    pub tangent: [f32; 4],
 }
 
 /// Centred on its bounds, so an instance's box is also its placement.
@@ -160,7 +175,7 @@ fn srgb(hex: u32) -> [f32; 3] {
     [c(16), c(8), c(0)]
 }
 
-/// Flat colour and class by glTF material name. `None` drops the primitive:
+/// Tint and class by glTF material name. `None` drops the primitive:
 /// interiors sit behind glass that the client draws opaque.
 fn material(name: &str) -> Option<([f32; 3], f32)> {
     Some(match name {
@@ -169,6 +184,8 @@ fn material(name: &str) -> Option<([f32; 3], f32)> {
         "MI_Trim_MetalConcrete" | "MI_Concrete" => (srgb(0xb9b5ab), PLAIN),
         "MI_Trim_Dark" => (srgb(0x4b525a), PLAIN),
         "MI_Trim_Green" => (srgb(0x56645c), PLAIN),
+        "MI_Ornaments" => (srgb(0xbdbfba), PLAIN),
+        "MI_Roof_Slate" => (srgb(0x485b67), PLAIN),
         "MI_Asphalt" => (srgb(0x5b5c5a), PLAIN),
         "MI_Glass" => (srgb(0x1d2a33), GLASS),
         n if n.starts_with("MI_FakeInterior") || n.starts_with("MI_Interior") => return None,
@@ -177,7 +194,50 @@ fn material(name: &str) -> Option<([f32; 3], f32)> {
     })
 }
 
+/// Match each material's URI triplet to the baked arrays, independent of
+/// the module directory depth and local texture indices.
+fn texture_layer(material: &gltf::Material) -> Result<f32, String> {
+    let pbr = material.pbr_metallic_roughness();
+    let Some(color) = pbr.base_color_texture() else {
+        return Ok(-1.);
+    };
+    let normal = material.normal_texture().ok_or("missing normal texture")?;
+    let orm = pbr
+        .metallic_roughness_texture()
+        .ok_or("missing ORM texture")?;
+    if [color.tex_coord(), normal.tex_coord(), orm.tex_coord()] != [0; 3] {
+        return Err("unsupported UV set".into());
+    }
+    let maps = [color.texture(), normal.texture(), orm.texture()];
+    crate::material_maps::SETS
+        .iter()
+        .position(|(base, detail)| {
+            let names = [
+                format!("t_{base}_basecolor.png"),
+                format!("t_{detail}_normal.png"),
+                format!("t_{detail}_orm.png"),
+            ];
+            maps.iter().zip(names).all(|(tex, name)| {
+                matches!(tex.source().source(),
+            gltf::image::Source::Uri {uri,..} if uri.rsplit('/').next()==Some(name.as_str()))
+            })
+        })
+        .map(|i| i as f32)
+        .ok_or_else(|| format!("unknown texture set for {:?}", material.name()))
+}
+
+#[derive(Default)]
+struct Part {
+    vertices: Vec<ModelVertex>,
+    indices: Vec<u16>,
+}
+
 fn mesh(bytes: &[u8]) -> Result<ModelMesh, String> {
+    let part = read_part(bytes)?;
+    centred(part.vertices, part.indices)
+}
+
+fn read_part(bytes: &[u8]) -> Result<Part, String> {
     let gltf = gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
     let blob = gltf.blob.as_deref().ok_or("no binary chunk")?;
     let mut nodes = gltf.nodes().filter(|n| n.mesh().is_some());
@@ -209,12 +269,25 @@ fn mesh(bytes: &[u8]) -> Result<ModelMesh, String> {
         });
         let positions = reader.read_positions().ok_or("missing positions")?;
         let normals = reader.read_normals().ok_or("missing normals")?;
+        let layer = texture_layer(&primitive.material())?;
+        let uv = reader.read_tex_coords(0).ok_or("missing UVs")?.into_f32();
+        let mut tangents = reader.read_tangents();
         let base = vertices.len() as u32;
-        for (position, normal) in positions.zip(normals) {
+        for ((position, normal), [u, v]) in positions.zip(normals).zip(uv) {
+            let tangent = if layer < 0. {
+                [0.; 4]
+            } else {
+                tangents
+                    .as_mut()
+                    .and_then(Iterator::next)
+                    .ok_or("missing tangent frame")?
+            };
             vertices.push(ModelVertex {
                 position,
                 normal,
                 color: [rgb[0], rgb[1], rgb[2], class],
+                uv_layer: [u, v, layer],
+                tangent,
             });
         }
         let read = reader.read_indices().ok_or("missing indices")?;
@@ -226,7 +299,7 @@ fn mesh(bytes: &[u8]) -> Result<ModelMesh, String> {
             indices.push(index);
         }
     }
-    centred(vertices, indices)
+    Ok(Part { vertices, indices })
 }
 
 fn centred(mut vertices: Vec<ModelVertex>, indices: Vec<u16>) -> Result<ModelMesh, String> {
@@ -245,7 +318,7 @@ fn centred(mut vertices: Vec<ModelVertex>, indices: Vec<u16>) -> Result<ModelMes
     for v in vertices.iter().filter(|v| {
         matches!(
             v.color[3],
-            WALL | buildings::PLASTER | buildings::STUCCO | GLASS
+            WALL | MODULAR_BRICK | buildings::PLASTER | buildings::STUCCO | GLASS
         )
     }) {
         for a in 0..3 {
@@ -283,7 +356,10 @@ mod tests {
         let catalog = Catalog::load().unwrap();
         for model in Model::ALL {
             let mesh = catalog.mesh(model);
-            let kit = matches!(model, Model::LowRise | Model::MidRise);
+            let kit = matches!(
+                model,
+                Model::LowRise | Model::MidRise | Model::Mansard | Model::Lofts | Model::Exchange
+            );
             let min_triangles = if kit { 1000 } else { 500 };
             assert!(mesh.indices.len() >= 3 * min_triangles, "{model:?}");
             assert_eq!(mesh.indices.len() % 3, 0);
@@ -308,11 +384,10 @@ mod tests {
                 assert!((0..3).all(|a| v.position[a].abs() <= mesh.half[a] + 1e-4));
             }
             assert!(mesh.vertices.iter().any(|v| v.color[3] == GLASS));
-            assert!(
-                mesh.vertices
-                    .iter()
-                    .any(|v| matches!(v.color[3], WALL | buildings::PLASTER | buildings::STUCCO))
-            );
+            assert!(mesh.vertices.iter().any(|v| matches!(
+                v.color[3],
+                WALL | MODULAR_BRICK | buildings::PLASTER | buildings::STUCCO
+            )));
             if kit {
                 continue;
             }
@@ -345,11 +420,16 @@ mod tests {
         };
         assert_eq!(
             styles(5),
-            BTreeSet::from([Model::LowRise, Model::Villas, Model::Garden])
+            BTreeSet::from([Model::LowRise, Model::Villas, Model::Garden, Model::Mansard])
         );
         assert_eq!(
             styles(6),
-            BTreeSet::from([Model::MidRise, Model::Crescent, Model::TwinTower])
+            BTreeSet::from([
+                Model::MidRise,
+                Model::Crescent,
+                Model::TwinTower,
+                Model::Lofts
+            ])
         );
     }
 

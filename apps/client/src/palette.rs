@@ -67,7 +67,7 @@ impl Palette {
         map.insert(VisualKey::Palm, srgb(0x5a7837, 1.0));
         map.insert(VisualKey::Tree, srgb(0x50753a, 1.0));
         map.insert(VisualKey::TreeShadow, [0.008, 0.019, 0.022, 0.24]);
-        map.insert(VisualKey::ContactShadow, [0.0, 0.0, 0.0, 0.085]);
+        map.insert(VisualKey::ContactShadow, [0.01, 0.018, 0.025, 0.34]);
         map.insert(VisualKey::Selection, srgb(0xf2f2ee, 1.0));
         map.insert(VisualKey::Road, srgb(0x5d5f61, 1.0));
         map.insert(VisualKey::RoadWorks, srgb(0xa3815a, 1.0));
