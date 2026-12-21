@@ -1,12 +1,17 @@
 //! Territory tiles merged into rectangles per chunk. Land is immutable for a
 //! session, so each chunk is meshed once on first sight and then reused.
+//! Roads and zones change with commands. Their meshes are reused while the
+//! snapshot shares the same land-use chunk.
 use crate::scene::{Instance, Layer, VisualKey, boxed};
 use game_core::{
     NationId,
-    grid::{CELL_METRES, CHUNK_COUNT, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell},
+    grid::{CELL_METRES, CHUNK_COUNT, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse},
 };
-use simulation::WorldMap;
+use simulation::{LandChunk, LandUse, WorldMap};
 use std::sync::Arc;
+
+const ROAD_TOP: f32 = 0.06;
+const ZONE_TINT: (f32, f32) = (0.004, 0.02);
 
 const LAND_DEPTH: f32 = 0.5;
 const SIDE: usize = CHUNK_SIDE as usize;
@@ -33,7 +38,7 @@ fn key(map: &WorldMap, nations: &[NationId], cell: Cell) -> VisualKey {
     }
 }
 
-fn chunk_origin(chunk: usize) -> (u32, u32) {
+pub(crate) fn chunk_origin(chunk: usize) -> (u32, u32) {
     let (cx, cz) = (
         chunk as u32 % CHUNKS_PER_SIDE,
         chunk as u32 / CHUNKS_PER_SIDE,
@@ -45,13 +50,18 @@ fn chunk_origin(chunk: usize) -> (u32, u32) {
 /// while every cell in the next row matches.
 pub fn rectangles(map: &WorldMap, nations: &[NationId], chunk: usize) -> Vec<Rect> {
     let (ox, oz) = chunk_origin(chunk);
-    let keys: Vec<VisualKey> = (0..SIDE * SIDE)
+    let keys: Vec<Option<VisualKey>> = (0..SIDE * SIDE)
         .map(|i| {
             let cell = Cell::new(ox + (i % SIDE) as u32, oz + (i / SIDE) as u32);
-            key(map, nations, cell.expect("chunk inside map"))
+            Some(key(map, nations, cell.expect("chunk inside map")))
         })
         .collect();
-    let mut used = vec![false; SIDE * SIDE];
+    merge(&keys)
+}
+
+/// Greedy merge of a chunk's row-major keys. Cells without a key are skipped.
+fn merge(keys: &[Option<VisualKey>]) -> Vec<Rect> {
+    let mut used: Vec<bool> = keys.iter().map(Option::is_none).collect();
     let mut out = Vec::new();
     for z in 0..SIDE {
         for x in 0..SIDE {
@@ -60,6 +70,7 @@ pub fn rectangles(map: &WorldMap, nations: &[NationId], chunk: usize) -> Vec<Rec
             }
             let k = keys[z * SIDE + x];
             let same = |x: usize, z: usize| !used[z * SIDE + x] && keys[z * SIDE + x] == k;
+            let k = k.expect("unused cells have keys");
             let mut w = 1;
             while x + w < SIDE && same(x + w, z) {
                 w += 1;
@@ -101,17 +112,66 @@ fn instances(map: &WorldMap, nations: &[NationId], chunk: usize) -> Arc<[Instanc
         .collect()
 }
 
-pub struct LandCache(Vec<Option<Arc<[Instance]>>>);
+/// Roads as low slabs and residential zones as a translucent tint.
+fn plan_instances(data: &LandChunk, chunk: usize) -> Arc<[Instance]> {
+    let (ox, oz) = chunk_origin(chunk);
+    let m = CELL_METRES as f32;
+    let keys: Vec<Option<VisualKey>> = (0..SIDE * SIDE)
+        .map(|offset| match data.at(offset) {
+            CellUse::Unzoned => None,
+            CellUse::Road => Some(VisualKey::Road),
+            CellUse::Residential => Some(VisualKey::Residential),
+        })
+        .collect();
+    merge(&keys)
+        .into_iter()
+        .map(|r| {
+            let x = |c: u32| (ox + c) as f32 * m;
+            let z = |c: u32| (oz + c) as f32 * m;
+            let (y0, y1, layer) = match r.key {
+                VisualKey::Road => (0.0, ROAD_TOP, Layer::Opaque),
+                _ => (ZONE_TINT.0, ZONE_TINT.1, Layer::Overlay),
+            };
+            boxed([x(r.x0), y0, z(r.z0)], [x(r.x1), y1, z(r.z1)], r.key, layer)
+        })
+        .collect()
+}
+
+type PlanEntry = (Arc<LandChunk>, Arc<[Instance]>);
+
+pub struct LandCache {
+    territory: Vec<Option<Arc<[Instance]>>>,
+    /// Keyed by the snapshot's shared chunk, so a changed chunk remeshes once.
+    plan: Vec<Option<PlanEntry>>,
+}
 
 impl Default for LandCache {
     fn default() -> Self {
-        Self(vec![None; CHUNK_COUNT])
+        Self {
+            territory: vec![None; CHUNK_COUNT],
+            plan: vec![None; CHUNK_COUNT],
+        }
     }
 }
 
 impl LandCache {
     pub fn chunk(&mut self, map: &WorldMap, nations: &[NationId], chunk: usize) -> &[Instance] {
-        self.0[chunk].get_or_insert_with(|| instances(map, nations, chunk))
+        self.territory[chunk].get_or_insert_with(|| instances(map, nations, chunk))
+    }
+
+    /// Roads and zones of one chunk. Empty where nothing is planned.
+    pub fn plan(&mut self, land: &LandUse, chunk: usize) -> &[Instance] {
+        let Some(data) = land.chunk(chunk) else {
+            return &[];
+        };
+        let entry = &mut self.plan[chunk];
+        if entry
+            .as_ref()
+            .is_none_or(|(held, _)| !Arc::ptr_eq(held, data))
+        {
+            *entry = Some((Arc::clone(data), plan_instances(data, chunk)));
+        }
+        &entry.as_ref().expect("filled above").1
     }
 }
 
@@ -181,6 +241,41 @@ mod tests {
             })
             .collect();
         assert_eq!(corner, BTreeSet::from([0, 1, 2, 3]));
+    }
+
+    #[test]
+    fn roads_and_zones_mesh_per_chunk_and_remesh_only_after_a_change() {
+        let mut sim = Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let before = sim.snapshot();
+        let chunk = Cell::new(70, 100).unwrap().chunk_address().0;
+        let mut cache = LandCache::default();
+        let first = cache.plan(before.land_use(), chunk).to_vec();
+        let roads = first.iter().filter(|i| i.key == VisualKey::Road).count();
+        let zones = first.iter().filter(|i| i.key == VisualKey::Residential);
+        // Gap columns merge into full-height slabs, rows into pieces between
+        // them. One zoned block is a single tint.
+        assert!((1..40).contains(&roads), "{roads}");
+        assert_eq!(zones.count(), 1);
+        let ptr = cache.plan(before.land_use(), chunk).as_ptr();
+        assert_eq!(ptr, cache.plan(before.land_use(), chunk).as_ptr());
+        assert!(cache.plan(before.land_use(), 0).is_empty(), "no plan there");
+        let governor = game_core::commands::ActorId(101.try_into().unwrap());
+        let request = game_core::commands::Request {
+            sequence: 1,
+            execute_at: game_core::Tick::ZERO.next().unwrap(),
+            command: game_core::commands::Command::BuildRoad {
+                nation: NationId::new(1).unwrap(),
+                min: Cell::new(70, 120).unwrap(),
+                max: Cell::new(70, 125).unwrap(),
+            },
+        };
+        sim.submit(governor, request).unwrap();
+        sim.step().unwrap();
+        let after = sim.snapshot();
+        let changed = Cell::new(70, 120).unwrap().chunk_address().0;
+        let n = cache.plan(after.land_use(), changed).len();
+        assert!(n > 0);
+        assert_eq!(cache.plan(before.land_use(), changed).len() + 1, n);
     }
 
     #[test]

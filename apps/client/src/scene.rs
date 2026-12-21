@@ -7,7 +7,7 @@ use crate::{
 };
 use game_core::{
     Tick,
-    grid::{CELL_METRES, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, WorldPosition},
+    grid::{Area, CELL_METRES, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, WorldPosition},
 };
 use simulation::{Snapshot, StructureId, StructureState, WorldView};
 
@@ -26,6 +26,11 @@ pub enum VisualKey {
     Workplace,
     ContactShadow,
     Selection,
+    Road,
+    /// Translucent tint over residential zones.
+    Residential,
+    /// The rectangle a map tool would change.
+    Preview,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -387,6 +392,8 @@ pub fn build(
     for &chunk in &params.chunks {
         let tiles = land.chunk(snapshot.map(), snapshot.nations(), chunk);
         scene.instances.extend_from_slice(tiles);
+        let plan = land.plan(snapshot.land_use(), chunk);
+        scene.instances.extend_from_slice(plan);
         structures(&view, chunk, params.detail, &mut scene);
     }
     if let Some(cell) = selected {
@@ -407,6 +414,18 @@ pub fn build(
         }
     }
     scene
+}
+
+/// Outline and tint the cells a map tool is about to change.
+pub fn preview(scene: &mut Scene, area: Area) {
+    let (x0, z0) = cell_origin(area.min());
+    let (x1, z1) = cell_origin(area.max());
+    scene.instances.push(boxed(
+        [x0, 0.07, z0],
+        [x1 + LOT, 0.09, z1 + LOT],
+        VisualKey::Preview,
+        Layer::Overlay,
+    ));
 }
 
 /// Convert a ground point in metres to a cell. Off-map points are rejected.

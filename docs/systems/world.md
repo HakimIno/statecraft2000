@@ -20,7 +20,8 @@ Terrain elevation remains future work.
 ## Local queries
 
 Use [Snapshot::world_view](../../crates/simulation/src/world_view.rs) at a
-completed tick. `parcel(cell)` returns immutable land and an optional occupant.
+completed tick. `parcel(cell)` returns immutable land, an optional occupant,
+its planned [road or zone](land-use.md) and whether a road reaches it.
 One parcel currently covers one cell. `structures_in_chunk(index)` visits
 all nations in ID order. For each nation it yields opening structures, then
 completed buildings, each in local row-major order, then the active project if

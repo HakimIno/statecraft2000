@@ -1,10 +1,12 @@
 //! Yearly population and housing report for the 20-year term.
 //! `cargo run --release -p simulation --example term_report [FEE]` lowers
-//! nation 1's permit fee to FEE at tick 1 when given.
+//! nation 1's permit fee to FEE at tick 1 when given. With `ZONE=1`, nation 1
+//! also zones the empty southern half of its town at tick 1.
 use game_core::{
     Tick,
     calendar::{Date, TERM_END},
-    commands::{ActorId, Command, Request},
+    commands::{ActorId, Command, Request, Zone},
+    grid::Cell,
 };
 use simulation::{Simulation, TERM_SCENARIO};
 
@@ -20,6 +22,20 @@ fn main() {
             command: Command::SetPermitFee {
                 nation: home,
                 fee_minor: fee.parse().expect("fee in minor units"),
+            },
+        };
+        sim.submit(ActorId(governor), request).expect("admitted");
+    }
+    if std::env::var("ZONE").is_ok_and(|z| z == "1") {
+        let governor = snapshot.nation(home).unwrap().governor.unwrap();
+        let request = Request {
+            sequence: 2,
+            execute_at: Tick::ZERO.next().unwrap(),
+            command: Command::SetZone {
+                nation: home,
+                min: Cell::new(60, 100).unwrap(),
+                max: Cell::new(99, 119).unwrap(),
+                zone: Zone::Residential,
             },
         };
         sim.submit(ActorId(governor), request).expect("admitted");

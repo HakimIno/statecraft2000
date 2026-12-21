@@ -15,7 +15,7 @@ received, resyncs and whether each view matches the host.
 | Concern | Rule |
 | --- | --- |
 | Ownership | [Host](../../apps/server/src/lib.rs) owns connections, credentials and pacing calls. Simulation owns admission, execution and [view filtering](../../crates/simulation/src/export.rs). [Network](../../crates/network/src/lib.rs) owns envelopes, codec, deltas and the client's copy. |
-| Version | Protocol 2 adds residents and cohorts to nation views. Other versions are refused. |
+| Version | Protocol 3. Version 2 added residents and cohorts; version 3 adds roads and zones as land rows in views and deltas, and the map commands. Other versions are refused. |
 | Messages to host | `Hello { credential }`, `Submit(Request)`, `Resync { welcome }`. |
 | Messages to client | `Welcome { actor, scenario }`, `Refused`, `Admission`, `Receipt`, `Baseline(View)`, `Delta`. |
 | Identity | Only the host's credential map binds an actor. Unknown credentials, requests before hello and a second hello are refused. |

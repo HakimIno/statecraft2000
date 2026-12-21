@@ -155,7 +155,28 @@ fn invalid_population_definitions_fail_at_load_time() {
 
 #[test]
 fn site_areas_rank_owned_buildable_cells_nearest_the_town() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    // The term scenario uses zoning. Swap it for site areas, as in step 10.
+    let mut text = TERM_SCENARIO.to_string();
+    let start = text.find("# Developers build only").unwrap();
+    let end = text.find("# Opening homes").unwrap();
+    text.replace_range(start..end, "");
+    for (actor, x, z) in [
+        (201, 40, 60),
+        (202, 540, 60),
+        (203, 40, 560),
+        (204, 540, 560),
+    ] {
+        text = text.replacen(
+            &format!("actor = {actor}\n"),
+            &format!(
+                "actor = {actor}\nsite_area = {{ min = [{x}, {z}], end = [{}, {}], risk_minor = 1000 }}\n",
+                x + 100,
+                z + 100
+            ),
+            1,
+        );
+    }
+    let mut sim = Simulation::from_toml(&text, None).unwrap();
     lower_fee(&mut sim, 2000);
     run_to(&mut sim, 3_500);
     let s = sim.snapshot();

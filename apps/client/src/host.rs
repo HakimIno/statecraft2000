@@ -14,6 +14,15 @@ pub struct FeeChange {
     pub fee_minor: u64,
 }
 
+impl FeeChange {
+    pub fn command(self) -> Command {
+        Command::SetPermitFee {
+            nation: self.nation,
+            fee_minor: self.fee_minor,
+        }
+    }
+}
+
 /// Where a player request stands. Only the simulation decides the outcome.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Status {
@@ -28,7 +37,7 @@ pub enum Status {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PlayerRequest {
     pub sequence: u64,
-    pub change: FeeChange,
+    pub command: Command,
     pub submitted_at: Tick,
     pub execute_at: Tick,
     pub status: Status,
@@ -68,8 +77,12 @@ impl Host {
         &self.requests
     }
 
-    /// Submit for the next tick through `Simulation::submit`.
     pub fn submit_fee(&mut self, change: FeeChange) -> Result<Status, String> {
+        self.submit(change.command())
+    }
+
+    /// Submit for the next tick through `Simulation::submit`.
+    pub fn submit(&mut self, command: Command) -> Result<Status, String> {
         let actor = self.actor.ok_or("scenario has no governor")?;
         let tick = self.session.snapshot().tick();
         let sequence = self
@@ -80,10 +93,7 @@ impl Host {
         let request = Request {
             sequence,
             execute_at,
-            command: Command::SetPermitFee {
-                nation: change.nation,
-                fee_minor: change.fee_minor,
-            },
+            command,
         };
         let status = match self.session.submit(actor, request) {
             Ok(_) => Status::Queued,
@@ -91,7 +101,7 @@ impl Host {
         };
         self.requests.push(PlayerRequest {
             sequence,
-            change,
+            command,
             submitted_at: tick,
             execute_at,
             status,
@@ -216,6 +226,10 @@ impl Live {
     }
 
     /// The player's request. Refusals and rejections are reported, not fatal.
+    pub fn submit(&mut self, command: Command) -> Result<Status, String> {
+        self.host.submit(command)
+    }
+
     pub fn submit_fee(&mut self, change: FeeChange) -> Result<Status, String> {
         self.host.submit_fee(change)
     }
@@ -405,15 +419,21 @@ mod tests {
             })
             .unwrap();
         assert_eq!(refused, Status::Refused(Rejection::Unauthorized));
-        live.submit_fee(FeeChange {
-            nation: home,
-            fee_minor: 10_000,
-        })
+        live.submit(
+            FeeChange {
+                nation: home,
+                fee_minor: 10_000,
+            }
+            .command(),
+        )
         .unwrap();
-        live.submit_fee(FeeChange {
-            nation: home,
-            fee_minor: 60_000,
-        })
+        live.submit(
+            FeeChange {
+                nation: home,
+                fee_minor: 60_000,
+            }
+            .command(),
+        )
         .unwrap();
         run_to(&mut live, 3);
         let statuses: Vec<_> = live.requests().iter().map(|r| r.status).collect();
@@ -435,5 +455,33 @@ mod tests {
                 .active_minor,
             10_000
         );
+    }
+
+    #[test]
+    fn map_tools_submit_governor_commands_and_report_receipts() {
+        use crate::tools::Tool;
+        use game_core::grid::{Cell, CellUse};
+        let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let mut live = Live::new(make, None).unwrap();
+        let home = live.snapshot().nations()[0];
+        let c = |x, z| Cell::new(x, z).unwrap();
+        let road = Tool::Road.area(c(70, 120), c(71, 126));
+        live.submit(Tool::Road.command(home, road)).unwrap();
+        let loose = Tool::Road.area(c(70, 140), c(70, 141));
+        live.submit(Tool::Road.command(home, loose)).unwrap();
+        run_to(&mut live, 2);
+        let statuses: Vec<_> = live.requests().iter().map(|r| r.status).collect();
+        assert_eq!(
+            statuses,
+            [Status::Applied, Status::Rejected(Rejection::NotConnected)]
+        );
+        let s = live.snapshot();
+        assert_eq!(s.land_use().at(c(70, 126)), CellUse::Road);
+        assert_eq!(
+            s.land_use().at(c(71, 126)),
+            CellUse::Unzoned,
+            "straightened"
+        );
+        assert_eq!(live.baseline().land_use().at(c(70, 126)), CellUse::Unzoned);
     }
 }

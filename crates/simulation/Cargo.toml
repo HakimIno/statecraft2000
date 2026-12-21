@@ -9,6 +9,10 @@ game-core.workspace = true
 serde.workspace = true
 toml = { version = "1.1", default-features = false, features = ["std", "parse", "serde"] }
 
+# Tests inspect checkpoints in their saved form. Already locked for persistence.
+[dev-dependencies]
+serde_json = "1"
+
 [[bench]]
 name = "late_game"
 harness = false

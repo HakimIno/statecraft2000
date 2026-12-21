@@ -1,7 +1,7 @@
 //! Changes between two authorized views of the same client.
 use game_core::{
     Tick,
-    view::{BuiltView, NationView, View},
+    view::{BuiltView, LandRow, NationView, View},
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +14,8 @@ pub struct Delta {
     pub to: Tick,
     pub nations: Vec<NationView>,
     pub structures: Vec<BuiltView>,
+    /// Whole rows that changed, by Z. Empty runs return a row to the opening plan.
+    pub land: Vec<LandRow>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,16 +51,37 @@ impl Delta {
             })
             .copied()
             .collect();
+        let row = |rows: &[LandRow], z: u32| {
+            rows.binary_search_by_key(&z, |r| r.z)
+                .ok()
+                .map(|i| rows[i].clone())
+        };
+        let mut rows: Vec<u32> = old.land.iter().chain(&new.land).map(|r| r.z).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        let land = rows
+            .into_iter()
+            .filter_map(|z| {
+                let now = row(&new.land, z);
+                (now != row(&old.land, z)).then(|| {
+                    now.unwrap_or(LandRow {
+                        z,
+                        runs: Vec::new(),
+                    })
+                })
+            })
+            .collect();
         Self {
             from: old.tick,
             to: new.tick,
             nations,
             structures,
+            land,
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.nations.is_empty() && self.structures.is_empty()
+        self.nations.is_empty() && self.structures.is_empty() && self.land.is_empty()
     }
 
     pub fn apply(&self, view: &mut View) -> Result<(), StaleBaseline> {
@@ -80,6 +103,19 @@ impl Delta {
                 Err(i) => view.structures.insert(i, *s),
             }
         }
+        for row in &self.land {
+            match (
+                view.land.binary_search_by_key(&row.z, |r| r.z),
+                row.runs.is_empty(),
+            ) {
+                (Ok(i), true) => {
+                    view.land.remove(i);
+                }
+                (Ok(i), false) => view.land[i] = row.clone(),
+                (Err(_), true) => {}
+                (Err(i), false) => view.land.insert(i, row.clone()),
+            }
+        }
         view.tick = self.to;
         Ok(())
     }
@@ -91,8 +127,8 @@ mod tests {
     use game_core::{
         NationId,
         commands::{ActorId, RequestId},
-        grid::Cell,
-        view::BuiltState,
+        grid::{Cell, CellUse},
+        view::{BuiltState, LandRun},
     };
 
     fn nation(id: u32, slots: u32) -> NationView {
@@ -132,7 +168,37 @@ mod tests {
                     },
                 })
                 .collect(),
+            land: Vec::new(),
         }
+    }
+
+    fn row(z: u32, x: u32, kind: CellUse) -> LandRow {
+        LandRow {
+            z,
+            runs: vec![LandRun { x, len: 3, kind }],
+        }
+    }
+
+    #[test]
+    fn land_rows_are_replaced_whole_and_cleared_rows_are_sent_empty() {
+        let mut old = view(4, 90, &[]);
+        old.land = vec![row(2, 0, CellUse::Road), row(9, 5, CellUse::Residential)];
+        let mut new = view(5, 90, &[]);
+        new.land = vec![row(2, 0, CellUse::Road), row(5, 1, CellUse::Road)];
+        let delta = Delta::between(&old, &new);
+        assert_eq!(
+            delta.land,
+            [
+                row(5, 1, CellUse::Road),
+                LandRow {
+                    z: 9,
+                    runs: Vec::new()
+                }
+            ]
+        );
+        let mut copy = old.clone();
+        delta.apply(&mut copy).unwrap();
+        assert_eq!(copy, new);
     }
 
     #[test]

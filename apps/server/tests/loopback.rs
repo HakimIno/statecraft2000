@@ -5,7 +5,7 @@ use game_core::{
 };
 use network::{Outcome, Refusal, encode};
 use server::{Host, Remote, governor_credentials, pump};
-use simulation::{DEFAULT_SCENARIO, Simulation};
+use simulation::{DEFAULT_SCENARIO, Simulation, TERM_SCENARIO};
 
 fn nation(id: u32) -> NationId {
     NationId::new(id).unwrap()
@@ -29,9 +29,13 @@ struct Net {
 
 impl Net {
     fn new(credentials: &[&str]) -> Self {
-        let session = Simulation::new(42);
+        Self::with(DEFAULT_SCENARIO, credentials)
+    }
+
+    fn with(scenario: &str, credentials: &[&str]) -> Self {
+        let session = Simulation::from_toml(scenario, None).unwrap();
         let grants = governor_credentials(&session.snapshot());
-        let mut host = Host::new(session, DEFAULT_SCENARIO, grants);
+        let mut host = Host::new(session, scenario, grants);
         let remotes = credentials
             .iter()
             .map(|c| Remote::join(&mut host, c))
@@ -239,4 +243,37 @@ fn deltas_stay_small_after_the_baseline() {
     assert!(joined < 8 * 1024, "welcome and baseline: {joined} bytes");
     assert!(per_tick < 200, "average change message: {per_tick} bytes");
     assert!(net.view_matches_host(0));
+}
+
+#[test]
+fn a_remote_road_reaches_every_view_as_land_rows() {
+    use game_core::grid::{Cell, CellUse};
+    let mut net = Net::with(TERM_SCENARIO, &["nation-1", "nation-2"]);
+    assert_eq!(net.remotes[1].client.view().unwrap().land, []);
+    let road = Command::BuildRoad {
+        nation: nation(1),
+        min: Cell::new(70, 120).unwrap(),
+        max: Cell::new(70, 124).unwrap(),
+    };
+    let sequence = net.submit(0, road);
+    net.run_to(3);
+    assert!(matches!(net.outcome(0, sequence), Outcome::Executed(r) if r.outcome.is_ok()));
+    for who in 0..2 {
+        assert!(net.view_matches_host(who));
+        let land = &net.remotes[who].client.view().unwrap().land;
+        assert_eq!(land.len(), 5);
+        assert!(land.iter().all(|r| r.runs[0].kind == CellUse::Road));
+    }
+    // A governor cannot plan another nation's land.
+    let foreign = Command::SetZone {
+        nation: nation(1),
+        min: Cell::new(70, 130).unwrap(),
+        max: Cell::new(70, 131).unwrap(),
+        zone: game_core::commands::Zone::Residential,
+    };
+    let refused = net.submit(1, foreign);
+    assert_eq!(
+        net.outcome(1, refused),
+        Outcome::Rejected(Rejection::Unauthorized)
+    );
 }

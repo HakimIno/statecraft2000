@@ -9,6 +9,7 @@ describes current state at a completed tick.
 | Economy | Transfer posted, materials consumed | Transaction or project ID, accounts or inventory, amounts and units |
 | Construction | Project started, housing completed | Project, parcel, developer, building ID when available |
 | Population | Employment or unmet housing changed | Nation or district, before and after counts |
+| World | Road built, zone changed | Nation, inclusive corners, cells changed, after `AdministrationPaid` |
 
 The current [housing facts](../../crates/game-core/src/commands.rs) combine
 settlement and construction details in `HousingStarted` and `HousingCompleted`.
@@ -22,8 +23,8 @@ completed snapshot. Separate population and ledger events are future work.
 - Owners pass explicit inputs during a tick. Dropping an event must never skip
   a payment, completion or capacity update. No callback can mutate the current tick.
 - Build read-only views after commit. Include tick, permitted nation summaries,
-  active and pending policy, land, project progress, buildings and constraints
-  needed to explain decisions. Render views may omit private economic data.
+  active and pending policy, land, roads and zones, project progress, buildings
+  and constraints needed to explain decisions. Render views may omit private economic data.
 - A consumer that misses updates can request a new authorized baseline.
   [Remote views](../systems/network.md) carry deltas from a base tick to a
   target tick. Save files

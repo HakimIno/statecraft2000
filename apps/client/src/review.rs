@@ -4,7 +4,7 @@ use crate::{
     land::LandCache,
     scene::{self, Scene, ViewParams},
 };
-use game_core::grid::Cell;
+use game_core::grid::{Area, Cell};
 use simulation::Snapshot;
 
 pub struct Review {
@@ -15,6 +15,8 @@ pub struct Review {
     params: ViewParams,
     /// Selection is a parcel. It survives snapshot changes and completion.
     selected: Option<Cell>,
+    /// The rectangle a map tool is being dragged over.
+    plan: Option<Area>,
     scene: Scene,
 }
 
@@ -30,6 +32,7 @@ impl Review {
             land,
             params,
             selected,
+            plan: None,
             scene,
         }
     }
@@ -41,6 +44,16 @@ impl Review {
             &self.params,
             self.selected,
         );
+        if let Some(area) = self.plan {
+            scene::preview(&mut self.scene, area);
+        }
+    }
+
+    pub fn set_plan(&mut self, plan: Option<Area>) {
+        if plan != self.plan {
+            self.plan = plan;
+            self.rebuild();
+        }
     }
 
     pub fn len(&self) -> usize {

@@ -31,7 +31,10 @@ and resynchronizes lost or stale views. **Step 10 (calendar and growth) is await
 day from 1 January 2000. With the [population](systems/population.md) table,
 cohorts are born, age, die and migrate monthly. Developers build for
 unhoused and latent households across a site area. The `term_2000.toml`
-scenario runs the 20-year term. Step 11 (roads, districts and zoning) is next.
+scenario runs the 20-year term. **Step 11 (roads and zoning) is awaiting
+review.** Governors build roads and zone land for homes from the client;
+developers build only on zoned lots that touch a road. Step 12 (budget and
+public works) is next.
 
 ## Working assumptions
 

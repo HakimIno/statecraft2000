@@ -39,7 +39,11 @@ Use [shared contracts](../../crates/game-core/src/commands.rs) and the
 | Request | Authority and checks | Success |
 | --- | --- | --- |
 | Change housing permit fee | Governor with policy permission for the target nation. Fee within bounds, no pending change, cooldown met, treasury covers administration. | Transfer administration cost to the service account and schedule the new rate after a positive delay. Only subsequent approvals use the new rate once active. |
-| Propose housing | Authorized developer controls the account and has development rights. Check nation, buildable vacant parcel, demand, margin, fee, materials, workers and capital. | Reserve parcel and workers, transfer funds and inputs, create a timed project with locked terms. |
+| Propose housing | Authorized developer controls the account and has development rights. Check nation, buildable vacant parcel, demand, margin, fee, materials, workers and capital. With zoning, the parcel must be the developer's first reachable residential candidate. | Reserve parcel and workers, transfer funds and inputs, create a timed project with locked terms. |
+| Build road | Governor of the target nation and `[zoning]` rules. Ordered corners, at most 256 cells, all owned and buildable. Non-road cells vacant, at least one new cell, contains or touches a road of the nation, treasury covers the cost per new cell. | New cells become road. The cost moves from the treasury to administration spending. |
+| Set zone | Governor of the target nation and `[zoning]` rules. Ordered corners, at most 4,096 cells, all owned and buildable, at least one non-road cell changes, treasury covers the fixed cost. | Non-road cells become residential or unzoned. Buildings and the live project stay. |
+
+[Roads and zones](../systems/land-use.md) describes both map commands.
 
 Only the internal developer may enqueue `ProposeHousing`. Even a host request
 that supplies its actor ID is rejected. The developer uses the evaluation

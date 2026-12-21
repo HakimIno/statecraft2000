@@ -37,7 +37,8 @@ rendering separately and never counts toward the simulation budget.
 snapshot. Each run checks the outcome and a full checkpoint restore. On
 21 December 2026, on the Phase 6.5 machine, a run took 12 to 17 ms. Step p95
 was about 0.2 µs, monthly p95 1.6 to 3.6 µs and the worst step 45 µs. Restore
-took 8 to 16 ms, with no step over 50 ms.
+took 8 to 16 ms, with no step over 50 ms. With zoning in step 11 a run took
+about 14 ms and restore about 5 ms.
 
 Begin with four active nations. Scale cohort counts, thousands of buildings,
 competing proposals, economic transactions, AI decisions and snapshot size

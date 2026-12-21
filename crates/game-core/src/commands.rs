@@ -1,5 +1,12 @@
 //! Local command and fact contracts. The host supplies the authenticated actor.
 use crate::{NationId, Tick, grid::Cell};
+
+/// Zones a governor may set. Roads are built, not zoned.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Zone {
+    Unzoned,
+    Residential,
+}
 use std::num::NonZeroU32;
 
 #[derive(
@@ -28,8 +35,26 @@ pub struct Request {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Command {
-    SetPermitFee { nation: NationId, fee_minor: u64 },
-    ProposeHousing { nation: NationId, cell: Cell },
+    SetPermitFee {
+        nation: NationId,
+        fee_minor: u64,
+    },
+    ProposeHousing {
+        nation: NationId,
+        cell: Cell,
+    },
+    /// Inclusive corners, `min` at or before `max` on both axes.
+    BuildRoad {
+        nation: NationId,
+        min: Cell,
+        max: Cell,
+    },
+    SetZone {
+        nation: NationId,
+        min: Cell,
+        max: Cell,
+        zone: Zone,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -52,6 +77,10 @@ pub enum Rejection {
     InsufficientWorkers,
     BelowMargin,
     Overflow,
+    /// Corners out of order or more cells than one command may change.
+    InvalidArea,
+    /// A new road must touch a road of the same nation.
+    NotConnected,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -99,5 +128,17 @@ pub enum Fact {
         materials_consumed: u32,
         wages_paid_minor: u64,
         unmet_households: u32,
+    },
+    /// Follows the `AdministrationPaid` that covered it.
+    RoadBuilt {
+        min: Cell,
+        max: Cell,
+        cells: u32,
+    },
+    ZoneChanged {
+        min: Cell,
+        max: Cell,
+        zone: Zone,
+        cells: u32,
     },
 }

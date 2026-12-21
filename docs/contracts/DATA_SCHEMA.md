@@ -42,6 +42,14 @@ In `[housing]`, a developer may give a `site_area` of `min`, `end` and
 `risk_minor` instead of, or besides, `sites`. Optional `hires_from_jobs`
 lets construction draw workers from regular jobs.
 
+The optional `[zoning]` table enables [roads and zones](../systems/land-use.md).
+It needs a `[town]` with structures for every nation and forbids developer
+`sites` and `site_area`. `road_cell_minor` and `zone_minor` are positive;
+`risk_minor` applies to every zoned parcel. Each `[[zoning.residential]]`
+entry gives a `nation_id` and an end-exclusive `min`/`end` rectangle wholly
+on that nation's land. Town gaps become road; the rectangles become
+residential except where road runs.
+
 - Supply four unique positive 32-bit nation IDs. Input order is immaterial.
   Residents, households, eligible workers, jobs, housing slots and stock units
   are unsigned 32-bit counts. Households and workers cannot exceed residents.

@@ -124,17 +124,15 @@ impl Simulation {
         cell: Cell,
     ) -> Result<(), Rejection> {
         let i = self.developer_slot(id.actor, nation)?;
+        let site = self.current_site(i).filter(|s| s.cell == cell);
+        let HousingPlan {
+            funding, finish_at, ..
+        } = self.housing_plan(i, tick, site.as_ref())?;
         let rules = self
             .scenario
             .housing
             .as_ref()
             .ok_or(Rejection::Unauthorized)?;
-        let site = rules.developers[i]
-            .ranked_site(self.site_cursors[i])
-            .filter(|s| s.cell == cell);
-        let HousingPlan {
-            funding, finish_at, ..
-        } = self.housing_plan(i, tick, site)?;
         let project = Project {
             id,
             cell,
@@ -149,6 +147,7 @@ impl Simulation {
         let nation_state = &mut Arc::make_mut(&mut self.nations)[i];
         funding.commit(nation_state);
         nation_state.project = Some(project);
+        self.refresh_candidate(cell);
         self.emit(
             tick,
             id,

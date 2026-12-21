@@ -15,6 +15,7 @@ mod profile;
 mod render;
 mod review;
 mod scene;
+mod tools;
 mod ui;
 
 use camera::Camera;
@@ -33,6 +34,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use tools::Tool;
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
@@ -207,6 +209,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 panel: ui::Panel::default(),
                 debug: ui::DebugStats::default(),
                 last_draw: None,
+                tool: None,
             };
             event_loop.run_app(&mut app)?;
             app.error.map_or(Ok(()), |e| Err(e.into()))
@@ -266,7 +269,7 @@ fn capture_all(
             far_detail: review.params().detail == scene::Detail::Far,
             gpu_bytes: renderer.gpu_bytes(),
         };
-        let input = data.input(&review, live.as_ref(), false, debug);
+        let input = data.input(&review, live.as_ref(), false, None, debug);
         let pixels = render::capture(&device, &queue, &mut renderer, &camera, |view| {
             if panel {
                 overlay.paint(
@@ -312,6 +315,7 @@ impl PanelData {
         review: &'a Review,
         live: Option<&'a Live>,
         following: bool,
+        tool: Option<Tool>,
         debug: ui::DebugStats,
     ) -> ui::PanelInput<'a> {
         ui::PanelInput {
@@ -322,6 +326,8 @@ impl PanelData {
                 baseline: self.baseline.as_ref(),
                 requests: l.requests(),
                 recent: &l.events()[l.events().len().saturating_sub(8)..],
+                tool,
+                zoning_costs: review.snapshot().zoning_costs(),
             }),
             summary: self.summary.as_ref(),
             rules: review.snapshot().permit_rules(),
@@ -419,6 +425,8 @@ struct App {
     debug: ui::DebugStats,
     /// Wall time of the previous drawn frame, for the debug frame time.
     last_draw: Option<Instant>,
+    /// Active map tool. A left drag then plans an area instead of panning.
+    tool: Option<Tool>,
 }
 
 impl App {
@@ -533,6 +541,7 @@ impl App {
             camera,
             debug,
             last_draw,
+            tool,
             ..
         } = self;
         let Some(gfx) = gfx else { return Vec::new() };
@@ -569,7 +578,7 @@ impl App {
         debug.chunks = review.params().chunks.len();
         debug.far_detail = review.params().detail == scene::Detail::Far;
         debug.gpu_bytes = gfx.renderer.gpu_bytes();
-        let input = data.input(review, live.as_ref(), *follow, *debug);
+        let input = data.input(review, live.as_ref(), *follow, *tool, *debug);
         let size = [gfx.config.width, gfx.config.height];
         let (state, window) = (&mut gfx.egui_state, &gfx.window);
         let painted = gfx.overlay.paint(
@@ -601,6 +610,11 @@ impl App {
         for action in actions {
             match action {
                 ui::Action::TogglePause => self.toggle_pause(),
+                ui::Action::SetTool(tool) => {
+                    self.tool = tool;
+                    self.review.set_plan(None);
+                    self.changed(false);
+                }
                 ui::Action::ToggleFollow => self.toggle_follow(),
                 ui::Action::SubmitFee(fee_minor) => {
                     let Some(live) = &mut self.live else { continue };
@@ -614,6 +628,30 @@ impl App {
                     self.changed(false);
                 }
             }
+        }
+    }
+
+    fn ground_cell(&self, (x, y): (f32, f32)) -> Option<Cell> {
+        let ground = self.camera.ground_point(x, y);
+        scene::cell_at(ground[0], ground[2])
+    }
+
+    /// The area between the press and the pointer, shaped by the tool.
+    fn planned(&self, press: Press, tool: Tool) -> Option<tools::Area> {
+        let start = self.ground_cell(press.start)?;
+        let end = self.ground_cell(self.cursor)?;
+        Some(tool.area(start, end))
+    }
+
+    fn submit_plan(&mut self, tool: Tool, area: tools::Area) {
+        let Some(live) = &mut self.live else { return };
+        let Some(&nation) = self.review.snapshot().nations().first() else {
+            return;
+        };
+        let command = tool.command(nation, area);
+        match live.submit(command) {
+            Ok(status) => println!("{}: {status:?}", tools::command_text(&command)),
+            Err(e) => eprintln!("client: {e}"),
         }
     }
 
@@ -652,6 +690,8 @@ impl App {
             }
             Key::Named(NamedKey::Escape) => {
                 self.follow = false;
+                self.tool = None;
+                self.review.set_plan(None);
                 self.review.select(None);
                 self.changed(true);
             }
@@ -691,7 +731,7 @@ impl ApplicationHandler for App {
                 self.camera.resize(size.width, size.height);
                 self.gfx = Some(gfx);
                 let mode = if self.live.is_some() {
-                    "Space pauses | F follows the site".to_string()
+                    "Space pauses | F follows the site | Map tools in the panel".to_string()
                 } else {
                     format!("1-{} or [ ] switch snapshot", self.review.len())
                 };
@@ -754,7 +794,12 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let now = (position.x as f32, position.y as f32);
                 self.cursor = now;
-                if let Some(press) = self.press {
+                if let (Some(press), Some(tool)) = (self.press, self.tool) {
+                    if let Some(area) = self.planned(press, tool) {
+                        self.review.set_plan(Some(area));
+                        self.refresh(true, false);
+                    }
+                } else if let Some(press) = self.press {
                     let (sx, sy) = press.start;
                     if press.dragging || (now.0 - sx).hypot(now.1 - sy) > DRAG_THRESHOLD {
                         self.follow = false;
@@ -781,7 +826,14 @@ impl ApplicationHandler for App {
                     })
                 }
                 ElementState::Released => {
-                    if self.press.take().is_some_and(|p| !p.dragging) {
+                    let press = self.press.take();
+                    if let (Some(press), Some(tool)) = (press, self.tool) {
+                        self.review.set_plan(None);
+                        if let Some(area) = self.planned(press, tool) {
+                            self.submit_plan(tool, area);
+                        }
+                        self.refresh(true, false);
+                    } else if press.is_some_and(|p| !p.dragging) {
                         let (x, y) = self.cursor;
                         let ray = self.camera.ray(x, y);
                         let ground = self.camera.ground_point(x, y);

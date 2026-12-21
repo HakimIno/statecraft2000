@@ -2,7 +2,7 @@ use crate::{Simulation, economy::AdministrationPayment};
 use game_core::{
     NationId, Tick,
     commands::{ActorId, Command, Event, Fact, Receipt, Rejection, Request, RequestId},
-    grid::Cell,
+    grid::{Area, Cell},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -76,7 +76,9 @@ impl Simulation {
             return Err(Rejection::TooFarAhead);
         }
         match request.command {
-            Command::SetPermitFee { nation, .. } => self.governor_slot(actor, nation)?,
+            Command::SetPermitFee { nation, .. }
+            | Command::BuildRoad { nation, .. }
+            | Command::SetZone { nation, .. } => self.governor_slot(actor, nation)?,
             Command::ProposeHousing { nation, .. } => self.developer_slot(actor, nation)?,
         };
         self.commands.records.insert(
@@ -125,7 +127,11 @@ impl Simulation {
         &self.commands.events
     }
 
-    fn governor_slot(&self, actor: ActorId, nation: NationId) -> Result<usize, Rejection> {
+    pub(super) fn governor_slot(
+        &self,
+        actor: ActorId,
+        nation: NationId,
+    ) -> Result<usize, Rejection> {
         self.nations
             .iter()
             .position(|n| n.id == nation && n.governor == Some(actor.0))
@@ -168,6 +174,17 @@ impl Simulation {
                 Command::ProposeHousing { nation, cell } => {
                     self.start_housing(tick, id, nation, cell)
                 }
+                Command::BuildRoad { nation, min, max } => Area::new(min, max)
+                    .ok_or(Rejection::InvalidArea)
+                    .and_then(|area| self.build_road(tick, id, nation, area)),
+                Command::SetZone {
+                    nation,
+                    min,
+                    max,
+                    zone,
+                } => Area::new(min, max)
+                    .ok_or(Rejection::InvalidArea)
+                    .and_then(|area| self.set_zone(tick, id, nation, area, zone)),
             };
             self.commands
                 .records

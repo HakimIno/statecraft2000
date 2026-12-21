@@ -162,6 +162,14 @@ impl WorldMap {
         }
     }
 
+    /// Position in the nation table of a validated owner.
+    pub(crate) fn slot(&self, owner: NationId) -> usize {
+        self.ids
+            .iter()
+            .position(|&id| id == owner)
+            .expect("validated territory")
+    }
+
     pub fn counts(&self, owner: NationId) -> Option<LandCounts> {
         self.ids
             .iter()

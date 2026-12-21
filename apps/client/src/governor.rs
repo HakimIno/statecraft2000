@@ -96,17 +96,19 @@ pub fn rejection_text(reason: Rejection) -> &'static str {
         Rejection::Expired => "request arrived after its tick",
         Rejection::TooFarAhead => "request scheduled too far ahead",
         Rejection::FeeOutOfRange => "fee outside the allowed range",
-        Rejection::Unchanged => "fee is already at that level",
+        Rejection::Unchanged => "nothing would change",
         Rejection::AlreadyPending => "a change or project is already pending",
         Rejection::Cooldown => "still in cooldown after the last change",
         Rejection::InsufficientFunds => "not enough funds",
         Rejection::NoDemand => "no unmet housing demand",
-        Rejection::NoEligibleSite => "no eligible site left",
+        Rejection::NoEligibleSite => "not this nation's buildable land",
         Rejection::Occupied => "site is occupied",
         Rejection::InsufficientMaterials => "not enough materials",
         Rejection::InsufficientWorkers => "not enough available workers",
         Rejection::BelowMargin => "expected margin is below the investment threshold",
         Rejection::Overflow => "value out of range",
+        Rejection::InvalidArea => "area too large for one command",
+        Rejection::NotConnected => "a new road must touch an existing road",
     }
 }
 
@@ -117,6 +119,7 @@ pub fn decision_text(decision: Option<DeveloperDecision>) -> String {
             let why = match reason {
                 Rejection::AlreadyPending => "already building a project",
                 Rejection::Cooldown => "cooling down after the last completion",
+                Rejection::NoEligibleSite => "no eligible site left",
                 other => rejection_text(other),
             };
             format!("waiting: {why}")

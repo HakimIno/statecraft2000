@@ -1,6 +1,7 @@
 use crate::{
     Buildings, PermitFee, PermitRules, Project,
     developer::HousingRules,
+    land_use::ZoningRules,
     population::{Demography, PopulationRules},
     town::{Town, TownRules},
     world::{Region, WorldMap},
@@ -19,6 +20,7 @@ struct Definition {
     housing: Option<HousingRules>,
     town: Option<TownRules>,
     population: Option<PopulationRules>,
+    zoning: Option<ZoningRules>,
     nations: [Nation; 4],
     regions: Vec<Region>,
 }
@@ -85,6 +87,8 @@ pub(crate) struct Scenario {
     /// Opening structures by nation slot. Immutable after load.
     pub towns: [Town; 4],
     pub population: Option<PopulationRules>,
+    /// Roads and zones at tick zero, and their costs.
+    pub zoning: Option<ZoningRules>,
 }
 
 impl Scenario {
@@ -155,8 +159,16 @@ impl Scenario {
         } else if def.nations.iter().any(|n| n.children > 0 || n.seniors > 0) {
             return Err("nations: children and seniors require a [population] table".into());
         }
+        if let Some(zoning) = &mut def.zoning {
+            zoning.validate(&def.nations, &map, &towns)?;
+        }
         if let Some(housing) = &mut def.housing {
             housing.validate(&def.nations, &map, &towns, def.material.price_minor)?;
+            if def.zoning.is_some() && housing.lists_sites() {
+                return Err(
+                    "housing: a scenario with [zoning] cannot list sites or site areas".into(),
+                );
+            }
         }
         Ok((
             Self {
@@ -166,6 +178,7 @@ impl Scenario {
                 housing: def.housing,
                 towns,
                 population: def.population,
+                zoning: def.zoning,
             },
             def.nations,
             def.seed,

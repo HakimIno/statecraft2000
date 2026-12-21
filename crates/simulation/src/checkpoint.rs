@@ -3,7 +3,7 @@ use crate::{
     Building, Demography, DeveloperDecision, Nation, PermitFee, Project, Simulation,
     TICKS_PER_SECOND, commands::Record,
 };
-use game_core::{NationId, Tick, commands::Command};
+use game_core::{NationId, Tick, commands::Command, view::LandRow};
 use serde::{Deserialize, Serialize};
 
 const RULESET: u32 = 1;
@@ -23,6 +23,9 @@ pub struct Checkpoint {
     nations: [SavedNation; 4],
     decisions: [Option<DeveloperDecision>; 4],
     history: Vec<Record>,
+    /// Rows whose roads or zones differ from the opening plan. Absent when none do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    land: Vec<LandRow>,
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -102,11 +105,13 @@ impl Simulation {
             nations: self.nations.each_ref().map(SavedNation::from),
             decisions: self.decisions,
             history: self.commands.history(),
+            land: self.land_use.rows(&self.snapshot().opening_land_use()),
         })
     }
 
-    /// Validate against trusted content. Only the original external inputs are
-    /// submitted. The simulation must independently reproduce developer actions.
+    /// Validate against trusted content. Only the original external inputs,
+    /// every governor command, are submitted. The simulation must
+    /// independently reproduce developer actions.
     pub fn from_checkpoint(scenario: &str, saved: &Checkpoint) -> Result<Self, String> {
         if saved.ruleset != RULESET || saved.ticks_per_second != TICKS_PER_SECOND {
             return Err("incompatible simulation rules or tick rate".into());
@@ -121,7 +126,7 @@ impl Simulation {
         let mut inputs: Vec<_> = saved
             .history
             .iter()
-            .filter(|record| matches!(record.request.command, Command::SetPermitFee { .. }))
+            .filter(|record| !matches!(record.request.command, Command::ProposeHousing { .. }))
             .collect();
         inputs.sort_by_key(|record| (record.admitted_at, record.actor, record.request.sequence));
         for record in inputs {

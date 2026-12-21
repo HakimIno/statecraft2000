@@ -1,6 +1,6 @@
 //! Parcel inspection text. Re-queried from each snapshot so a stale selection
 //! always reports current state.
-use game_core::grid::Cell;
+use game_core::grid::{Cell, CellUse};
 use simulation::{DeveloperDecision, Snapshot, StructureId, StructureState};
 
 pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
@@ -19,6 +19,12 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
             "not buildable"
         }
     );
+    match parcel.planned {
+        CellUse::Road => text.push_str(" | road"),
+        CellUse::Residential if parcel.reachable => text.push_str(" | zoned for homes"),
+        CellUse::Residential => text.push_str(" | zoned for homes, no road"),
+        CellUse::Unzoned => {}
+    }
     match parcel.occupant {
         None => text.push_str(" | vacant"),
         Some(s) => {

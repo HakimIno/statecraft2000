@@ -1,6 +1,10 @@
 //! Read-only local world queries. No renderer, asset, account or transport state.
 use crate::{Building, Land, Opening, OpeningId, Project, Snapshot, Use};
-use game_core::{NationId, Tick, commands::RequestId, grid::Cell};
+use game_core::{
+    NationId, Tick,
+    commands::RequestId,
+    grid::{Cell, CellUse},
+};
 
 /// Opening structures come from the scenario. Built ones keep their request ID
 /// from project to finished building.
@@ -83,6 +87,9 @@ pub struct Parcel {
     pub cell: Cell,
     pub land: Land,
     pub occupant: Option<Structure>,
+    pub planned: CellUse,
+    /// A side touches a road on the same nation's land.
+    pub reachable: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -113,6 +120,8 @@ impl WorldView<'_> {
             cell,
             land,
             occupant,
+            planned: self.0.land_use().at(cell),
+            reachable: self.0.land_use().reachable(self.0.map(), cell),
         }
     }
 

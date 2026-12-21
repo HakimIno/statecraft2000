@@ -228,6 +228,23 @@ fn main() -> Result<(), Box<dyn Error>> {
                     event.nation.get(),
                     cell.coordinates()
                 ),
+                Fact::RoadBuilt { min, max, cells } => format!(
+                    "Nation {} built {cells} road cells from {:?} to {:?}",
+                    event.nation.get(),
+                    min.coordinates(),
+                    max.coordinates()
+                ),
+                Fact::ZoneChanged {
+                    min,
+                    max,
+                    zone,
+                    cells,
+                } => format!(
+                    "Nation {} set {cells} cells to {zone:?} from {:?} to {:?}",
+                    event.nation.get(),
+                    min.coordinates(),
+                    max.coordinates()
+                ),
             };
             report(tick, &message);
         }

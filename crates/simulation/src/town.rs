@@ -94,6 +94,25 @@ impl Town {
             && ((x - x0) % (block + 1) == block || (z - z0) % (block + 1) == block)
     }
 
+    /// Every gap cell of the district, row-major.
+    pub fn gaps(&self) -> impl Iterator<Item = Cell> + '_ {
+        let ([x0, z0], [x1, z1], _) = self.layout.unwrap_or_default();
+        (z0..z1)
+            .flat_map(move |z| (x0..x1).map(move |x| (x, z)))
+            .filter_map(|(x, z)| Cell::new(x, z))
+            .filter(|&c| self.is_gap(c))
+    }
+
+    /// Mean cell of the opening structures, rounded down. Zero for no town.
+    pub fn centre(&self) -> (u64, u64) {
+        let (sx, sz) = self.structures.iter().fold((0_u64, 0_u64), |(sx, sz), o| {
+            let (x, z) = o.cell.coordinates();
+            (sx + u64::from(x), sz + u64::from(z))
+        });
+        let n = self.structures.len().max(1) as u64;
+        (sx / n, sz / n)
+    }
+
     pub fn slots(&self) -> u64 {
         self.sum(|u| match u {
             Use::Housing { slots } => slots,

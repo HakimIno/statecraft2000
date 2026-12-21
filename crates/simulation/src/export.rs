@@ -50,6 +50,7 @@ impl Snapshot {
             tick: self.tick,
             nations,
             structures,
+            land: self.land_use.rows(&self.opening_land_use()),
         }
     }
 }

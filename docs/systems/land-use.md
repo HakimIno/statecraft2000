@@ -1,0 +1,70 @@
+# Roads and zones
+
+[Land use](../../crates/simulation/src/land_use.rs) is the only part of the
+map that commands change. Territory and buildability stay as the scenario
+defines them. See [ADR 0016](../adr/0016-roads-and-zoning.md).
+
+| | |
+| --- | --- |
+| Owner | World. Only `BuildRoad` and `SetZone` write it, through the governor's command path. |
+| Reads | Territory, opening town lots, completed buildings, the live project, the treasury. |
+| Writes | Cell use, treasury and administration spending, the developer's candidate index. |
+| Cadence | At command execution. No periodic work. |
+| Facts | `AdministrationPaid`, then `RoadBuilt` or `ZoneChanged`. |
+| Failure | A refused command changes nothing and emits nothing. |
+
+## Opening plan
+
+A `[zoning]` table enables the layer. At load:
+
+- Every gap between the blocks of a town district becomes road on the nation's
+  own buildable land.
+- Each listed `[[zoning.residential]]` rectangle becomes residential, except
+  where a road already runs.
+
+Without the table, every cell stays unzoned, map commands are rejected as
+`Unauthorized`, and developers use listed sites or site areas.
+
+## Commands
+
+Corners are inclusive and must be ordered. `Area::spanning` orders two corners
+for a client.
+
+- **`BuildRoad`**: at most 256 cells, all owned and buildable. Cells that are
+  already road are skipped. Every other cell must be vacant: not an opening
+  lot, a building or the live project. The rectangle must contain or touch a
+  road of the nation. Each new cell costs `road_cell_minor`.
+- **`SetZone`**: at most 4,096 cells, all owned and buildable. Road cells are
+  skipped. At least one cell must change. Each command costs `zone_minor`.
+  Unzoning keeps existing buildings and the live project.
+
+## Reachability and the developer
+
+A cell is reachable when one of its four side neighbours is road on the same
+nation's land. A zoned developer considers only vacant, owned, buildable,
+residential and reachable cells. The session indexes them per nation by
+squared distance to the town centre, then Z and X. Each road, zone or project
+start re-checks the cells it affects, including the ring around a new road.
+The first entry is the developer's site.
+
+## Views and saves
+
+`Snapshot::land_use` returns the current layer and `opening_land_use` the
+plan at tick zero. `WorldView::parcel` reports each cell's use and whether it
+is reachable. Remote [views](network.md) and checkpoints carry rows that
+differ from the opening plan. Restore replays the commands and compares
+those rows.
+
+## Tests
+
+[Zoning tests](../../crates/simulation/tests/zoning.rs) cover:
+
+- the opening plan
+- development limited to reachable zoned lots
+- a road that opens a zoned area no road reached
+- refusals that change nothing
+- checkpoint replay with tamper detection
+- invalid definitions
+
+The [loopback test](../../apps/server/tests/loopback.rs) replicates a remote
+road to every view.

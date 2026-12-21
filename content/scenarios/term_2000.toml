@@ -28,22 +28,46 @@ hires_from_jobs = true
 [[housing.developers]]
 nation_id = 1
 actor = 201
-site_area = { min = [40, 60], end = [140, 160], risk_minor = 1000 }
 
 [[housing.developers]]
 nation_id = 2
 actor = 202
-site_area = { min = [540, 60], end = [640, 160], risk_minor = 1000 }
 
 [[housing.developers]]
 nation_id = 3
 actor = 203
-site_area = { min = [40, 560], end = [140, 660], risk_minor = 1000 }
 
 [[housing.developers]]
 nation_id = 4
 actor = 204
-site_area = { min = [540, 560], end = [640, 660], risk_minor = 1000 }
+
+# Developers build only on residential parcels that touch a road. The gaps
+# between town blocks are the opening roads. Each nation starts with one empty
+# block zoned beside its town: 12 lots touch a road, 4 inner lots do not.
+[zoning]
+road_cell_minor = 20000
+zone_minor = 5000
+risk_minor = 1000
+
+[[zoning.residential]]
+nation_id = 1
+min = [75, 100]
+end = [79, 104]
+
+[[zoning.residential]]
+nation_id = 2
+min = [575, 100]
+end = [579, 104]
+
+[[zoning.residential]]
+nation_id = 3
+min = [75, 605]
+end = [79, 609]
+
+[[zoning.residential]]
+nation_id = 4
+min = [575, 600]
+end = [579, 604]
 
 # Opening homes and workplaces fill each district row by row, homes first.
 # Blocks of 4 × 4 lots are separated by one-cell gaps. Each nation's

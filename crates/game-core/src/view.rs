@@ -4,7 +4,7 @@
 use crate::{
     NationId, Tick,
     commands::{Rejection, RequestId},
-    grid::Cell,
+    grid::{Cell, CellUse},
 };
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +16,27 @@ pub struct View {
     pub nations: Vec<NationView>,
     /// Structures built during the session, in request ID order.
     pub structures: Vec<BuiltView>,
+    /// Rows whose roads or zones differ from the scenario's opening plan, by Z.
+    pub land: Vec<LandRow>,
+}
+
+/// The current use of every cell in a row that differs from the opening plan.
+/// Cells between runs match the opening plan. An empty row in a delta means
+/// the whole row matches it again.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LandRow {
+    pub z: u32,
+    /// Ascending, non-overlapping.
+    pub runs: Vec<LandRun>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LandRun {
+    pub x: u32,
+    pub len: u32,
+    pub kind: CellUse,
 }
 
 /// Public conditions of a nation. `private` is present only for its governor.

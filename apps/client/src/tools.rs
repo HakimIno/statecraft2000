@@ -1,0 +1,113 @@
+//! Map tools. A drag picks a rectangle and becomes one governor command.
+//! The simulation validates it; the panel shows the receipt.
+pub use game_core::grid::Area;
+use game_core::{
+    NationId,
+    commands::{Command, Zone},
+    grid::Cell,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Tool {
+    Road,
+    Zone,
+    Unzone,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 3] = [Tool::Road, Tool::Zone, Tool::Unzone];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tool::Road => "Road",
+            Tool::Zone => "Zone homes",
+            Tool::Unzone => "Unzone",
+        }
+    }
+
+    /// Roads follow the longer side of the drag, one cell wide. Zones take
+    /// the whole rectangle.
+    pub fn area(self, start: Cell, end: Cell) -> Area {
+        let (sx, sz) = start.coordinates();
+        let (ex, ez) = end.coordinates();
+        let end = match self {
+            Tool::Road if sx.abs_diff(ex) >= sz.abs_diff(ez) => Cell::new(ex, sz),
+            Tool::Road => Cell::new(sx, ez),
+            Tool::Zone | Tool::Unzone => Some(end),
+        };
+        Area::spanning(start, end.expect("coordinates come from map cells"))
+    }
+
+    pub fn command(self, nation: NationId, area: Area) -> Command {
+        let (min, max) = (area.min(), area.max());
+        match self {
+            Tool::Road => Command::BuildRoad { nation, min, max },
+            Tool::Zone => Command::SetZone {
+                nation,
+                min,
+                max,
+                zone: Zone::Residential,
+            },
+            Tool::Unzone => Command::SetZone {
+                nation,
+                min,
+                max,
+                zone: Zone::Unzoned,
+            },
+        }
+    }
+}
+
+/// One line for the request list.
+pub fn command_text(command: &Command) -> String {
+    let span = |min: Cell, max: Cell| {
+        let (a, b) = (min.coordinates(), max.coordinates());
+        let cells = Area::spanning(min, max).cells_len();
+        format!("({}, {})–({}, {}), {cells} cells", a.0, a.1, b.0, b.1)
+    };
+    match *command {
+        Command::SetPermitFee { fee_minor, .. } => format!("fee {fee_minor}"),
+        Command::ProposeHousing { cell, .. } => {
+            let (x, z) = cell.coordinates();
+            format!("housing at ({x}, {z})")
+        }
+        Command::BuildRoad { min, max, .. } => format!("road {}", span(min, max)),
+        Command::SetZone { min, max, zone, .. } => match zone {
+            Zone::Residential => format!("zone homes {}", span(min, max)),
+            Zone::Unzoned => format!("unzone {}", span(min, max)),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn c(x: u32, z: u32) -> Cell {
+        Cell::new(x, z).unwrap()
+    }
+
+    #[test]
+    fn roads_straighten_along_the_longer_side_and_zones_keep_the_rectangle() {
+        let road = Tool::Road.area(c(10, 10), c(20, 13));
+        assert_eq!((road.min(), road.max()), (c(10, 10), c(20, 10)));
+        let road = Tool::Road.area(c(10, 10), c(8, 30));
+        assert_eq!((road.min(), road.max()), (c(10, 10), c(10, 30)));
+        let zone = Tool::Zone.area(c(10, 10), c(8, 30));
+        assert_eq!((zone.min(), zone.max()), (c(8, 10), c(10, 30)));
+        let nation = NationId::new(1).unwrap();
+        assert_eq!(
+            Tool::Unzone.command(nation, zone),
+            Command::SetZone {
+                nation,
+                min: c(8, 10),
+                max: c(10, 30),
+                zone: Zone::Unzoned
+            }
+        );
+        assert_eq!(
+            command_text(&Tool::Road.command(nation, road)),
+            "road (10, 10)–(10, 30), 21 cells"
+        );
+    }
+}

@@ -11,6 +11,7 @@ mod construction;
 mod developer;
 mod economy;
 mod export;
+mod land_use;
 mod policy;
 mod population;
 mod scenario;
@@ -23,6 +24,7 @@ pub use commands::COMMAND_WINDOW;
 pub use construction::Project;
 pub use developer::DeveloperDecision;
 pub use economy::Escrow;
+pub use land_use::{LandChunk, LandUse, MAX_ROAD_CELLS, MAX_ZONE_CELLS};
 pub use policy::{PendingFee, PermitFee, PermitRules};
 pub use population::{Carries, Demography, Employment, POPULATION_INTERVAL, Vital};
 use scenario::Scenario;
@@ -48,6 +50,11 @@ pub struct Simulation {
     // Derived from permanently occupied sites. Rebuilt by validated replay.
     site_cursors: [usize; 4],
     decisions: [Option<DeveloperDecision>; 4],
+    /// Roads and zones. Only governor commands write it.
+    land_use: LandUse,
+    // Zoned parcels the developer may use, in its order. Derived from land
+    // use and occupancy. Rebuilt by validated replay.
+    candidates: [std::collections::BTreeSet<land_use::Candidate>; 4],
 }
 
 impl Simulation {
@@ -59,7 +66,12 @@ impl Simulation {
     /// Validate the entire document before publishing a session.
     pub fn from_toml(input: &str, seed_override: Option<u64>) -> Result<Self, String> {
         let (scenario, nations, seed) = Scenario::load(input)?;
-        Ok(Self {
+        let land_use = scenario
+            .zoning
+            .as_ref()
+            .map(|z| z.opening.clone())
+            .unwrap_or_default();
+        let mut sim = Self {
             scenario_source: input.into(),
             seed: seed_override.unwrap_or(seed),
             tick: Tick::ZERO,
@@ -68,7 +80,11 @@ impl Simulation {
             commands: commands::Commands::default(),
             site_cursors: [0; 4],
             decisions: [None; 4],
-        })
+            land_use,
+            candidates: Default::default(),
+        };
+        sim.index_candidates();
+        Ok(sim)
     }
 
     /// Advance one fixed step. Exhaustion leaves the session unchanged.
@@ -92,6 +108,7 @@ impl Simulation {
             scenario: Arc::clone(&self.scenario),
             nations: Arc::clone(&self.nations),
             decisions: self.decisions,
+            land_use: self.land_use.clone(),
         }
     }
 }
@@ -104,6 +121,7 @@ pub struct Snapshot {
     scenario: Arc<Scenario>,
     nations: Arc<[Nation; 4]>,
     decisions: [Option<DeveloperDecision>; 4],
+    land_use: LandUse,
 }
 
 impl Snapshot {
@@ -141,6 +159,28 @@ impl Snapshot {
             .iter()
             .position(|&n| n == id)
             .map(|i| &self.scenario.towns[i])
+    }
+
+    /// Current roads and zones.
+    pub fn land_use(&self) -> &LandUse {
+        &self.land_use
+    }
+
+    /// Roads and zones at tick zero. Empty without a `[zoning]` table.
+    pub fn opening_land_use(&self) -> LandUse {
+        self.scenario
+            .zoning
+            .as_ref()
+            .map(|z| z.opening.clone())
+            .unwrap_or_default()
+    }
+
+    /// Cost per new road cell and per zoning command, when zoning is enabled.
+    pub fn zoning_costs(&self) -> Option<(u64, u64)> {
+        self.scenario
+            .zoning
+            .as_ref()
+            .map(|z| (z.road_cell_minor, z.zone_minor))
     }
 
     pub fn map(&self) -> &WorldMap {

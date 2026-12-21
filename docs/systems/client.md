@@ -84,6 +84,16 @@ and captures. Without it the client uses the policy fixture. The panel header
 shows the calendar date. Its People section shows residents and cohorts, and,
 when population changes, births, deaths, arrivals and departures.
 
+## Map tools
+
+In a live session with a `[zoning]` scenario, the panel's Map tools section
+offers Select, Road, Zone homes and Unzone. With a tool active, a left drag
+previews a rectangle and its release submits one governor command; arrows
+still pan and Esc returns to Select. Roads follow the longer side of the drag,
+one cell wide. The request list shows each command and its receipt, such as
+`a new road must touch an existing road`. Roads draw as grey slabs and zones
+as a translucent yellow tint, remeshed only for chunks whose land use changed.
+
 ## Opening city
 
 Opening homes use the apartment key and vary from three to six floors by

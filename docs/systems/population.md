@@ -6,6 +6,7 @@ turns ticks into dates for presentation. See [ADR 0015](../adr/0015-calendar-and
 
 ```sh
 cargo run --release -p simulation --example term_report [FEE]
+ZONE=1 cargo run --release -p simulation --example term_report 2000
 YEARS=5 cargo run --release -p simulation --example term_report
 cargo run -p client -- --scenario content/scenarios/term_2000.toml --live
 ```
@@ -60,9 +61,12 @@ An ageing workforce leaves jobs open, so homes for migrants become profitable.
 A fee low enough to clear the margin lets the nation grow. An unchanged fee
 lets it shrink.
 
-In `term_2000.toml` over 20 years, nation 1 grows from 12,000 to 13,319
-residents with 22 new blocks at a fee of 2,000. With its fee unchanged it falls
-to 11,401 and builds nothing.
+In `term_2000.toml` over 20 years, nation 1 grows from 12,000 to 12,476
+residents with a fee of 2,000. Its developer fills the 12 reachable lots of the
+one zoned block by 2010, then waits for land. If the governor also zones the
+empty half of the town (`ZONE=1` in the report), it reaches 13,319 residents
+with 22 new blocks. With its fee unchanged it falls to 11,401 and builds
+nothing. See [roads and zones](land-use.md).
 
 ## Tests
 

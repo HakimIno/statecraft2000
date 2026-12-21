@@ -3,6 +3,7 @@
 use crate::{
     governor::{self, NationSummary},
     host::{PlayerRequest, Status},
+    tools::{self, Tool},
 };
 use game_core::commands::{Event, Fact};
 use simulation::PermitRules;
@@ -10,6 +11,8 @@ use simulation::PermitRules;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     SubmitFee(u64),
+    /// `None` returns to selecting parcels.
+    SetTool(Option<Tool>),
     TogglePause,
     ToggleFollow,
 }
@@ -41,6 +44,9 @@ pub struct LiveState<'a> {
     pub baseline: Option<&'a NationSummary>,
     pub requests: &'a [PlayerRequest],
     pub recent: &'a [Event],
+    pub tool: Option<Tool>,
+    /// Per new road cell and per zoning command. None without zoning rules.
+    pub zoning_costs: Option<(u64, u64)>,
 }
 
 pub const PANEL_WIDTH: f32 = 380.0;
@@ -98,6 +104,11 @@ fn fact_text(fact: &Fact) -> String {
             let (x, z) = cell.coordinates();
             format!("housing completed at ({x}, {z}), +{slots} slots, unmet {unmet_households}")
         }
+        Fact::RoadBuilt { cells, .. } => format!("road built, {cells} cells"),
+        Fact::ZoneChanged { zone, cells, .. } => match zone {
+            game_core::commands::Zone::Residential => format!("{cells} cells zoned for homes"),
+            game_core::commands::Zone::Unzoned => format!("{cells} cells unzoned"),
+        },
     }
 }
 
@@ -278,6 +289,29 @@ impl Panel {
                 }
             });
         }
+        if let Some(live) = &input.live
+            && let Some((road, zone)) = live.zoning_costs
+        {
+            ui.separator();
+            ui.strong("Map tools");
+            ui.horizontal(|ui| {
+                if ui.selectable_label(live.tool.is_none(), "Select").clicked() {
+                    actions.push(Action::SetTool(None));
+                }
+                for tool in Tool::ALL {
+                    if ui
+                        .selectable_label(live.tool == Some(tool), tool.label())
+                        .clicked()
+                    {
+                        actions.push(Action::SetTool(Some(tool)));
+                    }
+                }
+            });
+            ui.label(format!(
+                "Road {road} per cell · zoning {zone} per change. Drag on the map; \
+                 arrows pan; Esc returns to Select. Homes need a zoned lot on a road."
+            ));
+        }
         if let Some(base) = input.live.as_ref().and_then(|l| l.baseline) {
             ui.separator();
             ui.strong("Compared with unchanged policy");
@@ -333,9 +367,9 @@ impl Panel {
         }
         for r in live.requests.iter().rev().take(8) {
             ui.label(format!(
-                "#{} fee {} at tick {}: {}",
+                "#{} {} at tick {}: {}",
                 r.sequence,
-                r.change.fee_minor,
+                tools::command_text(&r.command),
                 r.submitted_at.get(),
                 status_text(r)
             ));

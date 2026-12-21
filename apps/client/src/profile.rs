@@ -146,7 +146,7 @@ pub fn run(
             let t2 = Instant::now();
             renderer.render(&device, &queue, &target, &camera);
             let data = PanelData::new(review.snapshot(), Some(&live));
-            let input = data.input(&review, Some(&live), false, ui::DebugStats::default());
+            let input = data.input(&review, Some(&live), false, None, ui::DebugStats::default());
             let painted = overlay.paint(
                 &device,
                 &queue,

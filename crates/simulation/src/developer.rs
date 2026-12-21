@@ -39,13 +39,21 @@ pub(crate) struct Developer {
     priority: Vec<usize>,
 }
 
+impl HousingRules {
+    pub(crate) fn lists_sites(&self) -> bool {
+        self.developers
+            .iter()
+            .any(|d| !d.sites.is_empty() || d.site_area.is_some())
+    }
+}
+
 impl Developer {
     pub(super) fn ranked_site(&self, rank: usize) -> Option<&Site> {
         self.priority.get(rank).map(|&index| &self.sites[index])
     }
 }
 
-#[derive(Debug, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Site {
     pub cell: Cell,
@@ -81,11 +89,7 @@ impl SiteArea {
         let (cx, cz) = if town.is_empty() {
             (u64::from(x0 + x1) / 2, u64::from(z0 + z1) / 2)
         } else {
-            let (sx, sz) = town.iter().fold((0_u64, 0_u64), |(sx, sz), o| {
-                let (x, z) = o.cell.coordinates();
-                (sx + u64::from(x), sz + u64::from(z))
-            });
-            (sx / town.len() as u64, sz / town.len() as u64)
+            town.centre()
         };
         let listed: std::collections::BTreeSet<_> =
             listed.iter().map(|s| s.cell.coordinates()).collect();
@@ -218,28 +222,48 @@ pub enum DeveloperDecision {
 }
 
 impl Simulation {
+    /// The developer's best site: the first zoned candidate, or the next
+    /// listed site that is not built. Completed sites are skipped once.
+    pub(super) fn current_site(&mut self, i: usize) -> Option<Site> {
+        let rules = self.scenario.housing.as_ref()?;
+        if let Some(zoning) = &self.scenario.zoning {
+            return self.first_candidate(i).map(|cell| Site {
+                cell,
+                risk_minor: zoning.risk_minor,
+                rank: 0,
+            });
+        }
+        let dev = &rules.developers[i];
+        let nation = &self.nations[i];
+        let cursor = &mut self.site_cursors[i];
+        while dev
+            .ranked_site(*cursor)
+            .is_some_and(|s| nation.buildings.at(s.cell).is_some())
+        {
+            *cursor += 1;
+        }
+        dev.ranked_site(*cursor).copied()
+    }
+
     pub(super) fn decide_housing(&mut self) {
         let Some(at) = self.tick.next() else { return };
         for i in 0..self.nations.len() {
             let Some(rules) = &self.scenario.housing else {
                 return;
             };
-            let dev = &rules.developers[i];
+            let actor = ActorId(rules.developers[i].actor);
+            let site = self.current_site(i);
+            let mut quote = self.housing_plan(i, at, site.as_ref());
             let nation = &self.nations[i];
-            let cursor = &mut self.site_cursors[i];
-            // Completed sites stay occupied. Skip each at most once per session.
-            while dev
-                .ranked_site(*cursor)
-                .is_some_and(|s| nation.buildings.at(s.cell).is_some())
-            {
-                *cursor += 1;
-            }
-            let site = dev.ranked_site(*cursor);
-            let actor = ActorId(dev.actor);
-            let mut quote = self.housing_plan(i, at, site);
+            let dev = &self
+                .scenario
+                .housing
+                .as_ref()
+                .expect("checked above")
+                .developers[i];
             // A deadline overflow is checked after margin. Even the best site
             // cannot start, but v1 records the last eligible site's refusal.
-            if matches!(quote, Err(Rejection::Overflow)) {
+            if self.scenario.zoning.is_none() && matches!(quote, Err(Rejection::Overflow)) {
                 let last = dev
                     .sites
                     .iter()

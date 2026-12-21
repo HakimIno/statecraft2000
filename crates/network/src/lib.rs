@@ -15,8 +15,9 @@ use game_core::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Bump on any change to message shape or meaning.
-/// Version 2 adds residents and cohorts to nation views.
-pub const PROTOCOL_VERSION: u16 = 2;
+/// Version 2 adds residents and cohorts to nation views. Version 3 adds
+/// roads and zones to views and the map commands.
+pub const PROTOCOL_VERSION: u16 = 3;
 /// Larger frames are refused before decoding.
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 
@@ -134,13 +135,13 @@ mod tests {
         assert_eq!(decode::<ToHost>(&bytes), Ok(ToHost::Submit(request)));
         let future = String::from_utf8(bytes)
             .unwrap()
-            .replace("\"version\":2", "\"version\":1");
+            .replace("\"version\":3", "\"version\":2");
         assert_eq!(
             decode::<ToHost>(future.as_bytes()),
-            Err(DecodeError::Version(1))
+            Err(DecodeError::Version(2))
         );
         assert!(matches!(
-            decode::<ToHost>(b"{\"version\":2,\"body\":{\"Submit\":{}}}"),
+            decode::<ToHost>(b"{\"version\":3,\"body\":{\"Submit\":{}}}"),
             Err(DecodeError::Malformed(_))
         ));
         assert!(matches!(
@@ -151,7 +152,7 @@ mod tests {
 
     #[test]
     fn a_submission_cannot_name_an_actor() {
-        let forged = br#"{"version":2,"body":{"Submit":{"actor":102,"sequence":1,"execute_at":5,"command":{"SetPermitFee":{"nation":2,"fee_minor":2000}}}}}"#;
+        let forged = br#"{"version":3,"body":{"Submit":{"actor":102,"sequence":1,"execute_at":5,"command":{"SetPermitFee":{"nation":2,"fee_minor":2000}}}}}"#;
         assert!(matches!(
             decode::<ToHost>(forged),
             Err(DecodeError::Malformed(_))

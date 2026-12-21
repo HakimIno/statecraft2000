@@ -104,3 +104,8 @@ cargo run -p client -- --scenario content/scenarios/term_2000.toml --permit-fee 
 ageing, deaths and migration every month. The report compares years; the
 client shows the date and population in the governor panel. See
 [population](docs/systems/population.md).
+
+Developers build only on residential zones that touch a road. In the live
+client, pick Road or Zone homes under Map tools and drag on the map. `ZONE=1`
+makes the report zone more land for nation 1. See
+[roads and zones](docs/systems/land-use.md).
