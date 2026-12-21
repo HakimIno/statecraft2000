@@ -10,6 +10,10 @@ describes current state at a completed tick.
 | Construction | Project started, housing completed | Project, parcel, developer, building ID when available |
 | Population | Employment or unmet housing changed | Nation or district, before and after counts |
 | World | Road built, zone changed | Nation, inclusive corners, cells changed, after `AdministrationPaid` |
+| Budget | Tax rate scheduled and activated, borrowed, repaid | Tax, old and new rate, effective tick; amount and resulting debt |
+
+The monthly budget emits no facts, because facts carry a request ID. Its
+lines are in each nation's `budget.last_month`.
 
 The current [housing facts](../../crates/game-core/src/commands.rs) combine
 settlement and construction details in `HousingStarted` and `HousingCompleted`.

@@ -145,6 +145,7 @@ mod tests {
             active_fee_minor: Some(1),
             pending_fee: None,
             buildings: 0,
+            budget: None,
             private: None,
         }
     }

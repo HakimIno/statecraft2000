@@ -100,6 +100,22 @@ end = [600, 620]
 # Yearly rates in parts per million, applied monthly. Unhoused households and
 # unemployment above the threshold push households out. Nations with vacant
 # jobs and homes draw migrants from each other first, then from abroad.
+# Every 30 days employers pay wages, households pay rent and spend, the
+# developer pays property tax, and the treasury pays interest and road upkeep.
+# Rates are parts per million: tax and interest per year, consumption per month.
+# Employers stand in for the firms of step 13.
+[budget]
+wage_minor = 1000
+rent_per_slot_minor = 30
+consumption_ppm = 300000
+road_upkeep_minor = 500
+interest_ppm = 50000
+debt_base_minor = 10000000
+debt_revenue_multiple = 2
+crisis_months = 12
+income_tax = { initial_ppm = 100000, min_ppm = 0, max_ppm = 400000, administration_minor = 5000, delay_ticks = 300, cooldown_ticks = 900 }
+property_tax = { initial_ppm = 10000, min_ppm = 0, max_ppm = 50000, administration_minor = 5000, delay_ticks = 300, cooldown_ticks = 900 }
+
 [population]
 birth_ppm = 17000
 child_death_ppm = 500
@@ -127,7 +143,9 @@ households = 4000
 workers = 7200
 jobs = 6800
 housing_slots = 3800
-treasury_minor = 150000000
+treasury_minor = 5000000
+employers_minor = 102000000
+creditors_minor = 200000000
 developer_minor = 5000000
 supplier_minor = 800000
 households_minor = 20000000
@@ -143,7 +161,9 @@ households = 3500
 workers = 6000
 jobs = 5750
 housing_slots = 3300
-treasury_minor = 125000000
+treasury_minor = 4400000
+employers_minor = 86250000
+creditors_minor = 200000000
 developer_minor = 4600000
 supplier_minor = 750000
 households_minor = 17000000
@@ -159,7 +179,9 @@ households = 4500
 workers = 8100
 jobs = 7600
 housing_slots = 4200
-treasury_minor = 165000000
+treasury_minor = 5600000
+employers_minor = 114000000
+creditors_minor = 200000000
 developer_minor = 5400000
 supplier_minor = 900000
 households_minor = 22000000
@@ -175,7 +197,9 @@ households = 3000
 workers = 5400
 jobs = 5100
 housing_slots = 2900
-treasury_minor = 115000000
+treasury_minor = 3800000
+employers_minor = 76500000
+creditors_minor = 200000000
 developer_minor = 4200000
 supplier_minor = 650000
 households_minor = 14000000

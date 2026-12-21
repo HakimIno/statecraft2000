@@ -43,7 +43,13 @@ Use [shared contracts](../../crates/game-core/src/commands.rs) and the
 | Build road | Governor of the target nation and `[zoning]` rules. Ordered corners, at most 256 cells, all owned and buildable. Non-road cells vacant, at least one new cell, contains or touches a road of the nation, treasury covers the cost per new cell. | New cells become road. The cost moves from the treasury to administration spending. |
 | Set zone | Governor of the target nation and `[zoning]` rules. Ordered corners, at most 4,096 cells, all owned and buildable, at least one non-road cell changes, treasury covers the fixed cost. | Non-road cells become residential or unzoned. Buildings and the live project stay. |
 
-[Roads and zones](../systems/land-use.md) describes both map commands.
+| Set tax rate | Governor of the target nation and `[budget]` rules. Rate within bounds, no pending change for that tax, cooldown met, treasury covers administration. | Pay administration and schedule the rate after the delay. |
+| Borrow | Governor, `[budget]` rules, no crisis, positive amount, debt within the ceiling, creditors can lend. | Creditors pay the treasury and debt rises. |
+| Repay | Governor, `[budget]` rules, amount clamped to the debt and positive, treasury covers it. | Treasury pays creditors and debt falls. |
+
+[Roads and zones](../systems/land-use.md) describes both map commands and
+[budget](../systems/budget.md) the fiscal ones. After a nation's term ends,
+its governor's commands are refused as `TermEnded`.
 
 Only the internal developer may enqueue `ProposeHousing`. Even a host request
 that supplies its actor ID is rejected. The developer uses the evaluation

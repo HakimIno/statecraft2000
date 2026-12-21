@@ -3,7 +3,10 @@
 use crate::{DeveloperDecision, Nation, Snapshot};
 use game_core::{
     commands::ActorId,
-    view::{BuiltState, BuiltView, DeveloperView, NationView, PendingFeeView, PrivateNation, View},
+    view::{
+        BudgetView, BuiltState, BuiltView, DeveloperView, NationView, PendingFeeView,
+        PrivateNation, View,
+    },
 };
 
 impl Snapshot {
@@ -73,6 +76,13 @@ fn nation_view(n: &Nation, private: Option<Option<DeveloperDecision>>) -> Nation
             effective_at: p.effective_at,
         }),
         buildings: n.buildings.len() as u32,
+        budget: n.budget.map(|b| BudgetView {
+            income_tax_ppm: b.income_tax.active_minor,
+            property_tax_ppm: b.property_tax.active_minor,
+            debt_minor: b.debt_minor,
+            crisis_months: b.crisis_months,
+            ended_at: b.ended_at,
+        }),
         private: private.map(|decision| PrivateNation {
             treasury_minor: n.treasury_minor,
             administration_minor: n.administration_minor,

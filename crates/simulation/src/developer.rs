@@ -252,6 +252,10 @@ impl Simulation {
                 return;
             };
             let actor = ActorId(rules.developers[i].actor);
+            if self.nations[i].term_ended() {
+                self.decisions[i] = Some(DeveloperDecision::Wait(Rejection::TermEnded));
+                continue;
+            }
             let site = self.current_site(i);
             let mut quote = self.housing_plan(i, at, site.as_ref());
             let nation = &self.nations[i];

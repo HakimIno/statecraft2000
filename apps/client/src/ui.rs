@@ -5,7 +5,7 @@ use crate::{
     host::{PlayerRequest, Status},
     tools::{self, Tool},
 };
-use game_core::commands::{Event, Fact};
+use game_core::commands::{Event, Fact, Tax};
 use simulation::PermitRules;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -13,6 +13,9 @@ pub enum Action {
     SubmitFee(u64),
     /// `None` returns to selecting parcels.
     SetTool(Option<Tool>),
+    SubmitTax(Tax, u64),
+    Borrow(u64),
+    Repay(u64),
     TogglePause,
     ToggleFollow,
 }
@@ -54,6 +57,9 @@ pub const PANEL_WIDTH: f32 = 380.0;
 #[derive(Default)]
 pub struct Panel {
     draft_fee: Option<u64>,
+    /// Drafts in tenths of a percent for income and property tax.
+    draft_tax: [Option<u64>; 2],
+    draft_loan: u64,
 }
 
 fn row(ui: &mut egui::Ui, label: &str, value: impl ToString) {
@@ -105,10 +111,60 @@ fn fact_text(fact: &Fact) -> String {
             format!("housing completed at ({x}, {z}), +{slots} slots, unmet {unmet_households}")
         }
         Fact::RoadBuilt { cells, .. } => format!("road built, {cells} cells"),
+        Fact::TaxRateScheduled {
+            tax,
+            new_ppm,
+            effective_at,
+            ..
+        } => format!(
+            "{} tax {} scheduled for tick {}",
+            tax_name(tax),
+            percent(new_ppm),
+            effective_at.get()
+        ),
+        Fact::TaxRateActivated { tax, new_ppm, .. } => {
+            format!("{} tax {} active", tax_name(tax), percent(new_ppm))
+        }
+        Fact::Borrowed {
+            amount_minor,
+            debt_minor,
+        } => format!("borrowed {amount_minor}, debt {debt_minor}"),
+        Fact::Repaid {
+            amount_minor,
+            debt_minor,
+        } => format!("repaid {amount_minor}, debt {debt_minor}"),
         Fact::ZoneChanged { zone, cells, .. } => match zone {
             game_core::commands::Zone::Residential => format!("{cells} cells zoned for homes"),
             game_core::commands::Zone::Unzoned => format!("{cells} cells unzoned"),
         },
+    }
+}
+
+pub fn tax_name(tax: Tax) -> &'static str {
+    match tax {
+        Tax::Income => "income",
+        Tax::Property => "property",
+    }
+}
+
+/// Parts per million as a percentage with two decimals.
+pub fn percent(ppm: u64) -> String {
+    format!("{}.{:02}%", ppm / 10_000, ppm % 10_000 / 100)
+}
+
+fn paid(paid: u64, due: u64) -> String {
+    if paid == due {
+        paid.to_string()
+    } else {
+        format!("{paid} of {due}")
+    }
+}
+
+fn signed(v: i128) -> String {
+    if v >= 0 {
+        format!("+{v}")
+    } else {
+        v.to_string()
     }
 }
 
@@ -126,6 +182,103 @@ fn status_text(r: &PlayerRequest) -> String {
 }
 
 impl Panel {
+    fn budget(
+        &mut self,
+        ui: &mut egui::Ui,
+        b: &governor::BudgetSummary,
+        live: bool,
+        tick: game_core::Tick,
+        actions: &mut Vec<Action>,
+    ) {
+        ui.strong("Budget (last month)");
+        if let Some(at) = b.ended_at {
+            ui.colored_label(
+                egui::Color32::from_rgb(230, 90, 80),
+                format!(
+                    "Term ended {} after {} months of unpaid obligations.",
+                    game_core::calendar::Date::of(at),
+                    b.crisis_limit
+                ),
+            );
+        } else if b.crisis_months > 0 {
+            ui.colored_label(
+                egui::Color32::from_rgb(235, 170, 60),
+                format!(
+                    "Fiscal crisis: month {} of {}. Raise revenue or cut costs.",
+                    b.crisis_months, b.crisis_limit
+                ),
+            );
+        }
+        let m = &b.last_month;
+        egui::Grid::new("budget").num_columns(2).show(ui, |ui| {
+            row(ui, "Income tax", m.income_tax);
+            row(ui, "Property tax", m.property_tax);
+            row(ui, "Road upkeep", paid(m.upkeep_paid, m.upkeep_due));
+            row(ui, "Interest", paid(m.interest_paid, m.interest_due));
+            row(
+                ui,
+                "Monthly result",
+                signed(m.taxes() as i128 - (m.upkeep_paid + m.interest_paid) as i128),
+            );
+            row(ui, "Wages paid", paid(m.wages_paid, m.wages_due));
+            row(ui, "Rent to developer", m.rent);
+            row(
+                ui,
+                "Debt / ceiling",
+                format!("{} / {}", b.debt_minor, b.ceiling_minor),
+            );
+        });
+        for (k, (tax, r)) in [(Tax::Income, b.income_tax), (Tax::Property, b.property_tax)]
+            .into_iter()
+            .enumerate()
+        {
+            let pending = r.pending.map_or(String::new(), |(ppm, at)| {
+                format!(", {} from tick {}", percent(ppm), at.get())
+            });
+            ui.label(format!(
+                "{} tax {}{pending}",
+                tax_name(tax),
+                percent(r.active_ppm)
+            ));
+            if !live || b.ended_at.is_some() {
+                continue;
+            }
+            // Edited in tenths of a percent: 1000 ppm per step.
+            let draft = self.draft_tax[k].get_or_insert(r.active_ppm / 1000);
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(draft)
+                        .range(r.min_ppm / 1000..=r.max_ppm / 1000)
+                        .custom_formatter(|v, _| format!("{:.1}%", v / 10.0))
+                        .speed(1.0),
+                );
+                let ready = r.pending.is_none() && r.next_change_at <= tick;
+                if ui
+                    .add_enabled(ready, egui::Button::new("Set rate"))
+                    .clicked()
+                {
+                    actions.push(Action::SubmitTax(tax, *draft * 1000));
+                }
+            });
+        }
+        if live && b.ended_at.is_none() {
+            ui.horizontal(|ui| {
+                ui.label("Loan");
+                ui.add(
+                    egui::DragValue::new(&mut self.draft_loan)
+                        .range(0..=b.ceiling_minor.max(b.debt_minor))
+                        .speed(10_000.0),
+                );
+                if ui.button("Borrow").clicked() {
+                    actions.push(Action::Borrow(self.draft_loan));
+                }
+                if ui.button("Repay").clicked() {
+                    actions.push(Action::Repay(self.draft_loan));
+                }
+            });
+        }
+    }
+
     /// Returns intents and the panel width in points.
     pub fn show(&mut self, ui: &mut egui::Ui, input: &PanelInput) -> (Vec<Action>, f32) {
         let mut actions = Vec::new();
@@ -288,6 +441,10 @@ impl Panel {
                     actions.push(Action::SubmitFee(*draft));
                 }
             });
+        }
+        if let Some(b) = s.budget {
+            ui.separator();
+            self.budget(ui, &b, input.live.is_some(), s.tick, actions);
         }
         if let Some(live) = &input.live
             && let Some((road, zone)) = live.zoning_costs

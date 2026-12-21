@@ -484,4 +484,51 @@ mod tests {
         );
         assert_eq!(live.baseline().land_use().at(c(70, 126)), CellUse::Unzoned);
     }
+
+    #[test]
+    fn budget_actions_reach_the_simulation_and_report_receipts() {
+        use game_core::commands::Tax;
+        let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let mut live = Live::new(make, None).unwrap();
+        let nation = live.snapshot().nations()[0];
+        for command in [
+            Command::Borrow {
+                nation,
+                amount_minor: 1_000_000,
+            },
+            Command::SetTaxRate {
+                nation,
+                tax: Tax::Income,
+                rate_ppm: 120_000,
+            },
+            Command::Repay {
+                nation,
+                amount_minor: 0,
+            },
+        ] {
+            live.submit(command).unwrap();
+        }
+        run_to(&mut live, 2);
+        let statuses: Vec<_> = live.requests().iter().map(|r| r.status).collect();
+        assert_eq!(
+            statuses,
+            [
+                Status::Applied,
+                Status::Applied,
+                Status::Rejected(Rejection::Unchanged)
+            ]
+        );
+        let b = live.snapshot().nation(nation).unwrap().budget.unwrap();
+        assert_eq!(b.debt_minor, 1_000_000);
+        assert!(b.income_tax.pending.is_some());
+        assert_eq!(
+            live.baseline()
+                .nation(nation)
+                .unwrap()
+                .budget
+                .unwrap()
+                .debt_minor,
+            0
+        );
+    }
 }

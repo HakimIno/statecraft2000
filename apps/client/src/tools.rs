@@ -72,6 +72,13 @@ pub fn command_text(command: &Command) -> String {
             format!("housing at ({x}, {z})")
         }
         Command::BuildRoad { min, max, .. } => format!("road {}", span(min, max)),
+        Command::SetTaxRate { tax, rate_ppm, .. } => format!(
+            "{} tax {}",
+            crate::ui::tax_name(tax),
+            crate::ui::percent(rate_ppm)
+        ),
+        Command::Borrow { amount_minor, .. } => format!("borrow {amount_minor}"),
+        Command::Repay { amount_minor, .. } => format!("repay {amount_minor}"),
         Command::SetZone { min, max, zone, .. } => match zone {
             Zone::Residential => format!("zone homes {}", span(min, max)),
             Zone::Unzoned => format!("unzone {}", span(min, max)),

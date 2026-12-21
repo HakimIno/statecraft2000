@@ -282,7 +282,7 @@ fn invalid_zoning_definitions_fail_at_load_time() {
     let foreign = TERM_SCENARIO.replacen("min = [575, 100]", "min = [475, 100]", 1);
     let free = TERM_SCENARIO.replacen("zone_minor = 5000", "zone_minor = 0", 1);
     let start = TERM_SCENARIO.find("[town]").unwrap();
-    let end = TERM_SCENARIO.find("[population]").unwrap();
+    let end = TERM_SCENARIO.find("# Every 30 days").unwrap();
     let mut no_town = TERM_SCENARIO.to_string();
     no_town.replace_range(start..end, "");
     for (text, reason) in [

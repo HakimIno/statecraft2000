@@ -1,6 +1,17 @@
 //! Local command and fact contracts. The host supplies the authenticated actor.
 use crate::{NationId, Tick, grid::Cell};
 
+/// Tax rates a governor sets. Rates are yearly parts per million.
+#[derive(
+    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+pub enum Tax {
+    /// Withheld from regular wages.
+    Income,
+    /// On the recorded value of developer buildings.
+    Property,
+}
+
 /// Zones a governor may set. Roads are built, not zoned.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Zone {
@@ -55,6 +66,21 @@ pub enum Command {
         max: Cell,
         zone: Zone,
     },
+    SetTaxRate {
+        nation: NationId,
+        tax: Tax,
+        rate_ppm: u64,
+    },
+    /// Creditors lend to the treasury, within the debt ceiling.
+    Borrow {
+        nation: NationId,
+        amount_minor: u64,
+    },
+    /// The treasury repays up to the outstanding debt.
+    Repay {
+        nation: NationId,
+        amount_minor: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -81,6 +107,12 @@ pub enum Rejection {
     InvalidArea,
     /// A new road must touch a road of the same nation.
     NotConnected,
+    /// Debt would exceed the ceiling.
+    DebtLimit,
+    /// No new borrowing while obligations are unpaid.
+    FiscalCrisis,
+    /// The nation's term ended in a fiscal crisis.
+    TermEnded,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -140,5 +172,25 @@ pub enum Fact {
         max: Cell,
         zone: Zone,
         cells: u32,
+    },
+    /// Follows the `AdministrationPaid` that covered it.
+    TaxRateScheduled {
+        tax: Tax,
+        old_ppm: u64,
+        new_ppm: u64,
+        effective_at: Tick,
+    },
+    TaxRateActivated {
+        tax: Tax,
+        old_ppm: u64,
+        new_ppm: u64,
+    },
+    Borrowed {
+        amount_minor: u64,
+        debt_minor: u64,
+    },
+    Repaid {
+        amount_minor: u64,
+        debt_minor: u64,
     },
 }

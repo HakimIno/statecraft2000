@@ -40,6 +40,11 @@ impl Nation {
         self.households.saturating_sub(self.housing_slots)
     }
 
+    /// A fiscal crisis ended this nation's term.
+    pub fn term_ended(&self) -> bool {
+        self.budget.is_some_and(|b| b.ended_at.is_some())
+    }
+
     pub fn adults(&self) -> u32 {
         self.residents - self.children - self.seniors
     }
@@ -311,7 +316,12 @@ impl Simulation {
         for (i, n) in nations.iter_mut().enumerate() {
             let mut d = n.demography.unwrap();
             let room = rules.room(n);
-            let arriving = take(&mut d.carries.immigration, room, rules.immigration_ppm).min(room);
+            // Income tax makes a nation less attractive in proportion.
+            let kept = n
+                .budget
+                .map_or(PPM, |b| PPM - b.income_tax.active_minor.min(PPM));
+            let ppm = rules.immigration_ppm * kept / PPM;
+            let arriving = take(&mut d.carries.immigration, room, ppm).min(room);
             rules.add(i, n, arriving);
             let (a, c) = rules.people(arriving);
             d.vital.arrived_from_abroad += u64::from(a + c);

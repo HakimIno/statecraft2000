@@ -1,6 +1,6 @@
 //! Versioned save contract. A checkpoint is never installed as unchecked runtime state.
 use crate::{
-    Building, Demography, DeveloperDecision, Nation, PermitFee, Project, Simulation,
+    Budget, Building, Demography, DeveloperDecision, Nation, PermitFee, Project, Simulation,
     TICKS_PER_SECOND, commands::Record,
 };
 use game_core::{NationId, Tick, commands::Command, view::LandRow};
@@ -45,6 +45,9 @@ struct SavedNation {
     /// Absent unless the scenario enables population dynamics.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     population: Option<SavedPopulation>,
+    /// Absent unless the scenario has a budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    budget: Option<Budget>,
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -80,6 +83,7 @@ impl From<&Nation> for SavedNation {
                 workers: n.workers,
                 demography,
             }),
+            budget: n.budget,
         }
     }
 }

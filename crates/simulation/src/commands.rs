@@ -78,7 +78,10 @@ impl Simulation {
         match request.command {
             Command::SetPermitFee { nation, .. }
             | Command::BuildRoad { nation, .. }
-            | Command::SetZone { nation, .. } => self.governor_slot(actor, nation)?,
+            | Command::SetZone { nation, .. }
+            | Command::SetTaxRate { nation, .. }
+            | Command::Borrow { nation, .. }
+            | Command::Repay { nation, .. } => self.governor_slot(actor, nation)?,
             Command::ProposeHousing { nation, .. } => self.developer_slot(actor, nation)?,
         };
         self.commands.records.insert(
@@ -132,10 +135,16 @@ impl Simulation {
         actor: ActorId,
         nation: NationId,
     ) -> Result<usize, Rejection> {
-        self.nations
+        let i = self
+            .nations
             .iter()
             .position(|n| n.id == nation && n.governor == Some(actor.0))
-            .ok_or(Rejection::Unauthorized)
+            .ok_or(Rejection::Unauthorized)?;
+        // A nation whose term ended keeps no governor powers.
+        if self.nations[i].term_ended() {
+            return Err(Rejection::TermEnded);
+        }
+        Ok(i)
     }
 
     pub(super) fn begin_tick(&mut self, tick: Tick) {
@@ -185,6 +194,19 @@ impl Simulation {
                 } => Area::new(min, max)
                     .ok_or(Rejection::InvalidArea)
                     .and_then(|area| self.set_zone(tick, id, nation, area, zone)),
+                Command::SetTaxRate {
+                    nation,
+                    tax,
+                    rate_ppm,
+                } => self.set_tax_rate(tick, id, nation, tax, rate_ppm),
+                Command::Borrow {
+                    nation,
+                    amount_minor,
+                } => self.borrow(tick, id, nation, amount_minor),
+                Command::Repay {
+                    nation,
+                    amount_minor,
+                } => self.repay(tick, id, nation, amount_minor),
             };
             self.commands
                 .records

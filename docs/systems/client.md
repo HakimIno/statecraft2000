@@ -84,6 +84,15 @@ and captures. Without it the client uses the policy fixture. The panel header
 shows the calendar date. Its People section shows residents and cohorts, and,
 when population changes, births, deaths, arrivals and departures.
 
+## Budget
+
+With a `[budget]` scenario the panel shows last month's taxes, upkeep,
+interest, monthly result, wages and rent, and debt against its ceiling. A
+crisis shows a warning with its month count, and an ended term a red notice.
+In live play each tax has a rate control in tenths of a percent, enabled when
+no change is pending and the cooldown has passed, and a loan amount can be
+borrowed or repaid. The comparison table adds debt.
+
 ## Map tools
 
 In a live session with a `[zoning]` scenario, the panel's Map tools section

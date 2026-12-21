@@ -234,6 +234,26 @@ fn main() -> Result<(), Box<dyn Error>> {
                     min.coordinates(),
                     max.coordinates()
                 ),
+                Fact::TaxRateScheduled {
+                    tax,
+                    old_ppm,
+                    new_ppm,
+                    effective_at,
+                } => format!(
+                    "{tax:?} tax remains {old_ppm} ppm until tick {}, then {new_ppm}",
+                    effective_at.get()
+                ),
+                Fact::TaxRateActivated { tax, new_ppm, .. } => {
+                    format!("{tax:?} tax active: {new_ppm} ppm")
+                }
+                Fact::Borrowed {
+                    amount_minor,
+                    debt_minor,
+                } => format!("Borrowed {amount_minor}, debt {debt_minor}"),
+                Fact::Repaid {
+                    amount_minor,
+                    debt_minor,
+                } => format!("Repaid {amount_minor}, debt {debt_minor}"),
                 Fact::ZoneChanged {
                     min,
                     max,

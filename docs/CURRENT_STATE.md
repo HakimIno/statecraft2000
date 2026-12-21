@@ -33,8 +33,11 @@ cohorts are born, age, die and migrate monthly. Developers build for
 unhoused and latent households across a site area. The `term_2000.toml`
 scenario runs the 20-year term. **Step 11 (roads and zoning) is awaiting
 review.** Governors build roads and zone land for homes from the client;
-developers build only on zoned lots that touch a road. Step 12 (budget and
-public works) is next.
+developers build only on zoned lots that touch a road. **Step 12A (budget) is
+awaiting review.** A monthly cycle pays wages, rent, taxes, upkeep and
+interest; governors set income and property tax, borrow and repay; a year of
+unpaid obligations ends a nation's term. Step 12B (public works: roads as
+projects and a clinic) is next.
 
 ## Working assumptions
 

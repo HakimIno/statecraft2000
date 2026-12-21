@@ -215,6 +215,19 @@ impl Simulation {
         }
     }
 
+    /// Road cells per nation in the opening plan.
+    pub(super) fn count_roads(&mut self) {
+        let opening = self.land_use.clone();
+        for (&chunk, data) in opening.chunks.iter() {
+            for (offset, &kind) in data.0.iter().enumerate() {
+                if kind == CellUse::Road {
+                    let owner = self.scenario.map.land(cell_of(chunk, offset)).owner;
+                    self.road_cells[self.scenario.map.slot(owner)] += 1;
+                }
+            }
+        }
+    }
+
     /// Re-check one parcel against the developer's conditions.
     pub(super) fn refresh_candidate(&mut self, cell: Cell) {
         let Some(rules) = &self.scenario.zoning else {
@@ -304,6 +317,7 @@ impl Simulation {
         for cell in area.cells() {
             self.land_use.set(cell, CellUse::Road);
         }
+        self.road_cells[i] += new;
         for cell in area.cells().chain(area.ring()) {
             self.refresh_candidate(cell);
         }

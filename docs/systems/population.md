@@ -47,7 +47,8 @@ has a `[population]` table:
    room: vacant homes, limited by vacant jobs for the migrants' adults. The
    rest leave the map.
 5. **Arrivals.** Each nation draws a yearly share of its remaining room from
-   abroad.
+   abroad. With a [budget](budget.md), the share falls in proportion to the
+   income tax rate.
 
 Migrants carry no cash. Each nation's `demography` records the remainders and
 the cumulative births, deaths, arrivals and departures. Residents always

@@ -109,3 +109,8 @@ Developers build only on residential zones that touch a road. In the live
 client, pick Road or Zone homes under Map tools and drag on the map. `ZONE=1`
 makes the report zone more land for nation 1. See
 [roads and zones](docs/systems/land-use.md).
+
+Each month wages, rent, taxes, road upkeep and interest move between accounts.
+The panel's Budget section sets tax rates, borrows and repays. A year of unpaid
+obligations ends a nation's term. `TAX=0` in the report shows that happen. See
+[budget](docs/systems/budget.md).

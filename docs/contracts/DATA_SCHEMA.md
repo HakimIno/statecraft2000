@@ -42,6 +42,16 @@ In `[housing]`, a developer may give a `site_area` of `min`, `end` and
 `risk_minor` instead of, or besides, `sites`. Optional `hires_from_jobs`
 lets construction draw workers from regular jobs.
 
+The optional `[budget]` table enables the [monthly money cycle](../systems/budget.md).
+It gives `wage_minor`, `rent_per_slot_minor`, `consumption_ppm` (monthly),
+`road_upkeep_minor`, yearly `interest_ppm`, `debt_base_minor`,
+`debt_revenue_multiple`, a positive `crisis_months`, and `income_tax` and
+`property_tax` with `initial_ppm`, `min_ppm`, `max_ppm`,
+`administration_minor`, `delay_ticks` and `cooldown_ticks` under the permit fee
+rules. Rates are at most 1,000,000. Each nation then may give
+`employers_minor` and `creditors_minor`. Without the table they must be absent
+or zero. Every opening balance counts toward the overflow-checked map total.
+
 The optional `[zoning]` table enables [roads and zones](../systems/land-use.md).
 It needs a `[town]` with structures for every nation and forbids developer
 `sites` and `site_area`. `road_cell_minor` and `zone_minor` are positive;

@@ -59,6 +59,9 @@ impl Simulation {
             .as_ref()
             .ok_or(Rejection::Unauthorized)?;
         let n = &self.nations[i];
+        if n.term_ended() {
+            return Err(Rejection::TermEnded);
+        }
         if n.project.is_some() {
             return Err(Rejection::AlreadyPending);
         }

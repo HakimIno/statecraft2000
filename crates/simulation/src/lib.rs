@@ -4,6 +4,7 @@ use game_core::{NationId, Tick};
 use std::num::NonZeroU64;
 use std::{fmt, sync::Arc};
 
+mod budget;
 mod buildings;
 mod checkpoint;
 mod commands;
@@ -18,6 +19,7 @@ mod scenario;
 mod town;
 mod world;
 mod world_view;
+pub use budget::{BUDGET_INTERVAL, Budget, BudgetRules, Month, RateRules};
 pub use buildings::Buildings;
 pub use checkpoint::{Checkpoint, MAX_SAVE_TICK};
 pub use commands::COMMAND_WINDOW;
@@ -55,6 +57,8 @@ pub struct Simulation {
     // Zoned parcels the developer may use, in its order. Derived from land
     // use and occupancy. Rebuilt by validated replay.
     candidates: [std::collections::BTreeSet<land_use::Candidate>; 4],
+    // Road cells per nation, for upkeep. Derived from land use.
+    road_cells: [u32; 4],
 }
 
 impl Simulation {
@@ -82,8 +86,10 @@ impl Simulation {
             decisions: [None; 4],
             land_use,
             candidates: Default::default(),
+            road_cells: [0; 4],
         };
         sim.index_candidates();
+        sim.count_roads();
         Ok(sim)
     }
 
@@ -91,9 +97,11 @@ impl Simulation {
     pub fn step(&mut self) -> Result<Tick, TickOverflow> {
         let next = self.tick.next().ok_or(TickOverflow)?;
         self.begin_tick(next);
+        self.activate_taxes(next);
         self.process_commands(next);
         self.advance_housing(next);
         self.advance_population(next);
+        self.advance_budget(next);
         self.tick = next;
         if next.is_due(DEVELOPER_INTERVAL) {
             self.decide_housing();
@@ -173,6 +181,17 @@ impl Snapshot {
             .as_ref()
             .map(|z| z.opening.clone())
             .unwrap_or_default()
+    }
+
+    /// Budget rules, when the scenario has a `[budget]` table.
+    pub fn budget_rules(&self) -> Option<&BudgetRules> {
+        self.scenario.budget.as_ref()
+    }
+
+    /// Debt the nation may reach by borrowing now.
+    pub fn debt_ceiling(&self, id: NationId) -> Option<u64> {
+        let rules = self.scenario.budget.as_ref()?;
+        Some(self.nation(id)?.budget?.debt_ceiling(rules))
     }
 
     /// Cost per new road cell and per zoning command, when zoning is enabled.

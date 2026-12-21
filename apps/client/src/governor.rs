@@ -1,5 +1,8 @@
 //! Read-only governor summaries derived from a snapshot. No gameplay rules live here.
-use game_core::{NationId, Tick, commands::Rejection};
+use game_core::{
+    NationId, Tick,
+    commands::{Rejection, Tax},
+};
 use simulation::{DeveloperDecision, Snapshot};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -10,6 +13,28 @@ pub struct ProjectSummary {
     pub workers: u32,
     pub wages_held_minor: u64,
     pub material_units: u32,
+}
+
+/// A scheduled rate: active, pending with its tick, and the next allowed change.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RateSummary {
+    pub active_ppm: u64,
+    pub pending: Option<(u64, Tick)>,
+    pub next_change_at: Tick,
+    pub min_ppm: u64,
+    pub max_ppm: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BudgetSummary {
+    pub income_tax: RateSummary,
+    pub property_tax: RateSummary,
+    pub debt_minor: u64,
+    pub ceiling_minor: u64,
+    pub crisis_months: u32,
+    pub crisis_limit: u32,
+    pub ended_at: Option<Tick>,
+    pub last_month: simulation::Month,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -42,6 +67,7 @@ pub struct NationSummary {
     pub land_buildable: u32,
     pub decision: String,
     pub project: Option<ProjectSummary>,
+    pub budget: Option<BudgetSummary>,
 }
 
 pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary> {
@@ -84,6 +110,38 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
             wages_held_minor: p.escrow.wages_minor,
             material_units: p.escrow.material_units,
         }),
+        budget: budget_summary(snapshot, nation),
+    })
+}
+
+fn budget_summary(snapshot: &Snapshot, nation: NationId) -> Option<BudgetSummary> {
+    let rules = snapshot.budget_rules()?;
+    let b = snapshot.nation(nation)?.budget?;
+    let rate = |tax: Tax| {
+        let (fee, r) = (
+            b.rate(tax),
+            match tax {
+                Tax::Income => &rules.income_tax,
+                Tax::Property => &rules.property_tax,
+            },
+        );
+        RateSummary {
+            active_ppm: fee.active_minor,
+            pending: fee.pending.map(|p| (p.fee_minor, p.effective_at)),
+            next_change_at: fee.next_change_at,
+            min_ppm: r.min_ppm,
+            max_ppm: r.max_ppm,
+        }
+    };
+    Some(BudgetSummary {
+        income_tax: rate(Tax::Income),
+        property_tax: rate(Tax::Property),
+        debt_minor: b.debt_minor,
+        ceiling_minor: snapshot.debt_ceiling(nation)?,
+        crisis_months: b.crisis_months,
+        crisis_limit: rules.crisis_months,
+        ended_at: b.ended_at,
+        last_month: b.last_month,
     })
 }
 
@@ -95,7 +153,7 @@ pub fn rejection_text(reason: Rejection) -> &'static str {
         Rejection::Duplicate => "duplicate request",
         Rejection::Expired => "request arrived after its tick",
         Rejection::TooFarAhead => "request scheduled too far ahead",
-        Rejection::FeeOutOfRange => "fee outside the allowed range",
+        Rejection::FeeOutOfRange => "outside the allowed range",
         Rejection::Unchanged => "nothing would change",
         Rejection::AlreadyPending => "a change or project is already pending",
         Rejection::Cooldown => "still in cooldown after the last change",
@@ -109,6 +167,9 @@ pub fn rejection_text(reason: Rejection) -> &'static str {
         Rejection::Overflow => "value out of range",
         Rejection::InvalidArea => "area too large for one command",
         Rejection::NotConnected => "a new road must touch an existing road",
+        Rejection::DebtLimit => "debt would exceed the ceiling",
+        Rejection::FiscalCrisis => "no borrowing during a fiscal crisis",
+        Rejection::TermEnded => "the term ended in a fiscal crisis",
     }
 }
 
@@ -176,7 +237,12 @@ pub fn compare(
             played.administration_minor.to_string(),
             baseline.administration_minor.to_string(),
         ),
+        ("Debt", debt(played), debt(baseline)),
     ]
+}
+
+fn debt(s: &NationSummary) -> String {
+    s.budget.map_or("–".into(), |b| b.debt_minor.to_string())
 }
 
 #[cfg(test)]

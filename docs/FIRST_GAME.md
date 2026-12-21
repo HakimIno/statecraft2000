@@ -61,6 +61,13 @@ Step 11 delivered roads and one residential zone type
 types wait until a system reads them. Roads are built instantly until step 12
 makes them public works.
 
+Step 12A's employers account recirculates only what households spend, while
+taxes flow to the treasury. Without public spending, wages paid drift down
+over decades until firms arrive in step 13. Income tax lowers immigration only
+slightly, because vacant homes limit arrivals more than the rate does. The
+score in step 15 should count household income so that taxes have a clear
+cost.
+
 `term_2000.toml` scales durations to the calendar since step 10.
 `four_nations.toml` keeps 80-tick construction and 40-tick delays for readable
 tests, and is not meant for play. The developer's cash and material stock

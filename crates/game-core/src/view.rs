@@ -55,7 +55,21 @@ pub struct NationView {
     pub active_fee_minor: Option<u64>,
     pub pending_fee: Option<PendingFeeView>,
     pub buildings: u32,
+    /// Present when the scenario has a budget.
+    pub budget: Option<BudgetView>,
     pub private: Option<PrivateNation>,
+}
+
+/// Public fiscal standing. Balances stay private.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BudgetView {
+    pub income_tax_ppm: u64,
+    pub property_tax_ppm: u64,
+    pub debt_minor: u64,
+    /// Consecutive months with unpaid upkeep or interest.
+    pub crisis_months: u32,
+    pub ended_at: Option<Tick>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

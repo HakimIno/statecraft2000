@@ -610,6 +610,25 @@ impl App {
         for action in actions {
             match action {
                 ui::Action::TogglePause => self.toggle_pause(),
+                ui::Action::SubmitTax(tax, rate_ppm) => {
+                    self.submit_governor(|nation| game_core::commands::Command::SetTaxRate {
+                        nation,
+                        tax,
+                        rate_ppm,
+                    })
+                }
+                ui::Action::Borrow(amount_minor) => {
+                    self.submit_governor(|nation| game_core::commands::Command::Borrow {
+                        nation,
+                        amount_minor,
+                    })
+                }
+                ui::Action::Repay(amount_minor) => {
+                    self.submit_governor(|nation| game_core::commands::Command::Repay {
+                        nation,
+                        amount_minor,
+                    })
+                }
                 ui::Action::SetTool(tool) => {
                     self.tool = tool;
                     self.review.set_plan(None);
@@ -644,11 +663,16 @@ impl App {
     }
 
     fn submit_plan(&mut self, tool: Tool, area: tools::Area) {
+        self.submit_governor(|nation| tool.command(nation, area));
+    }
+
+    /// Submit a command for the home nation and report the admission.
+    fn submit_governor(&mut self, make: impl FnOnce(NationId) -> game_core::commands::Command) {
         let Some(live) = &mut self.live else { return };
         let Some(&nation) = self.review.snapshot().nations().first() else {
             return;
         };
-        let command = tool.command(nation, area);
+        let command = make(nation);
         match live.submit(command) {
             Ok(status) => println!("{}: {status:?}", tools::command_text(&command)),
             Err(e) => eprintln!("client: {e}"),

@@ -1,5 +1,6 @@
 use crate::{
     Buildings, PermitFee, PermitRules, Project,
+    budget::{Budget, BudgetRules},
     developer::HousingRules,
     land_use::ZoningRules,
     population::{Demography, PopulationRules},
@@ -21,6 +22,7 @@ struct Definition {
     town: Option<TownRules>,
     population: Option<PopulationRules>,
     zoning: Option<ZoningRules>,
+    budget: Option<BudgetRules>,
     nations: [Nation; 4],
     regions: Vec<Region>,
 }
@@ -70,6 +72,13 @@ pub struct Nation {
     pub developer_minor: u64,
     pub supplier_minor: u64,
     pub households_minor: u64,
+    /// Opening balances of the budget's accounts. Required with `[budget]`.
+    #[serde(default)]
+    pub employers_minor: u64,
+    #[serde(default)]
+    pub creditors_minor: u64,
+    #[serde(skip)]
+    pub budget: Option<Budget>,
     pub stock: Stock,
 }
 
@@ -89,6 +98,7 @@ pub(crate) struct Scenario {
     pub population: Option<PopulationRules>,
     /// Roads and zones at tick zero, and their costs.
     pub zoning: Option<ZoningRules>,
+    pub budget: Option<BudgetRules>,
 }
 
 impl Scenario {
@@ -146,6 +156,8 @@ impl Scenario {
                 n.developer_minor,
                 n.supplier_minor,
                 n.households_minor,
+                n.employers_minor,
+                n.creditors_minor,
             ] {
                 total_money = total_money
                     .checked_add(balance)
@@ -158,6 +170,20 @@ impl Scenario {
             population.validate(&mut def.nations)?;
         } else if def.nations.iter().any(|n| n.children > 0 || n.seniors > 0) {
             return Err("nations: children and seniors require a [population] table".into());
+        }
+        if let Some(budget) = &def.budget {
+            budget.validate()?;
+            for n in &mut def.nations {
+                n.budget = Some(Budget::opening(budget, n));
+            }
+        } else if def
+            .nations
+            .iter()
+            .any(|n| n.employers_minor > 0 || n.creditors_minor > 0)
+        {
+            return Err(
+                "nations: employers_minor and creditors_minor require a [budget] table".into(),
+            );
         }
         if let Some(zoning) = &mut def.zoning {
             zoning.validate(&def.nations, &map, &towns)?;
@@ -179,6 +205,7 @@ impl Scenario {
                 towns,
                 population: def.population,
                 zoning: def.zoning,
+                budget: def.budget,
             },
             def.nations,
             def.seed,
