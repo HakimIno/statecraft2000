@@ -5,7 +5,9 @@ follows one parcel through construction. 7B adds navigation of the whole map.
 7C runs the session live at 20 ticks per second. 7D adds the governor panel.
 7E repeats the playable scenario through the client and profiles it.
 Dependencies are recorded in [ADR 0011](../adr/0011-client-dependencies.md)
-and [ADR 0012](../adr/0012-governor-panel-ui.md).
+and [ADR 0012](../adr/0012-governor-panel-ui.md). The view is a
+[perspective orbit camera](../adr/0023-perspective-camera.md) with sky, haze
+and ambient traffic.
 Buildings use simple box geometry with shaded facades. The terrain is visual only.
 
 ```sh
@@ -15,6 +17,7 @@ cargo run -p client -- --permit-fee 1 2000 --live
 cargo run -p client -- --permit-fee 1 2000 --hold 60,100,141
 cargo run -p client -- --permit-fee 1 2000 --capture captures
 cargo run -p client -- --hold 141 --focus 500 500 --zoom 450 --capture border
+cargo run --release -p client -- --live --hold 300 --focus 80 89 --zoom 14 --tilt -6 --turn 20 --capture street
 cargo run -p client -- --permit-fee 1 2000 --live --hold 30,100,141 --capture governor --panel --size 1600x1500
 ```
 
@@ -27,8 +30,9 @@ With `--live`, nations 2–4 have [AI governors](ai.md) in the played session
 and in its baseline. `--spectate` seats all four and `--no-ai` seats none.
 
 `--focus X Z` frames and selects another cell (default 100, 100). `--zoom M`
-sets half the view height in metres (28 by default for review, 220 in live mode,
-about 7700 for the whole map at 16:9). `--size WxH` sets the capture size (default 1600x900). With `--live`, captures pace the session in
+sets half the view height at the focus in metres (28 by default for review,
+220 in live mode, about 13,000 for the whole map at 16:9). `--turn DEG` rotates
+the opening view and `--tilt DEG` lowers it toward the horizon when negative. `--size WxH` sets the capture size (default 1600x900). With `--live`, captures pace the session in
 50 ms frames to each held tick. `--panel` draws the governor panel into them. Captures are written as `tick-NNNN.png`, one
 for each held tick, with the same camera, selection and lighting.
 
@@ -52,7 +56,8 @@ instead of bursting. Space pauses and drops partial progress, and resuming
 measures from the next frame. The panel and keys 1, 2 and 3 set 1×, 2× and
 4×, which also resumes. Speed multiplies wall time only. F follows the
 selected parcel, or selects and follows the home nation's active project.
-Panning stops following.
+Panning stops following. Keys are read by physical position, so they work
+under any keyboard layout.
 
 ## Start screen and saves
 
@@ -86,9 +91,11 @@ why. The camera keeps its focus centred in the area the panel leaves visible.
 
 [Scene](../../apps/client/src/scene.rs) maps snapshot data onto the
 [terrain](../../apps/client/src/terrain.rs) in metres. Y is up, X east and
-Z south, matching the [grid](world.md). Only chunks under the camera's ground
-footprint plus an 80 m margin for buildings on slopes are visited. Rebuilds
-follow snapshot, selection, visible chunks, detail and outline changes.
+Z south, matching the [grid](world.md). A chunk is visited when its bounds,
+from its lowest ground to 135 m above its highest, meet the view frustum
+within the view distance. Detail is chosen per chunk from the metres per
+pixel at its nearest point that could be in view. Rebuilds follow snapshot,
+selection, visible chunks, their detail and outline steps of 25%.
 
 The client embeds a [fictional valley](../../assets/runtime/terrain/valley.r16)
 adapted from a Chiang Mai elevation sample. See the [source and offline
@@ -108,6 +115,23 @@ shadow. [Trees](../../apps/client/src/woods.rs) follow stable coordinate
 hashes and clear occupied, planned or selected parcels. At 2.5 m per pixel
 and beyond only the terrain shading represents forest. The selection ring
 grows outward with zoom.
+
+A full-screen pass draws the sky before the scene, and muted country below
+the horizon around the map. Colour fades into the horizon with distance from
+the eye, completely before the view distance. Facade, water and grass detail
+follow the scale at each fragment.
+
+## Ambient life
+
+At near detail every road cell holds slots for two cars and, on straight
+roads, two walkers ([city](../../apps/client/src/city.rs)). Each slot carries
+its lane and the gap to the next mover, which narrows with the number of
+structures in the chunk. The shader moves cars and walkers along lanes shared
+by every cell on a line. It paints each one from its place in the stream,
+drapes it on the terrain and casts its shadow. Traffic passes straight
+through crossings. Trees sway and the river flows. A presentation clock
+drives the motion. It runs on the start screen and in unpaused play, stops on
+pause and is zero in captures. None of this is simulated.
 
 An active project at near detail draws a foundation, floor slabs,
 columns, a core and scaffold. Built floors come from the view tick and the
@@ -230,22 +254,32 @@ on-screen run says otherwise.
 
 ## Camera and picking
 
-[Camera](../../apps/client/src/camera.rs) is orthographic at 45° yaw and
-35.264° elevation, looking north-west. Drag or arrow keys pan, the wheel zooms
-around the cursor, R resets. Resizing keeps focus and vertical scale. A click
-casts a ray through the pointer. The camera finds ground by bisecting the ray against
-the two rendered triangles per cell. The slope limit ensures a single
-crossing. A nearer structure box wins. Otherwise the ground point is
-converted to centimetres and then to a cell. Off-map
-points select nothing. Selection is a parcel and persists across snapshots.
-Keys 1–9 and `[` `]` switch held snapshots. M frames the whole map. The depth
-range covers the map diagonal.
+[Camera](../../apps/client/src/camera.rs) is a perspective camera with a 40°
+vertical field of view that orbits a focus on the ground. It opens looking
+north-west. Zooming in lowers the view toward the horizon. WASD or the arrows
+move, Q and E rotate, Page Up and Page Down tilt, + and - or the wheel zoom
+around the cursor, and R resets. A left drag pans with the ground under the
+pointer, and a middle or right drag rotates and tilts. The pointer at a
+window edge outside the panel scrolls. Moves ease toward a goal, and the
+focus follows the ground. The eye keeps clear of the ground and of buildings.
+Resizing keeps focus and vertical scale. Depth is reversed with an infinite
+far plane.
+
+A click casts a ray from the eye through the pointer. The camera finds the
+ground by stepping no further than the slope limit allows, then bisecting. A
+nearer structure box wins. Otherwise the ground point is converted to
+centimetres and then to a cell. Off-map points and the sky select nothing.
+Selection is a parcel and persists across snapshots. Keys 1–9 and `[` `]`
+switch held snapshots. M frames the whole map.
 
 ## Tests
 
 `cargo test -p client` covers the three review stages, scenes rebuilt from a
 restored checkpoint, cell and chunk boundary picking, roof occlusion, resize,
-zoom and pan anchoring, missing palette entries and the PNG writer. For 7B it
+zoom and pan anchoring, missing palette entries and the PNG writer. For step
+16 it checks perspective, rotation, tilt limits, easing, the sky, frustum
+culling, detail with distance, camera clearance over buildings and mover
+materials ([ADR 0023](../adr/0023-perspective-camera.md)). For 7B it
 checks that land rectangles tile all 625 chunks exactly and match
 `WorldMap::land`, the four-way border in chunk 312, chunk culling, the detail
 switch and a whole-map scene under 1,300 instances plus structures.

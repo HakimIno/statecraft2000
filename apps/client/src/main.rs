@@ -1,5 +1,5 @@
 //! Phase 7 client: an in-process host, held review snapshots or a live paced session,
-//! and a fixed isometric view.
+//! and a perspective view that orbits, tilts and moves smoothly.
 #[cfg(test)]
 mod acceptance;
 mod camera;
@@ -37,6 +37,7 @@ use review::Review;
 use scene::ViewParams;
 use simulation::{Simulation, Snapshot};
 use std::{
+    collections::HashSet,
     error::Error,
     path::PathBuf,
     process::ExitCode,
@@ -49,13 +50,13 @@ use winit::{
     dpi::{LogicalSize, PhysicalSize},
     event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::{Key, NamedKey},
+    keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowId},
 };
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--focus X Z] [--zoom METRES] [--capture DIR [--panel]] [--size WxH] [--no-assets] [--profile]\n\
+[--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--panel]] [--size WxH] [--no-assets] [--profile]\n\
 Without a development flag the client opens the start screen.";
 const HOME_HALF_HEIGHT: f32 = 28.0;
 /// Opening view of a played town.
@@ -64,6 +65,37 @@ const TOWN_HALF_HEIGHT: f32 = 135.0;
 const LABEL_METRES_PER_PIXEL: f32 = 2.5;
 const DRAG_THRESHOLD: f32 = 4.0;
 const CAPTURE_PIXELS_PER_POINT: f32 = 1.25;
+/// The pointer this close to a window edge scrolls the view.
+const EDGE_PIXELS: f32 = 6.0;
+/// Radians per second for the rotate and tilt keys, and per pixel of drag.
+const TURN_SPEED: f32 = 1.6;
+const TILT_SPEED: f32 = 0.8;
+const DRAG_TURN: f32 = 0.006;
+const DRAG_TILT: f32 = 0.004;
+/// Zoom keys scale the view by e^this per second.
+const ZOOM_SPEED: f32 = 1.8;
+const CONTROLS: &str = "WASD or arrows move | Q E rotate | PgUp PgDn tilt | + - or wheel zoom | \
+drag left to pan, middle or right to rotate and tilt | click selects";
+
+/// Keys held for continuous movement, matched by position so any layout works.
+const MOVEMENT_KEYS: [KeyCode; 16] = [
+    KeyCode::KeyW,
+    KeyCode::KeyA,
+    KeyCode::KeyS,
+    KeyCode::KeyD,
+    KeyCode::ArrowUp,
+    KeyCode::ArrowLeft,
+    KeyCode::ArrowDown,
+    KeyCode::ArrowRight,
+    KeyCode::KeyQ,
+    KeyCode::KeyE,
+    KeyCode::PageUp,
+    KeyCode::PageDown,
+    KeyCode::Equal,
+    KeyCode::Minus,
+    KeyCode::NumpadAdd,
+    KeyCode::NumpadSubtract,
+];
 
 struct Options {
     /// Scenario text. The policy fixture unless `--scenario` names a file.
@@ -74,6 +106,9 @@ struct Options {
     seats: AiSeats,
     focus: Cell,
     half_height: f32,
+    /// Opening rotation and tilt of the camera in degrees.
+    turn: f32,
+    tilt: f32,
     capture: Option<PathBuf>,
     panel: bool,
     no_assets: bool,
@@ -93,6 +128,8 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         seats: AiSeats::Rivals,
         focus: Cell::new(100, 100).expect("on map"),
         half_height: HOME_HALF_HEIGHT,
+        turn: 0.0,
+        tilt: 0.0,
         capture: None,
         panel: false,
         no_assets: false,
@@ -163,6 +200,8 @@ fn parse() -> Result<Options, Box<dyn Error>> {
                 options.half_height = next("half view height in metres")?.parse()?;
                 explicit_zoom = true;
             }
+            "--turn" => options.turn = next("rotation in degrees")?.parse()?,
+            "--tilt" => options.tilt = next("tilt in degrees")?.parse()?,
             "--panel" => options.panel = true,
             "--no-assets" => options.no_assets = true,
             "--profile" => options.profile = true,
@@ -246,7 +285,8 @@ fn run() -> Result<(), Box<dyn Error>> {
         )?,
     };
     let (w, h) = options.size;
-    let camera = Camera::new(focus_point(options.focus), options.half_height, w, h);
+    let mut camera = Camera::new(focus_point(options.focus), options.half_height, w, h);
+    camera.orbit(options.turn.to_radians(), options.tilt.to_radians());
     let review = Review::new(
         snapshots,
         ViewParams::from_camera(&camera),
@@ -265,24 +305,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         None => {
             let event_loop = EventLoop::new()?;
             event_loop.set_control_flow(ControlFlow::Wait);
-            let mut app = App {
-                review,
-                camera,
-                palette: palette(options.no_assets),
-                gfx: None,
-                cursor: (0.0, 0.0),
-                press: None,
-                error: None,
-                live,
-                last_frame: None,
-                follow: false,
-                panel: ui::Panel::default(),
-                debug: ui::DebugStats::default(),
-                last_draw: None,
-                tool: None,
-                menu: None,
-                quit: false,
-            };
+            let mut app = App::new(review, camera, palette(options.no_assets), live, None);
             event_loop.run_app(&mut app)?;
             app.error.map_or(Ok(()), |e| Err(e.into()))
         }
@@ -294,7 +317,8 @@ fn start_screen(options: Options) -> Result<(), Box<dyn Error>> {
     let menu = Menu::new(simulation::TERM_SCENARIO, options.saves)?;
     let town = menu.town(menu.chosen());
     let (w, h) = options.size;
-    let camera = Camera::new(focus_point(town), options.half_height, w, h);
+    let mut camera = Camera::new(focus_point(town), options.half_height, w, h);
+    camera.orbit(options.turn.to_radians(), options.tilt.to_radians());
     let review = Review::new(
         vec![menu.opening().clone()],
         ViewParams::from_camera(&camera),
@@ -305,24 +329,7 @@ fn start_screen(options: Options) -> Result<(), Box<dyn Error>> {
     }
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Wait);
-    let mut app = App {
-        review,
-        camera,
-        palette: palette(options.no_assets),
-        gfx: None,
-        cursor: (0.0, 0.0),
-        press: None,
-        error: None,
-        live: None,
-        last_frame: None,
-        follow: false,
-        panel: ui::Panel::default(),
-        debug: ui::DebugStats::default(),
-        last_draw: None,
-        tool: None,
-        menu: Some(menu),
-        quit: false,
-    };
+    let mut app = App::new(review, camera, palette(options.no_assets), None, Some(menu));
     event_loop.run_app(&mut app)?;
     app.error.map_or(Ok(()), |e| Err(e.into()))
 }
@@ -382,8 +389,13 @@ fn capture_all(
 ) -> Result<(), Box<dyn Error>> {
     if panel {
         camera.set_left_inset(ui::PANEL_WIDTH * CAPTURE_PIXELS_PER_POINT);
-        review.set_view(ViewParams::from_camera(&camera));
     }
+    // Captures never ease: they draw where the camera is heading.
+    camera.settle();
+    review.set_view(ViewParams::from_camera(&camera));
+    let pickables = review.scene().pickables.clone();
+    camera.clear_of(|x, z| scene::roof_at(&pickables, x, z));
+    review.set_view(ViewParams::from_camera(&camera));
     let (adapter, device, queue) = render::headless_device()?;
     let samples = render::sample_count(&adapter, render::CAPTURE_FORMAT);
     let mut renderer = Renderer::new(&device, render::CAPTURE_FORMAT, samples);
@@ -661,9 +673,151 @@ struct App {
     menu: Option<Menu>,
     /// Set by the Quit button; the event loop exits after the frame.
     quit: bool,
+    /// Movement keys held down.
+    held: HashSet<KeyCode>,
+    /// A held middle or right button rotates and tilts from this pointer position.
+    orbit: Option<(f32, f32)>,
+    /// Wall time of the previous camera step while the view moves.
+    last_move: Option<Instant>,
+    /// Edge scrolling needs the pointer over a focused window.
+    pointer_inside: bool,
+    focused: bool,
+    /// Presentation seconds for ambient motion, and the wall time it last
+    /// advanced. It runs on the start screen and in unpaused play.
+    clock: f32,
+    last_clock: Option<Instant>,
 }
 
 impl App {
+    fn new(
+        review: Review,
+        camera: Camera,
+        palette: Palette,
+        live: Option<Live>,
+        menu: Option<Menu>,
+    ) -> Self {
+        Self {
+            review,
+            camera,
+            palette,
+            gfx: None,
+            cursor: (0.0, 0.0),
+            press: None,
+            error: None,
+            live,
+            last_frame: None,
+            follow: false,
+            panel: ui::Panel::default(),
+            debug: ui::DebugStats::default(),
+            last_draw: None,
+            tool: None,
+            menu,
+            quit: false,
+            held: HashSet::new(),
+            orbit: None,
+            last_move: None,
+            pointer_inside: false,
+            focused: true,
+            clock: 0.0,
+            last_clock: None,
+        }
+    }
+
+    /// Traffic and wind move on the start screen and in unpaused play.
+    fn ambient(&self) -> bool {
+        match &self.live {
+            Some(live) => !live.paused(),
+            None => self.menu.is_some(),
+        }
+    }
+
+    fn advance_clock(&mut self) {
+        let now = Instant::now();
+        if self.ambient() {
+            let seconds = self
+                .last_clock
+                .map_or(0.0, |t| (now - t).as_secs_f32().min(0.1));
+            self.clock = (self.clock + seconds) % 3600.0;
+            self.last_clock = Some(now);
+        } else {
+            self.last_clock = None;
+        }
+        if let Some(gfx) = &mut self.gfx {
+            gfx.renderer.set_clock(self.clock);
+        }
+    }
+
+    fn holding(&self, keys: &[KeyCode]) -> f32 {
+        f32::from(u8::from(keys.iter().any(|k| self.held.contains(k))))
+    }
+
+    /// Edge scrolling as forward and right, outside the panel.
+    fn edge(&self) -> (f32, f32) {
+        let (w, h) = self.camera.viewport();
+        let (x, y) = self.cursor;
+        let inset = self.camera.left_inset();
+        if !self.focused
+            || !self.pointer_inside
+            || self.press.is_some()
+            || self.orbit.is_some()
+            || x < inset
+        {
+            return (0.0, 0.0);
+        }
+        let near = |v: f32| f32::from(u8::from(v < EDGE_PIXELS));
+        let forward = near(y) - near(h as f32 - 1.0 - y);
+        let right = near(w as f32 - 1.0 - x) - if inset < 1.0 { near(x) } else { 0.0 };
+        (forward, right)
+    }
+
+    /// Apply held keys and edge scrolling, then ease the camera. Keeps
+    /// requesting frames while the view moves.
+    fn move_camera(&mut self) {
+        let now = Instant::now();
+        let seconds = self
+            .last_move
+            .map_or(0.0, |t| (now - t).as_secs_f32())
+            .min(0.1);
+        let (edge_forward, edge_right) = self.edge();
+        let forward = self.holding(&[KeyCode::KeyW, KeyCode::ArrowUp])
+            - self.holding(&[KeyCode::KeyS, KeyCode::ArrowDown])
+            + edge_forward;
+        let right = self.holding(&[KeyCode::KeyD, KeyCode::ArrowRight])
+            - self.holding(&[KeyCode::KeyA, KeyCode::ArrowLeft])
+            + edge_right;
+        let turn = self.holding(&[KeyCode::KeyQ]) - self.holding(&[KeyCode::KeyE]);
+        let tilt = self.holding(&[KeyCode::PageDown]) - self.holding(&[KeyCode::PageUp]);
+        let zoom = self.holding(&[KeyCode::Minus, KeyCode::NumpadSubtract])
+            - self.holding(&[KeyCode::Equal, KeyCode::NumpadAdd]);
+        let input = [forward, right, turn, tilt, zoom].iter().any(|v| *v != 0.0);
+        if forward != 0.0 || right != 0.0 {
+            self.follow = false;
+        }
+        if input {
+            self.camera.drive(
+                forward.clamp(-1.0, 1.0),
+                right.clamp(-1.0, 1.0),
+                turn * TURN_SPEED,
+                tilt * TILT_SPEED,
+                seconds,
+            );
+            if zoom != 0.0 {
+                let (w, h) = self.camera.viewport();
+                let x = (self.camera.left_inset() + w as f32) * 0.5;
+                self.camera
+                    .zoom_at(x, h as f32 * 0.5, (zoom * ZOOM_SPEED * seconds).exp());
+            }
+        }
+        let moving = self.camera.animate(seconds);
+        if input || moving {
+            let pickables = &self.review.scene().pickables;
+            self.camera.clear_of(|x, z| scene::roof_at(pickables, x, z));
+            self.last_move = Some(now);
+            self.refresh(false, false);
+        } else {
+            self.last_move = None;
+        }
+    }
     /// `scene` is true when the snapshot or selection changed. Camera moves
     /// rebuild only when the visible chunks, detail or outline width change.
     fn changed(&mut self, scene: bool) {
@@ -675,7 +829,7 @@ impl App {
         if self.follow
             && let Some(cell) = self.review.selected()
         {
-            self.camera.focus = focus_point(cell);
+            self.camera.look_at(focus_point(cell));
         }
         let rebuilt = self.review.set_view(ViewParams::from_camera(&self.camera));
         let Some(gfx) = &mut self.gfx else { return };
@@ -981,7 +1135,7 @@ impl App {
     }
 
     fn ground_cell(&self, (x, y): (f32, f32)) -> Option<Cell> {
-        let ground = self.camera.ground_point(x, y);
+        let ground = self.camera.ground_point(x, y)?;
         scene::cell_at(ground[0], ground[2])
     }
 
@@ -1006,80 +1160,70 @@ impl App {
         }
     }
 
-    fn key(&mut self, key: Key) {
-        let (w, h) = self.camera.viewport();
-        let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
-        let step = h as f32 * 0.1;
-        let pan = |c: &mut Camera, dx: f32, dy: f32| c.pan((cx, cy), (cx + dx, cy + dy));
-        match key.as_ref() {
-            Key::Character(c) if c.len() == 1 && c.as_bytes()[0].is_ascii_digit() => {
-                let n = (c.as_bytes()[0] - b'0') as usize;
-                if self.live.is_some() {
-                    // 1, 2 and 3 choose 1×, 2× and 4×.
-                    if let Some(&speed) = n.checked_sub(1).and_then(|i| pacer::SPEEDS.get(i)) {
-                        self.set_speed(speed);
-                    }
-                } else if n > 0 && self.review.show(n - 1) {
-                    self.changed(true);
+    fn key(&mut self, key: KeyCode) {
+        let digit = [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+            KeyCode::Digit6,
+            KeyCode::Digit7,
+            KeyCode::Digit8,
+            KeyCode::Digit9,
+        ]
+        .iter()
+        .position(|&k| k == key);
+        if let Some(n) = digit {
+            if self.live.is_some() {
+                // 1, 2 and 3 choose 1×, 2× and 4×.
+                if let Some(&speed) = pacer::SPEEDS.get(n) {
+                    self.set_speed(speed);
                 }
+            } else if self.review.show(n) {
+                self.changed(true);
             }
-            Key::Character("[") => {
+            return;
+        }
+        match key {
+            KeyCode::BracketLeft => {
                 if self.review.index() > 0 && self.review.show(self.review.index() - 1) {
                     self.changed(true);
                 }
             }
-            Key::Character("]") => {
+            KeyCode::BracketRight => {
                 if self.review.show(self.review.index() + 1) {
                     self.changed(true);
                 }
             }
-            Key::Character("r") | Key::Named(NamedKey::Home) => {
+            KeyCode::KeyR | KeyCode::Home => {
+                self.follow = false;
                 self.camera.reset();
                 self.changed(false);
             }
-            Key::Named(NamedKey::F3) => {
+            KeyCode::F3 => {
                 self.panel.show_debug = !self.panel.show_debug;
                 self.changed(false);
             }
-            Key::Character("h") => {
+            KeyCode::KeyH => {
                 self.panel.hide_panel = !self.panel.hide_panel;
                 self.tool = None;
                 self.review.set_plan(None);
                 self.changed(true);
             }
-            Key::Named(NamedKey::Space) => self.toggle_pause(),
-            Key::Character("f") => self.toggle_follow(),
-            Key::Character("m") => {
+            KeyCode::Space => self.toggle_pause(),
+            KeyCode::KeyF => self.toggle_follow(),
+            KeyCode::KeyM => {
                 self.follow = false;
                 self.camera.overview();
                 self.changed(false);
             }
-            Key::Named(NamedKey::Escape) => {
+            KeyCode::Escape => {
                 self.follow = false;
                 self.tool = None;
                 self.review.set_plan(None);
                 self.review.select(None);
                 self.changed(true);
-            }
-            Key::Named(NamedKey::ArrowLeft) => {
-                self.follow = false;
-                pan(&mut self.camera, step, 0.0);
-                self.changed(false);
-            }
-            Key::Named(NamedKey::ArrowRight) => {
-                self.follow = false;
-                pan(&mut self.camera, -step, 0.0);
-                self.changed(false);
-            }
-            Key::Named(NamedKey::ArrowUp) => {
-                self.follow = false;
-                pan(&mut self.camera, 0.0, step);
-                self.changed(false);
-            }
-            Key::Named(NamedKey::ArrowDown) => {
-                self.follow = false;
-                pan(&mut self.camera, 0.0, -step);
-                self.changed(false);
             }
             _ => {}
         }
@@ -1107,8 +1251,8 @@ impl ApplicationHandler for App {
                     format!("1-{} or [ ] switch snapshot", self.review.len())
                 };
                 println!(
-                    "Controls: drag or arrows pan | wheel zooms at cursor | click selects | \
-                     {mode} | R resets | M shows the map | H toggles panel | F3 stats | Esc clears selection"
+                    "Controls: {CONTROLS} | {mode} | R resets | M shows the map | \
+                     H toggles panel | F3 stats | Esc clears selection"
                 );
                 self.changed(true);
             }
@@ -1119,9 +1263,10 @@ impl ApplicationHandler for App {
         }
     }
 
-    /// A running live session redraws continuously, paced by vsync.
+    /// A running live session and the start screen redraw continuously,
+    /// paced by vsync.
     fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        if self.live.as_ref().is_some_and(|l| !l.paused())
+        if self.ambient()
             && let Some(gfx) = &self.gfx
         {
             gfx.window.request_redraw();
@@ -1129,6 +1274,19 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        // Releases always count, so a key never sticks behind the panel.
+        if let WindowEvent::KeyboardInput {
+            event:
+                KeyEvent {
+                    physical_key: PhysicalKey::Code(code),
+                    state: ElementState::Released,
+                    ..
+                },
+            ..
+        } = event
+        {
+            self.held.remove(&code);
+        }
         if let Some(gfx) = &mut self.gfx {
             let response = gfx.egui_state.on_window_event(&gfx.window, &event);
             if response.repaint {
@@ -1153,7 +1311,18 @@ impl ApplicationHandler for App {
                 self.camera.resize(size.width, size.height);
                 self.changed(false);
             }
+            WindowEvent::Focused(focused) => {
+                self.focused = focused;
+                if !focused {
+                    self.held.clear();
+                    self.orbit = None;
+                }
+            }
+            WindowEvent::CursorEntered { .. } => self.pointer_inside = true,
+            WindowEvent::CursorLeft { .. } => self.pointer_inside = false,
             WindowEvent::RedrawRequested => {
+                self.move_camera();
+                self.advance_clock();
                 if let Err(e) = self.step_live() {
                     self.error = Some(e);
                     event_loop.exit();
@@ -1168,6 +1337,16 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let now = (position.x as f32, position.y as f32);
                 self.cursor = now;
+                self.pointer_inside = true;
+                if let Some(last) = self.orbit {
+                    self.follow = false;
+                    self.camera
+                        .orbit(-(now.0 - last.0) * DRAG_TURN, (now.1 - last.1) * DRAG_TILT);
+                    self.orbit = Some(now);
+                    self.changed(false);
+                } else if self.edge() != (0.0, 0.0) && self.last_move.is_none() {
+                    self.changed(false);
+                }
                 if let (Some(press), Some(tool)) = (self.press, self.tool) {
                     if let Some(area) = self.planned(press, tool) {
                         self.review.set_plan(Some(area));
@@ -1217,6 +1396,13 @@ impl ApplicationHandler for App {
                     }
                 }
             },
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Middle | MouseButton::Right,
+                ..
+            } => {
+                self.orbit = (state == ElementState::Pressed).then_some(self.cursor);
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
@@ -1229,12 +1415,20 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
-                        logical_key,
+                        physical_key: PhysicalKey::Code(code),
                         state: ElementState::Pressed,
+                        repeat,
                         ..
                     },
                 ..
-            } => self.key(logical_key),
+            } => {
+                if MOVEMENT_KEYS.contains(&code) {
+                    self.held.insert(code);
+                    self.changed(false);
+                } else if !repeat {
+                    self.key(code);
+                }
+            }
             _ => {}
         }
     }

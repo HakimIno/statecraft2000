@@ -1,6 +1,6 @@
 //! Street-scale details. Only the underlying structure has a parcel identity.
 use crate::{
-    scene::{Instance, Layer, VisualKey as K, boxed},
+    scene::{Instance, Lane, Layer, VisualKey as K, boxed},
     terrain,
 };
 use game_core::grid::Cell;
@@ -202,13 +202,80 @@ pub fn street_light(out: &mut Vec<Instance>, x: f32, z: f32, along_x: bool) {
     );
 }
 
+/// Gaps between cars and between walkers on each lane, in metres. Busier
+/// chunks are denser. A gap never drops below one cell, so a lane cell
+/// draws at most one car and one walker.
+pub fn spacing(activity: usize) -> (u8, u8) {
+    let cars = 220usize.saturating_sub(activity * 6 / 5).max(36);
+    let walkers = 120usize.saturating_sub(activity).max(16);
+    (cars as u8, walkers as u8)
+}
+
+/// Lane offsets from the road's centre line, in metres.
+const CAR_LANE: f32 = 2.5;
+const SIDEWALK: f32 = 6.6;
+const ROAD_TOP: f32 = 0.06;
+
+/// Car and walker slots of one road cell. Heights are above the ground: the
+/// shader moves each slot along its lane and drapes it on the terrain.
+fn movers(out: &mut Vec<Instance>, cx: f32, cz: f32, along_x: bool, walk: bool, gaps: (u8, u8)) {
+    let lanes = if along_x {
+        [(Lane::East, 1.0), (Lane::West, -1.0)]
+    } else {
+        [(Lane::South, 1.0), (Lane::North, -1.0)]
+    };
+    // Turn a size given along the lane into world axes.
+    let orient = |l: f32, h: f32, w: f32| if along_x { [l, h, w] } else { [w, h, l] };
+    for (lane, sign) in lanes {
+        // Keep to the right: east lanes run on the south side, south lanes on the west.
+        let side = if along_x { sign } else { -sign };
+        let at = |offset: f32, back: f32, y: f32| {
+            if along_x {
+                [cx - back * sign, y, cz + offset * side]
+            } else {
+                [cx + offset * side, y, cz - back * sign]
+            }
+        };
+        let spacing = gaps.0;
+        block(
+            out,
+            at(CAR_LANE, 0.0, ROAD_TOP + 0.72),
+            orient(2.2, 0.5, 0.9),
+            K::Car { lane, spacing },
+        );
+        block(
+            out,
+            at(CAR_LANE, 0.3, ROAD_TOP + 1.58),
+            orient(1.2, 0.36, 0.8),
+            K::CarCabin { lane, spacing },
+        );
+        if walk {
+            let spacing = gaps.1;
+            block(
+                out,
+                at(SIDEWALK, 0.0, ROAD_TOP + 0.74),
+                orient(0.17, 0.74, 0.24),
+                K::Walker { lane, spacing },
+            );
+            block(
+                out,
+                at(SIDEWALK, 0.0, ROAD_TOP + 1.62),
+                [0.11, 0.13, 0.11],
+                K::WalkerHead { lane, spacing },
+            );
+        }
+    }
+}
+
 /// At street scale infer crossings from actual connected roads, including
 /// the adjacent chunk. A sidewalk must not cut across a through lane.
-pub fn streets(out: &mut Vec<Instance>, plan: &simulation::LandUse, chunk: usize) {
+/// `activity` sets how busy the chunk's streets look.
+pub fn streets(out: &mut Vec<Instance>, plan: &simulation::LandUse, chunk: usize, activity: usize) {
     use game_core::grid::{CHUNK_SIDE, CellUse};
     let Some(data) = plan.chunk(chunk) else {
         return;
     };
+    let gaps = spacing(activity);
     let (ox, oz) = crate::land::chunk_origin(chunk);
     for i in 0..CHUNK_SIDE * CHUNK_SIDE {
         if data.at(i as usize) != CellUse::Road {
@@ -231,10 +298,17 @@ pub fn streets(out: &mut Vec<Instance>, plan: &simulation::LandUse, chunk: usize
             }
         }
         let (cx, cz) = (x as f32 * 16. + 8., z as f32 * 16. + 8.);
-        if mask & 3 != 0 && mask & 12 != 0 {
+        let (east_west, north_south) = (mask & 3 != 0, mask & 12 != 0);
+        if east_west && north_south {
             block(out, [cx, 0.069, cz], [8., 0., 8.], K::Crossing(mask));
-        } else if (x + z).is_multiple_of(2) {
-            if mask & 3 != 0 {
+            // Traffic passes straight through. Walkers keep to the blocks.
+            movers(out, cx, cz, true, false, gaps);
+            movers(out, cx, cz, false, false, gaps);
+            continue;
+        }
+        movers(out, cx, cz, !north_south, true, gaps);
+        if (x + z).is_multiple_of(2) {
+            if east_west {
                 street_light(out, cx, cz - 6.2, true);
             } else {
                 street_light(out, cx - 6.2, cz, false);

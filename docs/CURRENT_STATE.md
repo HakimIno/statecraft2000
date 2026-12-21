@@ -57,7 +57,9 @@ screen, speed, saves and server seats) is awaiting review.**
 `cargo run --release -p client` opens a start screen. The player picks a nation
 and plays the term at 1×, 2× or 4×, saving to and loading from three slots. The
 loopback host can seat AI governors until clients claim their nations, at
-protocol 10. Step 16 (art and feel) is next.
+protocol 10. **Step 16 (art and feel) has started.** A [perspective orbit
+camera](adr/0023-perspective-camera.md) with sky, haze and ambient traffic is
+awaiting review.
 
 ## Working assumptions
 

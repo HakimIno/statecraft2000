@@ -52,6 +52,63 @@ pub enum VisualKey {
     Industrial,
     /// The rectangle a map tool would change.
     Preview,
+    /// A car body on a lane. Moves with the presentation clock; `spacing`
+    /// is the gap in metres to the next car on the lane. The shader paints
+    /// each car by its place in the stream.
+    Car {
+        lane: Lane,
+        spacing: u8,
+    },
+    /// The glazed cabin riding on a car body.
+    CarCabin {
+        lane: Lane,
+        spacing: u8,
+    },
+    /// A walker on a sidewalk.
+    Walker {
+        lane: Lane,
+        spacing: u8,
+    },
+    /// The head riding on a walker.
+    WalkerHead {
+        lane: Lane,
+        spacing: u8,
+    },
+}
+
+/// Direction of travel for cars and walkers. Ambient motion only: it never
+/// reflects a simulated trip.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Lane {
+    East,
+    West,
+    South,
+    North,
+}
+
+impl VisualKey {
+    /// The material of a moving key, without its lane and spacing.
+    pub fn material(self) -> Self {
+        let (lane, spacing) = (Lane::East, 0);
+        match self {
+            Self::Car { .. } => Self::Car { lane, spacing },
+            Self::CarCabin { .. } => Self::CarCabin { lane, spacing },
+            Self::Walker { .. } => Self::Walker { lane, spacing },
+            Self::WalkerHead { .. } => Self::WalkerHead { lane, spacing },
+            key => key,
+        }
+    }
+
+    /// Lane and gap of a moving key.
+    pub fn motion(self) -> Option<(Lane, u8)> {
+        match self {
+            Self::Car { lane, spacing }
+            | Self::CarCabin { lane, spacing }
+            | Self::Walker { lane, spacing }
+            | Self::WalkerHead { lane, spacing } => Some((lane, spacing)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -137,50 +194,89 @@ pub enum Detail {
 
 /// Thin scaffold members stay above about one pixel at near detail.
 const NEAR_METRES_PER_PIXEL: f32 = 0.40;
-/// Structures can rise above ground outside the view and still be visible.
+/// Beyond this scale terrain shading alone represents the forest.
+const TREE_METRES_PER_PIXEL: f32 = 2.5;
+/// Structures can rise above the ground of their chunk and still be visible.
 const CULL_MARGIN: f32 = 135.0;
 const OUTLINE_PIXELS: f32 = 3.0;
+/// Outline widths step by this ratio so zooming rebuilds the scene rarely.
+const OUTLINE_STEP: f32 = 1.25;
+
+/// One visible chunk and how much to draw in it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChunkView {
+    pub index: usize,
+    pub detail: Detail,
+    pub trees: bool,
+}
 
 /// Presentation inputs derived from the camera. Rebuild when they change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViewParams {
-    /// Visible chunks in row-major order.
-    pub chunks: Vec<usize>,
+    /// Chunks in the view and within haze range, in row-major order. Detail
+    /// follows the scale at each chunk's nearest point to the eye.
+    pub chunks: Vec<ChunkView>,
+    /// The finest detail in view.
     pub detail: Detail,
-    pub trees: bool,
     /// Selection outline width in metres. Grows when zoomed out.
     pub outline: f32,
 }
 
 impl ViewParams {
     pub fn from_camera(camera: &Camera) -> Self {
-        let scale = camera.metres_per_pixel();
-        let [x0, z0, x1, z1] = camera.ground_bounds(CULL_MARGIN);
+        let frustum = camera.frustum();
+        let eye = camera.eye();
+        let (angle, reach) = (camera.pixel_angle(), camera.view_distance());
+        let steepest = camera.steepest_sine();
+        let size = (CHUNK_SIDE * CELL_METRES) as f32;
+        let per_side = CHUNKS_PER_SIDE as usize;
+        let chunks: Vec<_> = (0..per_side * per_side)
+            .filter_map(|index| {
+                let (low, high) = terrain::chunk_range(index);
+                let min = [
+                    (index % per_side) as f32 * size,
+                    low,
+                    (index / per_side) as f32 * size,
+                ];
+                let max = [min[0] + size, high + CULL_MARGIN, min[2] + size];
+                if !frustum.intersects(min, max) {
+                    return None;
+                }
+                let ground = [max[0], high, max[2]];
+                let nearest: Vec3 = [0, 1, 2].map(|a| eye[a].clamp(min[a], ground[a]));
+                let gap = [0, 1, 2].map(|a| nearest[a] - eye[a]);
+                let distance = (gap[0] * gap[0] + gap[1] * gap[1] + gap[2] * gap[2]).sqrt();
+                if distance > reach {
+                    return None;
+                }
+                // Ground right below the eye is out of view: nothing in the
+                // chunk is seen closer than its drop along the steepest ray.
+                let seen = distance.max((eye[1] - high) / steepest);
+                let scale = seen * angle;
+                Some(ChunkView {
+                    index,
+                    detail: if scale <= NEAR_METRES_PER_PIXEL {
+                        Detail::Near
+                    } else {
+                        Detail::Far
+                    },
+                    trees: scale < TREE_METRES_PER_PIXEL,
+                })
+            })
+            .collect();
+        let detail = if chunks.iter().any(|c| c.detail == Detail::Near) {
+            Detail::Near
+        } else {
+            Detail::Far
+        };
+        let wide = (camera.metres_per_pixel() * OUTLINE_PIXELS / OUTLINE).max(1.0);
+        let steps = (wide.ln() / OUTLINE_STEP.ln() - 1e-4).ceil().max(0.0);
         Self {
-            chunks: chunks_in(x0, z0, x1, z1),
-            trees: scale < 2.5,
-            detail: if scale <= NEAR_METRES_PER_PIXEL {
-                Detail::Near
-            } else {
-                Detail::Far
-            },
-            outline: (scale * OUTLINE_PIXELS).max(OUTLINE),
+            chunks,
+            detail,
+            outline: OUTLINE * OUTLINE_STEP.powi(steps as i32),
         }
     }
-}
-
-/// Chunks overlapping a ground rectangle in metres, clamped to the map.
-pub fn chunks_in(x0: f32, z0: f32, x1: f32, z1: f32) -> Vec<usize> {
-    let size = (CHUNK_SIDE * CELL_METRES) as f32;
-    let world = (CHUNKS_PER_SIDE * CHUNK_SIDE * CELL_METRES) as f32;
-    if !(x1 >= 0.0 && z1 >= 0.0 && x0 < world && z0 < world) {
-        return Vec::new();
-    }
-    let index = |v: f32| ((v.max(0.0) / size) as u32).min(CHUNKS_PER_SIDE - 1);
-    let (cx0, cx1, cz0, cz1) = (index(x0), index(x1), index(z0), index(z1));
-    (cz0..=cz1)
-        .flat_map(|z| (cx0..=cx1).map(move |x| (z * CHUNKS_PER_SIDE + x) as usize))
-        .collect()
 }
 
 const LOT: f32 = CELL_METRES as f32;
@@ -225,7 +321,7 @@ pub fn floors_built(tick: Tick, started_at: Tick, finish_at: Tick) -> u64 {
 }
 
 /// Exposed floor slabs, columns and a stair core, with scaffold on the south
-/// and east faces that look toward the fixed camera. Returns the top height.
+/// and east faces. Returns the top height.
 fn construction(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u64) -> f32 {
     let f = FOOTPRINT_HALF;
     let frame = |out: &mut Vec<Instance>, min: Vec3, max: Vec3, key| {
@@ -475,17 +571,24 @@ pub fn build(
         instances: Vec::new(),
         pickables: Vec::new(),
     };
-    for &chunk in &params.chunks {
+    for &ChunkView {
+        index: chunk,
+        detail,
+        trees,
+    } in &params.chunks
+    {
         let tiles = land.chunk(snapshot.map(), snapshot.nations(), chunk);
         scene.instances.extend_from_slice(tiles);
         let plan = land.plan(snapshot.land_use(), chunk);
         scene.instances.extend_from_slice(plan);
-        if params.detail == Detail::Near {
-            crate::city::streets(&mut scene.instances, snapshot.land_use(), chunk);
+        if detail == Detail::Near {
+            // Busier blocks draw more traffic. Presentation only.
+            let activity = view.structures_in_chunk(chunk).count();
+            crate::city::streets(&mut scene.instances, snapshot.land_use(), chunk, activity);
         }
         let first = scene.pickables.len();
-        structures(&view, chunk, params.detail, &mut scene);
-        if params.trees {
+        structures(&view, chunk, detail, &mut scene);
+        if trees {
             crate::woods::populate(
                 snapshot,
                 chunk,
@@ -546,16 +649,37 @@ pub fn cell_at(x_m: f32, z_m: f32) -> Option<Cell> {
     Some(WorldPosition::from_cm(to_cm(x_m)?, to_cm(z_m)?)?.cell())
 }
 
-/// The closest visible structure wins. Ignore buried parts of foundations.
-pub fn pick(scene: &Scene, ray: &Ray, ground: Vec3) -> Option<Cell> {
+/// Highest structure top over a ground position, for keeping the camera out
+/// of buildings. Negative infinity over open ground.
+pub fn roof_at(pickables: &[Pickable], x: f32, z: f32) -> f32 {
+    const MARGIN: f32 = 2.0;
+    pickables
+        .iter()
+        .filter(|p| {
+            let b = &p.bounds;
+            (b.min[0] - MARGIN..=b.max[0] + MARGIN).contains(&x)
+                && (b.min[2] - MARGIN..=b.max[2] + MARGIN).contains(&z)
+        })
+        .map(|p| p.bounds.max[1])
+        .fold(f32::NEG_INFINITY, f32::max)
+}
+
+/// The closest visible structure wins. Ground in front of a structure hides
+/// it, including the buried parts of foundations. `ground` is `None` when the
+/// ray meets the sky.
+pub fn pick(scene: &Scene, ray: &Ray, ground: Option<Vec3>) -> Option<Cell> {
+    let limit = ground.map_or(f32::INFINITY, |g| {
+        let d = [0, 1, 2].map(|a| g[a] - ray.origin[a]);
+        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() + 0.01
+    });
     scene
         .pickables
         .iter()
         .filter_map(|p| p.bounds.hit(ray).map(|t| (t, p.cell)))
-        .filter(|(t, _)| ray.origin[1] + ray.dir[1] * t >= ground[1] - 0.01)
+        .filter(|&(t, _)| t <= limit)
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, cell)| cell)
-        .or_else(|| cell_at(ground[0], ground[2]))
+        .or_else(|| ground.and_then(|g| cell_at(g[0], g[2])))
 }
 
 #[cfg(test)]
@@ -626,10 +750,8 @@ mod tests {
         let cam = Camera::new([1624.0, h, 1624.0], 40.0, 1200, 800);
         let (px, py) = cam.project([1618.0, h + 15.0, 1618.0]);
         let ground = cam.ground_point(px, py);
-        assert_ne!(
-            cell_at(ground[0], ground[2]).unwrap().coordinates(),
-            (101, 101)
-        );
+        let g = ground.unwrap();
+        assert_ne!(cell_at(g[0], g[2]).unwrap().coordinates(), (101, 101));
         let hit = pick(&scene, &cam.ray(px, py), ground).unwrap();
         assert_eq!(hit.coordinates(), (101, 101));
         // A nearer box in front wins over the roof.
@@ -657,6 +779,26 @@ mod tests {
     }
 
     #[test]
+    fn the_camera_rises_over_a_building_in_its_way() {
+        let h = terrain::height(1624.0, 1624.0);
+        let tower = Pickable {
+            bounds: Aabb {
+                min: [1500.0, h, 1500.0],
+                max: [1800.0, h + 120.0, 1800.0],
+            },
+            cell: Cell::new(101, 101).unwrap(),
+        };
+        assert_eq!(roof_at(&[tower], 1499.0, 1650.0), h + 120.0);
+        assert_eq!(roof_at(&[tower], 1400.0, 1650.0), f32::NEG_INFINITY);
+        let mut cam = Camera::new([1624.0, h, 1624.0], 20.0, 1200, 800);
+        assert!(cam.eye()[1] < h + 120.0, "starts inside the tower");
+        cam.clear_of(|x, z| roof_at(&[tower], x, z));
+        let eye = cam.eye();
+        let inside = (1498.0..=1802.0).contains(&eye[0]) && (1498.0..=1802.0).contains(&eye[2]);
+        assert!(!inside || eye[1] >= h + 120.0, "{eye:?}");
+    }
+
+    #[test]
     fn construction_height_comes_from_ticks() {
         let t = |n| Tick::ZERO.checked_add(n).unwrap();
         assert_eq!(floors_built(t(61), t(61), t(141)), 1);
@@ -664,16 +806,6 @@ mod tests {
         assert_eq!(floors_built(t(141), t(61), t(141)), FLOORS);
         assert_eq!(floors_built(t(500), t(61), t(141)), FLOORS);
         assert_eq!(floors_built(t(5), t(5), t(5)), 1);
-    }
-
-    #[test]
-    fn chunk_ranges_cover_borders_and_reject_off_map() {
-        assert_eq!(chunks_in(639.0, 639.0, 641.0, 641.0), vec![0, 1, 25, 26]);
-        assert_eq!(chunks_in(-50.0, -50.0, 10.0, 10.0), vec![0]);
-        assert_eq!(chunks_in(15_990.0, 0.0, 20_000.0, 1.0), vec![24]);
-        assert!(chunks_in(-100.0, 0.0, -1.0, 10.0).is_empty());
-        assert!(chunks_in(16_000.0, 0.0, 16_100.0, 10.0).is_empty());
-        assert_eq!(chunks_in(0.0, 0.0, 16_000.0, 16_000.0).len(), 625);
     }
 
     #[test]
@@ -733,11 +865,41 @@ mod tests {
         let home = Camera::new(terrain::point(1608.0, 1608.0), 28.0, 1600, 900);
         let near = ViewParams::from_camera(&home);
         assert_eq!(near.detail, Detail::Near);
-        assert!(near.chunks.contains(&52) && near.chunks.len() <= 4);
-        let whole = Camera::new([8000.0, 0.0, 8000.0], 7000.0, 1600, 900);
+        let focus = near.chunks.iter().find(|c| c.index == 52).unwrap();
+        assert_eq!((focus.detail, focus.trees), (Detail::Near, true));
+        assert!(near.chunks.len() <= 12, "{:?}", near.chunks);
+        let mut whole = Camera::new([8000.0, 0.0, 8000.0], 7000.0, 1600, 900);
+        whole.overview();
+        whole.settle();
         let far = ViewParams::from_camera(&whole);
         assert_eq!(far.detail, Detail::Far);
         assert_eq!(far.chunks.len(), 625);
+        assert!(far.chunks.iter().all(|c| !c.trees));
         assert!(far.outline > 16.0, "selection stays visible from afar");
+    }
+
+    #[test]
+    fn a_view_toward_the_horizon_simplifies_with_distance_and_haze() {
+        let mut c = Camera::new(terrain::point(8000.0, 4000.0), 28.0, 1600, 900);
+        c.orbit(0.0, -0.5);
+        c.settle();
+        let params = ViewParams::from_camera(&c);
+        let eye = c.eye();
+        let reach = c.view_distance();
+        for chunk in &params.chunks {
+            let (x, z) = (chunk.index % 25, chunk.index / 25);
+            let centre = [(x as f32 + 0.5) * 640.0, (z as f32 + 0.5) * 640.0];
+            let d = ((centre[0] - eye[0]).powi(2) + (centre[1] - eye[2]).powi(2)).sqrt();
+            assert!(d < reach + 640.0, "{chunk:?} beyond the haze");
+            if d > 4_000.0 {
+                assert!(
+                    !chunk.trees && chunk.detail == Detail::Far,
+                    "{chunk:?} at {d}"
+                );
+            }
+        }
+        assert!(params.chunks.iter().any(|c| c.detail == Detail::Near));
+        assert!(params.chunks.iter().any(|c| c.detail == Detail::Far));
+        assert!(params.chunks.len() < 300, "{}", params.chunks.len());
     }
 }

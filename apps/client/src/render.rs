@@ -11,13 +11,15 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// Slate surround beyond the map.
+/// Behind the sky, which covers every pixel.
 const CLEAR: wgpu::Color = wgpu::Color {
-    r: 0.047,
-    g: 0.092,
-    b: 0.114,
+    r: 0.5,
+    g: 0.6,
+    b: 0.72,
     a: 1.0,
 };
+/// Reversed depth: zero is infinitely far.
+const FAR_DEPTH: f32 = 0.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -41,9 +43,17 @@ pub struct GpuBox {
 struct Globals {
     view_proj: [[f32; 4]; 4],
     sun: [f32; 4],
+    /// Ambient sky, and metres per pixel for each metre from the eye.
     sky: [f32; 4],
     ground: [f32; 4],
     focus: [f32; 4],
+    /// Eye position and haze distance.
+    eye: [f32; 4],
+    /// Scaled view axes for rebuilding rays, the focus's clip-space x,
+    /// the view distance and the animation clock in seconds.
+    right: [f32; 4],
+    up: [f32; 4],
+    forward: [f32; 4],
 }
 
 // Boundaries between the six fixed batches. Material numbers are shared with WGSL.
@@ -58,13 +68,24 @@ pub struct Batches {
 pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches) {
     let convert = |i: &crate::scene::Instance| GpuBox {
         center: i.center,
-        contact: f32::from(matches!(
-            i.key,
-            VisualKey::Foundation | VisualKey::Frame | VisualKey::Scaffold | VisualKey::Apartment
-        )),
+        // Movers carry their lane gap here instead of a contact flag.
+        contact: match i.key.motion() {
+            Some((_, spacing)) => f32::from(spacing),
+            None => f32::from(matches!(
+                i.key,
+                VisualKey::Foundation
+                    | VisualKey::Frame
+                    | VisualKey::Scaffold
+                    | VisualKey::Apartment
+            )),
+        },
         half: i.half,
         color: palette.resolve(i.key),
         kind: match i.key {
+            VisualKey::Car { lane, .. } => 40 + lane as u32,
+            VisualKey::Walker { lane, .. } => 44 + lane as u32,
+            VisualKey::CarCabin { lane, .. } => 48 + lane as u32,
+            VisualKey::WalkerHead { lane, .. } => 52 + lane as u32,
             VisualKey::Land {
                 buildable: true, ..
             } => 1,
@@ -229,6 +250,7 @@ pub struct Renderer {
     shadows: Shadows,
     shadow_solid: wgpu::RenderPipeline,
     shadow_tree: wgpu::RenderPipeline,
+    sky_pipeline: wgpu::RenderPipeline,
     opaque_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
     terrain_pipeline: wgpu::RenderPipeline,
@@ -245,6 +267,8 @@ pub struct Renderer {
     batches: Batches,
     total: u32,
     targets: Option<Targets>,
+    /// Seconds of presentation time for ambient animation. Never gameplay.
+    clock: f32,
 }
 
 impl Renderer {
@@ -355,10 +379,12 @@ impl Renderer {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
                     depth_write_enabled: Some(!overlay),
-                    depth_compare: Some(if overlay {
-                        wgpu::CompareFunction::LessEqual
-                    } else {
-                        wgpu::CompareFunction::Less
+                    // The sun's depth pass keeps ordinary depth. The view
+                    // uses reversed depth, so nearer is greater.
+                    depth_compare: Some(match (fs.is_none(), overlay) {
+                        (true, _) => wgpu::CompareFunction::Less,
+                        (false, true) => wgpu::CompareFunction::GreaterEqual,
+                        (false, false) => wgpu::CompareFunction::Greater,
                     }),
                     stencil: Default::default(),
                     bias: Default::default(),
@@ -371,16 +397,52 @@ impl Renderer {
                     module: &shader,
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
-                    targets: targets,
+                    targets,
                 }),
                 multiview_mask: None,
                 cache: None,
             })
         };
+        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_sky"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                // Drawn after opaque geometry: only uncovered pixels shade.
+                depth_compare: Some(wgpu::CompareFunction::Equal),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_sky"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         let capacity = 1024;
         Self {
             format,
             samples,
+            sky_pipeline,
             opaque_pipeline: pipeline("vs_main", Some("fs_main"), false),
             overlay_pipeline: pipeline("vs_ground", Some("fs_ground"), true),
             terrain_pipeline: pipeline("vs_ground", Some("fs_ground"), false),
@@ -400,16 +462,22 @@ impl Renderer {
             batches: Batches::default(),
             total: 0,
             targets: None,
+            clock: 0.0,
         }
     }
 
-    fn casts_shadows(camera: &Camera) -> bool {
-        camera.half_height < 620.0
+    /// Presentation seconds for ambient motion. Captures keep zero.
+    pub fn set_clock(&mut self, seconds: f32) {
+        self.clock = seconds;
     }
 
-    /// Six colour batches plus three caster batches at district scale.
+    fn casts_shadows(camera: &Camera) -> bool {
+        camera.half_height() < 620.0
+    }
+
+    /// The sky, six colour batches, and three caster batches at district scale.
     pub fn draw_calls(camera: &Camera) -> u32 {
-        if Self::casts_shadows(camera) { 9 } else { 6 }
+        if Self::casts_shadows(camera) { 10 } else { 7 }
     }
 
     pub fn instances(&self) -> u32 {
@@ -497,21 +565,32 @@ impl Renderer {
         camera: &Camera,
     ) {
         let sun = crate::camera::normalize(SUN);
+        let view = camera.shader_view();
+        let focus = camera.focus();
         let globals = Globals {
             view_proj: camera.view_proj(),
             sun: [sun[0], sun[1], sun[2], 0.85],
-            sky: [0.42, 0.47, 0.56, camera.metres_per_pixel()],
+            sky: [0.42, 0.47, 0.56, camera.pixel_angle()],
             ground: [0.22, 0.23, 0.27, shadows::SIZE as f32],
-            focus: [
-                camera.focus[0],
-                camera.focus[1],
-                camera.focus[2],
-                camera.half_height,
+            focus: [focus[0], focus[1], focus[2], camera.half_height()],
+            eye: [
+                view.eye[0],
+                view.eye[1],
+                view.eye[2],
+                camera.haze_distance(),
+            ],
+            right: [view.right[0], view.right[1], view.right[2], view.centre_ndc],
+            up: [view.up[0], view.up[1], view.up[2], camera.view_distance()],
+            forward: [
+                view.forward[0],
+                view.forward[1],
+                view.forward[2],
+                self.clock,
             ],
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         let mut encoder = device.create_command_encoder(&Default::default());
-        let detailed = camera.half_height < 160.0;
+        let detailed = camera.half_height() < 160.0;
         if Self::casts_shadows(camera) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("sun depth"),
@@ -573,7 +652,7 @@ impl Renderer {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &targets.depth,
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
+                        load: wgpu::LoadOp::Clear(FAR_DEPTH),
                         store: wgpu::StoreOp::Discard,
                     }),
                     stencil_ops: None,
@@ -586,39 +665,56 @@ impl Renderer {
             pass.set_bind_group(1, &self.shadows.textures, &[]);
             pass.set_vertex_buffer(1, self.instances.slice(..));
             let b = &self.batches;
-            let mut draw = |mesh: &Mesh, pipeline: &wgpu::RenderPipeline, range, count| {
+            let draw = |pass: &mut wgpu::RenderPass<'_>,
+                        mesh: &Mesh,
+                        pipeline: &wgpu::RenderPipeline,
+                        range,
+                        count| {
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
                 pass.set_pipeline(pipeline);
                 pass.draw_indexed(0..count, 0, range);
             };
             draw(
+                &mut pass,
                 &self.cube,
                 &self.opaque_pipeline,
                 0..b.solid,
                 self.cube.count,
             );
             let canopy = if detailed { &self.canopy } else { &self.tree };
-            draw(canopy, &self.tree_pipeline, b.solid..b.trees, canopy.count);
             draw(
+                &mut pass,
+                canopy,
+                &self.tree_pipeline,
+                b.solid..b.trees,
+                canopy.count,
+            );
+            draw(
+                &mut pass,
                 &self.palm,
                 &self.tree_pipeline,
                 b.trees..b.palms,
                 self.palm.count,
             );
             draw(
+                &mut pass,
                 &self.grid,
                 &self.terrain_pipeline,
                 b.palms..b.terrain,
                 self.grid.count,
             );
+            pass.set_pipeline(&self.sky_pipeline);
+            pass.draw(0..3, 0..1);
             draw(
+                &mut pass,
                 &self.grid,
                 &self.overlay_pipeline,
                 b.terrain..b.overlays,
                 self.grid.count,
             );
             draw(
+                &mut pass,
                 &self.grid,
                 &self.overlay_pipeline,
                 b.overlays..self.total,

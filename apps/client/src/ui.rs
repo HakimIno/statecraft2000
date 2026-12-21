@@ -282,12 +282,7 @@ fn trend_color(change: i128) -> egui::Color32 {
 }
 
 /// A section that remembers whether it is open.
-fn section(
-    ui: &mut egui::Ui,
-    title: &str,
-    open: bool,
-    body: impl FnOnce(&mut egui::Ui),
-) {
+fn section(ui: &mut egui::Ui, title: &str, open: bool, body: impl FnOnce(&mut egui::Ui)) {
     egui::CollapsingHeader::new(egui::RichText::new(title).strong())
         .id_salt(title)
         .default_open(open)
@@ -446,6 +441,10 @@ pub fn start_screen(ui: &mut egui::Ui, input: &MenuInput) -> Vec<Action> {
             ui.label(
                 "Govern one nation from 1 January 2000 to 1 January 2021. \
                  AI governors run the other three under the same rules.",
+            );
+            ui.weak(
+                "Camera: WASD or arrows move, Q E rotate, PgUp PgDn tilt, wheel zooms. \
+                 Drag with the left button to pan, the middle or right to rotate and tilt.",
             );
             ui.separator();
             ui.strong("New game");
@@ -791,34 +790,40 @@ impl Panel {
                         }
                     }
                 });
-                egui::Grid::new("costs").num_columns(2).show(ui, |ui| match live.works {
-                    Some((w, price)) => {
-                        let c = &w.clinic;
-                        let road = price * u64::from(w.road_material_per_cell)
-                            + w.road_wage_per_cell_minor;
-                        row(
-                            ui,
-                            "Road",
-                            format!(
-                                "{} a cell, {} a cell",
-                                grouped(road),
-                                days(w.road_ticks_per_cell)
-                            ),
-                        );
-                        let clinic = price * u64::from(c.material_units) + c.wage_minor;
-                        row(
-                            ui,
-                            "Clinic",
-                            format!("{}, {}", grouped(clinic), days(c.duration_ticks)),
-                        );
-                        row(ui, "Clinic staff", format!("{} a month", grouped(c.staff_minor)));
-                        row(ui, "Zoning", format!("{} a change", grouped(zone)));
-                    }
-                    None => {
-                        row(ui, "Road", format!("{} a cell", grouped(road)));
-                        row(ui, "Zoning", format!("{} a change", grouped(zone)));
-                    }
-                });
+                egui::Grid::new("costs")
+                    .num_columns(2)
+                    .show(ui, |ui| match live.works {
+                        Some((w, price)) => {
+                            let c = &w.clinic;
+                            let road = price * u64::from(w.road_material_per_cell)
+                                + w.road_wage_per_cell_minor;
+                            row(
+                                ui,
+                                "Road",
+                                format!(
+                                    "{} a cell, {} a cell",
+                                    grouped(road),
+                                    days(w.road_ticks_per_cell)
+                                ),
+                            );
+                            let clinic = price * u64::from(c.material_units) + c.wage_minor;
+                            row(
+                                ui,
+                                "Clinic",
+                                format!("{}, {}", grouped(clinic), days(c.duration_ticks)),
+                            );
+                            row(
+                                ui,
+                                "Clinic staff",
+                                format!("{} a month", grouped(c.staff_minor)),
+                            );
+                            row(ui, "Zoning", format!("{} a change", grouped(zone)));
+                        }
+                        None => {
+                            row(ui, "Road", format!("{} a cell", grouped(road)));
+                            row(ui, "Zoning", format!("{} a change", grouped(zone)));
+                        }
+                    });
                 ui.weak(
                     "Drag on the map. Esc returns to Select. \
                      Homes need a zoned lot on a road.",
@@ -845,12 +850,9 @@ impl Panel {
                     s.active_fee_minor.map_or("none".into(), grouped),
                 );
                 let pending = match s.pending_fee {
-                    Some((fee, at)) => format!(
-                        "{} from {} ({})",
-                        grouped(fee),
-                        date(at),
-                        until(s.tick, at)
-                    ),
+                    Some((fee, at)) => {
+                        format!("{} from {} ({})", grouped(fee), date(at), until(s.tick, at))
+                    }
                     None => "none".into(),
                 };
                 row(ui, "Pending", pending);
@@ -910,15 +912,15 @@ impl Panel {
                     row(
                         ui,
                         "Births · deaths",
-                        format!("{} · {}", n(v.births), n(v.deaths)),
+                        format!("{} · {}", grouped(v.births), grouped(v.deaths)),
                     );
                     row(
                         ui,
                         "Arrived · left",
                         format!(
                             "{} · {}",
-                            n(v.arrived_from_nations + v.arrived_from_abroad),
-                            n(v.left_for_nations + v.left_the_map)
+                            grouped(v.arrived_from_nations + v.arrived_from_abroad),
+                            grouped(v.left_for_nations + v.left_the_map)
                         ),
                     );
                 }
@@ -1145,6 +1147,10 @@ fn map_labels(ctx: &egui::Context, labels: &[MapLabel]) {
                 egui::StrokeKind::Outside,
             );
         }
-        painter.galley(rect.center() - galley.size() / 2.0, galley, egui::Color32::WHITE);
+        painter.galley(
+            rect.center() - galley.size() / 2.0,
+            galley,
+            egui::Color32::WHITE,
+        );
     }
 }

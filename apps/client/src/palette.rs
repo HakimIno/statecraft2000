@@ -1,6 +1,6 @@
 //! Placeholder material table. A missing entry falls back to a visible colour
 //! and never removes or reshapes geometry.
-use crate::scene::VisualKey;
+use crate::scene::{Lane, VisualKey};
 use std::collections::HashMap;
 
 pub type Rgba = [f32; 4];
@@ -70,11 +70,18 @@ impl Palette {
         map.insert(VisualKey::Industrial, srgb(0xa05ad0, 0.17));
         map.insert(VisualKey::Factory, srgb(0x8f6b5a, 1.0));
         map.insert(VisualKey::Preview, srgb(0xffffff, 0.4));
+        // Base colours. The shader varies paint and clothing per mover.
+        let (lane, spacing) = (Lane::East, 0);
+        map.insert(VisualKey::Car { lane, spacing }, srgb(0xd8d6d0, 1.0));
+        map.insert(VisualKey::CarCabin { lane, spacing }, srgb(0x26323b, 1.0));
+        map.insert(VisualKey::Walker { lane, spacing }, srgb(0x8c8070, 1.0));
+        map.insert(VisualKey::WalkerHead { lane, spacing }, srgb(0xb08a6a, 1.0));
         Self(map)
     }
 
+    /// Lane and spacing describe motion, not material.
     pub fn resolve(&self, key: VisualKey) -> Rgba {
-        self.0.get(&key).copied().unwrap_or(FALLBACK)
+        self.0.get(&key.material()).copied().unwrap_or(FALLBACK)
     }
 }
 
@@ -99,5 +106,16 @@ mod tests {
             buildable: true,
         };
         assert_eq!(full.resolve(unknown_nation), FALLBACK);
+        for (lane, spacing) in [(Lane::North, 90), (Lane::West, 20)] {
+            for key in [
+                VisualKey::Car { lane, spacing },
+                VisualKey::CarCabin { lane, spacing },
+                VisualKey::Walker { lane, spacing },
+                VisualKey::WalkerHead { lane, spacing },
+            ] {
+                assert_ne!(full.resolve(key), FALLBACK, "{key:?}");
+                assert_eq!(empty.resolve(key), FALLBACK);
+            }
+        }
     }
 }

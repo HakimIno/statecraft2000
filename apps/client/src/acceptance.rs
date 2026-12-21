@@ -53,6 +53,7 @@ fn first_playable_scenario_through_the_client() {
     assert_eq!(treasuries.len(), 4);
     let mut overview = Camera::new([8000.0, 0.0, 8000.0], 28.0, 1600, 900);
     overview.overview();
+    overview.settle();
     let map = scene::build(
         &start,
         &mut LandCache::default(),
@@ -191,6 +192,7 @@ fn first_playable_scenario_through_the_client() {
     camera.pan((900.0, 450.0), (1000.0, 400.0));
     let (px, py) = camera.project(crate::focus_point(site()));
     camera.zoom_at(px, py, 28.0 / 400.0);
+    camera.settle();
     let mut review = Review::new(
         vec![live.snapshot()],
         ViewParams::from_camera(&camera),
@@ -228,9 +230,10 @@ fn first_playable_scenario_through_the_client() {
 #[test]
 fn debug_overlay_counts_shadow_passes_at_street_scale() {
     let mut camera = Camera::new(crate::focus_point(site()), 75.0, 1600, 900);
-    assert_eq!(render::Renderer::draw_calls(&camera), 9);
+    assert_eq!(render::Renderer::draw_calls(&camera), 10);
     camera.overview();
-    assert_eq!(render::Renderer::draw_calls(&camera), 6);
+    camera.settle();
+    assert_eq!(render::Renderer::draw_calls(&camera), 7);
     let stats = ui::DebugStats::default();
     assert_eq!((stats.instances, stats.chunks), (0, 0));
 }

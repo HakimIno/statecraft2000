@@ -41,7 +41,11 @@ pub fn days(ticks: u64) -> String {
     } else {
         format!("{}.{}", grouped(whole), tenths * 10 / TICKS_PER_DAY)
     };
-    let unit = if ticks == TICKS_PER_DAY { "day" } else { "days" };
+    let unit = if ticks == TICKS_PER_DAY {
+        "day"
+    } else {
+        "days"
+    };
     format!("{number} {unit}")
 }
 

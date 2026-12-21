@@ -48,7 +48,8 @@ const VIEWS: [View; 4] = [
     View {
         name: "whole map",
         cell: (500, 500),
-        half_height: 7700.0,
+        // Replaced by the framing that fits all four corners.
+        half_height: 0.0,
     },
 ];
 
@@ -117,8 +118,17 @@ pub fn run(
     for view in VIEWS {
         let cell = Cell::new(view.cell.0, view.cell.1).ok_or("view outside map")?;
         let mut live = Live::new(|| Simulation::new(42), change)?;
-        let mut camera = Camera::new(crate::focus_point(cell), view.half_height, width, height);
+        let mut camera = Camera::new(
+            crate::focus_point(cell),
+            view.half_height.max(1.0),
+            width,
+            height,
+        );
         camera.set_left_inset(ui::PANEL_WIDTH * PIXELS_PER_POINT);
+        if view.half_height == 0.0 {
+            camera.overview();
+            camera.settle();
+        }
         let mut review = Review::new(
             vec![live.snapshot()],
             ViewParams::from_camera(&camera),

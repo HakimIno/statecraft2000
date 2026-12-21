@@ -1,7 +1,7 @@
 //! Client-only heights in metres. Both picking and drawing use the same
 //! southwest-to-northeast diagonal in each cell.
 use crate::camera::Vec3;
-use game_core::grid::{CELL_METRES, CELLS_PER_SIDE};
+use game_core::grid::{CELL_METRES, CELLS_PER_SIDE, CHUNK_SIDE, CHUNKS_PER_SIDE};
 use std::sync::LazyLock;
 
 const SIDE: usize = CELLS_PER_SIDE as usize + 1;
@@ -40,6 +40,27 @@ pub fn height(x: f32, z: f32) -> f32 {
     }
 }
 
+/// Lowest and highest ground in each chunk, row-major. Used for culling.
+static CHUNK_RANGES: LazyLock<Vec<(f32, f32)>> = LazyLock::new(|| {
+    let (per_side, side) = (CHUNKS_PER_SIDE as usize, CHUNK_SIDE as usize);
+    (0..per_side * per_side)
+        .map(|chunk| {
+            let (cx, cz) = ((chunk % per_side) * side, (chunk / per_side) * side);
+            let mut range = (f32::INFINITY, f32::NEG_INFINITY);
+            for z in cz..=cz + side {
+                for &h in &GRID[z * SIDE + cx..=z * SIDE + cx + side] {
+                    range = (range.0.min(h), range.1.max(h));
+                }
+            }
+            range
+        })
+        .collect()
+});
+
+pub fn chunk_range(chunk: usize) -> (f32, f32) {
+    CHUNK_RANGES[chunk]
+}
+
 pub fn point(x: f32, z: f32) -> Vec3 {
     [x, height(x, z), z]
 }
@@ -70,5 +91,21 @@ mod tests {
         }
         assert_eq!(height(16000.0, 16000.0), GRID[SIDE * SIDE - 1]);
         assert_eq!(height(8000.0, 7920.0), 0.0);
+    }
+
+    #[test]
+    fn chunk_ranges_bound_the_ground() {
+        let side = (CHUNK_SIDE * CELL_METRES) as f32;
+        for (chunk, x, z) in [
+            (0, 10.0, 10.0),
+            (52, 1608.0, 1608.0),
+            (624, 15_990.0, 15_990.0),
+        ] {
+            let (low, high) = chunk_range(chunk);
+            let h = height(x, z);
+            assert!(low <= h && h <= high, "{chunk}: {low} {h} {high}");
+            assert!(x < side * 25.0);
+        }
+        assert!(CHUNK_RANGES.iter().any(|&(low, high)| high - low > 100.0));
     }
 }

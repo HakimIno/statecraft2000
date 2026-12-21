@@ -1,10 +1,15 @@
-// All passes share a fixed orthographic view and world-space lighting.
+// All passes share one perspective view and world-space lighting.
+// Depth is reversed: one at the near plane, zero at infinity.
 struct Globals {
     view_proj: mat4x4<f32>,
     sun: vec4<f32>,     // xyz toward the sun, w intensity
-    sky: vec4<f32>,     // w metres per pixel
+    sky: vec4<f32>,     // w metres per pixel per metre from the eye
     ground: vec4<f32>,
-    focus: vec4<f32>, // xyz camera focus, w half height
+    focus: vec4<f32>,   // xyz camera focus, w half height
+    eye: vec4<f32>,     // xyz eye, w haze distance
+    right: vec4<f32>,   // xyz right * tan, w clip-space x of the focus
+    up: vec4<f32>,      // xyz up * tan, w view distance
+    forward: vec4<f32>, // xyz forward, w seconds for ambient motion
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var<storage, read> heights: array<f32>;
@@ -84,14 +89,114 @@ fn light(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return ambient * mix(vec3(0.58,0.64,0.79),vec3(0.92),vis) + direct*vec3(1.26,1.16,1.04);
 }
 
+// Metres covered by one pixel at a world point.
+fn scale_at(p: vec3<f32>) -> f32 {
+    return distance(p, g.eye.xyz) * g.sky.w;
+}
+
+// Sky at the horizon in the direction of `dir`, warmer toward the sun.
+fn horizon(dir: vec3<f32>) -> vec3<f32> {
+    let flat = normalize(vec3(dir.x, 0., dir.z) + vec3(0., 1e-4, 0.));
+    let sun = normalize(vec3(g.sun.x, 0., g.sun.z));
+    let glow = pow(max(dot(flat, sun), 0.), 3.);
+    return mix(vec3(0.50,0.60,0.72), vec3(0.80,0.70,0.56), glow*0.55);
+}
+
+fn sky(dir: vec3<f32>) -> vec3<f32> {
+    let h = horizon(dir);
+    let above = mix(h, vec3(0.10,0.23,0.50), pow(clamp(dir.y,0.,1.),0.6));
+    // Below the horizon the haze stands in for land beyond the map.
+    let below = mix(h, h*vec3(0.80,0.86,0.88), smoothstep(0.,0.06,-dir.y));
+    let sun = pow(max(dot(dir, normalize(g.sun.xyz)),0.),24.)*vec3(0.5,0.42,0.3);
+    return select(below, above, dir.y >= 0.) + sun;
+}
+
+// Aerial perspective. Distant land fades into the horizon, and nothing is
+// drawn past the view distance, so the haze is complete before it.
 fn air(c: vec3<f32>, pos: vec3<f32>) -> vec3<f32> {
-    let distance = dot(g.focus.xyz-pos,vec3(0.711,0.53,0.462));
-    let amount = smoothstep(-0.45,2.25,distance / max(g.focus.w,50.));
-    return mix(c, vec3(0.43,0.54,0.68),0.018+amount*0.19*(1.-smoothstep(420.,1600.,g.focus.w)));
+    let to = pos - g.eye.xyz;
+    let d = length(to);
+    let haze = 1. - exp(-d / g.eye.w);
+    let edge = smoothstep(0.7*g.up.w, g.up.w, d);
+    return mix(c, horizon(to / max(d, 1e-3)), max(0.02 + 0.9*haze, edge));
+}
+
+struct SkyOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+};
+
+// One triangle covering the screen at infinite depth.
+@vertex
+fn vs_sky(@builtin(vertex_index) i: u32) -> SkyOut {
+    let p = vec2(f32((i << 1u) & 2u), f32(i & 2u)) * 2. - 1.;
+    return SkyOut(vec4(p, 0., 1.), p);
+}
+
+// Muted country around the map, so the valley never floats in the sky.
+const OUTSIDE_HEIGHT: f32 = -30.;
+
+@fragment
+fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
+    let dir = normalize(g.forward.xyz + g.right.xyz*(i.ndc.x - g.right.w) + g.up.xyz*i.ndc.y);
+    var c = sky(dir);
+    if dir.y < 0. && g.eye.y > OUTSIDE_HEIGHT {
+        let p = g.eye.xyz + dir * ((OUTSIDE_HEIGHT - g.eye.y) / dir.y);
+        let land = vec3(0.085,0.115,0.07) * (0.8 + 0.4*noise(p.xz*0.0011));
+        c = air(land, p);
+    }
+    // Dither away banding in the smooth gradients.
+    c += (hash(i.clip.xy) - 0.5) / 255.;
+    return vec4(c, 1.);
 }
 
 fn missing(c: vec4<f32>) -> bool {
     return all(c.rgb == vec3(0.8, 0., 0.8));
+}
+
+// Ground height with the same diagonal as the client's terrain module.
+fn ground_at(p: vec2<f32>) -> f32 {
+    let t = clamp(p / 16., vec2(0.), vec2(1000.));
+    let k = min(floor(t), vec2(999.));
+    let f = t - k;
+    let c = vec2<i32>(k);
+    let a = elevation(c);
+    let b = elevation(c + vec2(1,0));
+    let d = elevation(c + vec2(0,1));
+    let e = elevation(c + vec2(1,1));
+    if f.x + f.y <= 1. { return a + f.x*(b-a) + f.y*(d-a); }
+    return e + (1.-f.x)*(d-e) + (1.-f.y)*(b-e);
+}
+
+// Movers use kinds 40 to 55: four groups of four lanes. Groups are car
+// bodies, walkers, car cabins and walker heads. A lane is east, west,
+// south or north.
+fn is_mover(kind: u32) -> bool { return kind >= 40u && kind <= 55u; }
+fn mover_group(kind: u32) -> u32 { return (kind - 40u) / 4u; }
+fn is_walker(kind: u32) -> bool { return (mover_group(kind) & 1u) == 1u; }
+
+struct Mover {
+    shift: f32,   // metres along the lane from the cell centre
+    id: f32,      // stable index of the car or walker in its stream
+    shown: bool,
+};
+
+// Cars and walkers flow along conveyor lanes shared by every cell on the
+// same line, so a mover crosses cells without a seam. Each cell draws the
+// one whose place falls inside it. Ambient only: no simulated trips.
+fn mover(v: VertexIn) -> Mover {
+    let lane = v.kind & 3u;
+    let along_x = lane < 2u;
+    let sign = select(-1., 1., (lane & 1u) == 0u);
+    let speed = select(select(9.5, 7.5, lane >= 2u), 1.3, is_walker(v.kind));
+    let along = select(v.center.z, v.center.x, along_x);
+    let across = select(v.center.x, v.center.z, along_x);
+    let start = floor(along / 16.) * 16.;
+    let gap = max(v.contact, 16.);
+    let stream = lane + select(0u, 4u, is_walker(v.kind));
+    let x = sign * g.forward.w * speed + hash(vec2(floor(across), f32(stream))) * gap;
+    let place = start + (x - start) - gap * floor((x - start) / gap);
+    return Mover(place - (start + 8.), round((x - place) / gap), place < start + 16.);
 }
 
 fn solid_position(v: VertexIn) -> vec3<f32> {
@@ -100,8 +205,21 @@ fn solid_position(v: VertexIn) -> vec3<f32> {
         let t = select(v.position.z,v.position.x,v.kind>=10u);
         p.y += select(-0.8,0.8,(v.kind & 1u)==1u)*t;
     }
+    if is_mover(v.kind) {
+        let m = mover(v);
+        if (v.kind & 3u) < 2u { p.x += m.shift; } else { p.z += m.shift; }
+        p.y += ground_at(p.xz);
+        if !m.shown { p = vec3(v.center.x, -1e4, v.center.z); }
+    }
     return p;
 }
+
+const PAINTS = array<vec3<f32>, 8>(
+    vec3(0.80,0.79,0.76), vec3(0.015,0.017,0.02), vec3(0.39,0.42,0.45), vec3(0.33,0.025,0.026),
+    vec3(0.028,0.08,0.22), vec3(0.57,0.45,0.27), vec3(0.075,0.10,0.046), vec3(0.80,0.79,0.76));
+const SHIRTS = array<vec3<f32>, 6>(
+    vec3(0.69,0.66,0.56), vec3(0.04,0.08,0.16), vec3(0.40,0.07,0.045),
+    vec3(0.11,0.15,0.065), vec3(0.58,0.36,0.065), vec3(0.025,0.025,0.03));
 
 @vertex
 fn vs_caster(v: VertexIn) -> @builtin(position) vec4<f32> {
@@ -112,6 +230,17 @@ fn vs_caster(v: VertexIn) -> @builtin(position) vec4<f32> {
 fn vs_main(v: VertexIn) -> VertexOut {
     var out = vertex(v, solid_position(v), v.normal);
     if v.kind == 5u || v.kind == 6u { out.contact = hash(v.center.xz); }
+    if is_mover(v.kind) {
+        out.contact = 0.;
+        if !missing(v.color) && mover_group(v.kind) < 2u {
+            let pick = hash(vec2(mover(v).id, f32(v.kind) + floor(select(v.center.x, v.center.z, (v.kind & 3u) < 2u))));
+            if mover_group(v.kind) == 0u {
+                out.color = vec4(PAINTS[u32(pick * 7.99)], 1.);
+            } else {
+                out.color = vec4(SHIRTS[u32(pick * 5.99)], 1.);
+            }
+        }
+    }
     return out;
 }
 
@@ -125,7 +254,7 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     var c = i.color.rgb;
     if shell {
         let seed = i.contact;
-        let detail = 1. - smoothstep(0.45, 2., g.sky.w);
+        let detail = 1. - smoothstep(0.45, 2., scale_at(i.world));
         let homes = i.kind == 5u;
         let stone = mix(vec3(0.57,0.48,0.41),vec3(0.86,0.83,0.74),seed);
         let stucco = mix(vec3(0.32,0.38,0.42),vec3(0.78,0.78,0.73),seed);
@@ -168,7 +297,9 @@ fn tree_vertex(v: VertexIn) -> VertexOut {
     let spin = seed * 6.28318;
     let rot = mat2x2<f32>(cos(spin),sin(spin),-sin(spin),cos(spin));
     let p = v.position;
-    let xz = v.center.xz + rot * (p.xz * v.half_size.xz);
+    // A light breeze bends the crown, never the foot of the trunk.
+    let sway = sin(g.forward.w * 1.1 + seed * 6.2832) * 0.035 * max(p.y + 0.3, 0.) * v.half_size.y;
+    let xz = v.center.xz + rot * (p.xz * v.half_size.xz) + vec2(sway, sway * 0.4);
     let n = rot * v.normal.xz;
     var out = vertex(v,vec3(xz.x, v.center.y + p.y * v.half_size.y, xz.y),
                      vec3(n.x, v.normal.y, n.y));
@@ -216,12 +347,13 @@ fn vs_ground(v: VertexIn) -> VertexOut {
     return vertex(v,pos,vec3(dx,32.,dz));
 }
 
-fn river(p: vec2<f32>, base: vec3<f32>) -> vec3<f32> {
+fn river(p: vec2<f32>, base: vec3<f32>, scale: f32) -> vec3<f32> {
     let bend = 20.*sin(p.x*0.008) + 8.*sin(p.x*0.021) + 4.*sin(p.x*0.031);
     let mid = (floor(p.y / 8000.)+1.) * 8000.-80.;
     let bank = abs(p.y - mid - bend) - 36. - 6.*sin(p.x*0.012)
         + 5.*(noise(p*0.08)-0.5) + 1.5*(noise(p*0.45)-0.5);
-    let ripples = mix(noise(p*vec2(0.67,1.75)) + 0.6*noise(p*vec2(0.13,0.6)),0.8,smoothstep(0.4,3.,g.sky.w));
+    let flow = p - vec2(g.forward.w * 1.4, 0.);
+    let ripples = mix(noise(flow*vec2(0.67,1.75)) + 0.6*noise(flow*vec2(0.13,0.6)),0.8,smoothstep(0.4,3.,scale));
     let deep = mix(vec3(0.041,0.134,0.212), vec3(0.073,0.265,0.345),noise(p*0.014));
     var water = mix(deep,vec3(0.15,0.48,0.43),smoothstep(-19.,1.,bank));
     water += (ripples-0.8)*vec3(0.05,0.09,0.12) + 0.40*smoothstep(1.24,1.52,ripples);
@@ -232,7 +364,7 @@ fn river(p: vec2<f32>, base: vec3<f32>) -> vec3<f32> {
 
 fn landscape(i: VertexOut) -> vec3<f32> {
     let p = i.world.xz;
-    let scale = g.sky.w;
+    let scale = scale_at(i.world);
     let n = normalize(i.normal);
     let slope = length(n.xz);
     let broad = noise(p*0.0019);
@@ -261,7 +393,7 @@ fn landscape(i: VertexOut) -> vec3<f32> {
         let row = p.y - floor(p.y/8000.)*8000.;
         if row >= 7840. {
             let edge = smoothstep(0.,26.,min(row-7840.,8000.-row));
-            c = river(p,mix(c / tint, c * vec3(0.67,0.87,0.72),edge));
+            c = river(p,mix(c / tint, c * vec3(0.67,0.87,0.72),edge),scale);
         }
     }
     return c;

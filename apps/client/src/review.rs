@@ -321,7 +321,9 @@ mod tests {
         review.show(1);
         let near_count = review.scene().instances.len();
         assert!(review.set_view(ViewParams::from_camera(&camera(400.0))));
-        assert_eq!(review.params().detail, Detail::Far);
+        let chunk = site().chunk_address().0;
+        let site_chunk = review.params().chunks.iter().find(|c| c.index == chunk);
+        assert_eq!(site_chunk.map(|c| c.detail), Some(Detail::Far));
         assert!(
             !review.set_view(review.params().clone()),
             "unchanged view keeps the scene"
@@ -349,6 +351,7 @@ mod tests {
         let mut review = Review::new(fixture(), near(), Some(site()));
         let mut overview = camera(28.0);
         overview.overview();
+        overview.settle();
         review.set_view(ViewParams::from_camera(&overview));
         assert_eq!(review.params().chunks.len(), 625);
         // About one land box per chunk plus one box per structure: no box per cell.
