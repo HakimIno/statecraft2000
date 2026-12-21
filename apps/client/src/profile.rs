@@ -27,28 +27,41 @@ struct View {
     name: &'static str,
     cell: (u32, u32),
     half_height: f32,
+    /// The riverside town instead of the policy fixture.
+    town: bool,
 }
 
-const VIEWS: [View; 4] = [
+const VIEWS: [View; 5] = [
     View {
         name: "close-up",
         cell: (100, 100),
         half_height: 28.0,
+        town: false,
     },
     View {
         name: "district",
         cell: (100, 100),
         half_height: 250.0,
+        town: false,
     },
     View {
         name: "border 312",
         cell: (500, 500),
         half_height: 450.0,
+        town: false,
     },
     View {
         name: "whole map",
         cell: (500, 500),
         half_height: 7700.0,
+        town: false,
+    },
+    // The widest near-detail view over the densest opening town.
+    View {
+        name: "town",
+        cell: (77, 477),
+        half_height: 175.0,
+        town: true,
     },
 ];
 
@@ -116,7 +129,14 @@ pub fn run(
     );
     for view in VIEWS {
         let cell = Cell::new(view.cell.0, view.cell.1).ok_or("view outside map")?;
-        let mut live = Live::new(|| Simulation::new(42), change)?;
+        let mut live = if view.town {
+            Live::new(
+                || Simulation::from_toml(crate::RIVERSIDE, None).expect("bundled scenario"),
+                None,
+            )?
+        } else {
+            Live::new(|| Simulation::new(42), change)?
+        };
         let mut camera = Camera::new(crate::focus_point(cell), view.half_height, width, height);
         camera.set_left_inset(ui::PANEL_WIDTH * PIXELS_PER_POINT);
         let mut review = Review::new(
@@ -169,7 +189,7 @@ pub fn run(
                 scene.push(ms(t1, t2));
                 draw.push(ms(t2, t3));
                 frame.push(ms(t0, t3));
-                draws = draws.max(Renderer::draw_calls(&camera) + painted.draw_calls);
+                draws = draws.max(renderer.draw_calls(&camera) + painted.draw_calls);
                 max_items = max_items.max(renderer.instances());
             }
         }

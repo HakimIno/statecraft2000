@@ -115,6 +115,13 @@ fn vs_main(v: VertexIn) -> VertexOut {
     return out;
 }
 
+fn facade_color(seed: f32, homes: bool) -> vec3<f32> {
+    if seed < 0.16 { return vec3(0.49,0.31,0.23); }
+    let stone = mix(vec3(0.57,0.48,0.41),vec3(0.86,0.83,0.74),seed);
+    let stucco = mix(vec3(0.32,0.38,0.42),vec3(0.78,0.78,0.73),seed);
+    return select(stucco,stone,homes);
+}
+
 @fragment
 fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     if missing(i.color) { return i.color; }
@@ -127,10 +134,7 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
         let seed = i.contact;
         let detail = 1. - smoothstep(0.45, 2., g.sky.w);
         let homes = i.kind == 5u;
-        let stone = mix(vec3(0.57,0.48,0.41),vec3(0.86,0.83,0.74),seed);
-        let stucco = mix(vec3(0.32,0.38,0.42),vec3(0.78,0.78,0.73),seed);
-        c = select(stucco,stone,homes);
-        if seed<0.16 { c = vec3(0.49,0.31,0.23); }
+        c = facade_color(seed, homes);
         if n.y>0.5 {
             let edge = min(i.size.x - abs(i.local.x), i.size.z - abs(i.local.z));
             c = mix(vec3(0.20,0.23,0.25),vec3(0.68,0.66,0.60),fract(seed*5.3));
@@ -161,6 +165,108 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
         }
     }
     return vec4(air(c * light(n,i.world) * occlusion,i.world), i.color.a);
+}
+
+// Building models carry their own geometry and flat material colours.
+// Instances hold the turned bounds' centre and a quarter turn in `kind`.
+struct ModelIn {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(7) shade: vec4<f32>, // linear rgb, surface: 0 plain, 1 kit wall, 2 glass, 3 plaster, 4 trim, 5 tile, 6 stucco
+    @location(2) center: vec3<f32>,
+    @location(3) contact: f32,
+    @location(4) half_size: vec3<f32>,
+    @location(5) color: vec4<f32>,
+    @location(6) kind: u32,
+};
+
+struct ModelOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) normal: vec3<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) world: vec3<f32>,
+    @location(3) shade: vec4<f32>,
+    @location(4) @interpolate(flat) seed: f32,
+    @location(5) height: f32,
+    @location(6) local: vec3<f32>,  // model space, before the turn
+    @location(7) facade: vec3<f32>, // model-space normal
+    @location(8) @interpolate(flat) extent: vec3<f32>, // model-space half size
+};
+
+// Matches `Facing::rotate`: the front turns from +Z toward +X, -Z, -X.
+fn turn(p: vec3<f32>, k: u32) -> vec3<f32> {
+    switch k & 3u {
+        case 1u: { return vec3(p.z, p.y, -p.x); }
+        case 2u: { return vec3(-p.x, p.y, -p.z); }
+        case 3u: { return vec3(-p.z, p.y, p.x); }
+        default: { return p; }
+    }
+}
+
+@vertex
+fn vs_model_caster(v: ModelIn) -> @builtin(position) vec4<f32> {
+    return sun_clip(v.center + turn(v.position, v.kind));
+}
+
+@vertex
+fn vs_model(v: ModelIn) -> ModelOut {
+    let world = v.center + turn(v.position, v.kind);
+    // Same seed as the distant block, so the wall colour holds across detail levels.
+    let extent = select(v.half_size, v.half_size.zyx, (v.kind & 1u) == 1u);
+    return ModelOut(g.view_proj * vec4(world, 1.), turn(v.normal, v.kind), v.color, world,
+                    v.shade, hash(v.center.xz), v.position.y + v.half_size.y,
+                    v.position, v.normal, extent);
+}
+
+// The kit's side and back walls are blank party walls. A quiet grid of whole
+// windows lets a home read as housing on both faces the camera sees.
+fn party_windows(i: ModelOut, c: vec3<f32>) -> vec3<f32> {
+    if i.facade.z > 0.5 || abs(i.facade.y) > 0.5 { return c; }
+    let side = abs(i.facade.x) > 0.5;
+    let along = select(i.local.x, i.local.z, side);
+    let width = select(i.extent.x, i.extent.z, side);
+    let bay = round(along / 3.2);
+    let row = floor((i.height - 0.6) / 3.4);
+    if abs(bay)*3.2 + 1.3 > width || row < 1. || row*3.4 + 4. > i.extent.y*2. - 0.8 { return c; }
+    let uv = vec2(along - bay*3.2, i.height - 2.5 - row*3.4);
+    let edge = min(0.62 - abs(uv.x), 0.78 - abs(uv.y));
+    if edge < -0.09 { return c; }
+    if edge < 0. { return c * 0.62; }
+    let pane = hash(vec2(bay, row) + i.seed*19.);
+    return mix(vec3(0.038,0.078,0.105),vec3(0.16,0.24,0.28),i.seed) * (0.8 + 0.4*pane + 0.15*uv.y);
+}
+
+@fragment
+fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    if missing(i.color) { return i.color; }
+    var n = normalize(i.normal);
+    if !front { n = -n; }
+    var c = i.shade.rgb;
+    let surface = u32(round(i.shade.a));
+    if surface == 1u || surface == 3u || surface == 6u {
+        c = facade_color(i.seed, surface != 6u);
+        c *= 0.92 + 0.12*noise(i.world.xz*1.7 + i.world.y*0.9);
+        if surface == 1u { c = party_windows(i, c); }
+    } else if surface == 2u {
+        let along = select(i.local.x, i.local.z, abs(i.facade.x) > 0.5);
+        let pane = hash(vec2(floor(along*0.7),floor(i.height/3.)) + i.seed*19.);
+        let sky = 0.63 + 0.22*n.z + 0.44*i.height/(2.*i.extent.y)
+                  + 0.23*noise(vec2(along*0.28,i.height*0.45));
+        c = mix(vec3(0.038,0.078,0.105),vec3(0.16,0.24,0.28),i.seed) * sky * (0.8+0.4*pane);
+        let level = fract(i.height/3.);
+        let blind = hash(vec2(floor(along/1.5), floor(i.height/3.)) + i.seed*41.);
+        if blind > 0.72 && level > 0.58 && level < 0.85 {
+            c = mix(c,vec3(0.39,0.37,0.31),0.46);
+        }
+    } else if surface == 4u {
+        if i.seed < 0.28 { c = vec3(0.12,0.21,0.21); }
+        if i.seed > 0.72 { c = vec3(0.22,0.13,0.075); }
+    } else if surface == 5u {
+        if i.seed < 0.35 { c = vec3(0.11,0.16,0.19); }
+        c *= 0.82 + 0.32*noise(i.local.xz*4.);
+    }
+    let occlusion = clamp(0.60 + i.height*0.13, 0.60, 1.);
+    return vec4(air(c * light(n, i.world) * occlusion, i.world), 1.);
 }
 
 fn tree_vertex(v: VertexIn) -> VertexOut {

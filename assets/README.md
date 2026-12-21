@@ -53,8 +53,10 @@ Use [building_small_1.glb](runtime/downtown-city/buildings/building_small_1.glb)
 to test a 16 m parcel. Align its ground bounds to the parcel center before
 placing it. The small and medium examples fit individually. The large
 example spans about 20.64 × 16.65 m. Its placement needs a separate decision.
-The current client still draws placeholder geometry. These files do not add
-a mesh loader or the author's custom engine shaders.
+The client embeds `building_small_1` and `building_medium_2_001` for
+finished homes and reads their geometry only, without textures
+([ADR 0022](../docs/adr/0022-building-models.md)). It does not use the
+author's custom engine shaders.
 
 ## Valley terrain
 

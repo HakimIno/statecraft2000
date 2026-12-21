@@ -14,6 +14,6 @@ checks the result before publication. Both tools are pinned development
 dependencies. There is no new Cargo dependency or simulation build step.
 
 Pack IDs are visual names. Their dimensions and availability have no
-authority over parcels, capacity, saves or timing. The current renderer
-continues to use its [box geometry](../systems/client.md) until mesh loading
-is integrated and measured separately.
+authority over parcels, capacity, saves or timing. [ADR 0022](0022-building-models.md) adds
+mesh loading for two building models. Other structures still use the
+[box geometry](../systems/client.md).

@@ -910,15 +910,15 @@ impl Panel {
                     row(
                         ui,
                         "Births · deaths",
-                        format!("{} · {}", n(v.births), n(v.deaths)),
+                        format!("{} · {}", grouped(v.births), grouped(v.deaths)),
                     );
                     row(
                         ui,
                         "Arrived · left",
                         format!(
                             "{} · {}",
-                            n(v.arrived_from_nations + v.arrived_from_abroad),
-                            n(v.left_for_nations + v.left_the_map)
+                            grouped(v.arrived_from_nations + v.arrived_from_abroad),
+                            grouped(v.left_for_nations + v.left_the_map)
                         ),
                     );
                 }

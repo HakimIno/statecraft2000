@@ -47,6 +47,13 @@ impl Palette {
         for mask in 0..16 {
             map.insert(VisualKey::Crossing(mask), srgb(0x71767c, 1.0));
         }
+        for model in crate::models::Model::ALL {
+            for turn in 0..4 {
+                let facing = crate::models::Facing(turn);
+                // Models carry their own colours. The entry only marks them present.
+                map.insert(VisualKey::Building { model, facing }, [1.0; 4]);
+            }
+        }
         map.insert(VisualKey::Crane, srgb(0xe49f42, 1.0));
         map.insert(VisualKey::Paving, srgb(0xc7c5bb, 1.0));
         map.insert(VisualKey::Limestone, srgb(0xe4e2dc, 1.0));

@@ -246,7 +246,10 @@ mod tests {
             190
         );
         let k = keys(review.scene());
-        assert!(k.contains(&VisualKey::Apartment) && !k.contains(&VisualKey::Scaffold));
+        let model = k
+            .iter()
+            .any(|k| matches!(k, VisualKey::Building { .. }));
+        assert!(model && !k.contains(&VisualKey::Scaffold));
         assert_eq!(
             review.selected(),
             Some(site()),
