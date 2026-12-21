@@ -111,6 +111,11 @@ pub struct Month {
     pub interest_paid: u64,
     pub upkeep_due: u64,
     pub upkeep_paid: u64,
+    /// Clinic staff.
+    #[serde(default)]
+    pub staff_due: u64,
+    #[serde(default)]
+    pub staff_paid: u64,
 }
 
 impl Month {
@@ -118,9 +123,11 @@ impl Month {
         self.income_tax + self.property_tax
     }
 
-    /// Upkeep or interest left unpaid.
+    /// Interest, upkeep or staff left unpaid.
     pub fn shortfall(&self) -> u64 {
-        (self.interest_due - self.interest_paid) + (self.upkeep_due - self.upkeep_paid)
+        (self.interest_due - self.interest_paid)
+            + (self.upkeep_due - self.upkeep_paid)
+            + (self.staff_due - self.staff_paid)
     }
 }
 
@@ -197,7 +204,7 @@ fn share(base: u64, ppm: u64) -> u64 {
 
 impl BudgetRules {
     /// One nation's month, in the order of the budget contract.
-    fn month(&self, n: &mut Nation, road_cells: u32, opening_slots: u32) {
+    fn month(&self, n: &mut Nation, road_cells: u32, opening_slots: u32, staff_minor: u64) {
         let mut b = n.budget.expect("enabled with the rules");
         let mut m = Month::default();
 
@@ -239,6 +246,12 @@ impl BudgetRules {
         n.treasury_minor -= m.upkeep_paid;
         n.households_minor += m.upkeep_paid;
 
+        // Unpaid staff is service not given. No money moves for it.
+        m.staff_due = (n.clinics.len() as u64).saturating_mul(staff_minor);
+        m.staff_paid = m.staff_due.min(n.treasury_minor);
+        n.treasury_minor -= m.staff_paid;
+        n.households_minor += m.staff_paid;
+
         b.revenue.rotate_left(1);
         b.revenue[MONTHS - 1] = m.taxes();
         b.crisis_months = if m.shortfall() > 0 {
@@ -261,9 +274,14 @@ impl Simulation {
         };
         let road_cells = self.road_cells;
         let towns = &self.scenario.towns;
+        let staff = self
+            .scenario
+            .public_works
+            .as_ref()
+            .map_or(0, |w| w.clinic.staff_minor);
         let nations = Arc::make_mut(&mut self.nations);
         for (i, n) in nations.iter_mut().enumerate() {
-            rules.month(n, road_cells[i], towns[i].slots() as u32);
+            rules.month(n, road_cells[i], towns[i].slots() as u32, staff);
             let b = n.budget.as_mut().expect("enabled with the rules");
             if b.ended_at.is_none() && b.crisis_months >= rules.crisis_months {
                 b.ended_at = Some(tick);

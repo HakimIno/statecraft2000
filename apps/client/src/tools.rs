@@ -12,16 +12,19 @@ pub enum Tool {
     Road,
     Zone,
     Unzone,
+    /// One cell: the treasury builds a clinic there.
+    Clinic,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 3] = [Tool::Road, Tool::Zone, Tool::Unzone];
+    pub const ALL: [Tool; 4] = [Tool::Road, Tool::Zone, Tool::Unzone, Tool::Clinic];
 
     pub fn label(self) -> &'static str {
         match self {
             Tool::Road => "Road",
             Tool::Zone => "Zone homes",
             Tool::Unzone => "Unzone",
+            Tool::Clinic => "Clinic",
         }
     }
 
@@ -34,6 +37,7 @@ impl Tool {
             Tool::Road if sx.abs_diff(ex) >= sz.abs_diff(ez) => Cell::new(ex, sz),
             Tool::Road => Cell::new(sx, ez),
             Tool::Zone | Tool::Unzone => Some(end),
+            Tool::Clinic => Some(start),
         };
         Area::spanning(start, end.expect("coordinates come from map cells"))
     }
@@ -54,6 +58,7 @@ impl Tool {
                 max,
                 zone: Zone::Unzoned,
             },
+            Tool::Clinic => Command::BuildService { nation, cell: min },
         }
     }
 }
@@ -79,6 +84,10 @@ pub fn command_text(command: &Command) -> String {
         ),
         Command::Borrow { amount_minor, .. } => format!("borrow {amount_minor}"),
         Command::Repay { amount_minor, .. } => format!("repay {amount_minor}"),
+        Command::BuildService { cell, .. } => {
+            let (x, z) = cell.coordinates();
+            format!("clinic at ({x}, {z})")
+        }
         Command::SetZone { min, max, zone, .. } => match zone {
             Zone::Residential => format!("zone homes {}", span(min, max)),
             Zone::Unzoned => format!("unzone {}", span(min, max)),

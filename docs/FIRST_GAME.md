@@ -58,8 +58,8 @@ have stable visual keys.
 
 Step 11 delivered roads and one residential zone type
 ([ADR 0016](adr/0016-roads-and-zoning.md)). Named districts and other zone
-types wait until a system reads them. Roads are built instantly until step 12
-makes them public works.
+types wait until a system reads them. Since step 12B roads are public works
+in `term_2000.toml`.
 
 Step 12A's employers account recirculates only what households spend, while
 taxes flow to the treasury. Without public spending, wages paid drift down
@@ -67,6 +67,11 @@ over decades until firms arrive in step 13. Income tax lowers immigration only
 slightly, because vacant homes limit arrivals more than the rate does. The
 score in step 15 should count household income so that taxes have a clear
 cost.
+
+Step 12B's clinic trades money for lives, but longer lives also add seniors
+and households, so departures for lack of housing rise. Clinic placement has
+no spatial effect: coverage is nation-wide. Road upkeep is charged only once a
+road is finished.
 
 `term_2000.toml` scales durations to the calendar since step 10.
 `four_nations.toml` keeps 80-tick construction and 40-tick delays for readable

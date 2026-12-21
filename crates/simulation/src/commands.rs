@@ -81,7 +81,8 @@ impl Simulation {
             | Command::SetZone { nation, .. }
             | Command::SetTaxRate { nation, .. }
             | Command::Borrow { nation, .. }
-            | Command::Repay { nation, .. } => self.governor_slot(actor, nation)?,
+            | Command::Repay { nation, .. }
+            | Command::BuildService { nation, .. } => self.governor_slot(actor, nation)?,
             Command::ProposeHousing { nation, .. } => self.developer_slot(actor, nation)?,
         };
         self.commands.records.insert(
@@ -207,6 +208,9 @@ impl Simulation {
                     nation,
                     amount_minor,
                 } => self.repay(tick, id, nation, amount_minor),
+                Command::BuildService { nation, cell } => {
+                    self.build_service(tick, id, nation, cell)
+                }
             };
             self.commands
                 .records

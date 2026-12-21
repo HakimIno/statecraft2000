@@ -157,6 +157,10 @@ fn invalid_population_definitions_fail_at_load_time() {
 fn site_areas_rank_owned_buildable_cells_nearest_the_town() {
     // The term scenario uses zoning. Swap it for site areas, as in step 10.
     let mut text = TERM_SCENARIO.to_string();
+    // Public works need zoning, so both go.
+    let start = text.find("# The treasury builds").unwrap();
+    let end = text.find("# Yearly rates").unwrap();
+    text.replace_range(start..end, "");
     let start = text.find("# Developers build only").unwrap();
     let end = text.find("# Opening homes").unwrap();
     text.replace_range(start..end, "");

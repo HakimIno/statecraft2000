@@ -12,6 +12,19 @@ pub enum Tax {
     Property,
 }
 
+/// Public works a treasury pays for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Work {
+    /// Inclusive corners.
+    Road {
+        min: Cell,
+        max: Cell,
+    },
+    Clinic {
+        cell: Cell,
+    },
+}
+
 /// Zones a governor may set. Roads are built, not zoned.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Zone {
@@ -80,6 +93,11 @@ pub enum Command {
     Repay {
         nation: NationId,
         amount_minor: u64,
+    },
+    /// A clinic on a vacant parcel that a road reaches.
+    BuildService {
+        nation: NationId,
+        cell: Cell,
     },
 }
 
@@ -192,5 +210,17 @@ pub enum Fact {
     Repaid {
         amount_minor: u64,
         debt_minor: u64,
+    },
+    /// The treasury funded a public project.
+    WorksStarted {
+        work: Work,
+        materials_minor: u64,
+        wages_minor: u64,
+        workers: u32,
+        finish_at: Tick,
+    },
+    WorksCompleted {
+        work: Work,
+        wages_paid_minor: u64,
     },
 }

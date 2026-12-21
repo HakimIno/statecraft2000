@@ -50,6 +50,8 @@ pub struct LiveState<'a> {
     pub tool: Option<Tool>,
     /// Per new road cell and per zoning command. None without zoning rules.
     pub zoning_costs: Option<(u64, u64)>,
+    /// Public works rules and the material price, when roads are projects.
+    pub works: Option<(&'a simulation::PublicWorksRules, u64)>,
 }
 
 pub const PANEL_WIDTH: f32 = 380.0;
@@ -111,6 +113,10 @@ fn fact_text(fact: &Fact) -> String {
             format!("housing completed at ({x}, {z}), +{slots} slots, unmet {unmet_households}")
         }
         Fact::RoadBuilt { cells, .. } => format!("road built, {cells} cells"),
+        Fact::WorksStarted {
+            work, finish_at, ..
+        } => format!("{} started, due tick {}", work_name(work), finish_at.get()),
+        Fact::WorksCompleted { work, .. } => format!("{} completed", work_name(work)),
         Fact::TaxRateScheduled {
             tax,
             new_ppm,
@@ -150,6 +156,22 @@ pub fn tax_name(tax: Tax) -> &'static str {
 /// Parts per million as a percentage with two decimals.
 pub fn percent(ppm: u64) -> String {
     format!("{}.{:02}%", ppm / 10_000, ppm % 10_000 / 100)
+}
+
+fn work_name(work: game_core::commands::Work) -> String {
+    use game_core::commands::Work;
+    match work {
+        Work::Road { min, max } => {
+            format!(
+                "road works {}",
+                game_core::grid::Area::spanning(min, max).cells_len()
+            ) + " cells"
+        }
+        Work::Clinic { cell } => {
+            let (x, z) = cell.coordinates();
+            format!("clinic at ({x}, {z})")
+        }
+    }
 }
 
 fn paid(paid: u64, due: u64) -> String {
@@ -446,6 +468,22 @@ impl Panel {
             ui.separator();
             self.budget(ui, &b, input.live.is_some(), s.tick, actions);
         }
+        if let Some(w) = &s.works {
+            ui.separator();
+            ui.strong("Public works");
+            egui::Grid::new("works").num_columns(2).show(ui, |ui| {
+                match &w.project {
+                    Some((label, elapsed, duration)) => row(
+                        ui,
+                        "Building",
+                        format!("{label}: {elapsed}/{duration} ticks"),
+                    ),
+                    None => row(ui, "Building", "nothing"),
+                }
+                row(ui, "Clinics", w.clinics);
+                row(ui, "Residents covered", percent(w.coverage_ppm));
+            });
+        }
         if let Some(live) = &input.live
             && let Some((road, zone)) = live.zoning_costs
         {
@@ -464,9 +502,24 @@ impl Panel {
                     }
                 }
             });
+            let costs = match live.works {
+                Some((w, price)) => {
+                    let c = &w.clinic;
+                    format!(
+                        "Road {} per cell, {} days per cell · clinic {}, {} days, {} a month · \
+                         zoning {zone} per change.",
+                        price * u64::from(w.road_material_per_cell) + w.road_wage_per_cell_minor,
+                        w.road_ticks_per_cell as f64 / game_core::calendar::TICKS_PER_DAY as f64,
+                        price * u64::from(c.material_units) + c.wage_minor,
+                        c.duration_ticks / game_core::calendar::TICKS_PER_DAY,
+                        c.staff_minor
+                    )
+                }
+                None => format!("Road {road} per cell · zoning {zone} per change."),
+            };
             ui.label(format!(
-                "Road {road} per cell · zoning {zone} per change. Drag on the map; \
-                 arrows pan; Esc returns to Select. Homes need a zoned lot on a road."
+                "{costs} Drag on the map; arrows pan; Esc returns to Select. \
+                 Homes need a zoned lot on a road."
             ));
         }
         if let Some(base) = input.live.as_ref().and_then(|l| l.baseline) {

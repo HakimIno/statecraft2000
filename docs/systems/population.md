@@ -50,6 +50,9 @@ has a `[population]` table:
    abroad. With a [budget](budget.md), the share falls in proportion to the
    income tax rate.
 
+With [public works](public-works.md), clinic coverage lowers every death rate
+by up to `death_reduction_ppm`.
+
 Migrants carry no cash. Each nation's `demography` records the remainders and
 the cumulative births, deaths, arrivals and departures. Residents always
 equal the opening count plus those flows.

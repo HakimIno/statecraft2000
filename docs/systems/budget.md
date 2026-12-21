@@ -38,6 +38,8 @@ For each nation in ID order:
    Unpaid interest is added to the debt.
 6. **Upkeep.** The treasury pays `road_upkeep_minor` per road cell to
    households as maintenance wages. Unpaid upkeep is maintenance not done.
+7. **Staff.** With [public works](public-works.md), the treasury pays each
+   clinic's `staff_minor` to households.
 
 Yearly rates carry their remainders between months, so a year's total is
 exact. `last_month` keeps each line, due and paid, for the panel. `revenue`
@@ -58,7 +60,8 @@ to the debt.
 
 ## Fiscal crisis
 
-A month with unpaid interest or upkeep is a crisis month. Consecutive crisis
+A month with unpaid interest, upkeep or staff is a crisis month. Clinics
+serve nobody during a crisis. Consecutive crisis
 months are counted, and a paid month resets the count. At `crisis_months`
 the nation's term ends at that tick. From then on:
 

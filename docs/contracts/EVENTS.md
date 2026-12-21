@@ -11,6 +11,7 @@ describes current state at a completed tick.
 | Population | Employment or unmet housing changed | Nation or district, before and after counts |
 | World | Road built, zone changed | Nation, inclusive corners, cells changed, after `AdministrationPaid` |
 | Budget | Tax rate scheduled and activated, borrowed, repaid | Tax, old and new rate, effective tick; amount and resulting debt |
+| Public works | Works started, works completed | Road corners or clinic cell; materials, wages held, crew and due tick; wages paid |
 
 The monthly budget emits no facts, because facts carry a request ID. Its
 lines are in each nation's `budget.last_month`.

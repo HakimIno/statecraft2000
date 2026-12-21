@@ -21,6 +21,7 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
     );
     match parcel.planned {
         CellUse::Road => text.push_str(" | road"),
+        CellUse::RoadWorks => text.push_str(" | road under construction"),
         CellUse::Residential if parcel.reachable => text.push_str(" | zoned for homes"),
         CellUse::Residential => text.push_str(" | zoned for homes, no road"),
         CellUse::Unzoned => {}
@@ -55,6 +56,13 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
                     completed_at.get()
                 ),
                 StructureState::Workplace { jobs } => format!(" | workplace | {jobs} jobs | {id}"),
+                StructureState::Clinic {
+                    completed_at,
+                    capacity,
+                } => format!(
+                    " | clinic opened at tick {} | serves {capacity} residents | {id}",
+                    completed_at.get()
+                ),
             });
         }
     }

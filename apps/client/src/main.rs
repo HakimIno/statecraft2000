@@ -328,6 +328,10 @@ impl PanelData {
                 recent: &l.events()[l.events().len().saturating_sub(8)..],
                 tool,
                 zoning_costs: review.snapshot().zoning_costs(),
+                works: review
+                    .snapshot()
+                    .public_works_rules()
+                    .map(|w| (w, review.snapshot().material().price_minor)),
             }),
             summary: self.summary.as_ref(),
             rules: review.snapshot().permit_rules(),

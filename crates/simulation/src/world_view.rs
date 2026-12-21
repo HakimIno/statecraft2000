@@ -37,6 +37,11 @@ pub enum StructureState {
     Workplace {
         jobs: u32,
     },
+    /// A public clinic.
+    Clinic {
+        completed_at: Tick,
+        capacity: u32,
+    },
 }
 
 impl Structure {
@@ -44,6 +49,31 @@ impl Structure {
         Self {
             owner,
             cell: p.cell,
+            id: StructureId::Request(p.id),
+            state: StructureState::UnderConstruction {
+                started_at: p.started_at,
+                finish_at: p.finish_at,
+                workers: p.workers,
+            },
+        }
+    }
+
+    fn clinic(owner: NationId, c: &crate::Clinic) -> Self {
+        Self {
+            owner,
+            cell: c.cell,
+            id: StructureId::Request(c.id),
+            state: StructureState::Clinic {
+                completed_at: c.completed_at,
+                capacity: c.capacity,
+            },
+        }
+    }
+
+    fn clinic_works(owner: NationId, p: crate::PublicProject, cell: Cell) -> Self {
+        Self {
+            owner,
+            cell,
             id: StructureId::Request(p.id),
             state: StructureState::UnderConstruction {
                 started_at: p.started_at,
@@ -115,6 +145,12 @@ impl WorldView<'_> {
             .filter(|p| p.cell == cell)
             .map(|p| Structure::project(n.id, p))
             .or_else(|| n.buildings.at(cell).map(|b| Structure::building(n.id, b)))
+            .or_else(|| n.clinic_at(cell).map(|c| Structure::clinic(n.id, c)))
+            .or_else(|| {
+                n.clinic_works()
+                    .filter(|&(_, c)| c == cell)
+                    .map(|(p, c)| Structure::clinic_works(n.id, p, c))
+            })
             .or_else(|| town.at(cell).map(Structure::opening));
         Parcel {
             cell,
@@ -126,7 +162,8 @@ impl WorldView<'_> {
     }
 
     /// Nation order. Within a nation: opening structures, then completed
-    /// buildings, each in local row-major order, then a current project.
+    /// buildings, each in local row-major order, then a current project,
+    /// then clinics in completion order and a clinic under construction.
     /// Chunks may cross borders. Out-of-range indices yield an empty iterator.
     pub fn structures_in_chunk(&self, chunk: usize) -> impl Iterator<Item = Structure> + '_ {
         self.0
@@ -146,6 +183,17 @@ impl WorldView<'_> {
                             .map(move |b| Structure::building(n.id, b)),
                     )
                     .chain(active)
+                    .chain(
+                        n.clinics
+                            .iter()
+                            .filter(move |c| c.cell.chunk_address().0 == chunk)
+                            .map(move |c| Structure::clinic(n.id, c)),
+                    )
+                    .chain(
+                        n.clinic_works()
+                            .filter(|&(_, c)| c.chunk_address().0 == chunk)
+                            .map(move |(p, c)| Structure::clinic_works(n.id, p, c)),
+                    )
             })
     }
 }

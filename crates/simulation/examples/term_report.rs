@@ -70,8 +70,11 @@ fn main() {
             sim.submit(governor, request).expect("admitted");
         }
     }
+    // CLINICS=N: nation 1 builds N clinics one after another beside the town.
+    let clinics = env("CLINICS").unwrap_or(0) as u32;
+    let mut ordered = 0;
     println!(
-        "date        nation residents children adults seniors households slots unmet workers jobs avail buildings births deaths in out   treasury     debt crisis ended"
+        "date        nation residents children adults seniors households slots unmet workers jobs avail buildings births deaths in out   treasury     debt crisis ended clinics cover"
     );
     let mut printed = 0;
     loop {
@@ -89,11 +92,13 @@ fn main() {
                 let b = n.budget;
                 let fiscal = b.map_or(String::new(), |b| {
                     format!(
-                        " {:>10} {:>8} {:>6} {:>5}",
+                        " {:>10} {:>8} {:>6} {:>5} {:>7} {:>4}%",
                         n.treasury_minor,
                         b.debt_minor,
                         b.crisis_months,
-                        b.ended_at.map_or("-".into(), |t| Date::of(t).to_string())
+                        b.ended_at.map_or("-".into(), |t| Date::of(t).to_string()),
+                        n.clinics.len(),
+                        n.coverage_ppm() / 10_000
                     )
                 });
                 println!(
@@ -119,6 +124,19 @@ fn main() {
         }
         if s.tick() >= TERM_END {
             break;
+        }
+        let n = s.nation(home).unwrap();
+        if ordered < clinics && n.public_project.is_none() && n.clinics.len() == ordered as usize {
+            let request = Request {
+                sequence: sim.next_sequence(governor).unwrap(),
+                execute_at: s.tick().next().unwrap(),
+                command: Command::BuildService {
+                    nation: home,
+                    cell: game_core::grid::Cell::new(71 + ordered, 120).unwrap(),
+                },
+            };
+            sim.submit(governor, request).expect("admitted");
+            ordered += 1;
         }
         sim.step().unwrap();
     }

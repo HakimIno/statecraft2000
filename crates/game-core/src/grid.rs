@@ -46,6 +46,8 @@ pub enum CellUse {
     Unzoned,
     Road,
     Residential,
+    /// A road under construction. Reserved, not yet usable.
+    RoadWorks,
 }
 
 /// An inclusive rectangle of cells.

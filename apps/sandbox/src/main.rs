@@ -228,6 +228,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                     event.nation.get(),
                     cell.coordinates()
                 ),
+                Fact::WorksStarted {
+                    work,
+                    materials_minor,
+                    wages_minor,
+                    finish_at,
+                    ..
+                } => format!(
+                    "Nation {} started {work:?} | materials {materials_minor} | wages held {wages_minor} | due tick {}",
+                    event.nation.get(),
+                    finish_at.get()
+                ),
+                Fact::WorksCompleted { work, .. } => {
+                    format!("Nation {} completed {work:?}", event.nation.get())
+                }
                 Fact::RoadBuilt { min, max, cells } => format!(
                     "Nation {} built {cells} road cells from {:?} to {:?}",
                     event.nation.get(),

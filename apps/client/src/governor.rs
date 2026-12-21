@@ -15,6 +15,14 @@ pub struct ProjectSummary {
     pub material_units: u32,
 }
 
+/// The treasury's current project and the clinics it runs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorksSummary {
+    pub project: Option<(String, u64, u64)>,
+    pub clinics: usize,
+    pub coverage_ppm: u64,
+}
+
 /// A scheduled rate: active, pending with its tick, and the next allowed change.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RateSummary {
@@ -68,6 +76,7 @@ pub struct NationSummary {
     pub decision: String,
     pub project: Option<ProjectSummary>,
     pub budget: Option<BudgetSummary>,
+    pub works: Option<WorksSummary>,
 }
 
 pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary> {
@@ -111,6 +120,27 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
             material_units: p.escrow.material_units,
         }),
         budget: budget_summary(snapshot, nation),
+        works: snapshot.public_works_rules().map(|_| WorksSummary {
+            project: n.public_project.map(|p| {
+                let label = match p.work {
+                    game_core::commands::Work::Road { min, max } => format!(
+                        "Road, {} cells",
+                        game_core::grid::Area::spanning(min, max).cells_len()
+                    ),
+                    game_core::commands::Work::Clinic { cell } => {
+                        let (x, z) = cell.coordinates();
+                        format!("Clinic at ({x}, {z})")
+                    }
+                };
+                (
+                    label,
+                    tick.get().saturating_sub(p.started_at.get()),
+                    p.finish_at.get() - p.started_at.get(),
+                )
+            }),
+            clinics: n.clinics.len(),
+            coverage_ppm: n.coverage_ppm(),
+        }),
     })
 }
 

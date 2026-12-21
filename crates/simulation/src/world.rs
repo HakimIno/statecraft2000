@@ -31,10 +31,7 @@ impl crate::Scenario {
         if land.owner != nation.id || !land.buildable {
             return Err(Rejection::NoEligibleSite);
         }
-        if self.towns[i].at(cell).is_some()
-            || nation.buildings.at(cell).is_some()
-            || nation.project.is_some_and(|p| p.cell == cell)
-        {
+        if self.towns[i].at(cell).is_some() || !nation.vacant(cell) {
             return Err(Rejection::Occupied);
         }
         Ok(())

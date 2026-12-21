@@ -74,6 +74,7 @@ fn money(s: &Snapshot) -> u128 {
                 b.employers_minor,
                 b.creditors_minor,
                 n.project.map_or(0, |p| p.escrow.wages_minor),
+                n.public_project.map_or(0, |p| p.escrow.wages_minor),
             ]
             .into_iter()
             .map(u128::from)

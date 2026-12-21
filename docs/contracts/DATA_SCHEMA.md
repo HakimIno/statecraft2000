@@ -52,6 +52,20 @@ rules. Rates are at most 1,000,000. Each nation then may give
 `employers_minor` and `creditors_minor`. Without the table they must be absent
 or zero. Every opening balance counts toward the overflow-checked map total.
 
+The optional `[public_works]` table needs `[zoning]` and `[budget]`. It
+gives:
+
+- a positive crew `workers`
+- road `road_ticks_per_cell`, `road_material_per_cell` and
+  `road_wage_per_cell_minor`
+- `clinic` with `material_units`, `wage_minor`, `duration_ticks`,
+  `capacity`, monthly `staff_minor` and `death_reduction_ppm` at most
+  1,000,000
+
+All quantities are positive. The largest road's cost and duration, and a
+clinic's cost, must not overflow at the material price. See
+[public works](../systems/public-works.md).
+
 The optional `[zoning]` table enables [roads and zones](../systems/land-use.md).
 It needs a `[town]` with structures for every nation and forbids developer
 `sites` and `site_area`. `road_cell_minor` and `zone_minor` are positive;

@@ -258,6 +258,8 @@ fn a_remote_road_reaches_every_view_as_land_rows() {
     let sequence = net.submit(0, road);
     net.run_to(3);
     assert!(matches!(net.outcome(0, sequence), Outcome::Executed(r) if r.outcome.is_ok()));
+    // Five cells of public works at 20 ticks each.
+    net.run_to(105);
     for who in 0..2 {
         assert!(net.view_matches_host(who));
         let land = &net.remotes[who].client.view().unwrap().land;

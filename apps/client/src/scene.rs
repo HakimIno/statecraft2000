@@ -27,6 +27,9 @@ pub enum VisualKey {
     ContactShadow,
     Selection,
     Road,
+    /// A road under construction.
+    RoadWorks,
+    Clinic,
     /// Translucent tint over residential zones.
     Residential,
     /// The rectangle a map tool would change.
@@ -337,6 +340,16 @@ fn structures(view: &WorldView, chunk: usize, detail: Detail, scene: &mut Scene)
                     [cx - f, 0.0, cz - f],
                     [cx + f, h, cz + f],
                     VisualKey::Apartment,
+                    Layer::Opaque,
+                ));
+                h
+            }
+            StructureState::Clinic { .. } => {
+                let (w, h) = (WORKPLACE_HALF, 2.0 * FLOOR_HEIGHT);
+                instances.push(boxed(
+                    [cx - w, 0.0, cz - w],
+                    [cx + w, h, cz + w],
+                    VisualKey::Clinic,
                     Layer::Opaque,
                 ));
                 h

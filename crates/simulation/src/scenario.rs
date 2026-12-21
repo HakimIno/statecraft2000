@@ -4,6 +4,7 @@ use crate::{
     developer::HousingRules,
     land_use::ZoningRules,
     population::{Demography, PopulationRules},
+    public_works::{Clinic, PublicProject, PublicWorksRules},
     town::{Town, TownRules},
     world::{Region, WorldMap},
 };
@@ -23,6 +24,7 @@ struct Definition {
     population: Option<PopulationRules>,
     zoning: Option<ZoningRules>,
     budget: Option<BudgetRules>,
+    public_works: Option<PublicWorksRules>,
     nations: [Nation; 4],
     regions: Vec<Region>,
 }
@@ -79,6 +81,10 @@ pub struct Nation {
     pub creditors_minor: u64,
     #[serde(skip)]
     pub budget: Option<Budget>,
+    #[serde(skip)]
+    pub public_project: Option<PublicProject>,
+    #[serde(skip)]
+    pub clinics: Vec<Clinic>,
     pub stock: Stock,
 }
 
@@ -99,6 +105,7 @@ pub(crate) struct Scenario {
     /// Roads and zones at tick zero, and their costs.
     pub zoning: Option<ZoningRules>,
     pub budget: Option<BudgetRules>,
+    pub public_works: Option<PublicWorksRules>,
 }
 
 impl Scenario {
@@ -188,6 +195,12 @@ impl Scenario {
         if let Some(zoning) = &mut def.zoning {
             zoning.validate(&def.nations, &map, &towns)?;
         }
+        if let Some(works) = &def.public_works {
+            if def.zoning.is_none() || def.budget.is_none() {
+                return Err("public_works requires [zoning] and [budget]".into());
+            }
+            works.validate(def.material.price_minor)?;
+        }
         if let Some(housing) = &mut def.housing {
             housing.validate(&def.nations, &map, &towns, def.material.price_minor)?;
             if def.zoning.is_some() && housing.lists_sites() {
@@ -206,6 +219,7 @@ impl Scenario {
                 population: def.population,
                 zoning: def.zoning,
                 budget: def.budget,
+                public_works: def.public_works,
             },
             def.nations,
             def.seed,

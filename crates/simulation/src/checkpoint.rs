@@ -1,7 +1,7 @@
 //! Versioned save contract. A checkpoint is never installed as unchecked runtime state.
 use crate::{
-    Budget, Building, Demography, DeveloperDecision, Nation, PermitFee, Project, Simulation,
-    TICKS_PER_SECOND, commands::Record,
+    Budget, Building, Clinic, Demography, DeveloperDecision, Nation, PermitFee, Project,
+    PublicProject, Simulation, TICKS_PER_SECOND, commands::Record,
 };
 use game_core::{NationId, Tick, commands::Command, view::LandRow};
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,10 @@ struct SavedNation {
     /// Absent unless the scenario has a budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     budget: Option<Budget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public_project: Option<PublicProject>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    clinics: Vec<Clinic>,
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -84,6 +88,8 @@ impl From<&Nation> for SavedNation {
                 demography,
             }),
             budget: n.budget,
+            public_project: n.public_project,
+            clinics: n.clinics.clone(),
         }
     }
 }

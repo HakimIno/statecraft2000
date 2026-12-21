@@ -1,6 +1,6 @@
 use game_core::{
-    NationId,
-    commands::{ActorId, Command, Fact, Rejection, Request, Zone},
+    NationId, Tick,
+    commands::{ActorId, Command, Fact, Rejection, Request, Work, Zone},
     grid::{Cell, CellUse},
 };
 use simulation::{DeveloperDecision, Simulation, Snapshot, TERM_SCENARIO};
@@ -152,27 +152,42 @@ fn a_new_road_opens_a_zoned_area_that_no_road_reached() {
         Some(DeveloperDecision::Wait(Rejection::NoEligibleSite))
     );
     let before = sim.snapshot().nation(home()).unwrap().treasury_minor;
-    // Down from the gap row at z = 119, alongside the zoned rectangle.
+    // Down from the gap row at z = 119, alongside the zoned rectangle. The
+    // treasury builds it as public works: 15 cells, 20 ticks each.
     let r = order(&mut sim, governor(), road(cell(70, 120), cell(70, 134)));
     sim.step().unwrap();
     assert_eq!(outcome(&sim, r), Ok(()));
+    let started = sim.snapshot().tick().get();
+    let work = Work::Road {
+        min: cell(70, 120),
+        max: cell(70, 134),
+    };
     let facts: Vec<_> = sim.events().iter().map(|e| e.fact).collect();
     assert_eq!(
         facts,
-        [
-            Fact::AdministrationPaid {
-                amount_minor: 15 * 20_000
-            },
-            Fact::RoadBuilt {
-                min: cell(70, 120),
-                max: cell(70, 134),
-                cells: 15
-            }
-        ]
+        [Fact::WorksStarted {
+            work,
+            materials_minor: 15 * 1500,
+            wages_minor: 15 * 4000,
+            workers: 12,
+            finish_at: Tick::ZERO.checked_add(started + 300).unwrap(),
+        }]
     );
     let s = sim.snapshot();
-    assert_eq!(s.nation(home()).unwrap().treasury_minor, before - 300_000);
-    assert_eq!(s.land_use().at(cell(70, 127)), CellUse::Road);
+    assert_eq!(s.nation(home()).unwrap().treasury_minor, before - 82_500);
+    assert_eq!(s.land_use().at(cell(70, 127)), CellUse::RoadWorks);
+    run_to(&mut sim, started + 299);
+    assert_eq!(
+        sim.snapshot().land_use().at(cell(70, 127)),
+        CellUse::RoadWorks
+    );
+    sim.step().unwrap();
+    let facts: Vec<_> = sim.events().iter().map(|e| e.fact).collect();
+    assert!(facts.contains(&Fact::WorksCompleted {
+        work,
+        wages_paid_minor: 60_000
+    }));
+    assert_eq!(sim.snapshot().land_use().at(cell(70, 127)), CellUse::Road);
     run_to(&mut sim, 3_500);
     let n = sim.snapshot();
     let first = n

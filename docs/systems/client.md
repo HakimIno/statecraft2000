@@ -93,6 +93,14 @@ In live play each tax has a rate control in tenths of a percent, enabled when
 no change is pending and the cooldown has passed, and a loan amount can be
 borrowed or repaid. The comparison table adds debt.
 
+## Public works
+
+With `[public_works]` the panel shows the treasury's current project with its
+progress, the number of clinics and the share of residents covered. The map
+tools add **Clinic**: a click submits `BuildService` for that cell. The hint
+lists road and clinic costs, durations and monthly staff. Road works draw as
+brown slabs and clinics as low white blocks.
+
 ## Map tools
 
 In a live session with a `[zoning]` scenario, the panel's Map tools section

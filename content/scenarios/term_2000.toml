@@ -97,9 +97,6 @@ nation_id = 4
 min = [560, 580]
 end = [600, 620]
 
-# Yearly rates in parts per million, applied monthly. Unhoused households and
-# unemployment above the threshold push households out. Nations with vacant
-# jobs and homes draw migrants from each other first, then from abroad.
 # Every 30 days employers pay wages, households pay rent and spend, the
 # developer pays property tax, and the treasury pays interest and road upkeep.
 # Rates are parts per million: tax and interest per year, consumption per month.
@@ -116,6 +113,20 @@ crisis_months = 12
 income_tax = { initial_ppm = 100000, min_ppm = 0, max_ppm = 400000, administration_minor = 5000, delay_ticks = 300, cooldown_ticks = 900 }
 property_tax = { initial_ppm = 10000, min_ppm = 0, max_ppm = 50000, administration_minor = 5000, delay_ticks = 300, cooldown_ticks = 900 }
 
+# The treasury builds roads and clinics, one project at a time, with a crew
+# hired from regular jobs if needed. A road takes 2 days and costs one unit of
+# material plus wages per cell. A clinic serves 3,000 residents and lowers
+# death rates by up to 30% while the nation is not in a fiscal crisis.
+[public_works]
+workers = 12
+road_ticks_per_cell = 20
+road_material_per_cell = 1
+road_wage_per_cell_minor = 4000
+clinic = { material_units = 60, wage_minor = 60000, duration_ticks = 1800, capacity = 3000, staff_minor = 80000, death_reduction_ppm = 300000 }
+
+# Yearly rates in parts per million, applied monthly. Unhoused households and
+# unemployment above the threshold push households out. Nations with vacant
+# jobs and homes draw migrants from each other first, then from abroad.
 [population]
 birth_ppm = 17000
 child_death_ppm = 500

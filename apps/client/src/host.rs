@@ -475,6 +475,12 @@ mod tests {
             statuses,
             [Status::Applied, Status::Rejected(Rejection::NotConnected)]
         );
+        // Public works: 7 cells at 20 ticks each.
+        assert_eq!(
+            live.snapshot().land_use().at(c(70, 126)),
+            CellUse::RoadWorks
+        );
+        run_to(&mut live, 142);
         let s = live.snapshot();
         assert_eq!(s.land_use().at(c(70, 126)), CellUse::Road);
         assert_eq!(
@@ -529,6 +535,32 @@ mod tests {
                 .unwrap()
                 .debt_minor,
             0
+        );
+    }
+
+    #[test]
+    fn the_clinic_tool_starts_public_works_on_one_cell() {
+        use crate::tools::Tool;
+        use game_core::grid::Cell;
+        let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let mut live = Live::new(make, None).unwrap();
+        let home = live.snapshot().nations()[0];
+        let c = |x, z| Cell::new(x, z).unwrap();
+        // A drag still means the cell where it started.
+        let area = Tool::Clinic.area(c(71, 120), c(75, 128));
+        assert_eq!(area.cells_len(), 1);
+        live.submit(Tool::Clinic.command(home, area)).unwrap();
+        run_to(&mut live, 2);
+        assert_eq!(live.requests()[0].status, Status::Applied);
+        let s = live.snapshot();
+        let n = s.nation(home).unwrap();
+        assert!(n.clinic_works().is_some_and(|(_, cell)| cell == c(71, 120)));
+        assert!(
+            live.baseline()
+                .nation(home)
+                .unwrap()
+                .public_project
+                .is_none()
         );
     }
 }

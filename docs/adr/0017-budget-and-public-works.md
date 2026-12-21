@@ -1,7 +1,7 @@
 # 0017 • Budget, borrowing and public works
 
-Step 12 of the [first complete game](../FIRST_GAME.md). Part 12A is
-**accepted and implemented**; part 12B is **proposed**.
+Step 12 of the [first complete game](../FIRST_GAME.md). Parts 12A and
+12B are **accepted and implemented**.
 Extends [0007](0007-housing.md), [0015](0015-calendar-and-population.md) and
 [0016](0016-roads-and-zoning.md). No package or dependency changes.
 
@@ -102,6 +102,24 @@ The [budget notes](../systems/budget.md) give the measured outcomes.
   residents and has monthly staff costs. Coverage, served residents over all
   residents up to one, lowers death rates by a configured share.
 - A completed road or clinic is public. It has no rent or property tax.
+
+### As implemented
+
+- **No administration cost for roads.** With `[public_works]`, a road's
+  materials and wages replace step 11's `road_cell_minor`, which then applies
+  only without public works.
+- **Road works cells.** Reserved road cells take a new land use, `RoadWorks`.
+  Zoning skips them and they reach no lot until finished. Upkeep starts at
+  completion.
+- **Clinics may sit on zoned lots.** Any reachable vacant parcel will do. The
+  developer's index treats a clinic like a building.
+- **Staff in the crisis count.** Unpaid staff counts as a crisis month, and
+  coverage is zero while the nation is in crisis.
+- **Protocol 5.** Road works, clinics and coverage in views, and
+  `BuildService`, change the wire format.
+
+The [public works notes](../systems/public-works.md) give the measured
+outcomes.
 
 ## Clients, views and saves
 

@@ -15,6 +15,7 @@ mod export;
 mod land_use;
 mod policy;
 mod population;
+mod public_works;
 mod scenario;
 mod town;
 mod world;
@@ -29,6 +30,7 @@ pub use economy::Escrow;
 pub use land_use::{LandChunk, LandUse, MAX_ROAD_CELLS, MAX_ZONE_CELLS};
 pub use policy::{PendingFee, PermitFee, PermitRules};
 pub use population::{Carries, Demography, Employment, POPULATION_INTERVAL, Vital};
+pub use public_works::{Clinic, ClinicRules, PublicProject, PublicWorksRules};
 use scenario::Scenario;
 pub use scenario::{Material, Nation, Stock};
 pub use town::{Opening, OpeningId, Town, Use};
@@ -100,6 +102,7 @@ impl Simulation {
         self.activate_taxes(next);
         self.process_commands(next);
         self.advance_housing(next);
+        self.advance_public_works(next);
         self.advance_population(next);
         self.advance_budget(next);
         self.tick = next;
@@ -186,6 +189,11 @@ impl Snapshot {
     /// Budget rules, when the scenario has a `[budget]` table.
     pub fn budget_rules(&self) -> Option<&BudgetRules> {
         self.scenario.budget.as_ref()
+    }
+
+    /// Public works rules, when the scenario has them.
+    pub fn public_works_rules(&self) -> Option<&PublicWorksRules> {
+        self.scenario.public_works.as_ref()
     }
 
     /// Debt the nation may reach by borrowing now.

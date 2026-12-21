@@ -27,7 +27,9 @@ impl Employment {
 
 impl Nation {
     pub fn employment(&self) -> Employment {
-        let construction = self.project.map_or(0, |p| p.workers).min(self.workers);
+        let reserved =
+            self.project.map_or(0, |p| p.workers) + self.public_project.map_or(0, |p| p.workers);
+        let construction = reserved.min(self.workers);
         let regular = self.jobs.min(self.workers - construction);
         Employment {
             regular,
@@ -195,18 +197,23 @@ impl PopulationRules {
         n.households = (u64::from(n.residents) * o.households).div_ceil(o.residents) as u32;
     }
 
-    fn age(&self, n: &mut Nation, d: &mut Demography) {
+    /// `survival_ppm` scales every death rate: clinics lower it.
+    fn age(&self, n: &mut Nation, d: &mut Demography, survival_ppm: u64) {
         let c = &mut d.carries;
+        let rate = |ppm: u64| ppm * survival_ppm / PPM;
         let (children, adults, seniors) = (n.children, n.adults(), n.seniors);
         let headroom = u32::MAX - n.residents;
         let births = take(&mut c.births, adults, self.birth_ppm).min(headroom);
-        let child_deaths = take(&mut c.child_deaths, children, self.child_death_ppm).min(children);
+        let child_deaths =
+            take(&mut c.child_deaths, children, rate(self.child_death_ppm)).min(children);
         let child_ageing =
             take(&mut c.child_ageing, children, self.child_ageing_ppm).min(children - child_deaths);
-        let adult_deaths = take(&mut c.adult_deaths, adults, self.adult_death_ppm).min(adults);
+        let adult_deaths =
+            take(&mut c.adult_deaths, adults, rate(self.adult_death_ppm)).min(adults);
         let adult_ageing =
             take(&mut c.adult_ageing, adults, self.adult_ageing_ppm).min(adults - adult_deaths);
-        let senior_deaths = take(&mut c.senior_deaths, seniors, self.senior_death_ppm).min(seniors);
+        let senior_deaths =
+            take(&mut c.senior_deaths, seniors, rate(self.senior_death_ppm)).min(seniors);
         let deaths = child_deaths + adult_deaths + senior_deaths;
         n.children = children - child_deaths - child_ageing + births;
         n.seniors = seniors - senior_deaths + adult_ageing;
@@ -270,11 +277,17 @@ impl Simulation {
         let Some(rules) = &self.scenario.population else {
             return;
         };
+        let reduction = self
+            .scenario
+            .public_works
+            .as_ref()
+            .map_or(0, |w| w.clinic.death_reduction_ppm);
         let nations = Arc::make_mut(&mut self.nations);
         let mut leaving = [0_u32; 4];
         for (i, n) in nations.iter_mut().enumerate() {
             let mut d = n.demography.expect("enabled with the rules");
-            rules.age(n, &mut d);
+            let survival = PPM - n.coverage_ppm() * reduction / PPM;
+            rules.age(n, &mut d, survival);
             rules.derive(i, n);
             let pushed = take(
                 &mut d.carries.departures,

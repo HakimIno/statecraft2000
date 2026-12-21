@@ -114,3 +114,8 @@ Each month wages, rent, taxes, road upkeep and interest move between accounts.
 The panel's Budget section sets tax rates, borrows and repays. A year of unpaid
 obligations ends a nation's term. `TAX=0` in the report shows that happen. See
 [budget](docs/systems/budget.md).
+
+Roads are public works that take time, a crew and treasury money. The Clinic
+tool builds a clinic that lowers death rates for a monthly staff cost.
+`CLINICS=4` in the report builds four for nation 1. See
+[public works](docs/systems/public-works.md).

@@ -120,6 +120,7 @@ fn plan_instances(data: &LandChunk, chunk: usize) -> Arc<[Instance]> {
         .map(|offset| match data.at(offset) {
             CellUse::Unzoned => None,
             CellUse::Road => Some(VisualKey::Road),
+            CellUse::RoadWorks => Some(VisualKey::RoadWorks),
             CellUse::Residential => Some(VisualKey::Residential),
         })
         .collect();
@@ -129,7 +130,7 @@ fn plan_instances(data: &LandChunk, chunk: usize) -> Arc<[Instance]> {
             let x = |c: u32| (ox + c) as f32 * m;
             let z = |c: u32| (oz + c) as f32 * m;
             let (y0, y1, layer) = match r.key {
-                VisualKey::Road => (0.0, ROAD_TOP, Layer::Opaque),
+                VisualKey::Road | VisualKey::RoadWorks => (0.0, ROAD_TOP, Layer::Opaque),
                 _ => (ZONE_TINT.0, ZONE_TINT.1, Layer::Overlay),
             };
             boxed([x(r.x0), y0, z(r.z0)], [x(r.x1), y1, z(r.z1)], r.key, layer)

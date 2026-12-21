@@ -36,8 +36,10 @@ review.** Governors build roads and zone land for homes from the client;
 developers build only on zoned lots that touch a road. **Step 12A (budget) is
 awaiting review.** A monthly cycle pays wages, rent, taxes, upkeep and
 interest; governors set income and property tax, borrow and repay; a year of
-unpaid obligations ends a nation's term. Step 12B (public works: roads as
-projects and a clinic) is next.
+unpaid obligations ends a nation's term. **Step 12B (public works) is
+awaiting review.** Roads are treasury projects that take time and a crew, and
+governors can build clinics that lower death rates for a monthly staff cost.
+Step 13 (firms and the economy) is next.
 
 ## Working assumptions
 

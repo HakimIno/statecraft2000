@@ -55,6 +55,9 @@ pub struct NationView {
     pub active_fee_minor: Option<u64>,
     pub pending_fee: Option<PendingFeeView>,
     pub buildings: u32,
+    pub clinics: u32,
+    /// Residents a working clinic serves, over all residents, at most a million.
+    pub coverage_ppm: u64,
     /// Present when the scenario has a budget.
     pub budget: Option<BudgetView>,
     pub private: Option<PrivateNation>,
@@ -116,5 +119,9 @@ pub enum BuiltState {
     Completed {
         completed_at: Tick,
         slots: u32,
+    },
+    Clinic {
+        completed_at: Tick,
+        capacity: u32,
     },
 }

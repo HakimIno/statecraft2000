@@ -6,7 +6,7 @@ defines them. See [ADR 0016](../adr/0016-roads-and-zoning.md).
 
 | | |
 | --- | --- |
-| Owner | World. Only `BuildRoad` and `SetZone` write it, through the governor's command path. |
+| Owner | World. Only `BuildRoad`, `SetZone` and a finishing road project write it, through the governor's command path. |
 | Reads | Territory, opening town lots, completed buildings, the live project, the treasury. |
 | Writes | Cell use, treasury and administration spending, the developer's candidate index. |
 | Cadence | At command execution. No periodic work. |
@@ -33,9 +33,12 @@ for a client.
 - **`BuildRoad`**: at most 256 cells, all owned and buildable. Cells that are
   already road are skipped. Every other cell must be vacant: not an opening
   lot, a building or the live project. The rectangle must contain or touch a
-  road of the nation. Each new cell costs `road_cell_minor`.
-- **`SetZone`**: at most 4,096 cells, all owned and buildable. Road cells are
-  skipped. At least one cell must change. Each command costs `zone_minor`.
+  road of the nation. Each new cell costs `road_cell_minor`. With
+  [public works](public-works.md) the road is a treasury project instead.
+  Its cells are `RoadWorks` until it finishes, and road works are never
+  vacant.
+- **`SetZone`**: at most 4,096 cells, all owned and buildable. Road and road
+  works cells are skipped. At least one cell must change. Each command costs `zone_minor`.
   Unzoning keeps existing buildings and the live project.
 
 ## Reachability and the developer
