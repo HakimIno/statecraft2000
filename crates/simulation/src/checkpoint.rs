@@ -54,7 +54,7 @@ impl From<&Nation> for SavedNation {
             stock_units: n.stock.units,
             housing_slots: n.housing_slots,
             project: n.project,
-            buildings: n.buildings.clone(),
+            buildings: n.buildings.iter().copied().collect(),
         }
     }
 }

@@ -10,6 +10,7 @@ Numbering describes build order. See [current state](CURRENT_STATE.md) for progr
 | 3 | Command path and first policy | Exercise authorized, unauthorized, duplicate and delayed fee changes. Explain each receipt and cost. |
 | 4 | Economy and private development | Compute unmet demand, score parcels, commit a funded proposal and finish housing. Compare two policy runs. |
 | 5 | Save and resume | Reload during construction and match an uninterrupted run through completion. |
+| Phase 6.5 | [Architecture consolidation](PHASE_6_5.md) between Tasks 006 and 007 | Preserve v1 replay and investment decisions, test cross-border chunk queries and measure a loaded four-nation simulation. Resolve critical blockers before client work. |
 | 6 | Minimal client | Inspect the four nations, change the policy, see the decision and watch the site become housing. |
 | 7 | Early networking proof | Run one host and two loopback clients through the existing command path. Reject cross-nation control and resynchronize a stale view. |
 

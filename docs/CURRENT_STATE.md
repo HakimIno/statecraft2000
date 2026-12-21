@@ -1,15 +1,17 @@
 # Current state
 
-**Task 006 complete.** The [headless sandbox](../README.md) demonstrates
+**Phase 6.5 complete for the headless housing slice.** The [headless sandbox](../README.md) demonstrates
 employment, unmet housing demand, private investment and funded construction
 in response to a delayed [permit fee](systems/policy.md). The [housing model](systems/construction.md)
 uses one developer and two candidate cells per nation in the default scenario.
 [Local checkpoints](systems/persistence.md) resume queued requests, pending
-policies, active projects and completed housing. No random draws, graphics
-or benchmarks yet.
+policies, active projects and completed housing. The [architecture audit](PHASE_6_5.md)
+records the migration, release measurements and limits. [Parcel and chunk
+queries](systems/world.md) are available. No random draws or graphics yet.
 
-Next is Task 007, [roadmap step 6](ROADMAP.md). Build a minimal 3D client
-consuming read-only views with map navigation, selection and a policy control.
+Task 007 (Phase 7, [roadmap step 6](ROADMAP.md)) has not started. The proposed
+first client increment is a read-only 3D map with navigation and parcel
+selection, followed by the policy control.
 
 ## Working assumptions
 

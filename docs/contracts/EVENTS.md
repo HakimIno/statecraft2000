@@ -27,3 +27,17 @@ completed snapshot. Separate population and ledger events are future work.
 - A consumer that misses updates can request a new authorized baseline.
   Future replication identifies baseline and target ticks for deltas. Save files
   must resume independently of presentation event history.
+
+## Local presentation
+
+Use the [world view](../systems/world.md) for selection and visibility. It
+omits fees, escrow and balances but includes all territories and request IDs.
+It is a trusted local API. Filter visibility and identity before future replication.
+
+Visual events are optional client cues derived from permitted facts. For
+example, a start fact may trigger a scaffold animation. A restored or newly
+visible project derives progress from snapshot ticks without replaying cues.
+Discarding all cues must leave the same parcel, capacity and employment.
+Visual workers and traffic never count as residents, labor or deliveries.
+Future integrity and loss of service require explicit simulation rules.
+Debris, local collisions and particle effects cannot cause authoritative damage.

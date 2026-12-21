@@ -106,7 +106,12 @@ impl Simulation {
     /// Includes pending and rejected requests. A resumed host must not reuse their IDs.
     pub fn next_sequence(&self, actor: ActorId) -> Option<u64> {
         let mut sequence = 1_u64;
-        for id in self.commands.records.keys().filter(|id| id.actor == actor) {
+        let first = RequestId { actor, sequence: 1 };
+        let last = RequestId {
+            actor,
+            sequence: u64::MAX,
+        };
+        for (id, _) in self.commands.records.range(first..=last) {
             if id.sequence != sequence {
                 break;
             }
@@ -127,7 +132,7 @@ impl Simulation {
             .ok_or(Rejection::Unauthorized)
     }
 
-    pub(super) fn process_commands(&mut self, tick: Tick) {
+    pub(super) fn begin_tick(&mut self, tick: Tick) {
         self.commands.events.clear();
         // Nations are sorted by stable ID. Only copy shared state on an actual write.
         for i in 0..self.nations.len() {
@@ -147,6 +152,9 @@ impl Simulation {
                 );
             }
         }
+    }
+
+    pub(super) fn process_commands(&mut self, tick: Tick) {
         let Some(mut batch) = self.commands.due.remove(&tick) else {
             return;
         };
@@ -221,6 +229,50 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sequence_gaps_are_actor_local_and_include_refused_and_pending_requests() {
+        let mut sim = Simulation::new(42);
+        let actor = ActorId(sim.nations[0].governor.unwrap());
+        let other = ActorId(sim.nations[1].governor.unwrap());
+        for (issuer, slot, sequence, due) in [(actor, 0, 3, 2), (other, 1, 2, 2), (actor, 0, 1, 1)]
+        {
+            let command = Command::SetPermitFee {
+                nation: sim.nations[slot].id,
+                fee_minor: u64::MAX,
+            };
+            sim.submit(
+                issuer,
+                Request {
+                    sequence,
+                    execute_at: Tick::ZERO.checked_add(due).unwrap(),
+                    command,
+                },
+            )
+            .unwrap();
+        }
+        sim.step().unwrap();
+        assert_eq!(
+            sim.receipt(actor, 1).unwrap().outcome,
+            Err(Rejection::FeeOutOfRange)
+        );
+        assert_eq!(sim.next_sequence(actor), Some(2));
+        assert_eq!(sim.next_sequence(other), Some(1));
+        let command = Command::SetPermitFee {
+            nation: sim.nations[0].id,
+            fee_minor: 0,
+        };
+        sim.submit(
+            actor,
+            Request {
+                sequence: 2,
+                execute_at: Tick::ZERO.checked_add(2).unwrap(),
+                command,
+            },
+        )
+        .unwrap();
+        assert_eq!(sim.next_sequence(actor), Some(4));
+    }
 
     #[test]
     fn competing_proposals_reserve_one_parcel_and_one_workforce() {

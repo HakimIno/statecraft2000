@@ -3,7 +3,8 @@
 Tick zero is initialized state. The first step processes tick 1. Evaluate each
 periodic phase when the positive integer tick is divisible by its configured
 interval. A one-shot deadline runs at its due tick. Validate positive intervals
-at load time. Persist the schedule with the session.
+when loading configurable periods. V1 binds fixed cadences to the ruleset
+and tick rate. A change affecting replay requires a version decision.
 
 | Phase in order | Initial interval in ticks | Work |
 | --- | ---: | --- |
@@ -11,15 +12,17 @@ at load time. Persist the schedule with the session.
 | 2. Commands | 1 | Sort by actor ID then actor sequence. Revalidate and commit each request serially. |
 | 3. Military, future | 1 | Movement then combat using previously committed orders. |
 | 4. Construction | 1 | Advance backed projects started before this tick. Commit completions in stable project order. |
-| 5. Economy | 20 | Settle periodic activity and update job assignments, employment and housing demand. |
-| 6. Population | 100 | Reconcile cohorts and refresh affected labor and demand totals. |
+| 5. Economy, future periodic work | 20 | Settle periodic activity and update job assignments, employment and housing demand. |
+| 6. Population, future periodic work | 100 | Reconcile cohorts and refresh affected labor and demand totals. |
 | 7. Politics, future | 200 | Evaluate pressures and warnings. |
 | 8. Decisions | 4 / 20 / 200 | Tactical unit decisions (future), developer evaluation, then nation strategy (future), each when due. |
 | 9. Finish | 1 | Finalize receipts, facts and completed tick. Allow read-only views and saves. |
 
-At 20 ticks per simulation second, movement and combat run at 20 Hz, tactical
-decisions at 5 Hz and the economy at 1 Hz. At tick 200 every listed phase is due.
-Start with only the implemented phases. No empty systems are required.
+[Simulation::step](../../crates/simulation/src/lib.rs) runs begin, commands
+and construction every tick at 20 Hz. It sets the tick for decisions and
+calls developers at 1 Hz, after all due completions. No observer runs until
+the step returns. Employment and demand currently derive from live values.
+The other rates are targets. At tick 200 all target phases coincide.
 
 - Decisions enqueue requests for tick **t + 1** or later. A project started at
   tick **t** with duration **d** needs **d** backed steps and can first finish

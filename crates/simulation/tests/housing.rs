@@ -315,6 +315,93 @@ fn cooldown_and_tie_break_are_stable_and_no_site_is_reused() {
 }
 
 #[test]
+fn deadline_overflow_preserves_the_last_authored_refusal_for_v1_replay() {
+    // Only the first site clears the margin. Its cooldown deadline overflows.
+    let input = DEFAULT_SCENARIO
+        .replace("initial_minor = 10000", "initial_minor = 3000")
+        .replace(
+            "duration_ticks = 80",
+            "duration_ticks = 9223372036854775807",
+        )
+        .replace(
+            "cooldown_ticks = 80",
+            "cooldown_ticks = 9223372036854775807",
+        )
+        .replacen("risk_minor = 2000", "risk_minor = 500", 1)
+        .replacen("risk_minor = 1000", "risk_minor = 1500", 1);
+    let mut sim = Simulation::from_toml(&input, None).unwrap();
+    advance(&mut sim, 20);
+    assert_eq!(
+        sim.snapshot().developer_decision(home()),
+        Some(DeveloperDecision::Wait(Rejection::BelowMargin))
+    );
+}
+
+#[test]
+fn indexed_decisions_match_full_evaluation_across_pages_and_resume() {
+    let mut sites = Vec::new();
+    let mut grant = String::from("sites = [");
+    for i in (0..80).rev() {
+        let x = (i % 10) * 41;
+        let z = (i / 10) * 70;
+        let risk = u64::from(i * 7 % 5) * 500;
+        sites.push((Cell::new(x, z).unwrap(), risk));
+        grant.push_str(&format!("{{cell=[{x},{z}],risk_minor={risk}}},"));
+    }
+    grant.push(']');
+    let original = DEFAULT_SCENARIO
+        .lines()
+        .find(|s| s.starts_with("sites ="))
+        .unwrap();
+    let input = DEFAULT_SCENARIO
+        .replacen(original, &grant, 1)
+        .replace("initial_minor = 10000", "initial_minor = 2000")
+        .replace("housing_slots = 3800", "housing_slots = 0")
+        .replace("duration_ticks = 80", "duration_ticks = 1")
+        .replace("cooldown_ticks = 80", "cooldown_ticks = 1");
+    let mut sim = Simulation::from_toml(&input, Some(42)).unwrap();
+    let mut built = Vec::new();
+    for round in 1..=71 {
+        advance(&mut sim, 20);
+        let view = sim.snapshot();
+        let best = sites
+            .iter()
+            .copied()
+            .filter(|(cell, _)| view.map().land(*cell).buildable && !built.contains(cell))
+            .map(|(cell, risk)| (cell, 40_000 - 34_000 - risk))
+            .max_by_key(|(cell, margin)| {
+                let (x, z) = cell.coordinates();
+                (*margin, std::cmp::Reverse((z, x)))
+            });
+        let expected = match best {
+            Some((cell, margin_minor)) => {
+                built.push(cell);
+                DeveloperDecision::Propose {
+                    cell,
+                    margin_minor,
+                    execute_at: tick(round * 20 + 1),
+                }
+            }
+            None => DeveloperDecision::Wait(Rejection::NoEligibleSite),
+        };
+        assert_eq!(view.developer_decision(home()), Some(expected));
+        if round == 65 {
+            sim = Simulation::from_checkpoint(&input, &sim.checkpoint().unwrap()).unwrap();
+        }
+    }
+    assert_eq!(built.len(), 70);
+    assert!(
+        sim.snapshot()
+            .nation(home())
+            .unwrap()
+            .buildings
+            .iter()
+            .map(|b| b.cell)
+            .eq(built)
+    );
+}
+
+#[test]
 fn invalid_development_definitions_fail_at_load_time() {
     for (from, to) in [
         ("duration_ticks = 80", "duration_ticks = 0"),

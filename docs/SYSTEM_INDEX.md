@@ -16,9 +16,9 @@ and source link when a system acquires implementation details worth documenting.
 | Development rights, project lifecycle | [Construction](agents/CONSTRUCTION.md) | [Housing](systems/construction.md), [owners](contracts/STATE_OWNERSHIP.md), [events](contracts/EVENTS.md) |
 | Developer choices and future planners | [Game AI](agents/GAME_AI.md) | [Investment](systems/construction.md), [commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
 | Future units and logistics | [Military](agents/MILITARY.md) | [Vision](VISION.md), [order](contracts/SIMULATION_ORDER.md) |
-| Client, UI, visuals | [Graphics](agents/GRAPHICS.md) | [Views](contracts/EVENTS.md), [architecture](ARCHITECTURE.md) |
+| Client, UI, visuals | [Graphics](agents/GRAPHICS.md) | [Views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
 | Server, replication, session identity | [Network](agents/NETWORK.md) | [Commands](contracts/COMMANDS.md), [data](contracts/DATA_SCHEMA.md) |
-| Benchmarks and profiling | [Performance](agents/PERFORMANCE.md) | [Measurements](TESTING.md) |
+| Benchmarks and profiling | [Performance](agents/PERFORMANCE.md) | [Measurements](TESTING.md), [Phase 6.5 audit](PHASE_6_5.md) |
 | Invariants, regression and acceptance | [QA](agents/QA.md) | [Tests](TESTING.md), [roadmap](ROADMAP.md) |
 
 The architect routes future infrastructure, navigation, politics and diplomacy
@@ -35,3 +35,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0006 • Session command history and nation snapshots](adr/0006-command-history.md)
 - [0007 • Housing reservations and funding](adr/0007-housing.md)
 - [0008 • Local checkpoints](adr/0008-local-checkpoints.md)
+- [0009 • Indexed housing and local world queries](adr/0009-indexed-housing.md)

@@ -1,11 +1,11 @@
-use crate::{Nation, Simulation, TICKS_PER_SECOND, WorldMap};
+use crate::{Nation, Simulation, WorldMap};
 use game_core::{
     Tick,
     commands::{ActorId, Rejection},
     grid::Cell,
 };
 use serde::Deserialize;
-use std::num::{NonZeroU32, NonZeroU64};
+use std::num::NonZeroU32;
 
 #[derive(Debug, Eq, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,7 +26,15 @@ pub(crate) struct HousingRules {
 pub(crate) struct Developer {
     pub nation_id: u32,
     pub actor: NonZeroU32,
-    pub sites: Vec<Site>,
+    sites: Vec<Site>,
+    #[serde(skip)]
+    priority: Vec<usize>,
+}
+
+impl Developer {
+    pub(super) fn ranked_site(&self, rank: usize) -> Option<&Site> {
+        self.priority.get(rank).map(|&index| &self.sites[index])
+    }
 }
 
 #[derive(Debug, Eq, PartialEq, Deserialize)]
@@ -96,6 +104,17 @@ impl HousingRules {
                 }
             }
         }
+        // Only risk and coordinates distinguish sites under the v1 rules.
+        // Land eligibility is immutable. Validate the entire grant before filtering.
+        for developer in &mut self.developers {
+            developer.sites.retain(|site| map.land(site.cell).buildable);
+            developer.priority = (0..developer.sites.len()).collect();
+            developer.priority.sort_unstable_by_key(|&index| {
+                let site = &developer.sites[index];
+                let (x, z) = site.cell.coordinates();
+                (site.risk_minor, z, x)
+            });
+        }
         Ok(())
     }
 }
@@ -113,45 +132,43 @@ pub enum DeveloperDecision {
 
 impl Simulation {
     pub(super) fn decide_housing(&mut self) {
-        if !self.tick.is_due(NonZeroU64::new(TICKS_PER_SECOND).unwrap()) {
-            return;
-        }
         let Some(at) = self.tick.next() else { return };
         for i in 0..self.nations.len() {
             let Some(rules) = &self.scenario.housing else {
                 return;
             };
             let dev = &rules.developers[i];
-            let actor = ActorId(dev.actor);
-            let mut best = None;
-            let mut reason = Rejection::NoEligibleSite;
-            for site in &dev.sites {
-                match self.housing_plan(i, at, site) {
-                    Ok(plan) => {
-                        // Highest margin first, then a stable row-major cell tie break.
-                        let (x, z) = site.cell.coordinates();
-                        let key = (plan.margin_minor, std::cmp::Reverse((z, x)));
-                        if best.is_none_or(|(old, _)| key > old) {
-                            best = Some((key, site.cell));
-                        }
-                    }
-                    Err(Rejection::NoEligibleSite | Rejection::Occupied) => {}
-                    Err(other) => reason = other,
-                }
+            let nation = &self.nations[i];
+            let cursor = &mut self.site_cursors[i];
+            // Completed sites stay occupied. Skip each at most once per session.
+            while dev
+                .ranked_site(*cursor)
+                .is_some_and(|s| nation.buildings.at(s.cell).is_some())
+            {
+                *cursor += 1;
             }
-            self.decisions[i] = Some(match best {
-                Some(((margin_minor, _), cell)) => {
-                    match self.queue_development(actor, self.nations[i].id, cell, at) {
-                        Ok(_) => DeveloperDecision::Propose {
-                            cell,
-                            margin_minor,
-                            execute_at: at,
-                        },
-                        Err(error) => DeveloperDecision::Wait(error),
-                    }
-                }
-                None => DeveloperDecision::Wait(reason),
+            let site = dev.ranked_site(*cursor);
+            let actor = ActorId(dev.actor);
+            let mut quote = self.housing_plan(i, at, site);
+            // A deadline overflow is checked after margin. Even the best site
+            // cannot start, but v1 records the last eligible site's refusal.
+            if matches!(quote, Err(Rejection::Overflow)) {
+                let last = dev
+                    .sites
+                    .iter()
+                    .rfind(|s| nation.buildings.at(s.cell).is_none());
+                quote = self.housing_plan(i, at, last);
+            }
+            let decision = quote.and_then(|plan| {
+                let cell = plan.cell;
+                self.queue_development(actor, self.nations[i].id, cell, at)?;
+                Ok(DeveloperDecision::Propose {
+                    cell,
+                    margin_minor: plan.margin_minor,
+                    execute_at: at,
+                })
             });
+            self.decisions[i] = Some(decision.unwrap_or_else(DeveloperDecision::Wait));
         }
     }
 }

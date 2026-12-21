@@ -22,6 +22,7 @@ pub struct Project {
 }
 
 pub(super) struct HousingPlan {
+    pub cell: Cell,
     pub margin_minor: u64,
     funding: Funding,
     finish_at: Tick,
@@ -50,7 +51,7 @@ impl Simulation {
         &self,
         i: usize,
         start: Tick,
-        site: &Site,
+        site: Option<&Site>,
     ) -> Result<HousingPlan, Rejection> {
         let rules = self
             .scenario
@@ -70,6 +71,7 @@ impl Simulation {
         {
             return Err(Rejection::Cooldown);
         }
+        let site = site.ok_or(Rejection::NoEligibleSite)?;
         self.scenario.map.check_site(n, site.cell)?;
         let demand = n.unmet_households();
         if demand == 0 {
@@ -95,6 +97,7 @@ impl Simulation {
             .checked_add(rules.cooldown_ticks)
             .ok_or(Rejection::Overflow)?;
         Ok(HousingPlan {
+            cell: site.cell,
             margin_minor,
             funding,
             finish_at,
@@ -115,10 +118,8 @@ impl Simulation {
             .as_ref()
             .ok_or(Rejection::Unauthorized)?;
         let site = rules.developers[i]
-            .sites
-            .iter()
-            .find(|s| s.cell == cell)
-            .ok_or(Rejection::NoEligibleSite)?;
+            .ranked_site(self.site_cursors[i])
+            .filter(|s| s.cell == cell);
         let HousingPlan {
             funding, finish_at, ..
         } = self.housing_plan(i, tick, site)?;
@@ -154,6 +155,13 @@ impl Simulation {
 
     pub(super) fn advance_housing(&mut self, tick: Tick) {
         // All inputs are locked for the full duration. There is no partial release or cancellation.
+        if !self
+            .nations
+            .iter()
+            .any(|n| n.project.is_some_and(|p| p.finish_at == tick))
+        {
+            return;
+        }
         let mut order = [0, 1, 2, 3];
         order.sort_unstable_by_key(|&i| self.nations[i].project.map(|p| p.id));
         for i in order {

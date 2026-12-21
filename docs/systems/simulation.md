@@ -14,6 +14,8 @@ define ID validity, checked tick advancement and periodic scheduling.
   due projects before periodic developer decisions. Read receipts and events after commit.
 - `snapshot()` returns an owned view of the last completed tick. Host reads cannot
   mutate the session. Nation writes preserve earlier views and share the map.
+  Use [world_view()](world.md) for local parcel and chunk reads without
+  passing the complete host snapshot to presentation code.
 
 The [sandbox](../../apps/sandbox/src/main.rs) owns reporting cadence. The
 [fixture tests](../../crates/simulation/tests/fixture.rs) exercise the public API

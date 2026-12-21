@@ -1,8 +1,10 @@
 //! Headless authority for a single Statecraft session.
 
 use game_core::{NationId, Tick};
+use std::num::NonZeroU64;
 use std::{fmt, sync::Arc};
 
+mod buildings;
 mod checkpoint;
 mod commands;
 mod construction;
@@ -12,6 +14,8 @@ mod policy;
 mod population;
 mod scenario;
 mod world;
+mod world_view;
+pub use buildings::Buildings;
 pub use checkpoint::{Checkpoint, MAX_SAVE_TICK};
 pub use commands::COMMAND_WINDOW;
 pub use construction::Project;
@@ -22,8 +26,10 @@ pub use population::Employment;
 use scenario::Scenario;
 pub use scenario::{Material, Nation, Stock};
 pub use world::{Building, Land, LandCounts, WorldMap};
+pub use world_view::{Parcel, Structure, StructureState, WorldView};
 
 pub const TICKS_PER_SECOND: u64 = 20;
+const DEVELOPER_INTERVAL: NonZeroU64 = NonZeroU64::new(TICKS_PER_SECOND).unwrap();
 
 pub const DEFAULT_SCENARIO: &str = include_str!("../../../content/scenarios/four_nations.toml");
 
@@ -34,6 +40,8 @@ pub struct Simulation {
     scenario: Arc<Scenario>,
     nations: Arc<[Nation; 4]>,
     commands: commands::Commands,
+    // Derived from permanently occupied sites. Rebuilt by validated replay.
+    site_cursors: [usize; 4],
     decisions: [Option<DeveloperDecision>; 4],
 }
 
@@ -53,6 +61,7 @@ impl Simulation {
             scenario: Arc::new(scenario),
             nations: Arc::new(nations),
             commands: commands::Commands::default(),
+            site_cursors: [0; 4],
             decisions: [None; 4],
         })
     }
@@ -60,10 +69,13 @@ impl Simulation {
     /// Advance one fixed step. Exhaustion leaves the session unchanged.
     pub fn step(&mut self) -> Result<Tick, TickOverflow> {
         let next = self.tick.next().ok_or(TickOverflow)?;
+        self.begin_tick(next);
         self.process_commands(next);
         self.advance_housing(next);
         self.tick = next;
-        self.decide_housing();
+        if next.is_due(DEVELOPER_INTERVAL) {
+            self.decide_housing();
+        }
         Ok(next)
     }
 

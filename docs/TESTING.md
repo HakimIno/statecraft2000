@@ -26,7 +26,9 @@ Inspect the simulation dependency tree for graphics and platform leakage.
 
 At 20 Hz a tick spans 50 ms. Use **25 ms p95** as a provisional simulation CPU
 budget on a reference machine. Track p99, maximum and missed intervals separately,
-especially ticks divisible by 200. No measured result exists.
+especially ticks divisible by 200. The [Phase 6.5 report](PHASE_6_5.md)
+records the first headless measurements and benchmark commands. Compare
+equivalent workloads and retain the correctness checks in the benchmark.
 
 Begin with four active nations. Scale cohort counts, thousands of buildings,
 competing proposals, economic transactions, AI decisions and snapshot size

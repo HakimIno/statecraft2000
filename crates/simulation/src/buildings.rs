@@ -1,0 +1,119 @@
+//! Completion order is canonical. The chunk index contains only offsets into that order.
+use crate::Building;
+use game_core::grid::Cell;
+use std::{collections::BTreeMap, ops::Index, sync::Arc};
+
+const PAGE: usize = 64;
+type ChunkIndex = BTreeMap<usize, usize>;
+
+/// Append-only housing records. Retaining a snapshot shares completed pages and
+/// untouched chunks, even when a different nation accepts a command.
+#[derive(Clone, Default, Debug, Eq, PartialEq)]
+pub struct Buildings {
+    pages: Arc<Vec<Arc<Vec<Building>>>>,
+    chunks: Arc<BTreeMap<usize, Arc<ChunkIndex>>>,
+    len: usize,
+}
+
+impl Buildings {
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    pub fn last(&self) -> Option<&Building> {
+        self.pages.last()?.last()
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Building> {
+        self.pages.iter().flat_map(|page| page.iter())
+    }
+
+    pub fn at(&self, cell: Cell) -> Option<&Building> {
+        let (chunk, offset) = cell.chunk_address();
+        let index = *self.chunks.get(&chunk)?.get(&offset)?;
+        Some(&self[index])
+    }
+
+    /// Local row-major order, independent of the order in which sites were built.
+    pub fn in_chunk(&self, chunk: usize) -> impl Iterator<Item = &Building> {
+        self.chunks
+            .get(&chunk)
+            .into_iter()
+            .flat_map(|entries| entries.values())
+            .map(|&index| &self[index])
+    }
+
+    pub(crate) fn insert(&mut self, building: Building) {
+        let (chunk, offset) = building.cell.chunk_address();
+        let entries = Arc::make_mut(&mut self.chunks).entry(chunk).or_default();
+        let previous = Arc::make_mut(entries).insert(offset, self.len);
+        assert!(
+            previous.is_none(),
+            "a completed parcel cannot be occupied twice"
+        );
+
+        let pages = Arc::make_mut(&mut self.pages);
+        if self.len.is_multiple_of(PAGE) {
+            pages.push(Arc::new(Vec::with_capacity(PAGE)));
+        }
+        Arc::make_mut(&mut pages[self.len / PAGE]).push(building);
+        self.len += 1;
+    }
+}
+
+impl Index<usize> for Buildings {
+    type Output = Building;
+    fn index(&self, index: usize) -> &Self::Output {
+        &self.pages[index / PAGE][index % PAGE]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use game_core::{
+        Tick,
+        commands::{ActorId, RequestId},
+    };
+
+    fn building(x: u32, z: u32) -> Building {
+        Building {
+            id: RequestId {
+                actor: ActorId(201.try_into().unwrap()),
+                sequence: u64::from(z) * 1000 + u64::from(x) + 1,
+            },
+            cell: Cell::new(x, z).unwrap(),
+            completed_at: Tick::ZERO,
+            slots: 10,
+            materials_consumed: 16,
+            output_minor: 32000,
+        }
+    }
+
+    #[test]
+    fn append_shares_untouched_pages_and_chunks_and_preserves_both_orders() {
+        let mut buildings = Buildings::default();
+        let mut reference = Vec::new();
+        for x in (0..130).rev() {
+            let b = building(x, 0);
+            reference.push(b);
+            buildings.insert(b);
+        }
+        let old = buildings.clone();
+        buildings.insert(building(0, 1));
+        assert!(Arc::ptr_eq(&old.pages[0], &buildings.pages[0]));
+        assert!(Arc::ptr_eq(&old.chunks[&1], &buildings.chunks[&1]));
+        assert!(old.at(Cell::new(0, 1).unwrap()).is_none());
+        assert_eq!(old.iter().copied().collect::<Vec<_>>(), reference);
+        for (i, b) in reference.iter().enumerate() {
+            assert_eq!(buildings.at(b.cell), Some(b));
+            assert_eq!(&buildings[i], b);
+        }
+        assert_eq!(buildings.in_chunk(0).count(), 41);
+        assert_eq!(buildings.in_chunk(1).next(), Some(&building(40, 0)));
+        assert_eq!(buildings.in_chunk(1).last(), Some(&building(79, 0)));
+        assert_eq!(buildings.in_chunk(625).count(), 0);
+    }
+}

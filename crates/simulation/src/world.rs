@@ -24,9 +24,7 @@ impl WorldMap {
         if land.owner != nation.id || !land.buildable {
             return Err(Rejection::NoEligibleSite);
         }
-        if nation.buildings.iter().any(|b| b.cell == cell)
-            || nation.project.is_some_and(|p| p.cell == cell)
-        {
+        if nation.buildings.at(cell).is_some() || nation.project.is_some_and(|p| p.cell == cell) {
             return Err(Rejection::Occupied);
         }
         Ok(())
@@ -35,7 +33,7 @@ impl WorldMap {
 
 impl Nation {
     pub(crate) fn occupy(&mut self, p: Project) {
-        self.buildings.push(Building {
+        self.buildings.insert(Building {
             id: p.id,
             cell: p.cell,
             completed_at: p.finish_at,

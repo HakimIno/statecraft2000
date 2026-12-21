@@ -1,5 +1,5 @@
 use crate::{
-    Building, PermitFee, PermitRules, Project,
+    Buildings, PermitFee, PermitRules, Project,
     developer::HousingRules,
     world::{Region, WorldMap},
 };
@@ -47,7 +47,7 @@ pub struct Nation {
     #[serde(skip)]
     pub project: Option<Project>,
     #[serde(skip)]
-    pub buildings: Vec<Building>,
+    pub buildings: Buildings,
     pub residents: u32,
     pub households: u32,
     pub workers: u32,

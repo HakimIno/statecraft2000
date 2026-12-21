@@ -28,6 +28,9 @@ Developer decisions, due queues, sequence reservations and receipts must reprodu
 exactly. The full checkpoint comparison includes locked project terms, wages,
 materials, deadlines, account balances, cooldowns and occupied sites. The
 simulation recreates developer proposals internally to avoid double execution.
+Export buildings in completion order. Page layout, the occupied-cell index
+and developer cursors are derived during replay and have no representation
+in v1 files. Client visual state is outside the save contract.
 
 `Simulation::restore` replaces an existing session only on success. Events from
 validation stay inside the candidate. Hosts present the restored view and

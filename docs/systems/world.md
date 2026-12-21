@@ -17,6 +17,23 @@ project reserves a cell and completed buildings record occupied cells on
 each nation. [Construction](construction.md) checks both layers at approval.
 Terrain elevation remains future work.
 
+## Local queries
+
+Use [Snapshot::world_view](../../crates/simulation/src/world_view.rs) at a
+completed tick. `parcel(cell)` returns immutable land and an optional occupant.
+One parcel currently covers one cell. `structures_in_chunk(index)` visits
+all nations in ID order, then each nation's completed structures in local
+row-major order followed by its active project if present. Invalid chunk
+indices return no structures. Project and building share a request ID.
+Keep the view's tick with selection results.
+
+[Buildings](../../crates/simulation/src/buildings.rs) stores completion order
+in pages of 64. The sparse chunk index stores offsets into those records.
+Snapshots share untouched pages and chunks. An append may copy both small
+directories, the current page and the affected chunk. The active project
+already identifies its reserved cell. No second reservation table is needed.
+See [border and resume coverage](../../crates/simulation/tests/world_view.rs).
+
 ## Initialization
 
 The [loader](../../crates/simulation/src/scenario.rs) reads a

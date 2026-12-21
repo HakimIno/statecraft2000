@@ -15,12 +15,12 @@ apps/sandbox ──► crates/simulation ──► crates/game-core
 | Package | Responsibility | Direct project dependencies |
 | --- | --- | --- |
 | game-core | Stable IDs, integer quantities and ticks, shared command and event types | None |
-| simulation | Authoritative session, ECS storage, validation, ordered systems and read-only snapshots | game-core |
+| simulation | Authoritative session, nation aggregates, indexed buildings, validation, ordered systems and read-only snapshots | game-core |
 | persistence | File encoding, checksums and replacement of local saves | None |
 | sandbox | Headless executable, scenario selection, command input, stepping, save and load, reports | simulation, game-core, persistence |
 
 The sandbox can run a fixed number of ticks as fast as possible. A real-time host
-will pace the same steps. Neither host can edit ECS components. See
+will pace the same steps. Hosts have no direct write access to simulation state. See
 [ADR 0001](adr/0001-workspace.md) for the cost of starting with modules.
 
 ## Growth boundaries
@@ -59,8 +59,11 @@ second writable world.
 
 ## Data and performance
 
-Keep stable public IDs separate from ECS handles. Store compact components and
-cohorts in contiguous batches. Prefer dirty parcel lists and local spatial queries
-when scans become measurable. Start with single-threaded ordered writes.
+The [hybrid grid](systems/world.md) supports continuous positions and discrete
+land queries. [ADR 0009](adr/0009-indexed-housing.md) defines paged housing
+storage and chunk queries. A client can stream visible chunks, instance
+meshes and vary detail without advancing simulation or changing eligibility.
+Keep stable public IDs separate from any future ECS handles. Introduce
+component batches where entity workloads justify them. Use ordered single-threaded writes.
 Measure against [the benchmark plan](TESTING.md) before introducing parallelism.
 Use [validated TOML definitions](contracts/DATA_SCHEMA.md) for balance data.

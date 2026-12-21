@@ -17,6 +17,14 @@ eligible margin and break ties by lowest Z then X. Risk and expected proceeds
 are estimates. Neither posts a transfer. The cooldown sets the earliest next
 start relative to the last completion.
 
+Only risk varies by site in v1. Within a nation the highest feasible margin
+therefore belongs to the lowest-risk vacant buildable site. After validating
+all grants, rank those sites by risk, Z and X. Advance a cursor past completed
+cells only. Never skip a site for a temporary fee, shortage or cooldown.
+When deadline arithmetic overflows, preserve v1's last applicable refusal
+in authored order. [ADR 0009](../adr/0009-indexed-housing.md) lists changes
+that would invalidate this optimization.
+
 The last evaluation is visible through `Snapshot::developer_decision`. A
 proposal goes through [command validation](../contracts/COMMANDS.md) on the
 next tick. Recompute costs and eligibility at that tick. A failed proposal
