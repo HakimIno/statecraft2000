@@ -31,6 +31,9 @@ fn four_ai_nations_finish_the_term_and_build_on_land_they_zoned() {
     println!("applied {applied} rejected {rejected:?}");
     assert!(applied > 40, "{applied}");
     assert!(rejected.len() * 20 <= applied as usize, "{rejected:?}");
+    let report = simulation::TermReport::new(&s).unwrap();
+    assert_eq!(report.tick, TERM_END);
+    assert!(report.nations.iter().all(|r| r.ended_at.is_none()));
     let opening = s.opening_land_use();
     for &id in s.nations() {
         let n = s.nation(id).unwrap();

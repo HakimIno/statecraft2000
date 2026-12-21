@@ -17,6 +17,7 @@ mod review;
 mod scene;
 mod tools;
 mod ui;
+mod warnings;
 
 use camera::Camera;
 use game_core::{NationId, grid::Cell};
@@ -303,6 +304,7 @@ fn capture_all(
 struct PanelData {
     summary: Option<governor::NationSummary>,
     baseline: Option<governor::NationSummary>,
+    report: Option<simulation::TermReport>,
 }
 
 impl PanelData {
@@ -312,7 +314,14 @@ impl PanelData {
         let baseline = home
             .zip(live.map(Live::baseline))
             .and_then(|(h, b)| governor::summarize(&b, h));
-        Self { summary, baseline }
+        let report = live
+            .filter(|l| l.finished())
+            .and_then(|_| simulation::TermReport::new(snapshot));
+        Self {
+            summary,
+            baseline,
+            report,
+        }
     }
 
     fn input<'a>(
@@ -341,6 +350,7 @@ impl PanelData {
             summary: self.summary.as_ref(),
             rules: review.snapshot().permit_rules(),
             selection: review.describe(),
+            report: self.report.as_ref(),
         }
     }
 }

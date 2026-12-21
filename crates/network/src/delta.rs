@@ -150,6 +150,7 @@ mod tests {
             clinics: 0,
             coverage_ppm: 0,
             budget: None,
+            score: None,
             private: None,
         }
     }

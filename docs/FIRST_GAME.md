@@ -77,6 +77,12 @@ slightly, because vacant homes limit arrivals more than the rate does. The
 score in step 15 should count household income so that taxes have a clear
 cost.
 
+Step 15A's score separates nations by only a few points: the AIs end near
+50 and an idle nation near 46. More homes lower income per household unless
+jobs grow too. The jobs score falls in every run, because the workforce ages
+while opening jobs stay fixed. A better player should win by zoning shops and
+industry and by keeping taxes low.
+
 Step 14's AI governors use fixed thresholds. They cut income tax steadily
 while the treasury is rich, so most nations dip to a few months of cover
 mid-term before raising it again, and nation 1 borrows briefly. Each clinic

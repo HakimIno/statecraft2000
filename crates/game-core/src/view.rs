@@ -64,7 +64,46 @@ pub struct NationView {
     pub coverage_ppm: u64,
     /// Present when the scenario has a budget.
     pub budget: Option<BudgetView>,
+    /// Present when the scenario has a budget.
+    pub score: Option<ScoreView>,
     pub private: Option<PrivateNation>,
+}
+
+/// The term score, public by design. Components are 500,000 at the nation's
+/// opening value and a million at twice it. Finances stop at 500,000: only a
+/// shortfall below the opening treasury moves them. The index is the mean,
+/// zero once the nation's term has ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScoreView {
+    pub homes_ppm: u64,
+    pub jobs_ppm: u64,
+    pub income_ppm: u64,
+    pub finances_ppm: u64,
+    pub index_ppm: u64,
+    /// 1 is first. A nation whose term ended ranks below all that did not.
+    pub rank: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub enum Component {
+    Homes,
+    Jobs,
+    Income,
+    Finances,
+}
+
+impl Component {
+    pub const ALL: [Self; 4] = [Self::Homes, Self::Jobs, Self::Income, Self::Finances];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Homes => "Homes",
+            Self::Jobs => "Jobs",
+            Self::Income => "Income",
+            Self::Finances => "Finances",
+        }
+    }
 }
 
 /// Public fiscal standing. Balances stay private.

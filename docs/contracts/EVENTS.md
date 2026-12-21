@@ -34,7 +34,8 @@ completed snapshot. Separate population and ledger events are future work.
   and constraints needed to explain decisions. Render views may omit private economic data.
 - A nation's governor alone sees its private section: its accounts, stock and
   developer decisions, last month's taxes and obligations, the debt ceiling,
-  tax scheduling and whether public works are busy. [AI governors](../systems/ai.md)
+  tax scheduling and whether public works are busy. Every view shows each
+  nation's [term score](../systems/game-frame.md), which is public by design. [AI governors](../systems/ai.md)
   decide from this view only.
 - A consumer that misses updates can request a new authorized baseline.
   [Remote views](../systems/network.md) carry deltas from a base tick to a

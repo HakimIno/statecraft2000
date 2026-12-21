@@ -16,6 +16,9 @@ cargo run -p client -- --hold 141 --focus 500 500 --zoom 450 --capture border
 cargo run -p client -- --permit-fee 1 2000 --live --hold 30,100,141 --capture governor --panel --size 1600x1500
 ```
 
+The panel shows warnings, then the [score](game-frame.md) with every rival's
+index. A live session stops at the end of the term and opens the term report.
+
 With `--live`, nations 2–4 have [AI governors](ai.md) in the played session
 and in its baseline. `--spectate` seats all four and `--no-ai` seats none.
 

@@ -110,6 +110,10 @@ view and submit the same commands as you. `--spectate` lets the AI govern
 all four, and `cargo run --release -p ai --example ai_term` reports a term
 played entirely by AIs. See [AI governors](docs/systems/ai.md).
 
+Every nation scores homes, jobs, household income and finances, starting at
+50 points. The panel shows the score and warnings, and the term ends on
+1 January 2021 with a ranked report. See [game frame](docs/systems/game-frame.md).
+
 Developers build only on residential zones that touch a road. In the live
 client, pick Road or Zone homes under Map tools and drag on the map. `ZONE=1`
 makes the report zone more land for nation 1. See

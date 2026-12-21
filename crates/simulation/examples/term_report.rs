@@ -126,6 +126,7 @@ fn main() {
             }
         }
         if s.tick() >= TERM_END {
+            print!("{}", simulation::TermReport::new(&s).expect("budget"));
             break;
         }
         let n = s.nation(home).unwrap();

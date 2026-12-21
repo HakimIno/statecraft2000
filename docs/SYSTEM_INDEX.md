@@ -20,6 +20,7 @@ and source link when a system acquires implementation details worth documenting.
 | Government permissions and policy timing | [Policy](agents/POLICY.md) | [Permit fee](systems/policy.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
 | Development rights, project lifecycle | [Construction](agents/CONSTRUCTION.md) | [Housing](systems/construction.md), [owners](contracts/STATE_OWNERSHIP.md), [events](contracts/EVENTS.md) |
 | Developer choices and future planners | [Game AI](agents/GAME_AI.md) | [Investment](systems/construction.md), [commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
+| Score, warnings, end-of-term report | [QA](agents/QA.md), [Graphics](agents/GRAPHICS.md) | [Game frame](systems/game-frame.md), [views](contracts/EVENTS.md) |
 | AI governors for nations without a player | [Game AI](agents/GAME_AI.md) | [AI governors](systems/ai.md), [commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
 | Future units and logistics | [Military](agents/MILITARY.md) | [Vision](VISION.md), [order](contracts/SIMULATION_ORDER.md) |
 | Client, UI, visuals | [Graphics](agents/GRAPHICS.md) | [Phase 7 brief](PHASE_7.md), [review client](systems/client.md), [views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
@@ -52,3 +53,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0017 • Budget, borrowing and public works](adr/0017-budget-and-public-works.md)
 - [0018 • Firms, workplaces and material trade](adr/0018-firms-and-jobs.md)
 - [0019 • Rule-based AI governors](adr/0019-ai-governors.md)
+- [0020 • Game frame](adr/0020-game-frame.md)

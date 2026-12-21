@@ -116,6 +116,8 @@ pub(crate) struct Scenario {
     pub public_works: Option<PublicWorksRules>,
     pub business: Option<BusinessRules>,
     pub trade: Option<crate::trade::TradeRules>,
+    /// Score baselines by nation slot, set once at load.
+    pub opening: [crate::score::Opening; 4],
 }
 
 impl Scenario {
@@ -257,6 +259,7 @@ impl Scenario {
                 public_works: def.public_works,
                 business: def.business,
                 trade: def.trade,
+                opening: Default::default(),
             },
             def.nations,
             def.seed,

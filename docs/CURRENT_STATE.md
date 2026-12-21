@@ -44,10 +44,14 @@ own workplaces, build more on commercial and industrial zones under the
 housing investment rule, and pay their own wages; industry makes
 construction material. Each nation posts a material price that follows its
 stock, and a nation short of material buys from the cheapest neighbour.
-**Step 14 (AI governors) is awaiting review.** Rule-based governors read their
+**Step 14 (AI governors) is committed.** Rule-based governors read their
 nation's view and submit ordinary commands. Nations 2–4 are AI governed in
 live play, and four AI nations finish a term headless with identical replays.
-Step 15 (the game frame) is next.
+**Step 15A (score, warnings and term end) is awaiting review.** Every nation
+has a public score of four components that starts at 50 points. The panel
+shows the score and warnings, and the live term stops on 1 January 2021 with
+a report that ranks the nations and explains the result. Step 15B (start
+screen, speed, saves and server seats) is next.
 
 ## Working assumptions
 

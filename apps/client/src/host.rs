@@ -2,6 +2,7 @@
 use crate::pacer::Pacer;
 use game_core::{
     NationId, Tick,
+    calendar::TERM_END,
     commands::{ActorId, Command, Event, Rejection, Request},
 };
 use simulation::{Simulation, Snapshot};
@@ -242,6 +243,11 @@ impl Live {
         self.pacer.paused()
     }
 
+    /// The live session stops at the end of the term.
+    pub fn finished(&self) -> bool {
+        self.host.snapshot().tick() >= TERM_END
+    }
+
     pub fn set_paused(&mut self, paused: bool) {
         self.pacer.set_paused(paused);
     }
@@ -274,7 +280,10 @@ impl Live {
     /// Step whatever the pacer allows. Returns a snapshot when the tick advanced,
     /// with the index of the first new event.
     pub fn frame(&mut self, elapsed: Duration) -> Result<Option<(Snapshot, usize)>, String> {
-        let steps = self.pacer.advance(elapsed);
+        let left = TERM_END
+            .get()
+            .saturating_sub(self.host.snapshot().tick().get());
+        let steps = u64::from(self.pacer.advance(elapsed)).min(left);
         let first = self.events.len();
         let mut ignored = Vec::new();
         for _ in 0..steps {
@@ -648,5 +657,20 @@ mod tests {
         assert!(live.requests().is_empty());
         let off = Live::with_ai(make, None, AiSeats::Off).unwrap();
         assert!(off.host.ai.is_none());
+    }
+
+    #[test]
+    fn a_live_term_stops_at_its_end_with_a_report() {
+        let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let mut live = Live::with_ai(make, None, AiSeats::Rivals).unwrap();
+        while !live.finished() {
+            live.frame(Duration::from_secs(1)).unwrap();
+        }
+        assert_eq!(live.snapshot().tick(), TERM_END);
+        assert_eq!(live.frame(Duration::from_secs(1)).unwrap(), None);
+        assert_eq!(live.snapshot().tick(), TERM_END);
+        let report = simulation::TermReport::new(&live.snapshot()).unwrap();
+        assert_eq!(report.nations.len(), 4);
+        assert!(report.nations.iter().all(|r| r.ended_at.is_none()));
     }
 }

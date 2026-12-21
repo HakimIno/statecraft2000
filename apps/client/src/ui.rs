@@ -39,6 +39,8 @@ pub struct PanelInput<'a> {
     pub summary: Option<&'a NationSummary>,
     pub rules: Option<&'a PermitRules>,
     pub selection: Option<String>,
+    /// Present once the term is over.
+    pub report: Option<&'a simulation::TermReport>,
 }
 
 pub struct LiveState<'a> {
@@ -230,7 +232,118 @@ fn status_text(r: &PlayerRequest) -> String {
     }
 }
 
+/// The end-of-term result, over the map.
+fn term_report(
+    ctx: &egui::Context,
+    report: &simulation::TermReport,
+    player: Option<game_core::NationId>,
+) {
+    use simulation::points;
+    egui::Window::new("Term report")
+        .anchor(egui::Align2::CENTER_CENTER, [PANEL_WIDTH / 2.0, 0.0])
+        .collapsible(false)
+        .resizable(false)
+        .fade_in(false)
+        .vscroll(true)
+        .show(ctx, |ui| {
+            ui.label(format!(
+                "The term ended on {}.",
+                game_core::calendar::Date::of(report.tick)
+            ));
+            for r in &report.nations {
+                ui.separator();
+                let you = if Some(r.id) == player { " (you)" } else { "" };
+                let mut title = format!(
+                    "{}. Nation {}{you}: {} points",
+                    r.score.rank,
+                    r.id.get(),
+                    points(r.score.index_ppm)
+                );
+                if let Some(at) = r.ended_at {
+                    title += &format!(", term ended {}", game_core::calendar::Date::of(at));
+                }
+                ui.strong(title);
+                egui::Grid::new(("report", r.id.get()))
+                    .num_columns(5)
+                    .show(ui, |ui| {
+                        for h in ["", "Start", "End", "Points", "Rank"] {
+                            ui.weak(h);
+                        }
+                        ui.end_row();
+                        for c in &r.components {
+                            ui.label(c.component.label());
+                            ui.label(c.start.to_string());
+                            ui.label(c.end.to_string());
+                            ui.label(points(c.ppm));
+                            ui.label(c.rank.to_string());
+                            ui.end_row();
+                        }
+                    });
+                if let Some((c, by)) = r.lead {
+                    ui.label(format!(
+                        "Ahead most in {}, by {} points.",
+                        c.label().to_lowercase(),
+                        points(by)
+                    ));
+                }
+                if let Some((c, by)) = r.gap {
+                    ui.label(format!(
+                        "Behind most in {}, by {} points.",
+                        c.label().to_lowercase(),
+                        points(by)
+                    ));
+                }
+            }
+        });
+}
+
 impl Panel {
+    fn warnings(&self, ui: &mut egui::Ui, s: &NationSummary) {
+        if s.warnings.is_empty() {
+            return;
+        }
+        for w in &s.warnings {
+            let color = if w.urgent() {
+                egui::Color32::from_rgb(230, 90, 80)
+            } else {
+                egui::Color32::from_rgb(220, 180, 80)
+            };
+            ui.colored_label(color, w.text());
+        }
+        ui.separator();
+    }
+
+    fn score(&self, ui: &mut egui::Ui, s: &NationSummary) {
+        use simulation::points;
+        let Some(&(_, own)) = s.scores.iter().find(|(id, _)| *id == s.nation) else {
+            return;
+        };
+        ui.strong(format!(
+            "Score {} · rank {} of {}",
+            points(own.index_ppm),
+            own.rank,
+            s.scores.len()
+        ));
+        egui::Grid::new("score").num_columns(2).show(ui, |ui| {
+            for (label, ppm) in [
+                ("Homes", own.homes_ppm),
+                ("Jobs", own.jobs_ppm),
+                ("Income", own.income_ppm),
+                ("Finances", own.finances_ppm),
+            ] {
+                row(ui, label, points(ppm));
+            }
+            let others: Vec<_> = s
+                .scores
+                .iter()
+                .filter(|(id, _)| *id != s.nation)
+                .map(|(id, v)| format!("{}: {}", id.get(), points(v.index_ppm)))
+                .collect();
+            row(ui, "Rivals", others.join("  "));
+        });
+        ui.separator();
+    }
+
     fn budget(
         &mut self,
         ui: &mut egui::Ui,
@@ -340,6 +453,9 @@ impl Panel {
                 });
             });
         let width = response.response.rect.width();
+        if let Some(report) = input.report {
+            term_report(ui.ctx(), report, input.summary.map(|s| s.nation));
+        }
         egui::Area::new(egui::Id::unique("debug overlay"))
             .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
             .interactable(false)
@@ -378,6 +494,8 @@ impl Panel {
             });
         }
         ui.separator();
+        self.warnings(ui, s);
+        self.score(ui, s);
 
         egui::Grid::new("housing").num_columns(2).show(ui, |ui| {
             ui.strong("People");

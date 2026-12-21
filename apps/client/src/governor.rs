@@ -96,6 +96,9 @@ pub struct NationSummary {
     pub budget: Option<BudgetSummary>,
     pub works: Option<WorksSummary>,
     pub economy: Option<EconomySummary>,
+    /// Every nation's score in nation order, with a budget.
+    pub scores: Vec<(NationId, game_core::view::ScoreView)>,
+    pub warnings: Vec<crate::warnings::Warning>,
 }
 
 pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary> {
@@ -139,6 +142,19 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
             material_units: p.escrow.material_units,
         }),
         budget: budget_summary(snapshot, nation),
+        scores: snapshot
+            .scores()
+            .map(|s| snapshot.nations().iter().copied().zip(s).collect())
+            .unwrap_or_default(),
+        warnings: {
+            let view = snapshot.view_for(n.governor.map(game_core::commands::ActorId));
+            let limit = snapshot.budget_rules().map_or(0, |r| r.crisis_months);
+            view.nations
+                .iter()
+                .find(|v| v.id == nation)
+                .map(|v| crate::warnings::warnings(v, tick, limit))
+                .unwrap_or_default()
+        },
         economy: economy_summary(snapshot, nation),
         works: snapshot.public_works_rules().map(|_| WorksSummary {
             project: n.public_project.map(|p| {

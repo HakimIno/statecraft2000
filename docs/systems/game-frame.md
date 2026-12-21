@@ -1,0 +1,63 @@
+# Game frame
+
+Score, warnings and the end of the term ([ADR 0020](../adr/0020-game-frame.md)).
+Source: [`score.rs`](../../crates/simulation/src/score.rs) and the client's
+[`warnings.rs`](../../apps/client/src/warnings.rs).
+
+## Score
+
+| Concern | Rule |
+| --- | --- |
+| Ownership | No state. `Snapshot::scores` derives the score from current state and `Scenario::opening`, which is fixed at load. |
+| Reads | Each nation's households, housing slots, employment, last budget month, treasury, debt and term end. Needs a `[budget]` table. |
+| Writes, commands, events | None. Saves and replays are unaffected. |
+| Views | `NationView.score` is public: four components, the index and the rank. Protocol 9. |
+
+The components are in parts per million:
+
+| Component | Measure | Scale |
+| --- | --- | --- |
+| Homes | Housed households | 500,000 at the opening value, a million at twice it |
+| Jobs | Employed workers | 500,000 at the opening value, a million at twice it |
+| Income | Last month's wages after income tax, per household | 500,000 at the opening value, a million at twice it |
+| Finances | Treasury minus debt | 500,000 at or above the opening treasury, falling to zero with it |
+
+The index is the mean of the four and is shown as points out of 100. Every
+nation opens at 50.0. Ranks go by index, then nation ID. A nation whose term
+ended has an index of zero and ranks below every nation that finished.
+
+## End of the term
+
+The live host stops stepping at `TERM_END` (1 January 2021).
+`TermReport::new` lists the nations in rank order. For each component it
+gives the start and end values, the points and the rank. It also names the
+component with the largest lead over the best rival and the one with the
+largest gap. The client shows the report in a window. `term_report` and
+`ai_term` print it.
+
+## Warnings
+
+The client derives warnings from the governor's own view, most urgent first:
+
+1. Fiscal crisis, with the months left before the term ends
+2. Treasury covering fewer than three months of obligations
+3. Unmet households, with the housing developer's reason, unless a project
+   is under way
+4. Firms with demand but no land
+5. Fewer than 365 days left in the term
+
+Fiscal warnings are red and the rest amber. Another nation's view has no
+private section, so it yields no warnings.
+
+## Tests
+
+- [Score tests](../../crates/simulation/tests/score.rs):
+  - tick zero at par, with ties by ID
+  - the first month within 1% of par
+  - income rising when income tax is cut
+  - an ended term ranking last
+  - report lead and gap against every rival
+- [Warning tests](../../apps/client/src/warnings.rs): each warning and its
+  order, and none for a healthy nation or a public view.
+- A host test plays a live term with AI rivals to the end, checks that it
+  stops at `TERM_END`, and builds the report.

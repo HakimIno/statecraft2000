@@ -5,7 +5,7 @@ use game_core::{
     commands::ActorId,
     view::{
         BudgetView, BuiltState, BuiltView, DeveloperView, NationView, PendingFeeView,
-        PrivateBudget, PrivateNation, RateView, View,
+        PrivateBudget, PrivateNation, RateView, ScoreView, View,
     },
 };
 
@@ -36,6 +36,7 @@ impl Snapshot {
     /// Every nation's public conditions and all built structures. Private
     /// accounts and the developer's reasoning go only to that nation's governor.
     pub fn view_for(&self, actor: Option<ActorId>) -> View {
+        let scores = self.scores();
         let nations = self
             .nations
             .iter()
@@ -44,6 +45,7 @@ impl Snapshot {
                 let governs = actor.is_some_and(|a| n.governor == Some(a.0));
                 nation_view(
                     n,
+                    scores.map(|s| s[i]),
                     governs.then(|| Private {
                         developer: self.decisions[i],
                         business: self
@@ -136,7 +138,7 @@ impl Snapshot {
     }
 }
 
-fn nation_view(n: &Nation, private: Option<Private>) -> NationView {
+fn nation_view(n: &Nation, score: Option<ScoreView>, private: Option<Private>) -> NationView {
     let fee = n.permit_fee;
     NationView {
         id: n.id,
@@ -165,6 +167,7 @@ fn nation_view(n: &Nation, private: Option<Private>) -> NationView {
             crisis_months: b.crisis_months,
             ended_at: b.ended_at,
         }),
+        score,
         private: private.map(|p| PrivateNation {
             treasury_minor: n.treasury_minor,
             administration_minor: n.administration_minor,

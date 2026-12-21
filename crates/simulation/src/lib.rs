@@ -18,6 +18,7 @@ mod policy;
 mod population;
 mod public_works;
 mod scenario;
+mod score;
 mod town;
 mod trade;
 mod world;
@@ -36,6 +37,7 @@ pub use population::{Carries, Demography, Employment, POPULATION_INTERVAL, Vital
 pub use public_works::{Clinic, ClinicRules, PublicProject, PublicWorksRules};
 use scenario::Scenario;
 pub use scenario::{Material, Nation, Stock};
+pub use score::{ComponentResult, NationResult, TermReport, points};
 pub use town::{Opening, OpeningId, Town, Use};
 pub use trade::TradeRules;
 pub use world::{Building, Land, LandCounts, WorldMap};
@@ -80,7 +82,9 @@ impl Simulation {
 
     /// Validate the entire document before publishing a session.
     pub fn from_toml(input: &str, seed_override: Option<u64>) -> Result<Self, String> {
-        let (scenario, nations, seed) = Scenario::load(input)?;
+        let (mut scenario, nations, seed) = Scenario::load(input)?;
+        scenario.opening =
+            std::array::from_fn(|i| score::Opening::of(&nations[i], scenario.budget.as_ref()));
         let land_use = scenario
             .zoning
             .as_ref()

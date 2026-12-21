@@ -12,6 +12,7 @@ fn main() {
         "date        nation residents unmet avail buildings firms clinics cover   treasury     debt crisis ended tax‰ fee   price"
     );
     let mut printed = 0;
+    let mut scored = 2000;
     // Wall time is measured for the report only; it never reaches a decision.
     let (mut worst, started) = (std::time::Duration::ZERO, std::time::Instant::now());
     loop {
@@ -42,6 +43,16 @@ fn main() {
                 );
             }
         }
+        if date.year > scored {
+            scored = date.year;
+            let line: Vec<_> = s
+                .scores()
+                .unwrap()
+                .iter()
+                .map(|v| format!("{}#{}", simulation::points(v.index_ppm), v.rank))
+                .collect();
+            println!("{date} score {}", line.join("  "));
+        }
         if s.tick() >= TERM_END {
             break;
         }
@@ -50,6 +61,10 @@ fn main() {
         driver.after_step(&mut sim);
         worst = worst.max(at.elapsed());
     }
+    print!(
+        "{}",
+        simulation::TermReport::new(&sim.snapshot()).expect("budget")
+    );
     println!(
         "refused at admission: {}; term {:?}; slowest monthly decision {:?}",
         driver.refused(),
