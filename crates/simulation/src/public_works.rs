@@ -127,6 +127,7 @@ impl Nation {
 }
 
 struct Plan {
+    quote: crate::trade::MaterialQuote,
     total: u64,
     materials: u64,
     units: u32,
@@ -159,17 +160,16 @@ impl Simulation {
         if n.workers - n.employment().construction < rules.workers {
             return Err(Rejection::InsufficientWorkers);
         }
-        if n.stock.units < units {
-            return Err(Rejection::InsufficientMaterials);
-        }
-        // Bounded at load for the largest road and for a clinic.
-        let materials = self.scenario.material.price_minor * u64::from(units);
+        let quote = self.quote_material(i, units)?;
+        // Bounded at load for the largest road and for a clinic at the highest price.
+        let materials = quote.total;
         let total = materials + wages;
         if n.treasury_minor < total {
             return Err(Rejection::InsufficientFunds);
         }
         let finish_at = tick.checked_add(duration).ok_or(Rejection::Overflow)?;
         Ok(Plan {
+            quote,
             total,
             materials,
             units,
@@ -183,7 +183,6 @@ impl Simulation {
         let n = &mut Arc::make_mut(&mut self.nations)[i];
         // The validated map total bounds every recipient.
         n.treasury_minor -= plan.total;
-        n.sell_material(plan.units, plan.materials);
         n.public_project = Some(PublicProject {
             id,
             work,
@@ -197,6 +196,7 @@ impl Simulation {
             },
         });
         let nation = n.id;
+        self.commit_material(i, &plan.quote);
         self.emit(
             tick,
             id,
@@ -209,6 +209,7 @@ impl Simulation {
                 finish_at: plan.finish_at,
             },
         );
+        self.emit_imports(tick, id, nation, &plan.quote);
     }
 
     /// `new` cells of the validated area become road works.

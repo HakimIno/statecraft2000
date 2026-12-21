@@ -98,7 +98,8 @@ impl Simulation {
         n.housing_slots
             .checked_add(rules.slots)
             .ok_or(Rejection::Overflow)?;
-        let funding = Funding::plan(n, rules, self.scenario.material.price_minor)?;
+        let quote = self.quote_material(i, rules.material_units)?;
+        let funding = Funding::plan(n, rules, quote)?;
         let expected = u64::from(demand.min(rules.slots)) * rules.expected_per_slot_minor;
         let margin_minor = expected
             .checked_sub(funding.total)
@@ -150,6 +151,7 @@ impl Simulation {
         let nation_state = &mut Arc::make_mut(&mut self.nations)[i];
         funding.commit(nation_state);
         nation_state.project = Some(project);
+        self.commit_material(i, &funding.quote);
         self.refresh_candidate(cell);
         self.emit(
             tick,
@@ -164,6 +166,7 @@ impl Simulation {
                 finish_at,
             },
         );
+        self.emit_imports(tick, id, nation, &funding.quote);
         Ok(())
     }
 

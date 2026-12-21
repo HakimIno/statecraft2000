@@ -57,6 +57,8 @@ pub struct NationView {
     pub buildings: u32,
     /// Workplaces built by firms, not the opening ones.
     pub workplaces: u32,
+    /// The posted material price, present with trade.
+    pub material_price_minor: Option<u64>,
     pub clinics: u32,
     /// Residents a working clinic serves, over all residents, at most a million.
     pub coverage_ppm: u64,

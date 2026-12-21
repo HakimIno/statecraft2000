@@ -122,5 +122,6 @@ tool builds a clinic that lowers death rates for a monthly staff cost.
 
 Commerce and industry build workplaces on shop and industry zones when
 idle workers and demand allow, and industry makes construction material.
-The panel's Economy section shows both sectors. See
-[firms](docs/systems/business.md).
+Each nation posts a material price, and a nation that runs short buys from
+the cheapest neighbour. The panel's Economy section shows both sectors and
+trade. See [firms](docs/systems/business.md).

@@ -121,6 +121,7 @@ fn nation_view(n: &Nation, private: Option<Option<DeveloperDecision>>) -> Nation
         }),
         buildings: n.buildings.len() as u32,
         workplaces: n.workplaces.len() as u32,
+        material_price_minor: n.budget.and_then(|b| b.posted_price_minor),
         clinics: n.clinics.len() as u32,
         coverage_ppm: n.coverage_ppm(),
         budget: n.budget.map(|b| BudgetView {

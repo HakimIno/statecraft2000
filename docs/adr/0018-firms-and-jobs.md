@@ -1,7 +1,7 @@
 # 0018 • Firms, workplaces and material trade
 
-Step 13 of the [first complete game](../FIRST_GAME.md). Part 13A is
-**accepted and implemented**; part 13B is **proposed**.
+Step 13 of the [first complete game](../FIRST_GAME.md). Parts 13A and
+13B are **accepted and implemented**.
 Extends [0007](0007-housing.md), [0016](0016-roads-and-zoning.md) and
 [0017](0017-budget-and-public-works.md). No package or dependency changes.
 
@@ -112,6 +112,22 @@ price, and units move with the payment. A project still refuses
 Trade is part of the purchase command, so it adds no new phase or command.
 It emits `MaterialImported { from, units, amount_minor }` after the
 project's start fact. Views show each nation's posted price and stock cover.
+
+### As implemented
+
+- **Prices hold without use.** A nation that bought nothing in a year keeps
+  its price.
+- **Cover stays private.** Stock is private, so views show only the posted
+  price. The panel shows the governor's own cover.
+- **Prices are monthly.** They are posted in nation order after the budget.
+  Monthly budget work emits no facts, so price changes appear only in views.
+- **Imports count as the buyer's use; exports do not count as the seller's
+  use.**
+- **Bounds at the maximum price.** Housing, public works and firm rules are
+  checked for overflow at `max_price_minor`.
+- **Tuning.** `term_2000.toml` steps prices by 1% between 1,450 and 3,000,
+  with 24 months of reserve. The floor keeps the opening permit fee binding
+  on housing.
 
 ## Governor levers
 

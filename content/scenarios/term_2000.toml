@@ -195,6 +195,17 @@ actor = 303
 nation_id = 4
 actor = 304
 
+# Each nation posts a material price. Monthly it rises 1% while stock covers
+# fewer than 60 months of use and falls 1% while it covers more than 120.
+# The floor keeps the opening permit fee binding on housing. A purchase takes
+# home stock first, then the cheapest neighbour's stock above 24 months of
+# that neighbour's own use.
+[trade]
+price_step_ppm = 10000
+min_price_minor = 1450
+max_price_minor = 3000
+reserve_months = 24
+
 # Yearly rates in parts per million, applied monthly. Unhoused households and
 # unemployment above the threshold push households out. Nations with vacant
 # jobs and homes draw migrants from each other first, then from abroad.

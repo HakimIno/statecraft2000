@@ -11,6 +11,7 @@ describes current state at a completed tick.
 | Population | Employment or unmet housing changed | Nation or district, before and after counts |
 | World | Road built, zone changed | Nation, inclusive corners, cells changed, after `AdministrationPaid` |
 | Budget | Tax rate scheduled and activated, borrowed, repaid | Tax, old and new rate, effective tick; amount and resulting debt |
+| Trade | Material imported | Selling nation, units and amount, after the project's start fact |
 | Firms | Workplace started, workplace completed | Cell and sector; fee, materials, wages held, crew and due tick; jobs and wages paid |
 | Public works | Works started, works completed | Road corners or clinic cell; materials, wages held, crew and due tick; wages paid |
 

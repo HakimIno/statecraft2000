@@ -123,6 +123,14 @@ fn fact_text(fact: &Fact) -> String {
         Fact::WorkplaceCompleted { sector, jobs, .. } => {
             format!("{} workplace opened, +{jobs} jobs", sector_name(sector))
         }
+        Fact::MaterialImported {
+            from,
+            units,
+            amount_minor,
+        } => format!(
+            "imported {units} units from nation {} for {amount_minor}",
+            from.get()
+        ),
         Fact::WorksStarted {
             work, finish_at, ..
         } => format!("{} started, due tick {}", work_name(work), finish_at.get()),
@@ -524,6 +532,19 @@ impl Panel {
                     "Material made · used",
                     format!("{} · {}", e.produced, e.used),
                 );
+                if !e.prices.is_empty() {
+                    row(
+                        ui,
+                        "Imported · exported",
+                        format!("{} · {}", e.imported, e.exported),
+                    );
+                    let others: Vec<String> = e
+                        .prices
+                        .iter()
+                        .map(|(id, p)| format!("{id}: {p}"))
+                        .collect();
+                    row(ui, "Prices abroad", others.join("  "));
+                }
                 row(
                     ui,
                     "Stock cover",

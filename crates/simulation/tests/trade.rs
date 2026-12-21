@@ -1,0 +1,207 @@
+use game_core::{
+    NationId,
+    commands::{Fact, Rejection, Sector},
+};
+use simulation::{BUDGET_INTERVAL, DeveloperDecision, Simulation, Snapshot, TERM_SCENARIO};
+
+fn nation(id: u32) -> NationId {
+    NationId::new(id).unwrap()
+}
+
+fn run_to(sim: &mut Simulation, tick: u64) {
+    while sim.snapshot().tick().get() < tick {
+        sim.step().unwrap();
+    }
+}
+
+fn money(s: &Snapshot) -> u128 {
+    s.nations()
+        .iter()
+        .map(|&id| {
+            let n = s.nation(id).unwrap();
+            let b = n.budget.unwrap();
+            [
+                n.treasury_minor,
+                n.administration_minor,
+                n.households_minor,
+                n.developer_minor,
+                n.supplier_minor,
+                b.employers_minor,
+                b.creditors_minor,
+                n.project.map_or(0, |p| p.escrow.wages_minor),
+                n.public_project.map_or(0, |p| p.escrow.wages_minor),
+                n.business_project.map_or(0, |p| p.escrow.wages_minor),
+            ]
+            .into_iter()
+            .map(u128::from)
+            .sum::<u128>()
+        })
+        .sum()
+}
+
+/// Nation 1 opens with `units` of stock instead of 1,600.
+fn with_stock(units: u32) -> String {
+    TERM_SCENARIO.replacen(
+        "stock = { material = \"construction_material\", units = 1600 }",
+        &format!("stock = {{ material = \"construction_material\", units = {units} }}"),
+        1,
+    )
+}
+
+fn units(s: &Snapshot, id: u32) -> u32 {
+    s.nation(nation(id)).unwrap().stock.units
+}
+
+#[test]
+fn a_nation_without_stock_imports_from_the_cheapest_neighbour() {
+    let text = with_stock(0);
+    let mut sim = Simulation::from_toml(&text, None).unwrap();
+    let opening = money(&sim.snapshot());
+    let mut import = None;
+    while import.is_none() {
+        let before = sim.snapshot();
+        sim.step().unwrap();
+        assert_eq!(money(&sim.snapshot()), opening);
+        let facts: Vec<_> = sim
+            .events()
+            .iter()
+            .filter(|e| e.nation == nation(1))
+            .map(|e| e.fact)
+            .collect();
+        if let Some(i) = facts
+            .iter()
+            .position(|f| matches!(f, Fact::MaterialImported { .. }))
+        {
+            assert!(i > 0, "after the start fact");
+            assert!(matches!(facts[i - 1], Fact::WorkplaceStarted { .. }));
+            import = Some((facts[i], before));
+        }
+    }
+    let (fact, before) = import.unwrap();
+    // All prices start equal, so nation ID breaks the tie.
+    assert_eq!(
+        fact,
+        Fact::MaterialImported {
+            from: nation(2),
+            units: 40,
+            amount_minor: 40 * 1500
+        }
+    );
+    let after = sim.snapshot();
+    assert_eq!(units(&after, 1), 0);
+    // Nation 2 may also have bought for itself in the same tick.
+    assert!(units(&after, 2) <= units(&before, 2) - 40);
+    // The month records the import for the buyer and the export for the seller.
+    let month = BUDGET_INTERVAL.get();
+    run_to(&mut sim, month);
+    let s = sim.snapshot();
+    let m1 = s.nation(nation(1)).unwrap().budget.unwrap().last_month;
+    let m2 = s.nation(nation(2)).unwrap().budget.unwrap().last_month;
+    assert_eq!((m1.imported, m1.used), (40, 40));
+    assert_eq!(m2.exported, 40);
+    assert!(m2.material_sales >= 40 * 1500);
+}
+
+#[test]
+fn nothing_is_built_when_the_whole_map_lacks_material() {
+    let mut text = TERM_SCENARIO.to_string();
+    for units in [1600, 1500, 1800, 1300] {
+        text = text.replacen(
+            &format!("stock = {{ material = \"construction_material\", units = {units} }}"),
+            "stock = { material = \"construction_material\", units = 0 }",
+            1,
+        );
+    }
+    let mut sim = Simulation::from_toml(&text, None).unwrap();
+    run_to(&mut sim, 100);
+    let s = sim.snapshot();
+    assert_eq!(
+        s.business_decision(nation(1), Sector::Commerce),
+        Some(DeveloperDecision::Wait(Rejection::InsufficientMaterials))
+    );
+    assert!(s.nation(nation(1)).unwrap().business_project.is_none());
+}
+
+#[test]
+fn prices_rise_when_short_fall_in_glut_and_hold_without_use() {
+    // Nation 1 keeps 10 units after its first workplace: far short of cover.
+    let text = with_stock(50);
+    let mut sim = Simulation::from_toml(&text, None).unwrap();
+    let rules_floor = sim.snapshot().trade_rules().unwrap().min_price_minor;
+    let price = |sim: &Simulation, id| sim.snapshot().material_price(nation(id));
+    run_to(&mut sim, BUDGET_INTERVAL.get() - 1);
+    assert_eq!(price(&sim, 1), 1500);
+    run_to(&mut sim, BUDGET_INTERVAL.get());
+    assert_eq!(price(&sim, 1), 1515, "1% up while short");
+    // Others bought from their own stock and hold far more than 120 months.
+    assert_eq!(price(&sim, 2), 1485, "1% down in glut");
+    run_to(&mut sim, 12 * BUDGET_INTERVAL.get());
+    assert_eq!(price(&sim, 2), rules_floor);
+    assert!(price(&sim, 1) > 1515);
+    let view = sim.snapshot().view_for(None);
+    assert_eq!(view.nations[0].material_price_minor, Some(price(&sim, 1)));
+    // Without trade there is no posted price.
+    let plain = Simulation::new(42).snapshot();
+    assert_eq!(plain.view_for(None).nations[0].material_price_minor, None);
+}
+
+#[test]
+fn trade_replays_from_a_checkpoint() {
+    let text = with_stock(0);
+    let mut sim = Simulation::from_toml(&text, None).unwrap();
+    run_to(&mut sim, 1_000);
+    let saved = sim.checkpoint().unwrap();
+    let price = sim.snapshot().material_price(nation(1));
+    let json = serde_json::to_string(&saved).unwrap();
+    assert!(json.contains("\"posted_price_minor\""));
+    let mut resumed = Simulation::from_checkpoint(&text, &saved).unwrap();
+    run_to(&mut sim, 2_000);
+    run_to(&mut resumed, 2_000);
+    assert_eq!(resumed.snapshot(), sim.snapshot());
+    let tampered = json.replacen(
+        &format!("\"posted_price_minor\":{price}"),
+        &format!("\"posted_price_minor\":{}", price + 1),
+        1,
+    );
+    assert_ne!(tampered, json);
+    let forged: simulation::Checkpoint = serde_json::from_str(&tampered).unwrap();
+    assert!(Simulation::from_checkpoint(&text, &forged).is_err());
+}
+
+#[test]
+fn invalid_trade_definitions_fail_at_load_time() {
+    let cases = [
+        (
+            "price_step_ppm = 10000",
+            "price_step_ppm = 0",
+            "price_step_ppm",
+        ),
+        (
+            "min_price_minor = 1450",
+            "min_price_minor = 1600",
+            "min_price_minor",
+        ),
+        (
+            "max_price_minor = 3000",
+            "max_price_minor = 1400",
+            "max_price_minor",
+        ),
+        (
+            "max_price_minor = 3000",
+            "max_price_minor = 18446744073709551615",
+            "overflow",
+        ),
+    ];
+    for (from, to, expect) in cases {
+        let text = TERM_SCENARIO.replacen(from, to, 1);
+        assert_ne!(text, TERM_SCENARIO, "{from}");
+        let err = Simulation::from_toml(&text, None).err().unwrap();
+        assert!(err.contains(expect), "{from}: {err}");
+    }
+    let start = TERM_SCENARIO.find("# Firms build").unwrap();
+    let end = TERM_SCENARIO.find("# Each nation posts").unwrap();
+    let mut text = TERM_SCENARIO.to_string();
+    text.replace_range(start..end, "");
+    let err = Simulation::from_toml(&text, None).err().unwrap();
+    assert!(err.contains("trade requires"), "{err}");
+}

@@ -243,6 +243,12 @@ pub enum Fact {
         amount_minor: u64,
         debt_minor: u64,
     },
+    /// Material bought abroad for the request's project, after its start fact.
+    MaterialImported {
+        from: NationId,
+        units: u32,
+        amount_minor: u64,
+    },
     /// The treasury funded a public project.
     WorksStarted {
         work: Work,

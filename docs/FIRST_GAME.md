@@ -66,8 +66,13 @@ taxes flow to the treasury. In step 13A it became the commerce sector's
 account, but the drift remains: commerce spends about 0.4 million a month
 more than it sells, and in nation 1 its balance falls from 102 million to
 about 16 million by 2020. An industrial workplace makes far more material
-than a nation uses, and its account drains while stock piles up until 13B
-lets it sell abroad. Income tax lowers immigration only
+than a nation uses, and its account drains while stock piles up. Step 13B
+lets it sell abroad, but only to nations that run short, which rarely happens
+within a term. Exports do not count as use, so foreign demand never makes
+industry build. Opening stocks cover centuries of use, so every price sits at
+the floor. The floor of 1,450 was chosen because housing clears at the
+opening permit fee below about 1,440, which would remove the permit fee
+lever. Income tax lowers immigration only
 slightly, because vacant homes limit arrivals more than the rate does. The
 score in step 15 should count household income so that taxes have a clear
 cost.

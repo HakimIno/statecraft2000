@@ -128,6 +128,11 @@ pub struct Month {
     pub used: u64,
     #[serde(default)]
     pub material_sales: u64,
+    /// Units bought from and sold to other nations.
+    #[serde(default)]
+    pub imported: u64,
+    #[serde(default)]
+    pub exported: u64,
 }
 
 impl Month {
@@ -172,6 +177,13 @@ pub struct Budget {
     pub used_this_month: u64,
     #[serde(default)]
     pub sales_this_month: u64,
+    #[serde(default)]
+    pub imported_this_month: u64,
+    #[serde(default)]
+    pub exported_this_month: u64,
+    /// The nation's material price, present with trade.
+    #[serde(default)]
+    pub posted_price_minor: Option<u64>,
 }
 
 impl Budget {
@@ -191,6 +203,9 @@ impl Budget {
             material_use: [0; MONTHS],
             used_this_month: 0,
             sales_this_month: 0,
+            imported_this_month: 0,
+            exported_this_month: 0,
+            posted_price_minor: None,
         }
     }
 
@@ -323,8 +338,12 @@ impl BudgetRules {
         b.material_use[MONTHS - 1] = b.used_this_month;
         m.used = b.used_this_month;
         m.material_sales = b.sales_this_month;
+        m.imported = b.imported_this_month;
+        m.exported = b.exported_this_month;
         b.used_this_month = 0;
         b.sales_this_month = 0;
+        b.imported_this_month = 0;
+        b.exported_this_month = 0;
         b.crisis_months = if m.shortfall() > 0 {
             b.crisis_months + 1
         } else {

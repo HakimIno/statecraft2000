@@ -154,6 +154,8 @@ fn a_new_road_opens_a_zoned_area_that_no_road_reached() {
         Some(DeveloperDecision::Wait(Rejection::NoEligibleSite))
     );
     let before = sim.snapshot().nation(home()).unwrap().treasury_minor;
+    // Material at the nation's posted price, which has moved since tick zero.
+    let price = sim.snapshot().material_price(home());
     // Down from the gap row at z = 119, alongside the zoned rectangle. The
     // treasury builds it as public works: 15 cells, 20 ticks each.
     let r = order(&mut sim, governor(), road(cell(70, 120), cell(70, 134)));
@@ -169,14 +171,14 @@ fn a_new_road_opens_a_zoned_area_that_no_road_reached() {
         facts,
         [Fact::WorksStarted {
             work,
-            materials_minor: 15 * 1500,
+            materials_minor: 15 * price,
             wages_minor: 15 * 4000,
             workers: 12,
             finish_at: Tick::ZERO.checked_add(started + 300).unwrap(),
         }]
     );
     let s = sim.snapshot();
-    assert_eq!(s.nation(home()).unwrap().treasury_minor, before - 82_500);
+    assert_eq!(s.nation(home()).unwrap().treasury_minor, before - 15 * price - 60_000);
     assert_eq!(s.land_use().at(cell(70, 127)), CellUse::RoadWorks);
     run_to(&mut sim, started + 299);
     assert_eq!(

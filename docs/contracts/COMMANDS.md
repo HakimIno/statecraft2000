@@ -52,7 +52,9 @@ Use [shared contracts](../../crates/game-core/src/commands.rs) and the
 [Roads and zones](../systems/land-use.md) describes both map commands and
 [budget](../systems/budget.md) the fiscal ones.
 [Public works](../systems/public-works.md) describes road and clinic projects,
-and [firms](../systems/business.md) the workplace proposals. After a nation's term ends,
+and [firms](../systems/business.md) the workplace proposals. With
+`[trade]`, any purchase of material may import from other nations. Their
+stock is checked and taken in the same commit. After a nation's term ends,
 its governor's commands are refused as `TermEnded`.
 
 Only the internal developer may enqueue `ProposeHousing`. Even a host request

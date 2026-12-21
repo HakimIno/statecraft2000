@@ -25,6 +25,10 @@ pub struct EconomySummary {
     pub decisions: [String; 2],
     pub produced: u64,
     pub used: u64,
+    pub imported: u64,
+    pub exported: u64,
+    /// Other nations' posted prices, by nation ID, with trade.
+    pub prices: Vec<(u32, u64)>,
     /// Months of trailing use the stock covers.
     pub cover_months: Option<u64>,
 }
@@ -122,7 +126,7 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
         buildings: n.buildings.len(),
         material_key: snapshot.material().key.clone(),
         material_units: n.stock.units,
-        material_price_minor: snapshot.material().price_minor,
+        material_price_minor: snapshot.material_price(nation),
         land_total: snapshot.map().counts(nation).map_or(0, |c| c.total),
         land_buildable: snapshot.map().counts(nation).map_or(0, |c| c.buildable),
         decision: decision_text(snapshot.developer_decision(nation)),
@@ -177,6 +181,18 @@ fn economy_summary(snapshot: &Snapshot, nation: NationId) -> Option<EconomySumma
             .map(|s| decision_text(snapshot.business_decision(nation, s))),
         produced: m.produced,
         used: m.used,
+        imported: m.imported,
+        exported: m.exported,
+        prices: if snapshot.trade_rules().is_some() {
+            snapshot
+                .nations()
+                .iter()
+                .filter(|&&id| id != nation)
+                .map(|&id| (id.get(), snapshot.material_price(id)))
+                .collect()
+        } else {
+            Vec::new()
+        },
         cover_months: (used > 0).then(|| u64::from(n.stock.units) * 12 / used),
     })
 }

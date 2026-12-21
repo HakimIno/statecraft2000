@@ -27,6 +27,7 @@ struct Definition {
     budget: Option<BudgetRules>,
     public_works: Option<PublicWorksRules>,
     business: Option<BusinessRules>,
+    trade: Option<crate::trade::TradeRules>,
     nations: [Nation; 4],
     regions: Vec<Region>,
 }
@@ -114,6 +115,7 @@ pub(crate) struct Scenario {
     pub budget: Option<BudgetRules>,
     pub public_works: Option<PublicWorksRules>,
     pub business: Option<BusinessRules>,
+    pub trade: Option<crate::trade::TradeRules>,
 }
 
 impl Scenario {
@@ -203,11 +205,25 @@ impl Scenario {
         if let Some(zoning) = &mut def.zoning {
             zoning.validate(&def.nations, &map, &towns)?;
         }
+        // Costs are bounded at the highest price the rules allow.
+        let mut price = def.material.price_minor;
+        if let Some(trade) = &def.trade {
+            if def.business.is_none() {
+                return Err("trade requires [business]".into());
+            }
+            trade.validate(price)?;
+            for n in &mut def.nations {
+                if let Some(b) = &mut n.budget {
+                    b.posted_price_minor = Some(price);
+                }
+            }
+            price = trade.max_price_minor;
+        }
         if let Some(works) = &def.public_works {
             if def.zoning.is_none() || def.budget.is_none() {
                 return Err("public_works requires [zoning] and [budget]".into());
             }
-            works.validate(def.material.price_minor)?;
+            works.validate(price)?;
         }
         if let Some(business) = &def.business {
             if def.zoning.is_none() || def.budget.is_none() || def.permit_fee.is_none() {
@@ -218,10 +234,10 @@ impl Scenario {
                 .iter()
                 .flat_map(|h| h.developers.iter().map(|d| d.actor))
                 .collect();
-            business.validate(&def.nations, &housing, def.material.price_minor)?;
+            business.validate(&def.nations, &housing, price)?;
         }
         if let Some(housing) = &mut def.housing {
-            housing.validate(&def.nations, &map, &towns, def.material.price_minor)?;
+            housing.validate(&def.nations, &map, &towns, price)?;
             if def.zoning.is_some() && housing.lists_sites() {
                 return Err(
                     "housing: a scenario with [zoning] cannot list sites or site areas".into(),
@@ -240,6 +256,7 @@ impl Scenario {
                 budget: def.budget,
                 public_works: def.public_works,
                 business: def.business,
+                trade: def.trade,
             },
             def.nations,
             def.seed,

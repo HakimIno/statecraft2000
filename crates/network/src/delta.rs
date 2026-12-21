@@ -146,6 +146,7 @@ mod tests {
             pending_fee: None,
             buildings: 0,
             workplaces: 0,
+            material_price_minor: None,
             clinics: 0,
             coverage_ppm: 0,
             budget: None,

@@ -207,6 +207,7 @@ impl Nation {
 }
 
 pub(super) struct WorkplacePlan {
+    quote: crate::trade::MaterialQuote,
     pub cell: Cell,
     pub margin_minor: u64,
     fee: u64,
@@ -304,12 +305,10 @@ impl Simulation {
             Sector::Commerce => n.employment().available,
         };
         n.jobs.checked_add(w.jobs).ok_or(Rejection::Overflow)?;
-        if n.stock.units < w.material_units {
-            return Err(Rejection::InsufficientMaterials);
-        }
+        let quote = self.quote_material(i, w.material_units)?;
         let fee = n.permit_fee.ok_or(Rejection::Unauthorized)?.active_minor;
-        // Products and their sum are checked when loading the rules.
-        let materials = self.scenario.material.price_minor * u64::from(w.material_units);
+        // Bounded at load by the highest price the rules allow.
+        let materials = quote.total;
         let wages_minor = w.wage_per_worker_minor * u64::from(w.workers);
         let total = (materials + wages_minor)
             .checked_add(fee)
@@ -331,6 +330,7 @@ impl Simulation {
             .checked_add(rules.cooldown_ticks)
             .ok_or(Rejection::Overflow)?;
         Ok(WorkplacePlan {
+            quote,
             cell,
             margin_minor,
             fee,
@@ -375,8 +375,8 @@ impl Simulation {
         // The validated map total bounds every recipient.
         *n.sector_minor_mut(sector) -= plan.total;
         n.treasury_minor += plan.fee;
-        n.sell_material(plan.escrow.material_units, plan.materials);
         n.business_project = Some(project);
+        self.commit_material(i, &plan.quote);
         self.refresh_candidate(cell);
         self.emit(
             tick,
@@ -392,6 +392,7 @@ impl Simulation {
                 finish_at: plan.finish_at,
             },
         );
+        self.emit_imports(tick, id, nation, &plan.quote);
         Ok(())
     }
 

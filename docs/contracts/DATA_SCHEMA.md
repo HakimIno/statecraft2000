@@ -77,6 +77,11 @@ nation in nation order. Actors must differ from governors and housing
 developers. `[[zoning.commercial]]` and `[[zoning.industrial]]` rectangles
 follow the residential form. See [firms](../systems/business.md).
 
+The optional `[trade]` table needs `[business]`. It gives `price_step_ppm`
+from 1 to 1,000,000, `min_price_minor` and `max_price_minor` around the
+material price, with a positive minimum, and `reserve_months`. Rule costs are
+then bounded at the maximum price. See [prices and trade](../systems/business.md#prices-and-trade).
+
 The optional `[zoning]` table enables [roads and zones](../systems/land-use.md).
 It needs a `[town]` with structures for every nation and forbids developer
 `sites` and `site_area`. `road_cell_minor` and `zone_minor` are positive;

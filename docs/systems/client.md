@@ -97,7 +97,9 @@ borrowed or repaid. The comparison table adds debt.
 
 With `[business]` the panel shows last month's sales, wages and balance for
 commerce and industry, workplaces built by each, both developers' decisions,
-material made and used, and how many months the stock covers. Commercial
+material made and used, and how many months the stock covers. With trade it
+adds units imported and exported and the other nations' posted prices. The
+material price row and the tool hint use the nation's posted price. Commercial
 zones tint blue and industrial zones purple. Commercial workplaces draw as
 blue-grey blocks and industrial ones as low brown sheds.
 

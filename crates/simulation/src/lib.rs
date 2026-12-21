@@ -19,6 +19,7 @@ mod population;
 mod public_works;
 mod scenario;
 mod town;
+mod trade;
 mod world;
 mod world_view;
 pub use budget::{BUDGET_INTERVAL, Budget, BudgetRules, Month, RateRules};
@@ -36,6 +37,7 @@ pub use public_works::{Clinic, ClinicRules, PublicProject, PublicWorksRules};
 use scenario::Scenario;
 pub use scenario::{Material, Nation, Stock};
 pub use town::{Opening, OpeningId, Town, Use};
+pub use trade::TradeRules;
 pub use world::{Building, Land, LandCounts, WorldMap};
 pub use world_view::{Parcel, Structure, StructureId, StructureState, WorldView};
 
@@ -114,6 +116,9 @@ impl Simulation {
         self.advance_public_works(next);
         self.advance_population(next);
         self.advance_budget(next);
+        if next.is_due(BUDGET_INTERVAL) {
+            self.post_prices();
+        }
         self.tick = next;
         if next.is_due(DEVELOPER_INTERVAL) {
             self.decide_housing();
@@ -183,6 +188,18 @@ impl Snapshot {
             .iter()
             .position(|&n| n == id)
             .and_then(|i| self.business_decisions[i][k])
+    }
+
+    pub fn trade_rules(&self) -> Option<&TradeRules> {
+        self.scenario.trade.as_ref()
+    }
+
+    /// The nation's posted material price, or the scenario price.
+    pub fn material_price(&self, id: NationId) -> u64 {
+        self.nation(id)
+            .and_then(|n| n.budget)
+            .and_then(|b| b.posted_price_minor)
+            .unwrap_or(self.scenario.material.price_minor)
     }
 
     pub fn business_rules(&self) -> Option<&BusinessRules> {

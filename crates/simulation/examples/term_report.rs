@@ -74,7 +74,7 @@ fn main() {
     let clinics = env("CLINICS").unwrap_or(0) as u32;
     let mut ordered = 0;
     println!(
-        "date        nation residents children adults seniors households slots unmet workers jobs avail buildings births deaths in out   treasury     debt crisis ended clinics cover firms stock"
+        "date        nation residents children adults seniors households slots unmet workers jobs avail buildings births deaths in out   treasury     debt crisis ended clinics cover firms stock price"
     );
     let mut printed = 0;
     loop {
@@ -92,7 +92,7 @@ fn main() {
                 let b = n.budget;
                 let fiscal = b.map_or(String::new(), |b| {
                     format!(
-                        " {:>10} {:>8} {:>6} {:>5} {:>7} {:>4}% {:>5} {:>5}",
+                        " {:>10} {:>8} {:>6} {:>5} {:>7} {:>4}% {:>5} {:>5} {:>5}",
                         n.treasury_minor,
                         b.debt_minor,
                         b.crisis_months,
@@ -100,7 +100,8 @@ fn main() {
                         n.clinics.len(),
                         n.coverage_ppm() / 10_000,
                         n.workplaces.len(),
-                        n.stock.units
+                        n.stock.units,
+                        s.material_price(id)
                     )
                 });
                 println!(

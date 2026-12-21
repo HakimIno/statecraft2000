@@ -247,6 +247,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                     event.nation.get(),
                     cell.coordinates()
                 ),
+                Fact::MaterialImported {
+                    from,
+                    units,
+                    amount_minor,
+                } => format!(
+                    "Nation {} imported {units} units from nation {} for {amount_minor}",
+                    event.nation.get(),
+                    from.get()
+                ),
                 Fact::WorksStarted {
                     work,
                     materials_minor,

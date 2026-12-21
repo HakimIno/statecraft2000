@@ -13,20 +13,18 @@ pub(crate) struct Funding {
     pub materials: u64,
     pub escrow: Escrow,
     pub total: u64,
+    pub quote: crate::trade::MaterialQuote,
 }
 
 impl Funding {
     pub fn plan(
         n: &Nation,
         rules: &crate::developer::HousingRules,
-        price: u64,
+        quote: crate::trade::MaterialQuote,
     ) -> Result<Self, Rejection> {
-        if n.stock.units < rules.material_units {
-            return Err(Rejection::InsufficientMaterials);
-        }
         let fee = n.permit_fee.ok_or(Rejection::Unauthorized)?.active_minor;
-        // Products and their sum are checked when loading immutable rules.
-        let materials = price * u64::from(rules.material_units);
+        // Bounded at load by the highest price the rules allow.
+        let materials = quote.total;
         let wages_minor = rules.wage_per_worker_minor * u64::from(rules.workers);
         let total = (materials + wages_minor)
             .checked_add(fee)
@@ -38,6 +36,7 @@ impl Funding {
             fee,
             materials,
             total,
+            quote,
             escrow: Escrow {
                 material_units: rules.material_units,
                 wages_minor,
@@ -45,11 +44,11 @@ impl Funding {
         })
     }
 
+    /// Material moves separately, through `Simulation::commit_material`.
     pub fn commit(&self, n: &mut Nation) {
         // The validated global cash total bounds every recipient. No new cash is issued.
         n.developer_minor -= self.total;
         n.treasury_minor += self.fee;
-        n.sell_material(self.escrow.material_units, self.materials);
     }
 }
 
