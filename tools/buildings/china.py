@@ -293,6 +293,7 @@ def china_villa(m):
 
 def china_spire(m):
     """A boom-era skyscraper: glass tiers with flying eaves, like a pagoda."""
+    m.cladding = "panel"
     y, floor = 0.4, 3.4
     brass, bronze = Finish("smooth", 0xC9A45C), Finish("smooth", 0x7D6A48)
     glaze, granite = Finish("seam", 0xA9BCC0), Finish("stone", 0xA5806B)

@@ -252,7 +252,7 @@ def japan_danchi(s):
         for u in (-0.3, 0.3):
             unit(m, back, u * 3, 0.1)
         for f in (right, left):
-            m.wall(f, -f.half, f.half, 0, floor, wall)
+            flank(m, f, floor, wall, STONE, (-2.6, 2.6) if f is right else (2.6, -2.6), out=0.07)
     m = s.top()
     front, right, back, left = edges(body)
     m.bar(front, -w / 2, w / 2, -0.15, 0, 0, 1.35, STONE)
@@ -527,6 +527,7 @@ def japan_tower(s):
 def japan_highrise(s):
     """A tower mansion: cut corners, white decks round every floor and a crown
     of steel around the landing pad on its roof."""
+    s.cladding = "panel"
     floor, base = 3.15, 5.2
     s.heights(base, floor)
     y = 0.4
@@ -771,6 +772,7 @@ def japan_prefab(m):
 
 def japan_spire(m):
     """A broadcaster's offices under a red and white lattice mast."""
+    m.cladding = "panel"
     y, w, d, base, floor, floors = 0.8, 13.0, 11.0, 4.4, 3.5, 7
     top = base + floors * floor
     body = rect(0, y, w, d)

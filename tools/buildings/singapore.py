@@ -112,7 +112,16 @@ def singapore_row(m):
         for f in (right, left):
             with m.facade(f, 0, top, wall if (i in (0, 3)) else LIME) as g:
                 if (f is left and i == 0) or (f is right and i == 3):
-                    g.row([-2.0, 2.0], 4.6, Window(0.9, 1.4, cols=2, frame=leaf, shutters=leaf))
+                    g.row([-3.3, 0.0, 3.3], 4.6, Window(0.9, 1.4, cols=2, frame=leaf, shutters=leaf))
+                    g.row([-1.7, 1.7], 1.3, Window(0.9, 1.3, cols=2, frame=leaf, shutters=leaf))
+                    # A dark foot, a moulding between the floors and piers.
+                    m.bar(f, -f.half, f.half, 0, 0.9, 0, 0.05, glazed)
+                    for v in (one, top - 0.2):
+                        m.bar(f, -f.half, f.half, v, v + 0.2, 0, 0.12, WHITE)
+                    for u in (0.2 - f.half, f.half - 0.2):
+                        for low, high in ((0.9, one), (one + 0.2, top - 0.2)):
+                            m.bar(f, u - 0.2, u + 0.2, low, high, 0, 0.08, WHITE, under=False)
+                    downpipe(m, f, 4.9, top - 0.3)
         with m.facade(back, 0, top, LIME) as g:
             g.row([-0.9, 0.9], 1.2, Window(0.8, 1.2, cols=2, frame=leaf))
             g.row([-0.9, 0.9], 4.6, Window(0.8, 1.2, cols=2, frame=leaf))
@@ -192,6 +201,7 @@ def singapore_shop(m):
 
 def singapore_hall(m):
     """Offices wrapped in gardens, with trees on open sky terraces."""
+    m.cladding = "panel"
     y, base, floor, floors = 0.8, 5.0, 3.6, 7
     white, mesh = Finish("smooth", 0xEFEDE6), Finish("smooth", 0xC4613A)
     m.box(0, 0, 0, 15.8, 15.6, 0.06, Finish("leaves", 0x6C9A40))
@@ -310,6 +320,7 @@ def singapore_semi(m):
 
 def singapore_spire(m):
     """Three leaning towers that carry a park in the sky, shaped like a boat."""
+    m.cladding = "panel"
     y, base, floor, floors = 1.4, 4.4, 3.2, 12
     top = base + floors * floor
     white, vine = Finish("smooth", 0xF0EEE7), [Finish("leaves", c) for c in (0x5C7F33, 0x76A03F, 0x4A6E36)]
@@ -654,7 +665,7 @@ def singapore_hdb(s):
             m.bar(front, u - 0.14, u + 0.14, 0, floor, 0, 0.8, white, under=False)
         m.bar(front, -w / 2, w / 2, -0.08, 0.06, 0, 0.12, colour)
         for f in (right, left):
-            m.wall(f, -d / 2, d / 2, 0, floor, white)
+            flank(m, f, floor, white, white, (2.05, 3.45), (colour, -d / 2, d / 2 - 3.2), (2.75,))
             m.bar(f, -d / 2, d / 2 - 3.2, 0, floor, 0, 0.04, colour, ends=False, under=False)
         with m.facade(back, 0, floor, soft) as g:
             for u in spread(4, back.half):
@@ -679,6 +690,7 @@ def singapore_hdb(s):
 def singapore_highrise(s):
     """A slim residence in the trees: white fins that lean on each other, decks
     full of plants, and an open garden under the roof."""
+    s.cladding = "panel"
     floor, base = 3.2, 6.0
     s.heights(base, floor)
     cx, cy = 0.0, 0.6

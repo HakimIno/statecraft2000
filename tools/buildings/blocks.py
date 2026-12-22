@@ -316,6 +316,7 @@ def crescent(m):
 
 def twin(m):
     """Two slim slabs of different height, joined by a glazed stair."""
+    m.cladding = "panel"
     left_, right_ = 9, 7
     for s, floors, x, y, panel in ((-1, left_, -3.9, 1.2, ACCENT), (1, right_, 3.9, -0.9, Finish("wood", 0xA9743F))):
         body = rect(x, y, 6.4, 11.0)
@@ -472,6 +473,7 @@ def timber(m):
 
 def tower(m):
     """Fourteen floors with round corners and balconies that shift in turn."""
+    m.cladding = "panel"
     floors, base = 13, 4.4
     m.core(0, 0.4, 10.0, 9.8, 0, base + floors * FLOOR, 0.7)
     podium = rect(0, 0.2, 15, 14.4)

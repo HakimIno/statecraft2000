@@ -305,6 +305,7 @@ def exchange(m):
 
 def office(m):
     """A glass block with vertical fins, a tall lobby and a cut corner."""
+    m.cladding = "panel"
     base, floors = 5.0, 7
     body = [(-7.0, -6.2), (4.2, -6.2), (7.0, -3.4), (7.0, 6.8), (-7.0, 6.8)]
     fin = Finish("smooth", 0xD5DADB)
@@ -507,6 +508,7 @@ def factory(m):
 
 def plant(m):
     """A steel-clad hall with tanks, ducts and a loading dock."""
+    m.cladding = "panel"
     clad, blue = Finish("corrugated", 0xD3D8D8), Finish("corrugated", 0x3F6F93)
     x, y, w, d, high = -2.2, 1.0, 10.8, 12.4, 7.6
     body = rect(x, y, w, d)
@@ -602,7 +604,7 @@ def clinic(m):
         m.post(p.x, p.y, 0, 3.0, 0.16, STEEL)
     # Sign tower with a cross on each side.
     tx, ty, tall = 6.5, -1.6, 11.4
-    m.slab(rect(tx, ty, 1.9, 1.9), 0, tall, white, GREEN)
+    m.slab(rect(tx, ty, 1.9, 1.9), 0, tall, white._replace(material="panel"), GREEN)
     m.far.append(("wall", tx, ty, 1.9, 1.9, 0, tall))
     for f in sides(tx, ty, 1.9, 1.9):
         cross(m, f, 0, tall - 1.3, 1.5, 0)
@@ -655,7 +657,7 @@ def hospital(m):
     # The lift core rises past the roof and carries the cross.
     lift = rect(-4.6, -3.4, 3.6, 2.6)
     high = top + 4.2
-    m.slab(lift, base, high, white, DECK)
+    m.slab(lift, base, high, white._replace(material="panel"), DECK)
     m.far.append(("wall", -4.6, -3.4, 3.6, 2.6, base, high))
     f0, f1, _, f3 = edges(lift)
     m.glazing(f0.moved(n=0.05), -0.7, 0.7, base + 0.6, top, 0, 1, floors, DARK, rooms=1)

@@ -49,7 +49,9 @@ CLAY = Finish("tiles.roof")
 SLATE = Finish("slate", 0x59636C)
 COPPER = Finish("seam", 0x5F9A86)
 ZINC = Finish("seam", 0x868F94)
-DECK = Finish("gravel", 0xA29D93)
+DECK = Finish("felt", 0xA29D93)
+# Flat roofs of a town are not all of one batch.
+DECKS = [DECK, *(Finish("felt", c) for c in (0x8B9297, 0xB7B3A9, 0x7E7871))]
 PAVING = Finish("paving", 0xBDB5A4)
 HEDGE = Finish("leaves", 0x5C7F33)
 SHRUB = Finish("leaves", 0x6F9140)
@@ -86,6 +88,8 @@ COURSES = {
     "concrete": 1.2,
     "ceramic": 0.05,
     "cast": 3.0,
+    "painted": 1.5,
+    "panel": 0.75,
 }
 
 
@@ -196,6 +200,9 @@ class Model:
         self.far = []
         # What the client puts here from its own models: see `mark`.
         self.marks = []
+        # What broad walls are covered with where a design says `smooth`:
+        # `painted` render with grooves, or metal `panel`.
+        self.cladding = "painted"
         # What the object is called in the file, for a piece of a stack.
         self.label = ""
         self.random = random.Random(name)
@@ -207,6 +214,23 @@ class Model:
         self.marks.append((what, x, y, z, turn))
 
     # Faces and solids
+
+    def broad(self, finish, w, h):
+        """The finish for a wall this large. Plain paint is for slim parts: a
+        wall of it has nothing to look at and makes a building a bare box."""
+        base, dot, kind = finish.material.partition(".")
+        # A band all along a front shows its joints as well. A car does not.
+        slim, long = sorted((w, h))
+        if base != "smooth" or finish == INSIDE or slim < 0.7 or (slim < 1.3 and long < 4):
+            return finish
+        return finish._replace(material=self.cladding + dot + kind)
+
+    def courses(self, base):
+        """Whole courses fill a storey, so they run on over a joint. How much
+        closer that lays them."""
+        if not self.rise or base not in COURSES:
+            return 1.0
+        return max(1, round(self.rise / COURSES[base])) * COURSES[base] / self.rise
 
     def mesh(self, points, faces, finish, smooth=False, uv=None, colour=None, clad=False):
         """`clad` keeps timber boards upright, as on a wall. Elsewhere their
@@ -227,11 +251,14 @@ class Model:
         ring = [(x, y, z) for z in (low, high) for x, y in footprint]
         walls = [(i, (i + 1) % count, count + (i + 1) % count, count + i) for i in range(count)]
         run, uv = 0.0, []
-        scale = METRES[side.material.split(".")[0]]
+        around = sum((Vector(b) - Vector(a)).length for a, b in zip(footprint, footprint[1:] + footprint[:1]))
+        side = self.broad(side, around / 4, high - low)
+        base = side.material.split(".")[0]
+        scale, up = METRES[base], METRES[base] / self.courses(base)
         for i in range(count):
             size = (Vector(footprint[(i + 1) % count]) - Vector(footprint[i])).length
             a, b = run / scale, (run + size) / scale
-            uv.append([(a, low / scale), (b, low / scale), (b, high / scale), (a, high / scale)])
+            uv.append([(a, low / up), (b, low / up), (b, high / up), (a, high / up)])
             run += size
         self.mesh(ring, walls, side, smooth, uv)
         if top:
@@ -249,6 +276,7 @@ class Model:
         """A block on a wall, without the hidden face against it."""
         if sorted((u1 - u0, v1 - v0, n1 - n0))[1] < 1.3:
             finish = small(finish)
+        finish = self.broad(finish, u1 - u0, v1 - v0)
         p = lambda u, v, n: f.at(u, v, n)
         self.face([p(u0, v0, n1), p(u1, v0, n1), p(u1, v1, n1), p(u0, v1, n1)], finish)
         self.face([p(u0, v1, n1), p(u1, v1, n1), p(u1, v1, n0), p(u0, v1, n0)], finish)
@@ -367,6 +395,7 @@ class Model:
 
     def wall(self, f, u0, u1, v0, v1, finish, holes=(), n=0.0):
         """A panel with openings, cut so that vertex shading stays local."""
+        finish = self.broad(finish, u1 - u0, v1 - v0)
 
         def cuts(low, high, inner):
             marks = sorted({low, high, *(round(c, 5) for c in inner if low < c < high)})
@@ -609,8 +638,18 @@ class Model:
     # Roofs
 
     def flat_roof(self, footprint, z, wall, high=0.9, coping=WHITE, deck=DECK, thick=0.28):
-        """A deck behind a parapet."""
+        """A deck behind a parapet, with vents and a cable run along its foot."""
         inner = offset(footprint, -thick)
+        if deck == DECK:
+            deck = random.Random(self.name).choice(DECKS)
+            for f in edges(footprint)[2:4]:
+                if f.half < 2.5:
+                    continue
+                run = f.moved(v=z + 0.15, n=-thick)
+                self.bar(run, 0.6 - f.half, f.half - 0.6, 0.06, 0.16, -0.3, -0.2, STEEL, back=True)
+                for u in (-0.55, 0.62):
+                    p = run.at(u * f.half, 0, -0.62)
+                    self.lathe(p.x, p.y, [(0.09, p.z), (0.09, p.z + 0.42), (0.19, p.z + 0.42), (0.16, p.z + 0.58), (0, p.z + 0.62)], STEEL, 8)
         self.slab(footprint, z, z + high, wall)
         self.slab(inner[::-1], z + 0.15, z + high, wall)
         self.face([(x, y, z + 0.15) for x, y in inner], deck)
@@ -901,10 +940,8 @@ class Model:
                     if not wall and abs(way.dot(u)) > abs(way.dot(v)):
                         u, v = v, -u
                 scale = METRES[base]
-                if self.rise and base in COURSES and v.z > 0.7:
-                    # Whole courses fill a storey, so they run on over a joint.
-                    count = max(1, round(self.rise / COURSES[base]))
-                    v = v * (count * COURSES[base] / self.rise)
+                if v.z > 0.7:
+                    v = v * self.courses(base)
                 at = [
                     (self.points[i].dot(u) / scale, self.points[i].dot(v) / scale)
                     for i in polygon.vertices
@@ -934,13 +971,14 @@ class Stack:
     def __init__(self, name):
         self.name, self.pieces = name, []
         self.ground = self.floor = 0.0
+        self.cladding = "painted"
 
     def heights(self, ground, floor):
         self.ground, self.floor = ground, floor
 
     def piece(self, label):
         out = Model(f"{self.name} {label}")
-        out.label = label
+        out.label, out.cladding = label, self.cladding
         out.rise = {"base": self.ground, "top": 0.0}.get(label, self.floor)
         self.pieces.append(out)
         return out

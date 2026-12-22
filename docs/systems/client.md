@@ -323,7 +323,7 @@ chunks near a change of land use.
 
 The [catalog](../../apps/client/src/models.rs) reads our 62
 [models](../../assets/README.md#buildings) once at startup
-([ADR 0031](../adr/0031-own-building-models.md)). They share 19 textures with the
+([ADR 0031](../adr/0031-own-building-models.md)). They share 23 textures with the
 roads, lawns and trees. Taller buildings are piled up from a ground
 floor, versions of a typical floor and a roof
 ([ADR 0033](../adr/0033-stacked-buildings-and-companies.md)).
@@ -452,6 +452,26 @@ machine and settings below but with 270 frames. The runs of each kind agree with
 | Term centre, 256 vehicles | 79 / 129 | 44.48 / 51.31 | 44.66 / 51.23 |
 
 Vehicles cost about 0.2 ms, which is within the noise. Their models take about 4 MiB of GPU memory.
+
+### Walls and roofs
+
+On 22 December 2026 two runs each of `main` at `c889ee2` and of the same with
+[detailed walls and roofs](../adr/0036-walls-and-roofs-with-detail.md), in turn, at
+1600 × 900 and `High` on a GeForce RTX 5060 Laptop GPU with Vulkan. The faster
+run of each:
+
+| View | Before p50 / p95 (ms) | After p50 / p95 (ms) |
+| --- | ---: | ---: |
+| Close-up | 9.90 / 10.51 | 9.82 / 10.58 |
+| District | 10.19 / 11.37 | 11.21 / 12.10 |
+| Border | 4.77 / 5.33 | 4.69 / 5.35 |
+| Whole map | 2.73 / 2.98 | 2.75 / 3.02 |
+| Town | 9.29 / 12.31 | 9.23 / 9.60 |
+| Term centre | 11.94 / 12.95 | 11.92 / 12.97 |
+| Term town | 7.75 / 8.96 | 7.76 / 9.21 |
+
+Draws are the same. The other run before the change took 11.15 ms in the district
+view, so these differences are noise. GPU memory rose by 8 MiB.
 
 ### Storeys and textures
 

@@ -3,7 +3,7 @@
 ## Buildings
 
 Graphics owns the building models in [runtime/buildings](runtime/buildings/):
-62 GLBs and 20 [materials](runtime/buildings/textures/), all made by our own
+62 GLBs and 23 [materials](runtime/buildings/textures/), all made by our own
 [scripts](../tools/buildings) ([ADR 0031](../docs/adr/0031-own-building-models.md),
 [ADR 0033](../docs/adr/0033-stacked-buildings-and-companies.md),
 [ADR 0035](../docs/adr/0035-open-ground-on-empty-lots.md)).
@@ -32,7 +32,8 @@ picture of each, and the third saves a `.blend` file to open in Blender. The
 build fails if a design leaves its 16 m lot or has more than 65,535 vertices.
 
 To add a design, write a function in one of the files and add it to that
-file's `DESIGNS`. Metres are the unit and the front faces -Y. Give it at least one
+file's `DESIGNS`. Metres are the unit and the front faces -Y. A broad wall that asks for `smooth` gets the
+design's `cladding`, `painted` unless you set `panel` ([ADR 0036](../docs/adr/0036-walls-and-roofs-with-detail.md)). Give the design at least one
 `core`, which also makes its shape from afar. A building of several heights goes in
 `STACKS` instead: call `heights`, then make a `base`, some `floors` and a `top`,
 each from height zero. Then add a line to `designs!` in

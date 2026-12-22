@@ -39,6 +39,9 @@ METRES = {
     "grass": 5.0,
     "asphalt": 5.0,
     "sprigs": 1.0,
+    "painted": 3.0,
+    "panel": 3.0,
+    "felt": 4.0,
 }
 
 Y, X = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
@@ -115,16 +118,38 @@ def hue(value, warm):
 # Each recipe returns linear colour, height in metres, roughness and tint mask.
 
 
+def drips(seed, high=70, long=14):
+    """Where rain has run down a wall: narrow, upright and only here and there."""
+    return step(0.60, 0.98, spectrum(seed, 3, high, 0.6, (1, long))) * step(0.35, 0.8, spectrum(seed + 1, 1, 5))
+
+
+def cracks(seed, count, wide=1.3):
+    """Hairlines along the edges of large cells, broken up."""
+    near, second, _ = cells(count, seed)
+    wander = 7 * (spectrum(seed + 1, 5, 70, 0.8) - 0.5)
+    return (1 - step(0.2, wide, np.abs(second - near + wander))) * step(0.55, 0.75, spectrum(seed + 2, 1, 6))
+
+
 def smooth():
-    v = 0.97 + 0.06 * spectrum(1, 1, 6)
-    return grey(v), 0.0004 * spectrum(2, 20, 120, 0.4), 0.42 + 0.1 * spectrum(3, 2, 20), 1.0
+    """Paint on metal or timber, for slim parts: brush marks and a few scuffs."""
+    brush, patch = spectrum(1, 8, 200, 0.5, (1, 6)), spectrum(3, 1, 12)
+    scuff = step(0.90, 0.99, spectrum(4, 10, 160, 0.5))
+    v = 0.94 + 0.09 * patch + 0.07 * (brush - 0.5) - 0.12 * scuff
+    return grey(v), 0.0006 * brush, 0.40 + 0.12 * patch + 0.2 * scuff, 1.0
 
 
 def plaster():
-    fine, patch = spectrum(11, 30, 230, 0.3), spectrum(12, 1, 7)
-    runs = spectrum(13, 2, 60, 0.8, (1, 9))
-    v = 0.92 + 0.08 * patch + 0.09 * fine - 0.05 * step(0.62, 1.0, runs)
-    return hue(v, 0.02 * (patch - 0.5)), 0.004 * fine + 0.003 * patch, 0.88 + 0.08 * fine, 1.0
+    """Trowelled render: sweeps of the trowel, mended patches and hairlines."""
+    fine, sweep = spectrum(11, 40, 240, 0.2), spectrum(12, 4, 44, 0.9, (1, 1.8))
+    broad = spectrum(14, 1, 5)
+    # A few places were mended with a mix that dried to another tone.
+    near, second, index = cells(16, 15)
+    mend = (np.random.default_rng(16).random(16)[index] > 0.80) * step(1.0, 5.0, second - near + 6 * (sweep - 0.5))
+    crack, run = cracks(17, 9), drips(13)
+    v = 0.90 + 0.06 * broad + 0.15 * (sweep - 0.5) + 0.12 * (fine - 0.5)
+    v = v * (1 - 0.07 * mend) * (1 - 0.34 * crack) * (1 - 0.12 * run)
+    height = 0.0035 * fine + 0.010 * sweep + 0.002 * mend - 0.004 * crack
+    return hue(v, 0.02 * (broad - 0.5) + 0.03 * run), height, 0.86 + 0.1 * fine, 1.0
 
 
 def brick():
@@ -211,13 +236,20 @@ def slate():
 
 
 def seam():
+    """Standing seams with a cross lap in each sheet, higher in one than the next."""
     w = SIDE / 4
-    u = (X % w) / w
+    sheet = np.floor(X / w).astype(int)
+    u = X / w - sheet
+    # The rib runs at the joint between two sheets, half a sheet from the edge.
+    pan = np.floor((X + w / 2) / w).astype(int) % 4
     rib = 1 - step(0.018, 0.034, np.abs(u - 0.5))
-    pan, runs = spectrum(81, 1, 6), spectrum(82, 2, 60, 0.9, (1, 10))
-    shade = 1 - 0.3 * (1 - step(0.03, 0.09, np.abs(u - 0.5))) * (1 - rib)
-    v = (0.94 + 0.08 * pan - 0.06 * runs) * shade + 0.1 * rib
-    return grey(v), 0.024 * rib + 0.003 * pan, 0.36 + 0.14 * runs, 1.0
+    lap = np.abs((Y - np.array([0.12, 0.62, 0.37, 0.87])[pan] * SIDE + SIDE / 2) % SIDE - SIDE / 2)
+    cross = (1 - step(0.6, 2.2, lap)) * (1 - rib)
+    bulge, runs = spectrum(81, 1, 7), drips(82)
+    tone = np.random.default_rng(84).random(4)[pan]
+    shade = 1 - 0.42 * (1 - step(0.03, 0.10, np.abs(u - 0.5))) * (1 - rib)
+    v = (0.86 + 0.13 * tone + 0.12 * (bulge - 0.5) - 0.12 * runs) * shade * (1 - 0.45 * cross) + 0.14 * rib
+    return grey(v), 0.024 * rib + 0.008 * bulge - 0.003 * cross, 0.34 + 0.2 * runs, 1.0
 
 
 def corrugated():
@@ -317,11 +349,75 @@ def ceramic():
 
 
 def cast():
-    """Concrete without panels, for columns, rails, planters and trims."""
+    """Concrete without panels, for columns, rails, planters and trims: the
+    lines of each pour, the holes that air left and marks of rain."""
     cloud, grain = spectrum(161, 1, 9), spectrum(162, 30, 240, 0.3)
-    pores = step(0.93, 0.99, spectrum(163, 40, 200, 0.2))
-    v = 0.88 + 0.13 * cloud + 0.07 * grain - 0.25 * pores
-    return hue(v, 0.02 * (cloud - 0.5)), 0.001 * grain - 0.002 * pores, 0.84, 1.0
+    near, _, index = cells(700, 163)
+    hole = np.random.default_rng(164).random(700)[index]
+    pores = 1 - step(0.5, 1.4, near / (0.6 + 2.2 * hole**3))
+    h = SIDE / 5
+    pour = Y / h + 0.03 * (spectrum(165, 1, 12, 1.0, (1, 4)) - 0.5)
+    line = 1 - step(0.004, 0.022, np.abs(pour - np.round(pour)))
+    layer = np.random.default_rng(166).random(5)[np.floor(pour).astype(int) % 5]
+    run = drips(167)
+    v = 0.84 + 0.14 * cloud + 0.10 * (grain - 0.5) + 0.07 * layer
+    v = v * (1 - 0.42 * pores) * (1 - 0.16 * line) * (1 - 0.14 * run)
+    return hue(v, 0.03 * (cloud - 0.5)), 0.001 * grain - 0.003 * pores - 0.002 * line, 0.84, 1.0
+
+
+def painted():
+    """The outside of flats: masonry paint over render, with a groove around
+    every panel of 3 by 1.5 m, and marks of rain below the grooves."""
+    fine, roller = spectrum(201, 50, 240, 0.2), spectrum(202, 6, 60, 0.8)
+    broad = spectrum(203, 1, 5)
+    edge, (tone, warm, _, _), _, down = bond(1, 2, 204, offset=0)
+    groove = 1 - step(1.6, 4.0, edge)
+    # Dust settles in a groove and rain draws it down the panel below.
+    run = drips(205, 90, 18) * (1 - 0.75 * step(0.0, 0.8, down)) + 0.35 * drips(208)
+    crack = cracks(211, 7, 1.1)
+    v = 0.88 + 0.09 * broad + 0.10 * (roller - 0.5) + 0.08 * (fine - 0.5) + 0.15 * tone
+    v = v * (1 - 0.64 * groove) * (1 - 0.26 * run) * (1 - 0.26 * crack)
+    height = 0.002 * fine + 0.003 * roller - 0.010 * groove - 0.002 * crack
+    return hue(v, 0.04 * (warm - 0.5) + 0.04 * run), height, 0.70 + 0.12 * fine, 1.0
+
+
+def panel():
+    """Metal cladding: sheets of 1.5 by 0.75 m over open joints. No sheet hangs
+    quite true or bulges like the next, so each catches the sky its own way."""
+    edge, (tone, warm, lean, tilt), across, down = bond(2, 4, 221, offset=0)
+    joint = 1 - step(1.6, 3.4, edge)
+    lip = (1 - step(3.4, 6.5, edge)) * (1 - joint)
+    bulge, brushed = spectrum(222, 2, 9), spectrum(223, 20, 200, 0.4, (1, 8))
+    px, py = np.minimum(across, 1 - across) * SIDE / 2, np.minimum(down, 1 - down) * SIDE / 4
+    fixing = 1 - step(1.0, 2.2, np.hypot(px - 11, py - 11))
+    run = drips(224, 80, 18)
+    v = (0.82 + 0.28 * tone + 0.06 * (bulge - 0.5) + 0.05 * (brushed - 0.5)) * (1 - 0.10 * run)
+    v = v * (1 - 0.72 * joint) * (1 + 0.10 * lip) * (1 - 0.4 * fixing)
+    height = 0.012 * (1 - joint) + 0.014 * (lean - 0.5) * across + 0.010 * (tilt - 0.5) * down + 0.006 * bulge - 0.001 * fixing
+    return hue(v, 0.04 * (warm - 0.5)), height, 0.30 + 0.12 * tone + 0.4 * joint, 1.0
+
+
+def felt():
+    """A flat roof: rolls of felt a metre wide, lapped and sealed, with mended
+    places, grit, and dark patches where water stood."""
+    w = SIDE / 4
+    roll = np.floor(X / w).astype(int)
+    across = X - roll * w
+    tones, ends = np.random.default_rng(231).random((2, 4))
+    end = np.abs((Y - ends[roll] * SIDE + SIDE / 2) % SIDE - SIDE / 2)
+    wave = 1.6 * (spectrum(232, 2, 24, 1.0) - 0.5)
+    lap = np.minimum(np.minimum(across, w - across) + wave, end + wave)
+    seal = 1 - step(1.2, 4.2, lap)
+    grit, broad = spectrum(233, 60, 250, 0.1), spectrum(234, 1, 5)
+    pool = step(0.50, 0.95, spectrum(235, 2, 24, 1.1))
+    patch = np.zeros((SIDE, SIDE))
+    for x, y, a, b in ((60, 90, 46, 30), (300, 210, 34, 52), (420, 420, 56, 28)):
+        near = np.maximum(np.abs(X - x) - a, np.abs(Y - y) - b) + wave
+        patch = np.maximum(patch, 1 - step(-1.0, 1.0, near))
+    v = 0.80 + 0.16 * tones[roll] + 0.16 * (grit - 0.5) + 0.12 * (broad - 0.5)
+    v = v * (1 - 0.42 * seal) * (1 - 0.18 * patch) * (1 - 0.13 * pool)
+    height = 0.002 * grit + 0.005 * seal + 0.004 * patch
+    return hue(v, 0.05 * (broad - 0.5)), height, 0.92 - 0.25 * seal - 0.1 * pool, 1.0
 
 
 def blades(seed, count, long, base):

@@ -5,7 +5,7 @@ GIWA = Finish("tiles", 0x454C52)
 PINEWOOD = Finish("wood", 0x7B4E30)
 PAPER = Finish("plaster", 0xF0EBDD)
 DAZZLE = Finish("smooth", 0x2F6A5C)
-GREEN_ROOF = Finish("smooth", 0x3F8F63)
+GREEN_ROOF = Finish("felt", 0x3F8F63)
 VILLA_BRICK = Finish("brick", 0x9C5440)
 GRANITE = Finish("stone", 0xC3BEB4)
 
@@ -204,6 +204,7 @@ def korea_shop(m):
 
 def korea_hall(m):
     """A sangga: classes, clinics and karaoke, each floor with its sign."""
+    m.cladding = "panel"
     w, d, y, floor, floors = 14.6, 11.6, 0.8, 3.45, 6
     top = floors * floor + 0.5
     body = rect(0, y, w, d)
@@ -349,6 +350,7 @@ def korea_brick(m):
 
 def korea_spire(m):
     """A tapering glass tower, split by a seam of light, with a media wall."""
+    m.cladding = "panel"
     y, base, floor, floors = 0.4, 5.2, 3.3, 14
     white, dark = Finish("smooth", 0xE8ECED), Finish("smooth", 0x55666F)
     m.yard(0, 0, 15.4, 15.2, Finish("paving", 0xB9B6AE), 0.1)
@@ -376,15 +378,16 @@ def korea_spire(m):
                     m.bar(f, u - 0.1, u + 0.1, v, v + h + 0.1, 0, 0.42, white, under=k <= 0)
     m.face([(a, b, top + 0.1) for a, b in plan(floors, -0.1)], DECK)
     # Two curved blades close over the roof and leave the seam open.
+    clad = white._replace(material="panel")
     crown = plan(floors)
     reach = max(p[0] for p in crown)
     for (a, b), (c, d) in zip(crown, crown[1:] + crown[:1]):
         high = [5.2 * (abs(x) / reach) ** 0.8 for x in (a, c)]
         p, q = Vector((a, b, top)), Vector((c, d, top))
         r, s = q + UP * max(high[1], 0.6), p + UP * max(high[0], 0.6)
-        m.face([p, q, r, s], white)
+        m.face([p, q, r, s], clad)
         inward = lambda t: Vector((t.x * 0.95, y + (t.y - y) * 0.95, t.z))
-        m.face([inward(q), inward(p), inward(s), inward(r)], white)
+        m.face([inward(q), inward(p), inward(s), inward(r)], clad)
         m.face([s, r, inward(r), inward(s)], white)
     m.far.append(("wall", 0, y, 2 * reach - 0.6, 1.8 * reach - 0.6, top, top + 3.0))
     m.cooler(-1.2, y, top + 0.1)
@@ -556,6 +559,7 @@ def korea_pilotis(s):
 def korea_officetel(s):
     """Studios over shops: a tight grid of windows in dark and light panels,
     and signs up to the second floor."""
+    s.cladding = "panel"
     floor, base = 2.9, 6.6
     s.heights(base, floor)
     w, d, y = 13.6, 10.6, 1.4
@@ -679,7 +683,7 @@ def korea_estate(s):
         for u in (-5.8, -1.9, 3.9):
             unit(m, back, u, 0.15)
         for f in (right, left):
-            m.wall(f, -d / 2, d / 2, 0, floor, white)
+            flank(m, f, floor, white, grey, (), (white, 2.6, d / 2), (-1.9,) if f is right else (2.1,), 0.18)
             m.bar(f, -d / 2, -d / 2 + 1.5, 0, floor, 0, 0.05, stripe, under=False)
             m.bar(f, -d / 2 + 1.7, -d / 2 + 2.0, 0, floor, 0, 0.05, stripe, under=False)
     m = s.top()
@@ -703,6 +707,7 @@ def korea_estate(s):
 def korea_highrise(s):
     """A landmark residence: three wings of glass around a core, white fins up
     to a glowing crown."""
+    s.cladding = "panel"
     floor, base = 3.0, 6.4
     s.heights(base, floor)
     cx, cy = 0.0, 0.6

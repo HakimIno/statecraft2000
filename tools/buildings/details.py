@@ -298,3 +298,24 @@ def cycles(m, x, y, count, step=0.72):
 def downpipe(m, f, u, floor, finish=INOX):
     m.tube([f.at(u, 0, 0.09), f.at(u, floor, 0.09)], 0.045, finish, 5)
     m.bar(f, u - 0.08, u + 0.08, floor * 0.5, floor * 0.5 + 0.05, 0, 0.14, finish, ends=False)
+
+
+def flank(m, f, floor, wall, trim, us=(), ribs=None, pipes=(), out=0.28):
+    """One storey of an end wall, which has no balconies: a ledge at the floor,
+    small windows under hoods, and pipes. `ribs` is a finish and the stretch of
+    wall it stands on. Nothing comes further `out` than the lot allows."""
+    with m.facade(f, 0, floor, wall) as g:
+        g.row(us, 1.15, Window(0.8, 0.95, cols=1, frame=INOX, sill=None))
+    if out > 0.2:
+        for u in us:
+            m.bar(f, u - 0.55, u + 0.55, 2.16, 2.23, 0, out, trim)
+            m.bar(f, u - 0.5, u + 0.5, 1.05, 1.15, 0, 0.12, trim)
+    m.bar(f, -f.half, f.half, -0.08, 0.08, 0, min(0.12, out), trim)
+    if ribs:
+        finish, low, high = ribs
+        count = max(2, round((high - low) / 0.95))
+        for k in range(count + 1):
+            u = low + 0.07 + (high - low - 0.14) * k / count
+            m.bar(f, u - 0.07, u + 0.07, 0.08, floor - 0.08, 0.04, min(0.18, out), finish, under=False)
+    for u in pipes:
+        downpipe(m, f, u, floor)

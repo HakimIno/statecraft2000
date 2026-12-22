@@ -39,6 +39,8 @@ const LEAVES: u32 = 12u;
 const GRASS: u32 = 17u;
 const ASPHALT: u32 = 18u;
 const SPRIGS: u32 = 19u;
+const PAINTED: u32 = 20u;
+const PANEL: u32 = 21u;
 
 // How a world point moves from pixel to pixel. Set first in a fragment
 // shader, so a texture can be read inside a branch.
@@ -375,9 +377,12 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
     // mip. Laid courses move on by whole bricks from floor to floor, or every
     // floor would show the same odd brick in the same place.
     let layer = i.finish.x;
-    let coursed = (layer >= 2u && layer <= 4u) || layer == 15u;
+    let coursed = (layer >= 2u && layer <= 4u) || layer == 15u || layer == PANEL;
     let rows = select(0.25, 1./3., layer == 4u);
-    let uv = i.uv + select(vec2(0.), vec2(0.5,rows)*floor(i.seed*23.), coursed);
+    var shift = select(vec2(0.), vec2(0.5,rows), coursed);
+    // One panel of painted render is as wide as the picture.
+    if layer == PAINTED { shift = vec2(0., 0.5); }
+    let uv = i.uv + shift*floor(i.seed*23.);
     // Half a mip sharper than the default. Anisotropy and MSAA hold it still.
     let base = textureSampleBias(albedo_ao,material_filter,uv,layer,-0.5);
     let detail = textureSampleBias(normal_rm,material_filter,uv,layer,-0.5);
