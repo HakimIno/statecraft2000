@@ -15,7 +15,30 @@ for `snapshot.map().land(cell)`. That lookup returns the sovereign owner and
 initial permission to build. A chunk can contain multiple nations. The current
 project reserves a cell and completed buildings record occupied cells on
 each nation. [Construction](construction.md) checks both layers at approval.
-Elevation belongs to the [client view](client.md#scene) only.
+
+## Ground
+
+A scenario takes its land from a baked map or from rectangles. With
+`map = "four_seas"` ([ADR 0038](../adr/0038-a-world-with-seas.md)) the
+[relief](../../crates/simulation/src/relief.rs) gives heights, water levels and owners.
+`snapshot.map().ground(cell)` tells what the ground allows:
+
+| Ground | Meaning |
+| --- | --- |
+| `Open` | Can be built on |
+| `Water` | A corner stands less than 0.3 m above the sea, lake or river |
+| `Steep` | Dry, but its corners differ by more than 3.2 m |
+| `Reserved` | Kept free by a rectangle of the scenario |
+
+Only `Open` counts as buildable. A nation's land total leaves out its waters. The
+rules read nothing else from the relief, and it never changes during a game. The
+[client](client.md#scene) draws the same heights and water.
+
+To change the map, edit
+[bake_map.rs](../../crates/simulation/examples/bake_map.rs), run
+`cargo run --release -p simulation --example bake_map -- PREVIEW.ppm` and look at the
+preview. It keeps the towns of the scenarios level and prints slopes that the client's
+camera could not follow.
 
 ## Local queries
 

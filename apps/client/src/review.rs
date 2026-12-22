@@ -224,7 +224,10 @@ mod tests {
             .filter(|k| {
                 !matches!(
                     k,
-                    VisualKey::Land { .. } | VisualKey::Selection | VisualKey::Tree
+                    VisualKey::Land { .. }
+                        | VisualKey::Water
+                        | VisualKey::Selection
+                        | VisualKey::Tree
                 )
             })
             .collect()

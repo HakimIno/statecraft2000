@@ -1,6 +1,8 @@
 // Everything that stands or lies in the scene. The globals and the light come
 // from `render/globals.wgsl` and `render/light.wgsl`, joined in front of this.
-@group(0) @binding(1) var<storage, read> heights: array<f32>;
+// The ground at each corner of a cell, and the level of water there. Matches
+// `terrain::GRID`.
+@group(0) @binding(1) var<storage, read> heights: array<vec2<f32>>;
 // One shape of the road surface. Matches `Shape` in `roads/surface.rs`, which
 // tells what the numbers mean.
 struct Shape {
@@ -706,11 +708,16 @@ fn fs_person(i: PersonOut) -> @location(0) vec4<f32> {
     return vec4(air(i.color*light(n, i.world), i.world), 1.);
 }
 
-fn elevation(cell: vec2<i32>) -> f32 {
+fn levels(cell: vec2<i32>) -> vec2<f32> {
     let q = clamp(cell, vec2(0), vec2(1000));
     return heights[q.y * 1001 + q.x];
 }
 
+fn elevation(cell: vec2<i32>) -> f32 { return levels(cell).x; }
+
+const WATER: u32 = 3u;
+
+// Land and water carry in `local.x` how far they lie above the other.
 // Each merged rectangle covers at most one chunk, and a turned one is cut out of
 // the cells that it touches. Use the same world grid on either side of a chunk
 // seam. Extra vertices collapse onto the far edge.
@@ -723,26 +730,19 @@ fn vs_ground(v: VertexIn) -> VertexOut {
     let hi = ceil((v.center.xz + reach) / 16.);
     let cell = min(lo + v.position.xz, hi);
     let p = vec2<i32>(cell);
-    let h = elevation(p);
+    let level = levels(p);
+    let kind = v.kind & 0xffffu;
+    if kind == WATER {
+        let pos = vec3(cell.x*16., level.y + v.center.y + v.half_size.y, cell.y*16.);
+        return vertex(v, pos, vec3(0.,1.,0.), vec3(level.y - level.x, 0., 0.));
+    }
+    let h = level.x;
     let dx = elevation(p-vec2(1,0)) - elevation(p+vec2(1,0));
     let dz = elevation(p-vec2(0,1)) - elevation(p+vec2(0,1));
     let pos = vec3(cell.x*16., h + v.center.y + v.half_size.y, cell.y*16.);
-    return vertex(v,pos,vec3(dx,32.,dz),turned(pos - v.center, -by));
-}
-
-fn river(p: vec2<f32>, base: vec3<f32>, scale: f32) -> vec3<f32> {
-    let bend = 20.*sin(p.x*0.008) + 8.*sin(p.x*0.021) + 4.*sin(p.x*0.031);
-    let mid = (floor(p.y / 8000.)+1.) * 8000.-80.;
-    let bank = abs(p.y - mid - bend) - 36. - 6.*sin(p.x*0.012)
-        + 5.*(noise(p*0.08)-0.5) + 1.5*(noise(p*0.45)-0.5);
-    let flow = p - vec2(g.forward.w * 1.4, 0.);
-    let ripples = mix(noise(flow*vec2(0.67,1.75)) + 0.6*noise(flow*vec2(0.13,0.6)),0.8,smoothstep(0.4,3.,scale));
-    let deep = mix(vec3(0.041,0.134,0.212), vec3(0.073,0.265,0.345),noise(p*0.014));
-    var water = mix(deep,vec3(0.15,0.48,0.43),smoothstep(-19.,1.,bank));
-    water += (ripples-0.8)*vec3(0.05,0.09,0.12) + 0.40*smoothstep(1.24,1.52,ripples);
-    water *= mix(vec3(0.57,0.69,0.77),vec3(1.),visibility(vec3(p.x,0.,p.y),vec3(0.,1.,0.)));
-    let beach = mix(vec3(0.69,0.63,0.41), base, smoothstep(0.,6.,bank));
-    return mix(water,beach,smoothstep(-1.1,0.35,bank));
+    let n = vec3(dx,32.,dz);
+    if kind == 1u || kind == 2u { return vertex(v, pos, n, vec3(level.x - level.y, 0., 0.)); }
+    return vertex(v,pos,n,turned(pos - v.center, -by));
 }
 
 fn landscape(i: VertexOut) -> vec3<f32> {
@@ -756,13 +756,16 @@ fn landscape(i: VertexOut) -> vec3<f32> {
     let grain = (noise(p*0.31) - 0.5) * (1.-smoothstep(0.9,5.,scale));
     let close = 1.-smoothstep(0.25,0.8,scale);
     let m = 0.47*broad + 0.34*grove + 0.19*clumps;
-    let alpine = smoothstep(350., 1000., i.world.y);
+    let alpine = smoothstep(150., 420., i.world.y);
     let meadow = mix(vec3(0.145,0.243,0.077),vec3(0.47,0.408,0.15),smoothstep(0.35,0.8,m));
     let woods = mix(vec3(0.018,0.086,0.064),vec3(0.095,0.18,0.069),clumps);
-    let forest = smoothstep(0.43,0.61, m + 0.13*alpine + 0.055*grain);
-    let rock = smoothstep(0.315,0.46,slope+0.053*grain+0.053*(grove-0.5));
+    let forest = smoothstep(0.43,0.61, m + 0.13*alpine + 0.55*slope*(1. - alpine) + 0.055*grain);
+    // Most mountainsides are wooded. Bare rock shows where it is steepest and
+    // where it is too cold for trees.
+    let bare = 0.13*smoothstep(210., 330., i.world.y);
+    let rock = smoothstep(0.41,0.56,slope+bare+0.05*grain+0.06*(grove-0.5)+0.05*(clumps-0.5));
     var c = mix(meadow, woods, forest * (0.72+0.28*smoothstep(1.,4.,scale)));
-    c = mix(c,vec3(0.36,0.31,0.235) * (0.68+clumps*0.75),rock);
+    c = mix(c,vec3(0.265,0.245,0.205) * (0.76+clumps*0.55),rock);
     c *= 0.88 + 0.28*clumps + 0.32*grain;
     // Drier and lusher patches as wide as a few lots, with weeds in between.
     let seen = 1. - smoothstep(2.5, 5., scale);
@@ -781,21 +784,25 @@ fn landscape(i: VertexOut) -> vec3<f32> {
         if rock > 0.01 { turf = mix(turf, laid(p, GRAVEL, 6.), rock); }
         c *= mix(vec3(1.), turf, close);
     }
+    // Sand by the water, dark where it is wet.
+    let above = i.local.x;
+    let sandy = (1. - smoothstep(1.0, 2.5, above + 1.5*(clumps - 0.5) + 0.4*grain + 1.6*smoothstep(4., 14., i.world.y)))*(1. - 0.8*rock);
+    if sandy > 0. {
+        var sand = mix(vec3(0.43,0.36,0.235), vec3(0.54,0.47,0.33), noise(p*0.06))*(0.95 + 0.25*grain);
+        sand *= mix(0.60, 1., smoothstep(0.05, 0.55, above + 0.3*(clumps - 0.5)));
+        c = mix(c, sand, sandy);
+    }
+    // Snow lies on the tops, less where they are steep.
+    let snow = smoothstep(285., 350., i.world.y + 70.*(clumps - 0.5) + 14.*grain)*(1. - 0.75*smoothstep(0.36, 0.50, slope));
+    c = mix(c, vec3(0.80,0.84,0.90), snow);
     // Stronger light on the western ridges, cool fill in the valleys.
-    let hill = normalize(vec3(n.x*3.6,n.y,n.z*3.6));
+    let hill = normalize(vec3(n.x*2.3,n.y,n.z*2.3));
     c *= light(hill,i.world);
     let strategic = smoothstep(1.1,9.,scale);
-    let tint = mix(vec3(1.),0.18 + i.color.rgb*3.4,0.09 + strategic*0.83);
+    let tint = mix(vec3(1.),0.18 + i.color.rgb*3.4,(0.09 + strategic*0.42)*(1. - 0.7*max(snow, sandy)));
     c *= tint;
     c = mix(c, vec3(0.24,0.32,0.34), alpine * strategic * 0.21);
-    if i.kind == 2u {
-        c *= vec3(0.87,0.97,0.94);
-        let row = p.y - floor(p.y/8000.)*8000.;
-        if row >= 7840. {
-            let edge = smoothstep(0.,26.,min(row-7840.,8000.-row));
-            c = river(p,mix(c / tint, c * vec3(0.67,0.87,0.72),edge),scale);
-        }
-    }
+    if i.kind == 2u { c *= vec3(0.87,0.97,0.94); }
     return c;
 }
 
@@ -970,6 +977,12 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
     if missing(i.color) { return i.color; }
     if i.kind == 1u || i.kind == 2u {
         return vec4(air(landscape(i),i.world),1.);
+    }
+    if i.kind == WATER {
+        // It lies open, and must match the sea outside the map.
+        open_sky = 1.;
+        let vis = visibility(i.world, vec3(0.,1.,0.));
+        return vec4(air(sea(i.world, sounding(i.world.xz, i.local.x), vis), i.world), 1.);
     }
     if ground { return lot(i); }
     if i.kind == 64u { return road(i); }

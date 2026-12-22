@@ -9,7 +9,7 @@ use game_core::{
     commands::{Rejection, Sector, Service},
     grid::{Cell, CellUse},
 };
-use simulation::{DeveloperDecision, Snapshot, StructureId, StructureState};
+use simulation::{DeveloperDecision, Ground, Snapshot, StructureId, StructureState};
 
 /// What stands on a parcel. None where nothing does, and for the few old
 /// offices that have no building model.
@@ -44,8 +44,12 @@ pub fn lot(snapshot: &Snapshot, cell: Cell) -> Lot {
         None if matches!(parcel.planned, CellUse::Road | CellUse::RoadWorks) => Vec::new(),
         None => vec![t!("lot.vacant").into()],
     };
-    if !parcel.land.buildable {
-        facts.push(t!("lot.protected").into());
+    match snapshot.map().ground(cell) {
+        Ground::Open => {}
+        // Nothing is vacant about water or a mountainside.
+        Ground::Water => facts = vec![t!("lot.water").into()],
+        Ground::Steep => facts = vec![t!("lot.steep").into()],
+        Ground::Reserved => facts.push(t!("lot.protected").into()),
     }
     let (zone, kind) = match parcel.planned {
         CellUse::Road => (Some(t!("lot.road")), None),
@@ -266,7 +270,7 @@ mod tests {
             .unwrap()
             .snapshot();
         // An open lot in nation 1's town, and open country far from any job.
-        for (x, z, homes) in [(84, 84, 20), (200, 200, 2)] {
+        for (x, z, homes) in [(84, 84, 20), (220, 60, 2)] {
             let facts = lot(&s, Cell::new(x, z).unwrap()).facts;
             let line = format!("Suits a building of {homes} homes");
             assert!(facts.contains(&line), "{facts:?}");
@@ -274,5 +278,12 @@ mod tests {
         // A street suits none.
         let street = lot(&s, Cell::new(80, 98).unwrap()).facts;
         assert_eq!(street, ["Road"]);
+        // Nor does what nobody can build on, which says why instead.
+        for (x, z, why) in [
+            (2, 2, "Water"),
+            (200, 200, "Mountainside, too steep to build on"),
+        ] {
+            assert_eq!(lot(&s, Cell::new(x, z).unwrap()).facts, [why]);
+        }
     }
 }

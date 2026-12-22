@@ -25,6 +25,8 @@ pub enum VisualKey {
         palette: u8,
         buildable: bool,
     },
+    /// The sea, lakes and rivers of a chunk, in one sheet.
+    Water,
     Limestone,
     Steel,
     Balcony,

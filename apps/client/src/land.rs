@@ -5,12 +5,13 @@
 use crate::{
     roads::Roads,
     scene::{Instance, Layer, Piece, VisualKey, boxed},
+    terrain,
 };
 use game_core::{
     NationId,
     grid::{Area, CELL_METRES, CHUNK_COUNT, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse},
 };
-use simulation::{LandChunk, LandValueRules, Snapshot, WorldMap};
+use simulation::{Ground, LandChunk, LandValueRules, Snapshot, WorldMap};
 use std::{collections::HashMap, sync::Arc};
 
 const ZONE_TINT: (f32, f32) = (0.004, 0.02);
@@ -38,7 +39,9 @@ fn key(map: &WorldMap, nations: &[NationId], cell: Cell) -> VisualKey {
         .map_or(u8::MAX, |i| i as u8);
     VisualKey::Land {
         palette,
-        buildable: land.buildable,
+        // Water and slopes show for themselves. What a scenario reserves is
+        // to be seen by its colour.
+        buildable: map.ground(cell) != Ground::Reserved,
     }
 }
 
@@ -51,14 +54,25 @@ pub(crate) fn chunk_origin(chunk: usize) -> (u32, u32) {
 }
 
 /// Greedy merge: widen each unvisited run along X, then extend it along Z
-/// while every cell in the next row matches.
+/// while every cell in the next row matches. What lies deep under water shows
+/// nowhere, so it never splits a rectangle that all the rest agrees on.
 pub fn rectangles(map: &WorldMap, nations: &[NationId], chunk: usize) -> Vec<Rect> {
     let (ox, oz) = chunk_origin(chunk);
-    let keys: Vec<Option<VisualKey>> = (0..SIDE * SIDE)
-        .map(|i| {
-            let cell = Cell::new(ox + (i % SIDE) as u32, oz + (i / SIDE) as u32);
-            Some(key(map, nations, cell.expect("chunk inside map")))
-        })
+    let cells = (0..SIDE * SIDE).map(|i| {
+        let cell = Cell::new(ox + (i % SIDE) as u32, oz + (i / SIDE) as u32);
+        cell.expect("chunk inside map")
+    });
+    let keys: Vec<_> = cells
+        .map(|cell| (key(map, nations, cell), terrain::sunk(cell)))
+        .collect();
+    let mut seen = keys.iter().filter(|k| !k.1).map(|k| k.0);
+    let Some(first) = seen.next() else {
+        return Vec::new();
+    };
+    let one = seen.all(|k| k == first);
+    let keys: Vec<_> = keys
+        .iter()
+        .map(|&(key, _)| Some(if one { first } else { key }))
         .collect();
     merge(&keys)
 }
@@ -101,8 +115,17 @@ fn merge(keys: &[Option<VisualKey>]) -> Vec<Rect> {
 fn instances(map: &WorldMap, nations: &[NationId], chunk: usize) -> Arc<[Instance]> {
     let (ox, oz) = chunk_origin(chunk);
     let m = CELL_METRES as f32;
+    // One sheet of water for the whole chunk. The ground hides it where it is dry.
+    let water = terrain::wet(chunk).then_some(Rect {
+        x0: 0,
+        z0: 0,
+        x1: CHUNK_SIDE,
+        z1: CHUNK_SIDE,
+        key: VisualKey::Water,
+    });
     rectangles(map, nations, chunk)
         .into_iter()
+        .chain(water)
         .map(|r| {
             let x = |c: u32| (ox + c) as f32 * m;
             let z = |c: u32| (oz + c) as f32 * m;
@@ -379,23 +402,53 @@ mod tests {
                     for x in r.x0..r.x1 {
                         covered[z as usize * SIDE + x as usize] += 1;
                         let cell = Cell::new(ox + x, oz + z).unwrap();
-                        assert_eq!(r.key, key(map, nations, cell), "chunk {chunk}");
+                        let own = key(map, nations, cell);
+                        assert!(r.key == own || terrain::sunk(cell), "chunk {chunk}");
                     }
                 }
             }
-            assert!(
-                covered.iter().all(|&c| c == 1),
-                "chunk {chunk} gap or overlap"
-            );
+            for (i, &c) in covered.iter().enumerate() {
+                let i = i as u32;
+                let cell = Cell::new(ox + i % CHUNK_SIDE, oz + i / CHUNK_SIDE).unwrap();
+                let hidden = c == 0 && terrain::sunk(cell);
+                assert!(c == 1 || hidden, "chunk {chunk} gap or overlap at {cell:?}");
+            }
         }
         // About one rectangle per chunk, not one tile per cell.
         assert!(total < 2 * CHUNK_COUNT, "{total} rectangles");
     }
 
     #[test]
-    fn chunk_312_shows_the_four_way_border() {
-        let snapshot = Simulation::new(42).snapshot();
-        let rects = rectangles(snapshot.map(), snapshot.nations(), 312);
+    fn water_lies_where_the_map_has_it() {
+        let snapshot = Simulation::from_toml(simulation::TERM_SCENARIO, None)
+            .unwrap()
+            .snapshot();
+        let (map, nations) = (snapshot.map(), snapshot.nations());
+        let of = |chunk| instances(map, nations, chunk);
+        let water = |chunk| {
+            of(chunk)
+                .iter()
+                .filter(|i| i.key == VisualKey::Water)
+                .count()
+        };
+        // Open sea is one sheet, a coast has land beside it, and a plain none.
+        assert_eq!((of(624).len(), water(624)), (1, 1));
+        let chunk = |x, z| Cell::new(x, z).unwrap().chunk_address().0;
+        let coast = chunk(20, 100);
+        assert_eq!((of(coast).len(), water(coast)), (2, 1));
+        // The real borders and coasts of the whole map stay cheap to draw.
+        let all: usize = (0..CHUNK_COUNT).map(|c| of(c).len()).sum();
+        assert!(all < 2 * CHUNK_COUNT, "{all} rectangles and sheets");
+        assert_eq!(water(chunk(100, 100)), 0);
+    }
+
+    #[test]
+    fn both_nations_show_where_they_share_a_land_border() {
+        let snapshot = Simulation::from_toml(simulation::TERM_SCENARIO, None)
+            .unwrap()
+            .snapshot();
+        let chunk = Cell::new(210, 490).unwrap().chunk_address().0;
+        let rects = rectangles(snapshot.map(), snapshot.nations(), chunk);
         let keys: BTreeSet<_> = rects
             .iter()
             .map(|r| match r.key {
@@ -403,27 +456,8 @@ mod tests {
                 other => panic!("{other:?}"),
             })
             .collect();
-        // Nations 1 and 2 have their protected strip (rows 490..500) here.
-        // The strips of nations 3 and 4 lie at rows 990..1000, outside this chunk.
-        let expected = BTreeSet::from([
-            (0, true),
-            (0, false),
-            (1, true),
-            (1, false),
-            (2, true),
-            (3, true),
-        ]);
-        assert_eq!(keys, expected);
-        // Local cell (20, 20) is world cell (500, 500): all four owners touch it.
-        let corner: BTreeSet<_> = rects
-            .iter()
-            .filter(|r| (r.x0..=r.x1).contains(&20) && (r.z0..=r.z1).contains(&20))
-            .filter_map(|r| match r.key {
-                VisualKey::Land { palette, .. } => Some(palette),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(corner, BTreeSet::from([0, 1, 2, 3]));
+        // The mainland and the peninsula, and nothing that is reserved.
+        assert_eq!(keys, BTreeSet::from([(0, true), (2, true)]));
     }
 
     #[test]

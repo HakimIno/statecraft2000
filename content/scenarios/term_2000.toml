@@ -2,6 +2,8 @@
 # are in ticks. Population changes every 30 days.
 schema_version = 1
 seed = 42
+# Real ground: heights, water and borders. See content/maps.
+map = "four_seas"
 
 [permit_fee]
 initial_minor = 10000
@@ -675,53 +677,3 @@ developer_minor = 4200000
 supplier_minor = 650000
 households_minor = 14000000
 stock = { material = "construction_material", units = 1300 }
-
-# [x, z] in cells. Each rectangle includes min and excludes end.
-# Reserve a 10-cell strip along the southern edge of each territory.
-[[regions]]
-owner = 1
-min = [0, 0]
-end = [500, 490]
-buildable = true
-
-[[regions]]
-owner = 1
-min = [0, 490]
-end = [500, 500]
-buildable = false
-
-[[regions]]
-owner = 2
-min = [500, 0]
-end = [1000, 490]
-buildable = true
-
-[[regions]]
-owner = 2
-min = [500, 490]
-end = [1000, 500]
-buildable = false
-
-[[regions]]
-owner = 3
-min = [0, 500]
-end = [500, 990]
-buildable = true
-
-[[regions]]
-owner = 3
-min = [0, 990]
-end = [500, 1000]
-buildable = false
-
-[[regions]]
-owner = 4
-min = [500, 500]
-end = [1000, 990]
-buildable = true
-
-[[regions]]
-owner = 4
-min = [500, 990]
-end = [1000, 1000]
-buildable = false

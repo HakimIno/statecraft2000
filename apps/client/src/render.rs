@@ -168,6 +168,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Land {
                 buildable: false, ..
             } => 2,
+            VisualKey::Water => 3,
             VisualKey::Palm => 12,
             VisualKey::Paving => 7,
             VisualKey::Lawn => 14,
@@ -193,7 +194,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         VisualKey::Tree => 1,
         VisualKey::Palm => 5,
         VisualKey::Walker | VisualKey::Person { .. } => 7,
-        VisualKey::Land { .. } | VisualKey::Selection => 2,
+        VisualKey::Land { .. } | VisualKey::Water | VisualKey::Selection => 2,
         VisualKey::Lawn => 4,
         VisualKey::Paving => 6,
         VisualKey::ContactShadow | VisualKey::Preview => 9,
@@ -514,8 +515,8 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let heights = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("valley heights"),
-            contents: bytemuck::cast_slice(&terrain::GRID),
+            label: Some("ground and water"),
+            contents: bytemuck::cast_slice(terrain::GRID.as_slice()),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

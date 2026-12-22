@@ -29,6 +29,7 @@ and source link when a system acquires implementation details worth documenting.
 | Future units and logistics | [Military](agents/MILITARY.md) | [Vision](VISION.md), [order](contracts/SIMULATION_ORDER.md) |
 | Building models, textures and companies | [Graphics](agents/GRAPHICS.md) | [Build and add a design](../assets/README.md#buildings), [building models](systems/client.md#building-models), decisions on [models](adr/0031-own-building-models.md), [storeys and companies](adr/0033-stacked-buildings-and-companies.md) and [walls and roofs](adr/0036-walls-and-roofs-with-detail.md) |
 | Gardens, squares, markets and car parks on empty lots | [Graphics](agents/GRAPHICS.md) | [Open ground](systems/client.md#open-ground), [decision](adr/0035-open-ground-on-empty-lots.md) |
+| World map: coasts, rivers, heights, borders, baking a map | [Simulation](agents/SIMULATION.md), [Graphics](agents/GRAPHICS.md) | [World geometry](systems/world.md#ground), [scene](systems/client.md#scene), [decision](adr/0038-a-world-with-seas.md) |
 | How roads look, and where lots lie beside them | [Graphics](agents/GRAPHICS.md) | [Scene](systems/client.md#scene), [decision](adr/0037-roads-that-run-smoothly.md) |
 | Vehicle models and ambient traffic | [Graphics](agents/GRAPHICS.md) | [Build and add a vehicle](../assets/README.md#vehicles), [ambient life](systems/client.md#ambient-life), [decision](adr/0032-traffic-of-own-vehicles.md) |
 | Client, UI, visuals, terrain and picking | [Graphics](agents/GRAPHICS.md) | [Phase 7 brief](PHASE_7.md), [review client](systems/client.md), [views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
@@ -82,3 +83,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0035 • Open ground on empty lots](adr/0035-open-ground-on-empty-lots.md)
 - [0036 • Walls and roofs with something to see](adr/0036-walls-and-roofs-with-detail.md)
 - [0037 • Roads that run smoothly, and lots that face them](adr/0037-roads-that-run-smoothly.md)
+- [0038 • A world with seas, rivers and borders of its own](adr/0038-a-world-with-seas.md)

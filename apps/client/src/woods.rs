@@ -52,6 +52,11 @@ enum Cover {
     Meadow,
 }
 
+/// Metres above the water that sand and reeds reach.
+const SHORE: f32 = 2.6;
+/// South of this row it is warm enough for palms.
+const WARM: u32 = 530;
+
 /// What takes room from the woods in a chunk.
 #[derive(Clone, Copy)]
 pub struct Ground<'a> {
@@ -100,14 +105,20 @@ pub fn populate(
         if Some(cell) == selected {
             continue;
         }
-        // Forests follow broad waves and grow denser on the high ground.
+        // Forests follow broad waves and grow denser on the high ground, up to
+        // the line where it is too cold for them.
         let unit = CELL_METRES as f32;
-        let level = terrain::height(x as f32 * unit, z as f32 * unit);
+        let middle = [x, z].map(|v| (v as f32 + 0.5) * unit);
+        let level = terrain::height(middle[0], middle[1]);
+        let dry = terrain::freeboard(middle[0], middle[1]);
+        let cold = 250.0 + 70.0 * waves(x, z, 9);
         let wood = 0.50 * waves(x, z, 26)
             + 0.32 * waves(x, z, 11)
             + 0.18 * waves(x, z, 4)
             + (level * 0.0011).clamp(0.0, 0.2);
-        let cover = if !snapshot.map().land(cell).buildable && z % 500 >= 490 {
+        let cover = if dry < 0.8 || level > cold {
+            continue;
+        } else if dry < SHORE {
             Cover::Bank
         } else if lot == Lot::Town {
             Cover::Green
@@ -122,40 +133,31 @@ pub fn populate(
             grow(out, [x, z], cover, seed, all);
             continue;
         }
-        let offset = |n: u32| 4.0 + ((seed >> n) & 255) as f32 / 32.0;
-        let (cx, cz) = (x as f32 * unit + offset(8), z as f32 * unit + offset(16));
-        // Leave room for the rippled edge of the channel in boxes.wgsl.
-        let bend = 20.0 * (cx * 0.008).sin() + 8.0 * (cx * 0.021).sin() + 4.0 * (cx * 0.031).sin();
-        if (cz % 8000.0 - 7920.0 - bend).abs() < 49.0 {
+        // Beaches stay open but for a few palms in the warm south, and
+        // thicket elsewhere.
+        if seed % 100 >= 34 {
             continue;
         }
-        let palm = seed % 5 < 3;
-        let h = if palm { 10.5 } else { 6. } + (seed >> 24) as f32 / 32.0;
-        let r = (h * 0.38).min(4.0);
+        let offset = |n: u32| 4.0 + ((seed >> n) & 255) as f32 / 32.0;
+        let (cx, cz) = (x as f32 * unit + offset(8), z as f32 * unit + offset(16));
+        if terrain::freeboard(cx, cz) < 0.8 {
+            continue;
+        }
+        let warm = z > WARM;
+        let h =
+            if warm { 8.5 } else { 1.0 } + (seed >> 24) as f32 / if warm { 40.0 } else { 160.0 };
+        let r = if warm { (h * 0.38).min(4.0) } else { h * 0.95 };
         out.push(Instance {
             center: terrain::point(cx, cz),
             half: [r, h, r],
             turn: 0.0,
-            key: if palm {
+            key: if warm {
                 VisualKey::Palm
             } else {
                 VisualKey::Tree
             },
             layer: Layer::Opaque,
         });
-        // Keep the smaller understorey in the same unoccupied parcel.
-        for j in 0..3 {
-            let theta = (seed % 100) as f32 + j as f32 * 2.4;
-            let (s, c) = theta.sin_cos();
-            let radius = 1.0 + 0.6 * c.abs();
-            out.push(Instance {
-                center: terrain::point(cx + s * 2.2, cz + c * 2.2),
-                half: [radius, radius * (1.45 + 0.55 * s), radius],
-                turn: 0.0,
-                key: VisualKey::Tree,
-                layer: Layer::Opaque,
-            });
-        }
     }
     thin(out, first, roads, &built);
 }
@@ -191,8 +193,10 @@ fn grow(out: &mut Vec<Instance>, [x, z]: [u32; 2], cover: Cover, seed: u32, all:
         let turn = k as f32 * 2.1 + (seed & 7) as f32;
         let out_by = if trees > 1 && all { 5.0 } else { 0.0 };
         let (s, c) = turn.sin_cos();
+        // One for all strays farther, or a forest would show the grid.
+        let loose = if all { 6.0 } else { 15.0 };
         let at = |a: u32, middle: f32, way: f32, n: u32| {
-            (a as f32 + 0.5) * unit + way * middle + (part(n) - 0.5) * 6.0
+            (a as f32 + 0.5) * unit + way * middle + (part(n) - 0.5) * loose
         };
         let (cx, cz) = (at(x, out_by, c, 0), at(z, out_by, s, 8));
         let (h, r) = if bush {

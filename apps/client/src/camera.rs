@@ -47,9 +47,9 @@ const WIDE_ELEVATION: f32 = 60.0;
 const MIN_ELEVATION: f32 = 6.0;
 const MAX_ELEVATION: f32 = 84.0;
 const MAX_TILT: f32 = 40.0;
-/// Steepest descent of the baked valley per metre of horizontal travel,
+/// Steepest descent of the ground per metre of horizontal travel,
 /// with a margin over the grade limit of each triangle.
-const GRADE: f32 = 0.5;
+const GRADE: f32 = 0.88;
 /// The eye never goes lower than this above the ground beneath it.
 const CLEARANCE: f32 = 3.0;
 /// Easing rate of the drawn pose toward the goal, per second.

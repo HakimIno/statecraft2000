@@ -73,6 +73,8 @@ impl Palette {
         for key in [building, distant] {
             map.insert(key.material(), [1.0; 4]);
         }
+        // The shader paints water. The entry only marks it present.
+        map.insert(VisualKey::Water, srgb(0x2c5a72, 1.0));
         map.insert(VisualKey::Crane, srgb(0xe49f42, 1.0));
         map.insert(VisualKey::Paving, srgb(0xc7c5bb, 1.0));
         map.insert(VisualKey::Lawn, srgb(0x6f8f4e, 1.0));

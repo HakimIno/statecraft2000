@@ -69,8 +69,10 @@ fn first_playable_scenario_through_the_client() {
         })
         .collect();
     for palette in 0..4 {
-        assert!(land.contains(&(palette, true)) && land.contains(&(palette, false)));
+        assert!(land.contains(&(palette, true)));
     }
+    // The strips that this fixture reserves show where they lie on land.
+    assert!(land.contains(&(0, false)));
     // Opening homes and workplaces stand on the map and account for every slot and job.
     for &n in start.nations() {
         let (town, nation) = (start.town(n).unwrap(), start.nation(n).unwrap());

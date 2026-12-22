@@ -1,5 +1,5 @@
 use crate::{
-    Buildings, PermitFee, PermitRules, Project,
+    Buildings, PermitFee, PermitRules, Project, Relief,
     budget::{Budget, BudgetRules},
     business::{BusinessRules, Workplace, WorkplaceProject},
     developer::HousingRules,
@@ -33,6 +33,9 @@ struct Definition {
     #[serde(default)]
     milestones: Vec<crate::Milestone>,
     nations: [Nation; 4],
+    /// Real ground by name. Fixtures give rectangles instead.
+    map: Option<String>,
+    #[serde(default)]
     regions: Vec<Region>,
 }
 
@@ -198,7 +201,17 @@ impl Scenario {
                     .ok_or_else(|| format!("nation {id}: opening balance total overflow"))?;
             }
         }
-        let map = WorldMap::load(def.nations.each_ref().map(|n| n.id), &def.regions)?;
+        let ids = def.nations.each_ref().map(|n| n.id);
+        let map = match &def.map {
+            Some(_) if !def.regions.is_empty() => {
+                return Err("map: a named map has its own borders, so give no regions".into());
+            }
+            Some(name) => {
+                let relief = Relief::named(name).ok_or_else(|| format!("map: unknown {name}"))?;
+                WorldMap::of(ids, relief)?
+            }
+            None => WorldMap::load(ids, &def.regions)?,
+        };
         let zoning = def.zoning.as_ref();
         let towns = TownRules::build(def.town.as_mut(), &def.nations, &map, |nation, cell| {
             zoning.is_some_and(|z| z.zones_at_opening(nation, cell))

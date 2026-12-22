@@ -212,17 +212,77 @@ fn vs_sky(@builtin(vertex_index) i: u32) -> SkyOut {
     return SkyOut(vec4(p, 0., 1.), p);
 }
 
-// Muted country around the map, so the valley never floats in the sky.
-const OUTSIDE_HEIGHT: f32 = -30.;
+// The slope of small waves at a point: three sets that cross, each fading out
+// before it is smaller than a pixel.
+fn ripples(p: vec2<f32>, scale: f32) -> vec2<f32> {
+    var slope = vec2(0.);
+    let t = g.forward.w;
+    let ways = array<vec4<f32>, 3>(vec4(0.92, 0.39, 0.021, 1.9), vec4(-0.35, 0.94, 0.073, 1.3),
+                                   vec4(0.62, -0.78, 0.31, 0.8));
+    for (var k = 0; k < 3; k++) {
+        let w = ways[k];
+        let seen = 1. - smoothstep(0.10, 0.42, scale*w.z);
+        if seen <= 0. { continue; }
+        let turn = mat2x2<f32>(w.x, w.y, -w.y, w.x);
+        let q = turn*p*vec2(1., 0.55)*w.z + vec2(t*w.w*w.z, 0.);
+        let e = 0.12;
+        let a = noise(q);
+        let d = vec2(noise(q + vec2(e, 0.)) - a, noise(q + vec2(0., e)) - a)/e;
+        slope += (d*turn)*(0.045 + 0.035*f32(k))*seen;
+    }
+    return slope;
+}
+
+// Water with its bottom `depth` metres below: green over sand, blue where it is
+// deep, with the sky and the sun in it.
+fn sea(p: vec3<f32>, depth: f32, vis: f32) -> vec3<f32> {
+    let scale = scale_at(p);
+    let view = eye_direction(p);
+    let slope = ripples(p.xz, scale);
+    let n = normalize(vec3(-slope.x, 1., -slope.y));
+    let up = vec3(0.,1.,0.);
+    let broad = noise(p.xz*0.0016 + 0.3*noise(p.xz*0.006));
+    let deep = mix(vec3(0.010,0.052,0.092), vec3(0.016,0.080,0.118), broad);
+    var body = mix(vec3(0.225,0.300,0.215), vec3(0.036,0.180,0.190), 1. - exp(-max(depth, 0.)*0.75));
+    body = mix(body, deep, 1. - exp(-max(depth, 0.)*0.095));
+    var c = body*(ambient(up) + sunshine(up, vis));
+    // Far away the waves that a pixel holds blur what the water mirrors.
+    let rough = mix(0.10, 0.34, smoothstep(0.2, 6., scale));
+    var ray = reflect(-view, n);
+    ray = normalize(vec3(ray.x, max(ray.y, 0.03), ray.z));
+    let shine = min(sheen(0.02, rough, max(dot(n, view), 0.04)), 0.62);
+    var heaven = clear_sky(ray);
+    let puffs = clouds(ray);
+    heaven = mix(heaven, puffs.rgb*0.85, puffs.w*0.55*(1. - rough));
+    c = mix(c, heaven, shine*open_sky);
+    c += SUNLIGHT*g.sun.w*vis*min(glint(n, view, rough, 0.02), 6.)*0.55;
+    // Waves run up the shore and break.
+    let near = (1. - smoothstep(0.55, 1.25, depth))*(1. - smoothstep(0.02, 0.22, p.y))*(1. - smoothstep(2., 7., scale));
+    if near > 0. {
+        let run = sin(depth*8.5 + g.forward.w*0.75 + 5.*noise(p.xz*0.035));
+        let lace = noise(p.xz*0.55 + g.forward.w*0.10)*0.6 + noise(p.xz*1.7)*0.4;
+        let foam = near*smoothstep(0.35, 0.95, run*0.5 + 0.5 + 0.5*(lace - 0.5))*smoothstep(0.30, 0.62, lace + 0.25*near);
+        let line = 1. - smoothstep(0., 0.20, depth + 0.20*(lace - 0.4));
+        c = mix(c, vec3(0.80,0.84,0.84)*(ambient(up) + sunshine(up, vis)), clamp(0.6*max(foam, 0.6*line), 0., 1.));
+    }
+    return c;
+}
+
+// Metres to the bottom, with the open sea outside the map. It deepens on the
+// way to the edge, so that none shows.
+const OFFSHORE: f32 = 60.;
+fn sounding(p: vec2<f32>, depth: f32) -> f32 {
+    let edge = min(min(p.x, p.y), min(16000. - p.x, 16000. - p.y));
+    return mix(depth, OFFSHORE, 1. - smoothstep(0., 250., edge));
+}
 
 @fragment
 fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
     let dir = normalize(g.forward.xyz + g.right.xyz*(i.ndc.x - g.right.w) + g.up.xyz*i.ndc.y);
     var c = sky(dir);
-    if dir.y < 0. && g.eye.y > OUTSIDE_HEIGHT {
-        let p = g.eye.xyz + dir * ((OUTSIDE_HEIGHT - g.eye.y) / dir.y);
-        let land = vec3(0.085,0.115,0.07) * (0.8 + 0.4*noise(p.xz*0.0011));
-        c = air(land, p);
+    if dir.y < 0. && g.eye.y > 0. {
+        let p = g.eye.xyz - dir*(g.eye.y/dir.y);
+        c = air(sea(p, OFFSHORE, 1.), p);
     }
     return vec4(c, 1.);
 }

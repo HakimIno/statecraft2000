@@ -134,6 +134,9 @@ residential except where road runs.
   supplier's stock must refer to it. Treasury, developer, supplier and aggregate
   household balances are endowments in minor units. The opening cash total
   and each stock valuation must fit unsigned 64-bit arithmetic.
+- `map` names a baked map, of which `four_seas` is the only one. It gives every cell
+  its owner and ground. Without it, `[[regions]]` must cover the world. Giving both,
+  or an unknown name, is an error.
 - Each region assigns an owner and buildability to a rectangle of cells.
   Coordinates are [x, z] with inclusive min and exclusive end.
   See [world invariants](../systems/world.md).

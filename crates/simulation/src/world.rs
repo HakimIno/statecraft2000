@@ -1,4 +1,4 @@
-use crate::{Nation, Project};
+use crate::{Ground, Nation, Project, Relief};
 use game_core::{
     NationId, Tick,
     commands::{Rejection, RequestId},
@@ -73,7 +73,7 @@ const UNCLAIMED: u8 = u8::MAX;
 struct Chunk {
     // Slots index the immutable nation table. They never escape as public IDs.
     owners: [u8; CELLS_PER_CHUNK],
-    buildable: [bool; CELLS_PER_CHUNK],
+    ground: [Ground; CELLS_PER_CHUNK],
 }
 
 #[derive(Eq, PartialEq)]
@@ -93,6 +93,7 @@ impl std::fmt::Debug for WorldMap {
     }
 }
 
+/// Cells of a nation. On real ground its waters are left out.
 #[derive(Default, Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LandCounts {
     pub total: u32,
@@ -100,12 +101,55 @@ pub struct LandCounts {
 }
 
 impl WorldMap {
-    pub(crate) fn load(ids: [NationId; 4], regions: &[Region]) -> Result<Self, String> {
+    fn unclaimed() -> Box<[Chunk]> {
         let empty = Chunk {
             owners: [UNCLAIMED; CELLS_PER_CHUNK],
-            buildable: [false; CELLS_PER_CHUNK],
+            ground: [Ground::Reserved; CELLS_PER_CHUNK],
         };
-        let mut chunks = vec![empty; CHUNK_COUNT].into_boxed_slice();
+        vec![empty; CHUNK_COUNT].into_boxed_slice()
+    }
+
+    /// Real ground, with the borders and the water that its map gives.
+    pub(crate) fn of(ids: [NationId; 4], relief: &Relief) -> Result<Self, String> {
+        let mut chunks = Self::unclaimed();
+        let mut counts = [LandCounts::default(); 4];
+        // Few nations and many cells, so look each number up once.
+        let mut slots = [None; 256];
+        for (i, id) in ids.iter().enumerate() {
+            if let Ok(number) = u8::try_from(id.get()) {
+                slots[usize::from(number)] = Some(i);
+            }
+        }
+        for z in 0..CELLS_PER_SIDE {
+            for x in 0..CELLS_PER_SIDE {
+                let cell = Cell::new(x, z).expect("inside the map");
+                let number = relief.owner(cell);
+                let slot = slots[usize::from(number)]
+                    .ok_or_else(|| format!("map: land of an unknown nation {number}"))?;
+                let ground = relief.ground(cell);
+                let (chunk, offset) = cell.chunk_address();
+                chunks[chunk].owners[offset] = slot as u8;
+                chunks[chunk].ground[offset] = ground;
+                // A nation's waters are no land of its own to count.
+                if ground != Ground::Water {
+                    counts[slot].total += 1;
+                    counts[slot].buildable += u32::from(ground == Ground::Open);
+                }
+            }
+        }
+        if let Some(i) = counts.iter().position(|c| c.buildable == 0) {
+            return Err(format!("map: nation {} has no land", ids[i].get()));
+        }
+        Ok(Self {
+            ids,
+            chunks,
+            counts,
+        })
+    }
+
+    /// Rectangles, for fixtures that test rules by cell.
+    pub(crate) fn load(ids: [NationId; 4], regions: &[Region]) -> Result<Self, String> {
+        let mut chunks = Self::unclaimed();
         let mut counts = [LandCounts::default(); 4];
 
         for (i, region) in regions.iter().enumerate() {
@@ -127,7 +171,11 @@ impl WorldMap {
                         return Err(format!("regions[{i}]: overlapping claim at ({x}, {z})"));
                     }
                     data.owners[offset] = slot as u8;
-                    data.buildable[offset] = region.buildable;
+                    data.ground[offset] = if region.buildable {
+                        Ground::Open
+                    } else {
+                        Ground::Reserved
+                    };
                 }
             }
             let area = (x1 - x0) * (z1 - z0);
@@ -155,8 +203,14 @@ impl WorldMap {
         let data = &self.chunks[chunk];
         Land {
             owner: self.ids[data.owners[offset] as usize],
-            buildable: data.buildable[offset],
+            buildable: data.ground[offset] == Ground::Open,
         }
+    }
+
+    /// Why a cell can be built on or not.
+    pub fn ground(&self, cell: Cell) -> Ground {
+        let (chunk, offset) = cell.chunk_address();
+        self.chunks[chunk].ground[offset]
     }
 
     /// Position in the nation table of a validated owner.

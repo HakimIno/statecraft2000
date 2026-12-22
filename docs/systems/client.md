@@ -171,15 +171,16 @@ within the view distance. Detail is chosen per chunk from the metres per
 pixel at its nearest point that could be in view. Rebuilds follow snapshot,
 selection, visible chunks, their detail and outline steps of 25%.
 
-The client embeds a [fictional valley](../../assets/runtime/terrain/valley.r16)
-adapted from a Chiang Mai elevation sample. See the [source and offline
-build](../../assets/README.md#valley-terrain). Each scenario uses this relief.
-[Land](../../apps/client/src/land.rs) merges cells with equal territory and
-permissions. Each merged rectangle uses part of a shared 40 × 40 cell mesh.
-The [shader](../../apps/client/src/boxes.wgsl) tints land by nation and draws
-channels only on unbuildable ground in the two southern reserve strips.
-Rock, water, vegetation and elevation have no authority over land use or cost.
-Only the snapshot decides whether the player can build.
+Ground and water come from the [relief](world.md#ground) that the simulation plays on
+([ADR 0038](../adr/0038-a-world-with-seas.md)), and lie under every scenario.
+[Land](../../apps/client/src/land.rs) merges cells of one owner, so that most chunks are
+one rectangle of a shared 40 × 40 cell mesh. A chunk with water adds one sheet
+at the water's level, which the ground hides where it is higher. What lies deep under
+water is not drawn as land. The [shader](../../apps/client/src/boxes.wgsl) tints land by
+nation, lays sand by the water, bare rock where it is steep and snow on the peaks. It
+colours water by its depth, and draws open sea outside the map. Surf breaks only at sea level.
+Colours have no authority. Only the snapshot decides whether the player can build, and
+the inspector says when a lot is water or too steep.
 
 The renderer batches structures, trees, people, draped terrain and roads, translucent
 zones and previews, and contact shadows. Building bases extend
@@ -187,7 +188,7 @@ down from the highest parcel corner to the lowest. Above 0.4 m per pixel,
 construction collapses to a block with a scaffold band and loses its contact
 shadow. [Trees](../../apps/client/src/woods.rs) grow in forests that follow
 broad waves over the land, thin out at the edges and stand singly in meadows and between
-buildings. They clear occupied, planned, selected and [filled](#open-ground) parcels. From 0.9 m per
+buildings. None grow in water or above the tree line, and few on beaches. They clear occupied, planned, selected and [filled](#open-ground) parcels. From 0.9 m per
 pixel one tree stands for those of a lot, and at 2.5 m per pixel
 and beyond only the terrain shading represents forest. The selection ring
 grows outward with zoom.

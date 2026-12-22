@@ -138,10 +138,12 @@ name in a product name or suggest a link with Google.
 
 ## Valley terrain
 
-Graphics owns the [runtime height grid](runtime/terrain/valley.r16).
-The client embeds it at build time. The file holds 1,001 × 1,001 unsigned
+**No longer used by the game** since [ADR 0038](../docs/adr/0038-a-world-with-seas.md).
+The world now comes from [content/maps](../docs/systems/world.md#ground).
+
+The [height grid](runtime/terrain/valley.r16) holds 1,001 × 1,001 unsigned
 little-endian 16-bit heights in decimetres. Rows run north to south and
-columns west to east, 16 m apart. A clean checkout needs only the runtime grid.
+columns west to east, 16 m apart.
 
 The [offline baker](../tools/assets/terrain.cjs) reads a local 1,001 × 1,001
 grid in whole metres at `assets/source/heightmaps/chiang-mai/chiang-mai.r16`.
