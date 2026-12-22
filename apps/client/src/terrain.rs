@@ -65,14 +65,6 @@ pub fn point(x: f32, z: f32) -> Vec3 {
     [x, height(x, z), z]
 }
 
-/// Level building pad with the foot of the lowest slab sunk into the hillside.
-pub fn pad(x: f32, z: f32) -> (f32, f32) {
-    let heights = corners(axis(x).0, axis(z).0);
-    let low = heights.into_iter().fold(f32::INFINITY, f32::min);
-    let high = heights.into_iter().fold(f32::NEG_INFINITY, f32::max);
-    (low, high)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

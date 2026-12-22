@@ -192,19 +192,29 @@ pixel one tree stands for those of a lot, and at 2.5 m per pixel
 and beyond only the terrain shading represents forest. The selection ring
 grows outward with zoom.
 
-**Roads** are curves over square cells
-([roads](../../apps/client/src/roads.rs)). A road cell's shape follows from which
-neighbours are road: straight, a bend, a junction with rounded corners, or a dead
-end with room to turn. Bends that alternate read as one slanting road, which
-crosses the shared side at 45°. Neighbouring cells always agree on how the road
-crosses between them. Each cell is one small draped patch, and the shader finds
-tar, sidewalk, kerb and markings from the distance to the middle line. A road
-between places, with no town nearby, has gravel shoulders and edge lines instead
-of sidewalks. The simulation knows only which cells are road.
+**Roads** run smoothly over square cells
+([roads](../../apps/client/src/roads.rs),
+[ADR 0037](../adr/0037-roads-that-run-smoothly.md)). The simulation knows only which
+cells are road. The client works out the rest in this order:
 
-**Lots.** A house, a pair or a terrace stands on a lawn with
+| Step | What it finds |
+| --- | --- |
+| [net](../../apps/client/src/roads/net.rs) | Middle lines. Each cell moves its middle until the line through many cells is smooth |
+| [surface](../../apps/client/src/roads/surface.rs) | Legs, rounded kerbs and turning places, listed for every cell they touch |
+| [streams](../../apps/client/src/roads/streams.rs) | Who follows whom, for cars and walkers |
+| [plots](../../apps/client/src/roads/plots.rs) | Where the lots beside a road lie and which way they face |
+
+Each cell that a road touches is one small draped patch. The shader paints tar, sidewalk,
+kerb, lanes, crossings and stop lines on it from the listed shapes. A road
+between places, with no town nearby, has gravel shoulders and edge lines instead
+of sidewalks. Roads near each other form a group. When a road changes, only its group is
+worked out again, and chunks that come out the same keep what they had.
+
+**Lots.** A lot beside a road turns to face it and steps back from the tar and from
+other lots, so it may lie some metres off its cell. A house, a pair or a terrace
+stands on a lawn with
 a path to its street and often trees behind it. Other buildings stand on paving. Zone tints show only
-while a map tool is in hand.
+while a map tool is in hand and, like the land value map, follow the squares of the map.
 
 After solid geometry a full-screen pass fills the uncovered pixels with sky,
 and with muted country below the horizon around the map. Colour fades into the horizon with distance from
@@ -235,7 +245,8 @@ draws at `High`, others at `Light`. The client prints both at start.
 
 At near detail every road cell holds slots for two vehicles and two walkers, one
 each way ([city](../../apps/client/src/city.rs)). Streams of traffic are traced
-along the roads over the whole map and follow the same curves. A slot carries how
+along the roads over the whole map and follow the same curves. At a junction a stream
+stays on its road. A slot carries how
 its stream crosses the cell and its place in the stream, so one cell hands each
 mover on to the next. Streets get busier with the number of structures in the
 chunk. Where a stream ends, movers shrink out of sight.
@@ -256,7 +267,7 @@ An active project at near detail draws a foundation, floor slabs,
 columns, a core and scaffold. Built floors come from the view tick and the
 project's start and finish ticks. The size of its crew gives the planned height:
 two, five or twelve floors, with a crane above two. Only `StructureState::Completed` draws the
-finished block. Every structure stays inside its 16 × 16 m lot.
+finished block. Every structure stays inside its 16 × 16 m lot, which turns with its road.
 
 ## Scenarios
 
@@ -314,7 +325,8 @@ offers Select, Road, Zone homes, Zone shops, Zone industry, Unzone and,
 with public works, Clinic and Hospital. With a tool active, a left drag
 previews a rectangle and its release submits one governor command; arrows
 still pan and Esc returns to Select. Roads follow the longer side of the drag,
-one cell wide. The request list shows each command and its receipt, such as
+one cell wide. Select, Road, Clinic and Hospital take the road or lot drawn under the
+pointer, and zones take squares of the map. The request list shows each command and its receipt, such as
 `a new road must touch an existing road`. Zones
 draw as translucent tints while a tool is in hand. Roads and zones are remeshed only for
 chunks near a change of land use.
@@ -347,8 +359,8 @@ Every country also gets the round, twin and tall flats of Horizon Residences,
 two kinds of office, the works, the clinic and the hospital. Shops, halls and the
 few landmark offices are each country's own.
 
-Several styles of one size mix along a street by cell. The front faces a road
-beside the lot: south first, then east, north and west. A plinth levels the centred mesh over sloping
+Several styles of one size mix along a street by cell. The front faces the road
+that the lot [turned to](#scene). A plinth levels the centred mesh over sloping
 terrain. Each occupied model batch draws once per pass. From afar the few plain
 blocks stored with each model take its place, with the same wall and roof colours
 by lot. A click tests the model's own surface, so it passes beside a mast or over
@@ -472,6 +484,24 @@ run of each:
 
 Draws are the same. The other run before the change took 11.15 ms in the district
 view, so these differences are noise. GPU memory rose by 8 MiB.
+
+### Smooth roads
+
+On 22 December 2026 one run each of `main` at `78976cf` and of the same with
+[smooth roads](../adr/0037-roads-that-run-smoothly.md), in turn, at
+1600 × 900 and `High` on a GeForce RTX 5060 Laptop GPU with Vulkan. The last columns are the
+slowest rebuild of the scene, on the CPU, when a road or a building changes.
+
+| View | Before p50 / p95 (ms) | After p50 / p95 (ms) | Rebuild before (ms) | Rebuild after (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Close-up | 9.77 / 10.43 | 9.84 / 10.52 | 0.2 | 0.1 |
+| District | 10.37 / 11.56 | 10.89 / 12.35 | 0.1 | 0.1 |
+| Town | 11.78 / 12.94 | 11.72 / 12.49 | 3.9 | 9.9 |
+| Term centre | 11.84 / 13.56 | 11.79 / 12.61 | 9.7 | 13.4 |
+| Term town | 7.64 / 9.81 | 7.26 / 8.96 | 8.2 | 10.6 |
+
+Frames differ by no more than the noise between runs. GPU memory rose by at most 2 MiB.
+`Light` was not measured.
 
 ### Storeys and textures
 
@@ -627,8 +657,8 @@ far plane.
 
 A click casts a ray from the eye through the pointer. The camera finds the
 ground by stepping no further than the slope limit allows, then bisecting. A
-nearer structure box wins. Otherwise the ground point is converted to
-centimetres and then to a cell. Off-map points and the sky select nothing.
+nearer structure box wins. Otherwise it is the road or lot drawn at the ground
+point, which may lie off its own cell, or else the cell there. Off-map points and the sky select nothing.
 Selection is a parcel and persists across snapshots. Keys 1–9 and `[` `]`
 switch held snapshots. M frames the whole map.
 
@@ -655,15 +685,17 @@ building against none, the same snapshot as the command-line flag), refused
 and rejected panel requests that leave the session running, and the camera
 inset. For 7E the acceptance test repeats the playable scenario end to end.
 For step 16A the model tests load both GLBs, check generated triangle winding,
-materials, dropped interiors and lot fit for every facing. A street view of
+materials, dropped interiors and lot fit. A street view of
 the drawn opening town places its houses, terraces, shops and larger blocks inside
 their lots on the pads, each facing a road beside it. It checks that heights
 match the distant blocks and verifies the fallback without a catalog. Another
 scene builds a factory, a clinic and a hospital through governor commands and
 checks their models up close and their blocks from afar.
-For step 21 the [road tests](../../apps/client/src/roads.rs) check that
-neighbouring cells agree on how a road crosses between them and that every
-stream hands its cars on to the next cell. The
+For step 21 the [road tests](../../apps/client/src/roads.rs) check that a staircase of
+cells becomes a smooth road, that corners are round, that every
+stream hands its cars on to the next cell, that lots face their road and nearly all keep
+clear of roads and other lots, that a point belongs to the road or lot seen there, and
+that a new road changes only the chunks near it. The
 [traffic tests](../../apps/client/src/traffic.rs) follow every vehicle on the roads of
 `term_2000.toml` from one frame to the next.
 For step 15B the [menu tests](../../apps/client/src/menu.rs) check the one city on

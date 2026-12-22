@@ -70,8 +70,12 @@ impl Review {
         self.revision += 1;
         self.scene = scene::join(snapshot.tick(), &self.land, &self.params, self.selected);
         if let Some(area) = self.plan {
-            scene::preview(&mut self.scene, area);
+            scene::preview(&mut self.scene, &self.land.roads, area);
         }
+    }
+
+    pub fn roads(&self) -> &crate::roads::Roads {
+        &self.land.roads
     }
 
     pub fn land_value(&self) -> bool {

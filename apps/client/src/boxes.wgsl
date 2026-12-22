@@ -1,10 +1,20 @@
 // Everything that stands or lies in the scene. The globals and the light come
 // from `render/globals.wgsl` and `render/light.wgsl`, joined in front of this.
 @group(0) @binding(1) var<storage, read> heights: array<f32>;
+// One shape of the road surface. Matches `Shape` in `roads/surface.rs`, which
+// tells what the numbers mean.
+struct Shape {
+    ends: vec4<f32>,
+    more: vec4<f32>,
+    look: vec4<f32>,
+};
+@group(0) @binding(2) var<storage, read> shapes: array<Shape>;
 @group(2) @binding(0) var albedo_ao: texture_2d_array<f32>;
 @group(2) @binding(1) var normal_rm: texture_2d_array<f32>;
 @group(2) @binding(2) var material_filter: sampler;
 
+// The low half of `kind` tells what it is, and the high half how far it is
+// turned about the vertical. `half_size` is measured before the turn.
 struct VertexIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -21,15 +31,25 @@ struct VertexOut {
     @location(0) normal: vec3<f32>,
     @location(1) color: vec4<f32>,
     @location(2) world: vec3<f32>,
-    @location(3) local: vec3<f32>,
+    @location(3) local: vec3<f32>, // before the turn
     @location(4) @interpolate(flat) kind: u32,
     @location(5) @interpolate(flat) size: vec3<f32>,
     @location(6) @interpolate(flat) contact: f32,
+    @location(7) @interpolate(flat) turn: f32,
 };
 
-fn vertex(v: VertexIn, pos: vec3<f32>, n: vec3<f32>) -> VertexOut {
-    return VertexOut(g.view_proj * vec4(pos, 1.), n, v.color, pos, pos - v.center,
-                     v.kind, v.half_size, v.contact);
+fn vertex(v: VertexIn, pos: vec3<f32>, n: vec3<f32>, local: vec3<f32>) -> VertexOut {
+    return VertexOut(g.view_proj * vec4(pos, 1.), n, v.color, pos, local,
+                     v.kind & 0xffffu, v.half_size, v.contact, angle(v.kind));
+}
+
+fn angle(kind: u32) -> f32 { return f32(kind >> 16u)*(6.2831853/65536.); }
+
+// From the south toward the east. Matches `scene::turned`.
+fn turned(p: vec3<f32>, by: f32) -> vec3<f32> {
+    let s = sin(by);
+    let c = cos(by);
+    return vec3(p.x*c + p.z*s, p.y, p.z*c - p.x*s);
 }
 
 // Layers of the shared materials, in the order of `material_maps.rs`.
@@ -85,34 +105,10 @@ fn ground_at(p: vec2<f32>) -> f32 {
     return e + (1.-f.x)*(d-e) + (1.-f.y)*(b-e);
 }
 
-// The sides of a road cell: west, east, north, south.
-fn side(k: u32) -> vec2<f32> {
-    let s = select(-1., 1., (k & 1u) == 1u);
-    return select(vec2(s, 0.), vec2(0., s), k >= 2u);
-}
-
-struct Course {
-    at: vec2<f32>,  // metres from the cell centre
-    way: vec2<f32>, // unit direction of travel
-};
-
-// The middle line of a road from side `a` to side `b` at `t` in 0..1. It
-// crosses a side squarely, or at 45 degrees where the road slants, so it joins
-// the next cell without a corner. Matches `roads::Shape` and `roads::Hop`.
-fn course(a: vec2<f32>, b: vec2<f32>, slant_a: bool, slant_b: bool, t: f32) -> Course {
-    let turn = normalize(b - a);
-    let reach = select(4.4, 16./3., dot(a, b) < -0.5);
-    let p0 = a*8.;
-    let p3 = b*8.;
-    let p1 = p0 + reach*select(-a, turn, slant_a);
-    let p2 = p3 - reach*select(b, turn, slant_b);
-    let s = 1. - t;
-    return Course(s*s*s*p0 + 3.*s*s*t*p1 + 3.*s*t*t*p2 + t*t*t*p3,
-                  normalize(s*s*(p1-p0) + 2.*s*t*(p2-p1) + t*t*(p3-p2)));
-}
-
-// The low byte of a walker's kind is 41, and the high bits are a `roads::Hop`.
-// The client places vehicles itself.
+// The low byte of a walker's kind is 41. The next tell whether its stream begins
+// or ends here, and the high half which stream it is. In place of a box come the
+// ways from the start of a curve to its other two points, and metres along the
+// stream. The client places vehicles itself. Matches `render::walker`.
 struct Walk {
     at: vec2<f32>,  // on the ground
     way: vec2<f32>,
@@ -121,24 +117,29 @@ struct Walk {
     size: f32,      // zero out of sight
 };
 
-// Walkers of a stream keep their distance and take the same time for every
-// cell. A cell's place in the stream delays it, so a walker leaves one cell as
-// it enters the next. Ambient only: no simulated trips.
-fn walk(center: vec2<f32>, kind: u32, spacing: f32) -> Walk {
-    let hop = kind >> 8u;
-    let gap = max(spacing, 16.) / 16.;
-    let stream = f32((hop >> 20u) & 15u) + 16.;
-    let x = g.forward.w*1.3/16. + hash(vec2(stream, 3.))*gap - f32((hop >> 8u) & 4095u);
-    let id = floor(x / gap);
-    let t = x - id*gap;
-    let c = course(side(hop & 3u), side((hop >> 2u) & 3u),
-                   (hop & 16u) != 0u, (hop & 32u) != 0u, min(t, 1.));
-    let right = vec2(-c.way.y, c.way.x);
+// Walkers of a stream keep their distance. A cell knows how many metres of the
+// stream lie before it, so a walker leaves one cell as it enters the next.
+// Ambient only: no simulated trips.
+fn walk(v: ModelIn) -> Walk {
+    let stream = f32(v.kind >> 16u) + 16.;
+    let p = v.half_size.xz;
+    // Without a colour there is no curve to follow, but still someone there.
+    let bare = missing(v.color);
+    let b = select(v.color.xy, p*2., bare);
+    let length = select(v.color.z, max(distance(b, vec2(0.)), 1.), bare);
+    let x = g.forward.w*1.3 + hash(vec2(stream, 3.))*v.contact - v.half_size.y;
+    let id = floor(x / v.contact);
+    let into = x - id*v.contact;
+    let t = min(into/length, 1.);
+    // Matches `Hop::course`.
+    let way = normalize(p*(1. - t) + (b - p)*t);
+    let at = v.center.xz + 2.*t*(1. - t)*p + t*t*b;
+    let right = vec2(-way.y, way.x);
     // Where a stream begins or ends its walkers grow and shrink out of sight.
-    let start = select(1., smoothstep(0., 0.4, t), (hop & 64u) != 0u);
-    let end = select(1., smoothstep(0., 0.4, 1. - t), (hop & 128u) != 0u);
+    let start = select(1., smoothstep(0., 6., into), (v.kind & 256u) != 0u);
+    let end = select(1., smoothstep(0., 6., length - into), (v.kind & 512u) != 0u);
     let apart = 4.75 + 0.45*(hash(vec2(id, stream)) - 0.5);
-    return Walk(center + c.at + right*apart, c.way, x*16., id, select(0., start*end, t < 1.));
+    return Walk(at + right*apart, way, x, id, select(0., start*end, into < length));
 }
 
 struct Placed {
@@ -146,14 +147,16 @@ struct Placed {
     normal: vec3<f32>,
 };
 
+// A box before its turn, around its own middle.
 fn solid_position(v: VertexIn) -> Placed {
+    let kind = v.kind & 0xffffu;
     var q = v.position * v.half_size;
     var n = v.normal;
-    if v.kind >= 8u && v.kind <= 11u {
-        let t = select(v.position.z,v.position.x,v.kind>=10u);
-        q.y += select(-0.8,0.8,(v.kind & 1u)==1u)*t;
+    if kind >= 8u && kind <= 11u {
+        let t = select(v.position.z,v.position.x,kind>=10u);
+        q.y += select(-0.8,0.8,(kind & 1u)==1u)*t;
     }
-    if v.kind == 16u {
+    if kind == 16u {
         // A distant roof: the top closes to a ridge along the longer side.
         let across = v.half_size.x < v.half_size.z;
         if v.position.y > 0. {
@@ -163,19 +166,20 @@ fn solid_position(v: VertexIn) -> Placed {
         if across && abs(n.x) > 0.5 { n = normalize(vec3(n.x*v.half_size.y*2., half, 0.)); }
         if !across && abs(n.z) > 0.5 { n = normalize(vec3(0., half, n.z*v.half_size.y*2.)); }
     }
-    return Placed(v.center + q, n);
+    return Placed(q, n);
 }
 
 @vertex
 fn vs_caster(v: VertexIn) -> @builtin(position) vec4<f32> {
-    return sun_clip(solid_position(v).pos);
+    return sun_clip(v.center + turned(solid_position(v).pos, angle(v.kind)));
 }
 
 @vertex
 fn vs_main(v: VertexIn) -> VertexOut {
     let placed = solid_position(v);
-    var out = vertex(v, placed.pos, placed.normal);
-    if v.kind == 5u || v.kind == 6u || v.kind == 16u { out.contact = hash(v.center.xz); }
+    let by = angle(v.kind);
+    var out = vertex(v, v.center + turned(placed.pos, by), turned(placed.normal, by), placed.pos);
+    if out.kind == 5u || out.kind == 6u || out.kind == 16u { out.contact = hash(v.center.xz); }
     return out;
 }
 
@@ -193,13 +197,14 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
         let seed = i.contact;
         let detail = 1. - smoothstep(0.45, 2., scale_at(i.world));
         let homes = i.kind == 5u;
+        let side = turned(n, -i.turn);
         if n.y>0.5 {
             let edge = min(i.size.x - abs(i.local.x), i.size.z - abs(i.local.z));
             c = mix(vec3(0.20,0.23,0.25),vec3(0.68,0.66,0.60),fract(seed*5.3));
             c *= (0.84+0.14*noise(i.world.xz*2.1)) * (0.7+0.3*smoothstep(0.,0.86,edge));
         } else {
-            let width = select(i.size.x,i.size.z,abs(n.x)>0.5);
-            let u = select(i.local.x,i.local.z,abs(n.x)>0.5);
+            let width = select(i.size.x,i.size.z,abs(side.x)>0.5);
+            let u = select(i.local.x,i.local.z,abs(side.x)>0.5);
             let row = (i.local.y-i.size.y)/3.;
             let bay = (u/width + 1.) * select(3.,2.,homes);
             let uv = fract(vec2(bay,row));
@@ -227,9 +232,9 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
 
 // Models share an array of mipmapped materials. Each vertex carries its own
 // colour, how open it is to the sky, a texture layer and a surface class.
-// Instances hold the turned bounds' centre, a quarter turn in `kind`, the
-// floors below in `contact`, and the colours of walls, roof and accents as
-// 24-bit numbers in `color`.
+// Instances hold the centre of the bounds, their turn in the high half of
+// `kind`, the floors below in `contact`, and the colours of walls, roof and
+// accents as 24-bit numbers in `color`.
 struct ModelIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec4<f32>,
@@ -255,24 +260,15 @@ struct ModelOut {
     @location(7) @interpolate(flat) finish: vec2<u32>,
 };
 
-// Matches `Facing::rotate`: the front turns from +Z toward +X, -Z, -X.
-fn turn(p: vec3<f32>, k: u32) -> vec3<f32> {
-    switch k & 3u {
-        case 1u: { return vec3(p.z, p.y, -p.x); }
-        case 2u: { return vec3(-p.x, p.y, -p.z); }
-        case 3u: { return vec3(-p.z, p.y, p.x); }
-        default: { return p; }
-    }
-}
-
 @vertex
 fn vs_model_caster(v: ModelIn) -> @builtin(position) vec4<f32> {
-    return sun_clip(v.center + turn(v.position, v.kind));
+    return sun_clip(v.center + turned(v.position, angle(v.kind)));
 }
 
 @vertex
 fn vs_model(v: ModelIn) -> ModelOut {
-    let world = v.center + turn(v.position, v.kind);
+    let by = angle(v.kind);
+    let world = v.center + turned(v.position, by);
     let glass = v.finish.y == 4u;
     let shade = select(pow(v.shade.rgb, vec3(2.2)), v.shade.rgb, glass);
     var tint = vec4(1.);
@@ -286,7 +282,7 @@ fn vs_model(v: ModelIn) -> ModelOut {
     // Two floors of the same make have other rooms behind their windows.
     let seed = fract(hash(v.center.xz) + v.contact*0.618);
     let height = v.contact*3. + v.position.y + v.half_size.y;
-    return ModelOut(g.view_proj * vec4(world, 1.), turn(v.normal.xyz, v.kind), tint, world,
+    return ModelOut(g.view_proj * vec4(world, 1.), turned(v.normal.xyz, by), tint, world,
                     vec4(shade, v.shade.a), seed, height, v.uv, v.finish.xy);
 }
 
@@ -551,7 +547,7 @@ fn tree_vertex(v: ModelIn) -> TreeOut {
     var color = v.color.rgb;
     if !missing(v.color) {
         color = select(leaf_color(seed, v.center.xz), vec3(0.12,0.080,0.050), v.finish.x == 0u);
-        if v.kind == 12u && v.finish.x != 0u { color = vec3(0.105,0.185,0.045); }
+        if (v.kind & 0xffffu) == 12u && v.finish.x != 0u { color = vec3(0.105,0.185,0.045); }
     }
     return TreeOut(g.view_proj * vec4(world, 1.), normalize(vec3(n.x, v.normal.y, n.y)), color, world,
                    v.uv, v.shade.a, v.finish.x);
@@ -656,9 +652,9 @@ fn stay(center: vec2<f32>, pose: u32, turn: f32) -> Walk {
 fn person(v: ModelIn) -> PersonOut {
     let stays = (v.kind & 255u) == 42u;
     let pose = (v.kind >> 8u) & 3u;
-    var w = walk(v.center.xz, v.kind, v.contact);
-    if stays { w = stay(v.center.xz, pose, v.contact); }
-    let pick = hash(vec2(w.id, f32(v.kind >> 28u) + 16.));
+    var w: Walk;
+    if stays { w = stay(v.center.xz, pose, v.contact); } else { w = walk(v); }
+    let pick = hash(vec2(w.id, f32(v.kind >> 16u) + 16.));
     let tall = 0.92 + 0.15*fract(pick*31.7);
     var p = v.position;
     var n = v.normal.xyz;
@@ -710,24 +706,28 @@ fn fs_person(i: PersonOut) -> @location(0) vec4<f32> {
     return vec4(air(i.color*light(n, i.world), i.world), 1.);
 }
 
-// Each merged rectangle covers at most one chunk. Use the same world grid
-// on either side of a chunk seam. Extra vertices collapse onto the far edge.
 fn elevation(cell: vec2<i32>) -> f32 {
     let q = clamp(cell, vec2(0), vec2(1000));
     return heights[q.y * 1001 + q.x];
 }
 
+// Each merged rectangle covers at most one chunk, and a turned one is cut out of
+// the cells that it touches. Use the same world grid on either side of a chunk
+// seam. Extra vertices collapse onto the far edge.
 @vertex
 fn vs_ground(v: VertexIn) -> VertexOut {
-    let lo = floor((v.center.xz - v.half_size.xz) / 16.);
-    let hi = ceil((v.center.xz + v.half_size.xz) / 16.);
+    let by = angle(v.kind);
+    let across = abs(vec2(cos(by), sin(by)));
+    let reach = vec2(dot(v.half_size.xz, across), dot(v.half_size.zx, across));
+    let lo = floor((v.center.xz - reach) / 16.);
+    let hi = ceil((v.center.xz + reach) / 16.);
     let cell = min(lo + v.position.xz, hi);
     let p = vec2<i32>(cell);
     let h = elevation(p);
     let dx = elevation(p-vec2(1,0)) - elevation(p+vec2(1,0));
     let dz = elevation(p-vec2(0,1)) - elevation(p+vec2(0,1));
     let pos = vec3(cell.x*16., h + v.center.y + v.half_size.y, cell.y*16.);
-    return vertex(v,pos,vec3(dx,32.,dz));
+    return vertex(v,pos,vec3(dx,32.,dz),turned(pos - v.center, -by));
 }
 
 fn river(p: vec2<f32>, base: vec3<f32>, scale: f32) -> vec3<f32> {
@@ -799,109 +799,146 @@ fn landscape(i: VertexOut) -> vec3<f32> {
     return c;
 }
 
+// What the shapes of a cell tell about a point of the road.
 struct Track {
-    d: f32,    // metres from the middle line
-    u: f32,    // metres along it
-    out: f32,  // metres from the cell centre along the nearest arm of a junction
+    tar: f32,      // metres from the edge of the tar, negative on it
+    edge: f32,     // metres from the outer edge of the sidewalk or shoulder
+    over: u32,     // the class of road whose tar is nearest
+    beside: u32,   // the class whose border is nearest
+    aside: f32,    // metres from the nearest middle line, positive to its right
+    along: f32,    // metres along it
+    out: f32,      // metres past the junction, negative within it
+    ahead: f32,    // the junction lies behind the line's direction, or ahead
+    crossing: bool,
+    left: bool,    // traffic keeps to the left
+    round: bool,   // in a turning place
 };
 
-fn track(p: vec2<f32>, arms: u32, slants: u32) -> Track {
-    let count = countOneBits(arms);
-    let row = arms & 3u;
-    let column = arms >> 2u;
-    if arms == 3u { return Track(abs(p.y), p.x, 0.); }
-    if arms == 12u { return Track(abs(p.x), p.y, 0.); }
-    if count == 2u {
-        let a = side(row - 1u);
-        let b = side(column + 1u);
-        var best = Track(100., 0., 0.);
-        var last = a*8.;
-        for (var i = 1; i <= 8; i++) {
-            let next = course(a, b, (slants & 1u) != 0u, (slants & 2u) != 0u, f32(i)/8.).at;
-            let leg = next - last;
-            // The road goes on past the cell, or the edges of a slanting one
-            // would close in at every side.
-            let t = clamp(dot(p - last, leg)/dot(leg, leg),
-                          select(0., -8., i == 1), select(1., 9., i == 8));
-            let d = distance(p, last + leg*t);
-            if d < best.d { best = Track(d, (f32(i) - 1. + t)*1.55, 0.); }
-            last = next;
+const LEG: f32 = 0.;
+const CORNER: f32 = 1.;
+const COUNTRY: u32 = 1u;
+const WORKS: u32 = 2u;
+// Metres from the edge of the tar to the edge of the road, by class. Matches
+// `Class::border`.
+const BORDERS = array<f32, 3>(1.7, 0.75, 0.75);
+
+fn track(p: vec2<f32>, first: u32, count: u32) -> Track {
+    var k = Track(1e3, 1e3, 0u, 0u, 1e3, 0., 1e3, 0., false, false, false);
+    var closest = 1e3;
+    for (var i = first; i < first + count; i++) {
+        let s = shapes[i];
+        var tar = 0.;
+        var along = 0.;
+        if s.look.x == CORNER {
+            // Only between the feet of the kerb. Matches `Shape::edge`.
+            let v = p - s.ends.xy;
+            let ua = s.ends.zw;
+            let ub = s.more.xy;
+            tar = s.more.z - length(v);
+            if ua.x*v.y - ua.y*v.x < 0. || v.x*ub.y - v.y*ub.x < 0. || tar < -s.more.w { continue; }
+        } else {
+            let leg = s.ends.zw - s.ends.xy;
+            let long = max(length(leg), 1e-4);
+            let way = leg/long;
+            let into = clamp(dot(p - s.ends.xy, way), 0., long);
+            let off = p - s.ends.xy - way*into;
+            let d = length(off);
+            tar = d - s.more.w;
+            if s.look.x == LEG {
+                if d < closest {
+                    closest = d;
+                    k.aside = select(d, -d, dot(off, vec2(-way.y, way.x)) < 0.);
+                    k.along = s.more.x + into;
+                    k.out = s.more.y + s.more.z*into;
+                    k.ahead = s.more.z;
+                    k.crossing = s.look.z > 0.5;
+                    k.left = s.look.w > 0.5;
+                }
+            } else if tar < 0. {
+                k.round = true;
+            }
         }
-        return best;
+        let class_ = u32(s.look.y);
+        let edge = tar - BORDERS[class_];
+        if tar < k.tar { k.tar = tar; k.over = class_; }
+        if edge < k.edge { k.edge = edge; k.beside = class_; }
     }
-    // A dead end widens to turn round. Junctions round off their corners.
-    var d = select(100., length(p) - 2., count < 2u);
-    var near = 100.;
-    var out = 0.;
-    for (var k = 0u; k < 4u; k++) {
-        if ((arms >> k) & 1u) == 0u { continue; }
-        let along = dot(p, side(k));
-        let arm = distance(p, side(k)*max(along, 0.));
-        let h = clamp(0.5 + 0.5*(d - arm)/2.2, 0., 1.);
-        d = mix(d, arm, h) - 2.2*h*(1. - h);
-        if arm < near { near = arm; out = along; }
-    }
-    return Track(d, out, select(0., out, count > 2u));
+    return k;
 }
 
-const TAR: f32 = 3.9;
-const KERB: f32 = 5.6;
+fn band(x: f32, half: f32, blur: f32) -> f32 {
+    return 1. - smoothstep(half - blur*0.5, half + blur*0.5, abs(x));
+}
+
+// Lines and crossings on the tar: how white it is.
+fn paint_on(k: Track, scale: f32) -> f32 {
+    let far = 1. - smoothstep(0.15, 0.7, scale);
+    if far <= 0. || k.over == WORKS || k.round || k.tar > -0.15 { return 0.; }
+    let blur = max(scale, 0.04);
+    let away = abs(k.aside);
+    let zebra = k.crossing && k.over != COUNTRY;
+    var white = 0.;
+    if zebra {
+        // Bars along the road, between the ways of people on both sidewalks.
+        let bars = band(abs(fract(k.aside) - 0.5) - 0.5, 0.25, blur);
+        white = bars*band(k.out - 2.3, 1.35, blur)*step(k.tar, -0.35);
+        // Whoever comes to the junction stops before it.
+        let lane = k.aside*k.ahead*select(-1., 1., k.left);
+        white = max(white, band(k.out - 4.75, 0.2, blur)*step(0.1, lane)*step(k.tar, -0.3));
+    }
+    let clear = select(0.8, 4.95, zebra);
+    if k.out > clear {
+        // Whole where a junction is near, and broken elsewhere.
+        let dash = band(abs(fract(k.along/5.333) - 0.5), 0.225, blur/5.333);
+        let whole = select(dash, 1., zebra && k.out < 16.);
+        white = max(white, band(away, 0.07, blur)*whole);
+        if k.over == COUNTRY { white = max(white, band(away - 3.45, 0.06, blur)*0.85); }
+    }
+    return white*0.85*far;
+}
 
 fn road(i: VertexOut) -> vec4<f32> {
     let pos = i.world.xz;
-    let p = i.local.xz;
-    let works = i.kind >= 192u;
-    let bits = select(i.kind - 64u, (i.kind - 192u) | 64u, works);
-    let country = (bits & 64u) != 0u;
     let scale = scale_at(i.world);
-    let k = track(p, bits & 15u, (bits >> 4u) & 3u);
+    // The patch of the cell. Colours blend between corners, so round.
+    let k = track(pos, u32(i.color.x + 0.5), u32(i.color.y + 0.5));
     let blur = max(scale*0.8, 0.06);
-    let half = select(KERB, TAR + 0.75, country);
-    let alpha = 1. - smoothstep(half - blur, half + blur, k.d);
+    let alpha = 1. - smoothstep(-blur, blur, k.edge);
+    if alpha <= 0. { return vec4(0.); }
+    let normal = normalize(i.normal);
     let near = 1. - smoothstep(0.08, 0.35, scale);
+    let country = k.beside != 0u;
     var concrete = vec3(0.445,0.436,0.410);
     var tar = vec3(0.135,0.139,0.143)*(0.88+0.24*noise(pos*0.21));
     // From afar both average out to their plain colours.
     let rough = scale < 0.5;
-    if rough && k.d > TAR - blur && !country { concrete *= laid(pos, PAVING, 2.4); }
-    if rough && k.d < TAR + blur { tar *= laid(pos, ASPHALT, 5.); }
-    // Wheels polish two paler tracks into each lane.
-    tar *= 1. + 0.10*(1.-smoothstep(0.2,0.75,abs(abs(k.d-1.95)-0.8)));
-    if works {
-        tar = vec3(0.30,0.205,0.115)*(0.75+0.5*noise(pos*0.9));
-        let c = tar*(0.88+0.22*noise(pos*3.));
-        return vec4(air(c*light(normalize(i.normal),i.world),i.world), alpha);
+    if rough && k.tar > -blur && !country { concrete *= laid(pos, PAVING, 2.4); }
+    if rough && k.tar < blur { tar *= laid(pos, ASPHALT, 5.); }
+    let lane = abs(k.aside);
+    if k.over == WORKS {
+        tar = vec3(0.30,0.205,0.115)*(0.75+0.5*noise(pos*0.9))*(0.88+0.22*noise(pos*3.));
+        // Ruts where the lorries went.
+        tar *= 1. - 0.18*near*(1. - smoothstep(0.15,0.5,abs(abs(lane-1.95)-0.8)));
+    } else {
+        // Wheels polish two paler tracks into each lane.
+        let open = smoothstep(-1., 3., k.out)*select(1., 0., k.round);
+        tar *= 1. + 0.10*open*(1.-smoothstep(0.2,0.75,abs(abs(lane-1.95)-0.8)));
+        tar = mix(tar, vec3(0.74,0.72,0.64), paint_on(k, scale));
     }
     var gravel = vec3(0.32,0.29,0.22);
+    if k.beside == WORKS { gravel = vec3(0.27,0.20,0.125); }
     if rough && country { gravel *= laid(pos, GRAVEL, 2.4); }
-    let white = vec3(0.74,0.72,0.64);
-    let arms = countOneBits(bits & 15u);
-    if arms > 2u {
-        // Crossings, on the way of the people on the sidewalk.
-        if !country && abs(k.out - 4.9) < 0.95 && k.d < 3.5 {
-            let across = select(pos.x, pos.y, abs(p.x) > abs(p.y));
-            tar = mix(tar, white, near*step(0.5, fract(across)));
-        }
-    } else if arms == 2u {
-        let dash = step(fract(k.u/5.333), 0.45);
-        let line = 1. - smoothstep(0.07, 0.07 + blur, k.d);
-        tar = mix(tar, white, line*dash*(1. - smoothstep(0.15, 0.7, scale))*0.85);
-        if country {
-            let edge = 1. - smoothstep(0.06, 0.06 + blur, abs(k.d - 3.45));
-            tar = mix(tar, white, edge*(1. - smoothstep(0.15, 0.7, scale))*0.7);
-        }
-    }
     let border = select(concrete, gravel, country);
-    var c = mix(tar, border, smoothstep(TAR - blur, TAR + blur, k.d));
+    var c = mix(tar, border, smoothstep(-blur, blur, k.tar));
     if !country {
         // A kerb of pale stones, a dark gutter and a joint every metre.
-        let kerb = smoothstep(TAR-0.02,TAR+0.02,k.d)*(1.-smoothstep(TAR+0.22,TAR+0.26,k.d));
-        let joint = 1. - 0.45*step(fract(k.u), 0.03);
+        let kerb = smoothstep(-0.02,0.02,k.tar)*(1.-smoothstep(0.22,0.26,k.tar));
+        let joint = 1. - 0.45*step(fract(k.along), 0.03);
         c = mix(c, vec3(0.56,0.55,0.52)*joint, kerb*near);
-        c *= 1. - 0.5*near*(1. - smoothstep(0.03, 0.14, abs(k.d - TAR + 0.08)));
+        c *= 1. - 0.5*near*(1. - smoothstep(0.03, 0.14, abs(k.tar + 0.08)));
     }
     c *= 0.94+0.11*noise(pos*0.6);
-    return vec4(air(c*light(normalize(i.normal),i.world),i.world), alpha);
+    return vec4(air(c*light(normal,i.world),i.world), alpha);
 }
 
 // The ground of a lot: paving or lawn.
@@ -935,7 +972,7 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
         return vec4(air(landscape(i),i.world),1.);
     }
     if ground { return lot(i); }
-    if i.kind >= 64u { return road(i); }
+    if i.kind == 64u { return road(i); }
     if i.kind == 13u {
         let edge = abs(i.local.xz)-i.size.xz+1.5;
         let d = length(max(edge,vec2(0.)))+min(max(edge.x,edge.y),0.);

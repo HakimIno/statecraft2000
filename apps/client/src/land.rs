@@ -3,17 +3,16 @@
 //! Roads and zones change with commands. Their meshes are reused while the
 //! snapshot shares the same land-use chunk.
 use crate::{
-    roads::{Shape, Streams},
+    roads::Roads,
     scene::{Instance, Layer, Piece, VisualKey, boxed},
 };
 use game_core::{
     NationId,
     grid::{Area, CELL_METRES, CHUNK_COUNT, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse},
 };
-use simulation::{LandChunk, LandUse, LandValueRules, Snapshot, WorldMap};
+use simulation::{LandChunk, LandValueRules, Snapshot, WorldMap};
 use std::{collections::HashMap, sync::Arc};
 
-const ROAD_TOP: f32 = 0.06;
 const ZONE_TINT: (f32, f32) = (0.004, 0.02);
 /// Colour steps of the land value map.
 pub const VALUE_BANDS: u8 = 8;
@@ -117,23 +116,7 @@ fn instances(map: &WorldMap, nations: &[NationId], chunk: usize) -> Arc<[Instanc
         .collect()
 }
 
-/// A road between places: nothing is built or zoned on the lots around it.
-/// Developers build on zones, so the plan and the opening town decide.
-fn is_country(snapshot: &Snapshot, cell: Cell) -> bool {
-    let (x, z) = cell.coordinates();
-    let town = snapshot.town(snapshot.map().land(cell).owner);
-    let near = |a: u32| a.saturating_sub(1)..=a + 1;
-    near(z)
-        .flat_map(|z| near(x).filter_map(move |x| Cell::new(x, z)))
-        .all(|c| {
-            let empty = town.is_none_or(|t| t.at(c).is_none());
-            let plan = snapshot.land_use().at(c);
-            empty && matches!(plan, CellUse::Unzoned | CellUse::Road | CellUse::RoadWorks)
-        })
-}
-
-/// Roads cell by cell and zones as a translucent tint, red where no road
-/// reaches the lot.
+/// Zones as a translucent tint, red where no road reaches the lot.
 fn plan_instances(snapshot: &Snapshot, data: &LandChunk, chunk: usize) -> Arc<[Instance]> {
     let (land, map) = (snapshot.land_use(), snapshot.map());
     let (ox, oz) = chunk_origin(chunk);
@@ -157,27 +140,17 @@ fn plan_instances(snapshot: &Snapshot, data: &LandChunk, chunk: usize) -> Arc<[I
         .collect();
     let x = |c: u32| (ox + c) as f32 * m;
     let z = |c: u32| (oz + c) as f32 * m;
-    let zones = merge(&keys).into_iter().map(|r| {
-        boxed(
-            [x(r.x0), ZONE_TINT.0, z(r.z0)],
-            [x(r.x1), ZONE_TINT.1, z(r.z1)],
-            r.key,
-            Layer::Overlay,
-        )
-    });
-    let roads = (0..SIDE * SIDE).filter_map(|offset| {
-        let (cx, cz) = ((offset % SIDE) as u32, (offset / SIDE) as u32);
-        let cell = Cell::new(ox + cx, oz + cz).expect("chunk inside map");
-        let shape = |country| Shape::at(land, cell, country);
-        let key = match data.at(offset) {
-            CellUse::Road => VisualKey::Road(shape(is_country(snapshot, cell))),
-            CellUse::RoadWorks => VisualKey::RoadWorks(shape(true)),
-            _ => return None,
-        };
-        let (low, high) = ([x(cx), 0.0, z(cz)], [x(cx + 1), ROAD_TOP, z(cz + 1)]);
-        Some(boxed(low, high, key, Layer::Opaque))
-    });
-    zones.chain(roads).collect()
+    merge(&keys)
+        .into_iter()
+        .map(|r| {
+            boxed(
+                [x(r.x0), ZONE_TINT.0, z(r.z0)],
+                [x(r.x1), ZONE_TINT.1, z(r.z1)],
+                r.key,
+                Layer::Overlay,
+            )
+        })
+        .collect()
 }
 
 /// The lowest and highest home value the rules allow.
@@ -300,21 +273,22 @@ fn reached(snapshot: &Snapshot, held: &Sources, now: &Sources, chunk: usize) -> 
         })
 }
 
-/// A chunk and those around it, whose roads decide which lots are reached and
-/// how the roads at the edge bend.
-pub type Neighbourhood = [Option<Arc<LandChunk>>; 9];
+/// Something of a chunk and of those around it, which decide with it what is
+/// reached and how it looks at the edge.
+pub type Around<T> = [Option<Arc<T>>; 9];
+pub type Neighbourhood = Around<LandChunk>;
 type PlanEntry = (Neighbourhood, Arc<[Instance]>);
 
-pub fn neighbourhood(land: &LandUse, chunk: usize) -> Neighbourhood {
+pub fn neighbourhood<T>(chunk: usize, of: impl Fn(usize) -> Option<Arc<T>>) -> Around<T> {
     let side = CHUNKS_PER_SIDE as usize;
     std::array::from_fn(|i| {
         let x = (chunk % side + i % 3).checked_sub(1)?;
         let z = (chunk / side + i / 3).checked_sub(1)?;
-        (x < side && z < side).then(|| land.chunk(z * side + x).cloned())?
+        (x < side && z < side).then(|| of(z * side + x))?
     })
 }
 
-pub fn same(a: &Neighbourhood, b: &Neighbourhood) -> bool {
+pub fn same<T>(a: &Around<T>, b: &Around<T>) -> bool {
     a.iter().zip(b).all(|pair| match pair {
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
         (None, None) => true,
@@ -332,7 +306,7 @@ pub struct LandCache {
     pub land_value: bool,
     /// Tint zoned land, while the player plans.
     pub zones: bool,
-    pub streams: Streams,
+    pub roads: Roads,
     /// What stands and lies in each chunk seen so far.
     pub pieces: HashMap<usize, Piece>,
 }
@@ -345,7 +319,7 @@ impl Default for LandCache {
             value: vec![None; CHUNK_COUNT],
             land_value: false,
             zones: false,
-            streams: Streams::default(),
+            roads: Roads::default(),
             pieces: HashMap::new(),
         }
     }
@@ -356,14 +330,14 @@ impl LandCache {
         self.territory[chunk].get_or_insert_with(|| instances(map, nations, chunk))
     }
 
-    /// Roads and zones of one chunk. Empty where nothing is planned.
+    /// The zones of one chunk. Empty where nothing is planned.
     /// Remeshes when the chunk or a neighbour changes.
     pub fn plan(&mut self, snapshot: &Snapshot, chunk: usize) -> &[Instance] {
         let land = snapshot.land_use();
         let Some(data) = land.chunk(chunk) else {
             return &[];
         };
-        let around = neighbourhood(land, chunk);
+        let around = neighbourhood(chunk, |i| land.chunk(i).cloned());
         let entry = &mut self.plan[chunk];
         if entry.as_ref().is_none_or(|(held, _)| !same(held, &around)) {
             *entry = Some((around, plan_instances(snapshot, data, chunk)));
@@ -459,17 +433,10 @@ mod tests {
         let chunk = Cell::new(70, 100).unwrap().chunk_address().0;
         let mut cache = LandCache::default();
         let first = cache.plan(&before, chunk).to_vec();
-        let roads = first
-            .iter()
-            .filter(|i| matches!(i.key, VisualKey::Road(_)))
-            .count();
         let zones = first.iter().filter(|i| i.key == VisualKey::Residential);
         let cut_off = first.iter().filter(|i| i.key == VisualKey::NoRoad);
-        // One piece per road cell. The zoned block's ring of lots on a road is
-        // tinted; its four inner lots, which no road reaches, are one red square.
-        let data = before.land_use().chunk(chunk).unwrap();
-        let cells = (0..SIDE * SIDE).filter(|&i| data.at(i) == CellUse::Road);
-        assert_eq!(roads, cells.count());
+        // The zoned block's ring of lots on a road is tinted; its four inner
+        // lots, which no road reaches, are one red square.
         assert!((1..=4).contains(&zones.count()));
         assert_eq!(cut_off.count(), 1);
         let ptr = cache.plan(&before, chunk).as_ptr();
@@ -489,9 +456,19 @@ mod tests {
         sim.step().unwrap();
         let after = sim.snapshot();
         let changed = Cell::new(70, 120).unwrap().chunk_address().0;
-        let n = cache.plan(&after, changed).len();
-        assert!(n > 0);
-        assert_eq!(cache.plan(&before, changed).len() + 6, n);
+        let held = cache.plan(&before, changed).as_ptr();
+        assert_ne!(cache.plan(&after, changed).as_ptr(), held);
+        // The road under construction is there at once, and only there.
+        let patches = |cache: &mut LandCache, s: &Snapshot| {
+            cache.roads.refresh(s);
+            cache.roads.local(changed).clone()
+        };
+        let (old, new) = (patches(&mut cache, &before), patches(&mut cache, &after));
+        let on = |local: &crate::roads::Local, z| {
+            let cell = Cell::new(70, z).unwrap();
+            local.patches.iter().any(|p| p.cell == cell)
+        };
+        assert!((120..=125).all(|z| on(&new, z) && !on(&old, z)));
     }
 
     #[test]

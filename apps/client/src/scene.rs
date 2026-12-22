@@ -5,17 +5,17 @@ use crate::{
     camera::{Camera, Ray, Vec3},
     companies::{self, Look, Paint},
     land::{self, LandCache, Neighbourhood},
-    models::{CATALOG, Catalog, Country, Facing, Model, Pose, Use},
-    roads::{Hop, Shape},
+    models::{CATALOG, Catalog, Country, Model, Pose, Use},
+    roads::{Hop, Local, Patch, Plot, Shape},
     terrain,
     traffic::{Driven, Slot},
 };
 use game_core::{
     Tick,
-    grid::{Area, CELL_METRES, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse, WorldPosition},
+    grid::{Area, CELL_METRES, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, WorldPosition},
 };
-use simulation::{LandUse, Snapshot, Structure, StructureState};
-use std::ops::Range;
+use simulation::{Snapshot, Structure, StructureState};
+use std::{ops::Range, sync::Arc};
 
 /// Asset key. Independent of entity, nation and definition IDs.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -41,14 +41,13 @@ pub enum VisualKey {
     Scaffold,
     Apartment,
     /// A finished structure drawn with a building model, or one storey of it.
-    /// Its box is the mesh's bounds after the turn.
+    /// Its box is the mesh's bounds.
     Building {
         model: Model,
         /// The mesh, by its place in the design.
         piece: u8,
         /// Floors below it.
         floor: u8,
-        facing: Facing,
         paint: Paint,
     },
     /// A plain block of a distant building, in the building's colour.
@@ -61,9 +60,8 @@ pub enum VisualKey {
     Palm,
     ContactShadow,
     Selection,
-    Road(Shape),
-    /// A road under construction.
-    RoadWorks(Shape),
+    /// The paint of a [road](crate::roads). Its shapes are not instances.
+    Road,
     Clinic,
     /// A workplace industry built.
     Factory,
@@ -80,12 +78,8 @@ pub enum VisualKey {
     /// The paint of [traffic](crate::traffic). Vehicles are not instances of
     /// the scene: the renderer finds where they are for each frame.
     Vehicle,
-    /// A walker on a sidewalk. Moves with the presentation clock; `spacing`
-    /// is the gap in metres to the next one. Ambient only.
-    Walker {
-        hop: Hop,
-        spacing: u8,
-    },
+    /// Everyone's skin and clothes, which the shader varies.
+    Walker,
     /// Someone on open ground, who stays there. `turn` is in 256ths of a
     /// circle from the south toward the east. Ambient only.
     Person {
@@ -107,19 +101,14 @@ pub enum Face {
 }
 
 impl VisualKey {
-    /// The key without what only the shader needs: its stream, road shape or
-    /// colours.
+    /// The key without what only the shader needs, such as its colours.
     pub fn material(self) -> Self {
-        let (hop, spacing) = (Hop::EASTWARD, 0);
         match self {
-            Self::Walker { .. } | Self::Person { .. } => Self::Walker { hop, spacing },
-            Self::Road(_) => Self::Road(Shape::default()),
-            Self::RoadWorks(_) => Self::RoadWorks(Shape::default()),
+            Self::Person { .. } => Self::Walker,
             Self::Building { .. } => Self::Building {
                 model: Model::ALL[0],
                 piece: 0,
                 floor: 0,
-                facing: Facing::SOUTH,
                 paint: Paint::default(),
             },
             Self::Distant { .. } => Self::Distant {
@@ -127,14 +116,6 @@ impl VisualKey {
                 colour: 0,
             },
             key => key,
-        }
-    }
-
-    /// Stream and gap of a moving key.
-    pub fn motion(self) -> Option<(Hop, u8)> {
-        match self {
-            Self::Walker { hop, spacing } => Some((hop, spacing)),
-            _ => None,
         }
     }
 }
@@ -151,8 +132,24 @@ pub enum Layer {
 pub struct Instance {
     pub center: Vec3,
     pub half: Vec3,
+    /// How far it is turned about the vertical, from the south toward the
+    /// east, in radians. `half` is measured before the turn.
+    pub turn: f32,
     pub key: VisualKey,
     pub layer: Layer,
+}
+
+/// Turn a vector about the vertical as `turn` in WGSL does.
+pub fn turned([x, y, z]: Vec3, turn: f32) -> Vec3 {
+    let (s, c) = turn.sin_cos();
+    [x * c + z * s, y, z * c - x * s]
+}
+
+/// Half of the upright box around a turned one.
+pub fn extents([x, y, z]: Vec3, turn: f32) -> Vec3 {
+    let (s, c) = turn.sin_cos();
+    let (s, c) = (s.abs(), c.abs());
+    [x * c + z * s, y, z * c + x * s]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -163,9 +160,10 @@ pub struct Aabb {
 
 impl Aabb {
     pub fn of(i: &Instance) -> Self {
+        let half = extents(i.half, i.turn);
         Self {
-            min: [0, 1, 2].map(|a| i.center[a] - i.half[a]),
-            max: [0, 1, 2].map(|a| i.center[a] + i.half[a]),
+            min: [0, 1, 2].map(|a| i.center[a] - half[a]),
+            max: [0, 1, 2].map(|a| i.center[a] + half[a]),
         }
     }
 
@@ -229,20 +227,14 @@ impl Pickable {
         }
         models
             .filter_map(|i| {
-                let VisualKey::Building {
-                    model,
-                    piece,
-                    facing,
-                    ..
-                } = i.key
-                else {
+                let VisualKey::Building { model, piece, .. } = i.key else {
                     return None;
                 };
                 Aabb::of(i).hit(ray)?;
-                let back = facing.inverse();
+                let from = [0, 1, 2].map(|a| ray.origin[a] - i.center[a]);
                 catalog.mesh(model, piece).hit(&Ray {
-                    origin: back.rotate([0, 1, 2].map(|a| ray.origin[a] - i.center[a])),
-                    dir: back.rotate(ray.dir),
+                    origin: turned(from, -i.turn),
+                    dir: turned(ray.dir, -i.turn),
                 })
             })
             .min_by(f32::total_cmp)
@@ -375,11 +367,40 @@ pub const SUN: Vec3 = [0.27, 0.80, 0.66];
 pub struct Scene {
     pub tick: Tick,
     pub instances: Vec<Instance>,
+    /// The surface of the roads, and what the patches of it consist of.
+    pub roads: Vec<Patch>,
+    pub shapes: Vec<Shape>,
+    pub walkers: Vec<Walker>,
     /// Where vehicles may be.
     pub traffic: Vec<Slot>,
     /// Cars that stand still.
     pub parked: Vec<Driven>,
     pub pickables: Vec<Pickable>,
+}
+
+#[cfg(test)]
+impl Scene {
+    pub fn of(instances: Vec<Instance>, pickables: Vec<Pickable>) -> Self {
+        Self {
+            tick: Tick::ZERO,
+            instances,
+            roads: Vec::new(),
+            shapes: Vec::new(),
+            walkers: Vec::new(),
+            traffic: Vec::new(),
+            parked: Vec::new(),
+            pickables,
+        }
+    }
+}
+
+/// Those who walk through one road cell on one side of the road. They move
+/// with the presentation clock. Ambient only.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Walker {
+    pub hop: Hop,
+    /// Metres from one to the next.
+    pub spacing: u8,
 }
 
 fn cell_origin(cell: Cell) -> (f32, f32) {
@@ -391,6 +412,7 @@ pub(crate) fn boxed(min: Vec3, max: Vec3, key: VisualKey, layer: Layer) -> Insta
     Instance {
         center: [0, 1, 2].map(|a| (min[a] + max[a]) * 0.5),
         half: [0, 1, 2].map(|a| (max[a] - min[a]) * 0.5),
+        turn: 0.0,
         key,
         layer,
     }
@@ -528,30 +550,37 @@ fn opening_floors(cell: Cell) -> u64 {
     3 + u64::from(mixed % 7)
 }
 
-/// Whether a road runs along each side of a lot, by facing: south, east,
-/// north, west.
-pub fn frontage(plan: &LandUse, cell: Cell) -> [bool; 4] {
-    let (x, z) = cell.coordinates();
-    let road = |x: Option<u32>, z: Option<u32>| {
-        let cell = x.zip(z).and_then(|(x, z)| Cell::new(x, z));
-        cell.is_some_and(|c| matches!(plan.at(c), CellUse::Road | CellUse::RoadWorks))
-    };
-    [
-        road(Some(x), Some(z + 1)),
-        road(Some(x + 1), Some(z)),
-        road(Some(x), z.checked_sub(1)),
-        road(x.checked_sub(1), Some(z)),
-    ]
+/// Where a lot lies: turned to the road beside it, or square to the map behind
+/// the houses, where a stable hash picks one of the two sides that the camera
+/// sees by default.
+pub fn plot(roads: &crate::roads::Roads, cell: Cell) -> Plot {
+    roads.plot(cell).unwrap_or_else(|| {
+        let (x, z) = cell.coordinates();
+        let east = (x.wrapping_mul(31) ^ z.wrapping_mul(17)) >> 2 & 1;
+        let (left, top) = cell_origin(cell);
+        Plot {
+            at: [left + LOT / 2.0, top + LOT / 2.0],
+            turn: east as f32 * std::f32::consts::FRAC_PI_2,
+        }
+    })
 }
 
-/// Fronts face the street. The sides the camera sees by default come first,
-/// because the backs of some models are plain. Off the street a stable hash
-/// picks one of those two.
-pub fn facing(roads: [bool; 4], cell: Cell) -> Facing {
+/// The cells up to `reach` away from one, and itself.
+pub fn neighbours(cell: Cell, reach: u32) -> impl Iterator<Item = Cell> {
     let (x, z) = cell.coordinates();
-    let side = roads.iter().position(|&r| r);
-    let side = side.unwrap_or(((x.wrapping_mul(31) ^ z.wrapping_mul(17)) >> 2 & 1) as usize);
-    Facing(side as u8)
+    let side = move |a: u32| a.saturating_sub(reach)..=a + reach;
+    side(z).flat_map(move |z| side(x).filter_map(move |x| Cell::new(x, z)))
+}
+
+/// Turn what was built square to the map around the middle of its lot.
+pub fn turn(parts: &mut [Instance], plot: Plot) {
+    let [x, z] = plot.at;
+    for part in parts {
+        let [cx, y, cz] = part.center;
+        let [dx, _, dz] = turned([cx - x, 0.0, cz - z], plot.turn);
+        part.center = [x + dx, y, z + dz];
+        part.turn += plot.turn;
+    }
 }
 
 /// Floors of a plain block of homes, without a model.
@@ -565,13 +594,12 @@ fn home_floors(slots: u32) -> u64 {
     }
 }
 
-/// A finished building on level ground at height zero: its meshes, or the
-/// plain blocks that stand for them from afar.
+/// A finished building on level ground at height zero, with its front to the
+/// south: its meshes, or the plain blocks that stand for them from afar.
 pub fn building(
     out: &mut Vec<Instance>,
     catalog: &Catalog,
     look: Look,
-    facing: Facing,
     [cx, cz]: [f32; 2],
     near: bool,
 ) {
@@ -579,7 +607,8 @@ pub fn building(
     let mut stand = |[dx, y, dz]: Vec3, half, key| {
         out.push(Instance {
             center: [cx + dx, y, cz + dz],
-            half: facing.extents(half),
+            half,
+            turn: 0.0,
             key,
             layer: Layer::Opaque,
         });
@@ -594,7 +623,7 @@ pub fn building(
             };
             let colour = look.paint.of(block.coat);
             stand(
-                facing.rotate(block.center),
+                block.center,
                 block.half,
                 VisualKey::Distant { face, colour },
             );
@@ -610,17 +639,27 @@ pub fn building(
             model: look.model,
             piece: place.piece,
             floor: place.floor,
-            facing,
             paint: look.paint,
         };
         stand([0., place.height + mesh.rise, 0.], mesh.half, key);
     }
 }
 
+/// The lowest and highest ground under a lot.
+pub fn relief(plot: Plot) -> (f32, f32) {
+    let step = |i: usize| (i as f32 - 2.0) * 0.24 * LOT;
+    let points = (0..25).map(|i| plot.place([step(i % 5), step(i / 5)]));
+    points
+        .map(|[x, z]| terrain::height(x, z))
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), h| {
+            (low.min(h), high.max(h))
+        })
+}
+
 /// Raise the parts of a lot to its level pad and fill the slope below it.
 /// Returns the height of the pad.
-pub fn settle(parts: &mut [Instance], [cx, cz]: [f32; 2]) -> f32 {
-    let (low, high) = terrain::pad(cx, cz);
+pub fn settle(parts: &mut [Instance], plot: Plot) -> f32 {
+    let (low, high) = relief(plot);
     for part in parts {
         part.center[1] += high;
         let model = matches!(part.key, VisualKey::Building { .. });
@@ -635,21 +674,19 @@ pub fn settle(parts: &mut [Instance], [cx, cz]: [f32; 2]) -> f32 {
 fn structures(
     tick: Tick,
     standing: impl Iterator<Item = Structure>,
-    plan: &LandUse,
+    roads: &crate::roads::Roads,
     catalog: Option<&Catalog>,
     ChunkView { detail, trees, .. }: ChunkView,
     scene: &mut Piece,
 ) {
     let instances = &mut scene.instances;
     for s in standing {
-        let (x, z) = cell_origin(s.cell);
-        let roads = frontage(plan, s.cell);
-        let facing = facing(roads, s.cell);
-        let (cx, cz) = (x + LOT / 2.0, z + LOT / 2.0);
+        let plot = plot(roads, s.cell);
+        let [cx, cz] = plot.at;
         // Too small to see from where the woods merge into the land.
         if trees != Trees::None {
             let lawn = companies::look(&s).is_some_and(|l| l.model.has_lawn());
-            crate::city::lot(instances, cx, cz, roads, lawn);
+            crate::city::lot(instances, plot, lawn);
         }
         let start = instances.len();
         let f = FOOTPRINT_HALF;
@@ -666,7 +703,7 @@ fn structures(
                 crate::city::building(instances, s.cell, shell, near);
                 return h;
             };
-            building(instances, catalog, look, facing, [cx, cz], near);
+            building(instances, catalog, look, [cx, cz], near);
             catalog.design(look.model).height(look.floors)
         };
         let top = match s.state {
@@ -704,18 +741,21 @@ fn structures(
                 finished(VisualKey::Workplace, opening_floors(s.cell) - 1)
             }
         };
-        let high = settle(&mut instances[start..], [cx, cz]);
-        let bounds = instances[start..]
-            .iter()
-            .map(Aabb::of)
-            .reduce(Aabb::union)
-            .expect("structure emits geometry");
+        let around = |parts: &[Instance]| {
+            let bounds = parts.iter().map(Aabb::of).reduce(Aabb::union);
+            bounds.expect("structure emits geometry")
+        };
+        let own = around(&instances[start..]);
+        let high = settle(&mut instances[start..], plot);
+        turn(&mut instances[start..], plot);
+        let bounds = around(&instances[start..]);
         scene.pickables.push(Pickable {
             bounds,
             cell: s.cell,
             parts: start..instances.len(),
         });
         if detail == Detail::Near {
+            let start = instances.len();
             // Only taller buildings need a tower crane.
             if let StructureState::UnderConstruction { workers, .. } = s.state
                 && floors_planned(workers) > 2
@@ -726,11 +766,12 @@ fn structures(
             // The sun pass supplies the cast shadow. Only soften the joint
             // between the building footprint and the pavement here.
             instances.push(boxed(
-                [bounds.min[0] - 1.5, 0.01, bounds.min[2] - 1.5],
-                [bounds.max[0] + 1.5, 0.03, bounds.max[2] + 1.5],
+                [own.min[0] - 1.5, 0.01, own.min[2] - 1.5],
+                [own.max[0] + 1.5, 0.03, own.max[2] + 1.5],
                 VisualKey::ContactShadow,
                 Layer::Overlay,
             ));
+            turn(&mut instances[start..], plot);
         }
     }
 }
@@ -739,6 +780,7 @@ fn structures(
 pub struct Piece {
     made_from: Inputs,
     pub instances: Vec<Instance>,
+    pub walkers: Vec<Walker>,
     pub traffic: Vec<Slot>,
     pub parked: Vec<Driven>,
     pub pickables: Vec<Pickable>,
@@ -761,13 +803,15 @@ struct Inputs {
     zones: bool,
     /// The land value tint, while it is shown.
     value: Option<Vec<Instance>>,
-    /// Roads and zones, here and around.
-    roads: Neighbourhood,
-    /// Which tracing of the roads its traffic follows. Zero without traffic.
-    traced: u32,
+    /// Which cells are road or zoned, here and around.
+    plan: Neighbourhood,
+    /// The roads and the lots that face them, here and around.
+    roads: [Option<Arc<Local>>; 9],
     selected: Option<Cell>,
     /// What stands here, and how many floors a building site shows.
     standing: Vec<(Structure, u64)>,
+    /// Built lots of other chunks that may reach into this one.
+    beside: Vec<Cell>,
 }
 
 impl Inputs {
@@ -775,10 +819,11 @@ impl Inputs {
         self.view == other.view
             && self.models == other.models
             && self.zones == other.zones
-            && self.traced == other.traced
             && self.selected == other.selected
             && self.standing == other.standing
+            && self.beside == other.beside
             && self.value == other.value
+            && land::same(&self.plan, &other.plan)
             && land::same(&self.roads, &other.roads)
     }
 }
@@ -810,6 +855,7 @@ fn piece(
         instances: land
             .chunk(snapshot.map(), snapshot.nations(), chunk)
             .to_vec(),
+        walkers: Vec::new(),
         traffic: Vec::new(),
         parked: Vec::new(),
         pickables: Vec::new(),
@@ -823,34 +869,30 @@ fn piece(
     if detail == Detail::Near {
         // Busier blocks draw more traffic. Presentation only.
         let activity = out.made_from.standing.len();
-        let roads = land.plan(snapshot, chunk).to_vec();
         let country = |cell| Country::of(snapshot.map().land(cell).owner);
-        crate::city::streets(
-            &mut out.instances,
-            &mut out.traffic,
-            &roads,
-            &land.streams,
-            activity,
-            country,
-        );
+        crate::city::streets(&mut out, &land.roads, activity, country);
     }
     let standing: Vec<_> = out.made_from.standing.iter().map(|(s, _)| *s).collect();
     let (view, selected) = (out.made_from.view, out.made_from.selected);
     structures(
         snapshot.tick(),
         standing.into_iter(),
-        snapshot.land_use(),
+        &land.roads,
         catalog,
         view,
         &mut out,
     );
     if trees != Trees::None {
-        let filled = crate::grounds::fill(snapshot, catalog, selected, &mut out);
+        let filled = crate::grounds::fill(snapshot, catalog, &land.roads, selected, &mut out);
         crate::woods::populate(
             snapshot,
             chunk,
             trees == Trees::All,
-            &filled,
+            crate::woods::Ground {
+                lots: &filled,
+                beside: &out.made_from.beside,
+                roads: &land.roads,
+            },
             selected,
             &mut out.instances,
         );
@@ -869,9 +911,7 @@ pub fn gather(
 ) -> bool {
     let world = snapshot.world_view();
     let tick = world.tick();
-    if params.detail == Detail::Near {
-        land.streams.refresh(snapshot.land_use());
-    }
+    land.roads.refresh(snapshot);
     let mut changed = false;
     for &view in &params.chunks {
         let chunk = view.index;
@@ -883,12 +923,14 @@ pub fn gather(
             value: land
                 .land_value
                 .then(|| land.value(snapshot, chunk).to_vec()),
-            roads: land::neighbourhood(snapshot.land_use(), chunk),
-            traced: match view.detail {
-                Detail::Near => land.streams.traced(),
-                Detail::Far => 0,
-            },
+            plan: land::neighbourhood(chunk, |i| snapshot.land_use().chunk(i).cloned()),
+            roads: land::neighbourhood(chunk, |i| Some(land.roads.local(i).clone())),
             selected: selected.filter(|c| c.chunk_address().0 == chunk),
+            beside: {
+                let near = land.roads.beside(chunk).iter().copied();
+                near.filter(|&c| world.parcel(c).occupant.is_some())
+                    .collect()
+            },
             standing: world
                 .structures_in_chunk(chunk)
                 .map(|s| (s, floors_shown(tick, &s)))
@@ -915,6 +957,9 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
     let mut scene = Scene {
         tick,
         instances: Vec::with_capacity(pieces().map(|p| p.instances.len()).sum::<usize>() + 4),
+        roads: Vec::new(),
+        shapes: Vec::new(),
+        walkers: Vec::new(),
         traffic: Vec::new(),
         parked: Vec::new(),
         pickables: Vec::new(),
@@ -922,6 +967,15 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
     for p in pieces() {
         let start = scene.instances.len();
         scene.instances.extend_from_slice(&p.instances);
+        scene.walkers.extend_from_slice(&p.walkers);
+        if let [.., Some(own), _, _, _, _] = &p.made_from.roads {
+            let first = scene.shapes.len() as u32;
+            scene.shapes.extend_from_slice(&own.shapes);
+            scene.roads.extend(own.patches.iter().map(|p| Patch {
+                first: p.first + first,
+                ..*p
+            }));
+        }
         scene.traffic.extend_from_slice(&p.traffic);
         scene.parked.extend_from_slice(&p.parked);
         scene
@@ -933,20 +987,25 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
     }
     if let Some(cell) = selected {
         // The ring grows outward so it never covers the parcel it marks.
-        let (x, z) = cell_origin(cell);
+        let plot = plot(&land.roads, cell);
+        let [x, z] = plot.at;
         let (y0, y1, w) = (0.0, 0.08, params.outline);
-        let (a, b) = (x - w, x + LOT + w);
-        let (c, d) = (z - w, z + LOT + w);
+        let (near, far) = (LOT / 2.0, LOT / 2.0 + w);
+        let start = scene.instances.len();
         for (min, max) in [
-            ([a, y0, c], [b, y1, z]),
-            ([a, y0, z + LOT], [b, y1, d]),
-            ([a, y0, z], [x, y1, z + LOT]),
-            ([x + LOT, y0, z], [b, y1, z + LOT]),
+            ([-far, -far], [far, -near]),
+            ([-far, near], [far, far]),
+            ([-far, -near], [-near, near]),
+            ([near, -near], [far, near]),
         ] {
-            scene
-                .instances
-                .push(boxed(min, max, VisualKey::Selection, Layer::Opaque));
+            scene.instances.push(boxed(
+                [x + min[0], y0, z + min[1]],
+                [x + max[0], y1, z + max[1]],
+                VisualKey::Selection,
+                Layer::Opaque,
+            ));
         }
+        turn(&mut scene.instances[start..], plot);
     }
     scene
 }
@@ -977,8 +1036,10 @@ pub fn build_with(
     join(snapshot.tick(), land, params, selected)
 }
 
-/// Outline and tint the cells a map tool is about to change.
-pub fn preview(scene: &mut Scene, area: Area) {
+/// Outline and tint the cells a map tool is about to change. A single lot shows
+/// as it lies beside its road.
+pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, area: Area) {
+    let start = scene.instances.len();
     let (x0, z0) = cell_origin(area.min());
     let (x1, z1) = cell_origin(area.max());
     // Each draped rectangle fits the small corner of the shared grid.
@@ -996,6 +1057,13 @@ pub fn preview(scene: &mut Scene, area: Area) {
             x += span;
         }
         z += span;
+    }
+    if area.min() == area.max()
+        && let Some(plot) = roads.plot(area.min())
+    {
+        let patch = &mut scene.instances[start];
+        (patch.center[0], patch.center[2]) = (plot.at[0], plot.at[1]);
+        patch.turn = plot.turn;
     }
 }
 
@@ -1026,7 +1094,12 @@ pub fn roof_at(pickables: &[Pickable], x: f32, z: f32) -> f32 {
 /// The closest visible structure wins. Ground in front of a structure hides
 /// it, including the buried parts of foundations. `ground` is `None` when the
 /// ray meets the sky.
-pub fn pick(scene: &Scene, ray: &Ray, ground: Option<Vec3>) -> Option<Cell> {
+pub fn pick(
+    scene: &Scene,
+    roads: &crate::roads::Roads,
+    ray: &Ray,
+    ground: Option<Vec3>,
+) -> Option<Cell> {
     let limit = ground.map_or(f32::INFINITY, |g| {
         let d = [0, 1, 2].map(|a| g[a] - ray.origin[a]);
         (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() + 0.01
@@ -1038,7 +1111,7 @@ pub fn pick(scene: &Scene, ray: &Ray, ground: Option<Vec3>) -> Option<Cell> {
         .filter(|&(t, _)| t <= limit)
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, cell)| cell)
-        .or_else(|| ground.and_then(|g| cell_at(g[0], g[2])))
+        .or_else(|| ground.and_then(|g| roads.cell_at(g[0], g[2])))
 }
 
 #[cfg(test)]
@@ -1046,6 +1119,7 @@ mod tests {
     use super::*;
     use crate::camera::Camera;
     use crate::models::Country;
+    use game_core::grid::CellUse;
 
     #[test]
     fn cell_and_chunk_boundaries_and_off_map_points() {
@@ -1065,14 +1139,9 @@ mod tests {
 
     #[test]
     fn ground_picking_through_the_camera_respects_boundaries() {
-        let scene = Scene {
-            tick: Tick::ZERO,
-            traffic: Vec::new(),
-            parked: Vec::new(),
-            instances: vec![],
-            pickables: vec![],
-        };
+        let scene = Scene::of(vec![], vec![]);
         let cam = Camera::new(terrain::point(640.0, 640.0), 30.0, 1200, 800);
+        let bare = crate::roads::Roads::default();
         for (p, expect) in [
             ([639.95, 0.0, 639.95], (39, 39)),
             ([640.05, 0.0, 639.95], (40, 39)),
@@ -1080,13 +1149,13 @@ mod tests {
             ([623.95, 0.0, 630.0], (38, 39)),
         ] {
             let (px, py) = cam.project(terrain::point(p[0], p[2]));
-            let cell = pick(&scene, &cam.ray(px, py), cam.ground_point(px, py)).unwrap();
+            let cell = pick(&scene, &bare, &cam.ray(px, py), cam.ground_point(px, py)).unwrap();
             assert_eq!(cell.coordinates(), expect, "{p:?}");
         }
         let edge = Camera::new(terrain::point(0.0, 0.0), 30.0, 1200, 800);
         let (px, py) = edge.project(terrain::point(-1.0, 3.0));
         assert_eq!(
-            pick(&scene, &edge.ray(px, py), edge.ground_point(px, py)),
+            pick(&scene, &bare, &edge.ray(px, py), edge.ground_point(px, py)),
             None
         );
     }
@@ -1101,23 +1170,19 @@ mod tests {
             VisualKey::Apartment,
             Layer::Opaque,
         );
-        let scene = Scene {
-            tick: Tick::ZERO,
-            traffic: Vec::new(),
-            parked: Vec::new(),
-            instances: vec![tall],
-            pickables: vec![Pickable {
-                bounds: Aabb::of(&tall),
-                cell: Cell::new(101, 101).unwrap(),
-                parts: 0..1,
-            }],
+        let own = Pickable {
+            bounds: Aabb::of(&tall),
+            cell: Cell::new(101, 101).unwrap(),
+            parts: 0..1,
         };
+        let scene = Scene::of(vec![tall], vec![own]);
         let cam = Camera::new([1624.0, h, 1624.0], 40.0, 1200, 800);
+        let bare = crate::roads::Roads::default();
         let (px, py) = cam.project([1618.0, h + 15.0, 1618.0]);
         let ground = cam.ground_point(px, py);
         let g = ground.unwrap();
         assert_ne!(cell_at(g[0], g[2]).unwrap().coordinates(), (101, 101));
-        let hit = pick(&scene, &cam.ray(px, py), ground).unwrap();
+        let hit = pick(&scene, &bare, &cam.ray(px, py), ground).unwrap();
         assert_eq!(hit.coordinates(), (101, 101));
         // A nearer box in front wins over the roof.
         let front = boxed(
@@ -1137,7 +1202,7 @@ mod tests {
         let behind = scene.pickables[0].bounds.hit(&ray);
         assert!(behind.is_some(), "ray also crosses the far box");
         assert_eq!(
-            pick(&scene, &ray, cam.ground_point(px, py))
+            pick(&scene, &bare, &ray, cam.ground_point(px, py))
                 .unwrap()
                 .coordinates(),
             (102, 102)
@@ -1178,15 +1243,9 @@ mod tests {
 
     #[test]
     fn preview_tiles_a_long_road_without_exceeding_the_mesh() {
-        let mut scene = Scene {
-            tick: Tick::ZERO,
-            traffic: Vec::new(),
-            parked: Vec::new(),
-            instances: vec![],
-            pickables: vec![],
-        };
+        let mut scene = Scene::of(vec![], vec![]);
         let area = Area::new(Cell::new(5, 30).unwrap(), Cell::new(205, 30).unwrap()).unwrap();
-        preview(&mut scene, area);
+        preview(&mut scene, &Default::default(), area);
         let mut next = 5.0 * LOT;
         for patch in scene.instances {
             let b = Aabb::of(&patch);
@@ -1207,12 +1266,16 @@ mod tests {
         let mut cache = LandCache::default();
         let original = build(&snapshot, &mut cache, &params, None);
         let mut first = None;
-        let filled: Vec<_> = original
-            .instances
-            .iter()
-            .filter(|i| matches!(i.key, VisualKey::Building { model, .. } if model.is_ground()))
-            .filter_map(|i| cell_at(i.center[0], i.center[2]))
+        let ground =
+            |i: &&Instance| matches!(i.key, VisualKey::Building { model, .. } if model.is_ground());
+        let filled = original.instances.iter().filter(ground);
+        let filled: Vec<Plot> = filled
+            .map(|i| Plot {
+                at: [i.center[0], i.center[2]],
+                turn: i.turn,
+            })
             .collect();
+        let mut trees = [0; 3];
         for tree in original
             .instances
             .iter()
@@ -1220,25 +1283,31 @@ mod tests {
         {
             let [x, y, z] = tree.center;
             let cell = cell_at(x, z).unwrap();
-            let parcel = snapshot.world_view().parcel(cell);
-            if filled.contains(&cell) {
+            let near = neighbours(cell, 2).filter(|&c| {
+                snapshot.world_view().parcel(c).occupant.is_some()
+                    && plot(&cache.roads, c).covers([x, z], 6.5)
+            });
+            assert_eq!(near.count(), 0, "in a building near {cell:?}");
+            // Off the carriageway, though it may stand on the sidewalk.
+            assert!(cache.roads.free(x, z, -0.9), "on a road at {cell:?}");
+            if filled.iter().any(|p| p.covers([x, z], 8.0)) {
                 // On level ground or in a raised bed.
-                assert!(parcel.occupant.is_none(), "{cell:?}");
-                assert!((0.0..2.4).contains(&(y - terrain::height(x, z))));
+                assert!((-0.01..2.4).contains(&(y - terrain::height(x, z))));
+                trees[0] += 1;
                 continue;
             }
             assert_eq!(terrain::height(x, z), y);
-            // Built lots bring their own trees.
-            assert!(parcel.occupant.is_none(), "{cell:?}");
-            if parcel.planned == CellUse::Road {
-                // On the sidewalk, off the carriageway.
-                let (dx, dz) = (x % LOT - 8., z % LOT - 8.);
-                assert!(dx.abs().max(dz.abs()) > 4.5, "{cell:?}");
-            } else {
-                assert_eq!(parcel.planned, CellUse::Unzoned);
+            if !cache.roads.free(x, z, 0.0) {
+                trees[1] += 1;
+                continue;
+            }
+            trees[2] += 1;
+            if snapshot.land_use().at(cell) == CellUse::Unzoned && cache.roads.plot(cell).is_none()
+            {
                 first.get_or_insert(cell);
             }
         }
+        assert!(trees.iter().all(|&n| n > 50), "{trees:?}");
         let selected = first.expect("wooded outskirts");
         let after = build(&snapshot, &mut cache, &params, Some(selected));
         assert!(!after.instances.iter().any(
@@ -1266,7 +1335,6 @@ mod tests {
                     | VisualKey::NoRoad
             )
         };
-        let road = |k| matches!(k, VisualKey::Road(_));
         let value = |k| matches!(k, VisualKey::LandValue(_));
         // Zones show only while the player plans.
         let plain = build(&snapshot, &mut cache, &params, None);
@@ -1279,7 +1347,8 @@ mod tests {
         let values = build(&snapshot, &mut cache, &params, None);
         assert_eq!(count(&values, zone), 0);
         assert!(count(&values, value) > 0);
-        assert_eq!(count(&values, road), count(&zones, road));
+        assert!(!values.roads.is_empty());
+        assert_eq!((values.roads, values.shapes), (zones.roads, zones.shapes));
     }
 
     /// The same view with every chunk at far detail.
@@ -1306,46 +1375,55 @@ mod tests {
             assert_eq!(near.detail, Detail::Near);
             let mut cache = LandCache::default();
             let scene = build_with(&snapshot, &mut cache, &near, None, Some(&catalog));
-            let plan = snapshot.land_use();
             let mut seen = std::collections::BTreeSet::new();
-            let mut facings = std::collections::BTreeSet::new();
-            for i in &scene.instances {
+            let mut sides = std::collections::BTreeSet::new();
+            let mut squeezed = std::collections::BTreeSet::new();
+            for (p, i) in scene
+                .pickables
+                .iter()
+                .flat_map(|p| scene.instances[p.parts.clone()].iter().map(move |i| (p, i)))
+            {
                 let VisualKey::Building {
                     model,
                     piece,
                     floor,
-                    facing,
                     ..
                 } = i.key
                 else {
                     continue;
                 };
-                if model.is_ground() {
-                    continue;
-                }
                 seen.insert(model);
-                let b = Aabb::of(i);
-                let cell = cell_at(i.center[0], i.center[2]).unwrap();
-                let (x, z) = cell_origin(cell);
-                assert!(b.min[0] >= x && b.max[0] <= x + LOT, "{cell:?}");
-                assert!(b.min[2] >= z && b.max[2] <= z + LOT, "{cell:?}");
-                assert_eq!(i.half, facing.extents(catalog.mesh(model, piece).half));
-                let base = terrain::pad(x + 8.0, z + 8.0).1;
-                assert!(floor > 0 || (b.min[1] - base).abs() < 1e-3);
-                // Every opening building stands on a street and fronts it.
-                let front = facing.rotate([0.0, 0.0, 1.0]);
-                let road = |dx: f32, dz: f32| {
-                    cell_at(x + 8.0 + dx * LOT, z + 8.0 + dz * LOT)
-                        .is_some_and(|c| matches!(plan.at(c), CellUse::Road | CellUse::RoadWorks))
-                };
+                let own = plot(&cache.roads, p.cell);
+                assert_eq!(([i.center[0], i.center[2]], i.turn), (own.at, own.turn));
+                assert_eq!(i.half, catalog.mesh(model, piece).half);
                 assert!(
-                    road(front[0], front[2]),
-                    "{cell:?} faces away from its road"
+                    i.half[0] <= LOT / 2.0 && i.half[2] <= LOT / 2.0,
+                    "{model:?}"
                 );
-                facings.insert(facing);
-                let pick = scene.pickables.iter().find(|p| p.cell == cell).unwrap();
-                assert!(pick.bounds.max[1] >= b.max[1] && pick.bounds.min[1] <= b.min[1]);
+                let b = Aabb::of(i);
+                assert!(floor > 0 || (b.min[1] - relief(own).1).abs() < 1e-3);
+                assert!(p.bounds.max[1] >= b.max[1] && p.bounds.min[1] <= b.min[1]);
+                // Every opening building stands on a street and fronts it,
+                // with at most its eaves over the gutter.
+                let free = |at: [f32; 2], room| {
+                    let [x, z] = own.place(at);
+                    cache.roads.free(x, z, room)
+                };
+                let ahead = (8..24).any(|d| !free([0.0, d as f32], -1.7));
+                assert!(ahead, "{:?} faces away", p.cell);
+                let [w, _, d] = i.half;
+                let walls = [[w, d], [-w, d], [w, -d], [-w, -d], [0.0, d]];
+                if !walls.into_iter().all(|at| free(at, -3.0)) {
+                    squeezed.insert(p.cell.coordinates());
+                }
+                sides.insert(
+                    (own.turn / std::f32::consts::FRAC_PI_4)
+                        .round()
+                        .rem_euclid(8.0) as u8,
+                );
             }
+            // Roads on all four sides may leave less room than a house needs.
+            assert!(squeezed.len() <= 1, "{squeezed:?}");
             // A town mixes many designs, its own or those found everywhere.
             assert!(seen.len() >= 10, "{seen:?}");
             let own = Country::of(nation);
@@ -1355,7 +1433,7 @@ mod tests {
                 Country::ALL.iter().any(|c| *c != own && of(c))
             };
             assert!(!seen.iter().any(foreign), "{seen:?}");
-            assert_eq!(facings, (0..4).map(Facing).collect());
+            assert_eq!(sides.len(), 8, "streets run in every direction");
             let boxes = build_with(&snapshot, &mut cache, &near, None, None);
             assert!(
                 !boxes
@@ -1374,11 +1452,12 @@ mod tests {
                     .map(|p| p.bounds.max[1])
                     .unwrap()
             };
-            for i in &scene.instances {
-                if matches!(i.key, VisualKey::Building { model, floor: 0, .. } if !model.is_ground())
-                {
-                    let cell = cell_at(i.center[0], i.center[2]).unwrap();
-                    let (near, far) = (top(&scene, cell), top(&blocks, cell));
+            for p in &scene.pickables {
+                for i in &scene.instances[p.parts.clone()] {
+                    if !matches!(i.key, VisualKey::Building { floor: 0, .. }) {
+                        continue;
+                    }
+                    let (near, far) = (top(&scene, p.cell), top(&blocks, p.cell));
                     let ground = i.center[1] - i.half[1];
                     let share = (far - ground) / (near - ground);
                     assert!((0.6..1.001).contains(&share), "{:?} {share}", i.key);
@@ -1390,17 +1469,17 @@ mod tests {
     #[test]
     fn a_click_meets_the_model_and_not_the_empty_part_of_its_box() {
         let mesh = |model| CATALOG.as_ref().unwrap().mesh(model, 0);
-        for facing in (0..4).map(Facing) {
+        for turn in [0.0, 0.4, std::f32::consts::FRAC_PI_2, 2.9, 5.0] {
             for model in [Model::JapanSpire, Model::ChinaHouse, Model::SingaporeShop] {
                 let half = mesh(model).half;
                 let i = Instance {
                     center: [1608., half[1], 1608.],
-                    half: facing.extents(half),
+                    half,
+                    turn,
                     key: VisualKey::Building {
                         model,
                         piece: 0,
                         floor: 0,
-                        facing,
                         paint: Paint::default(),
                     },
                     layer: Layer::Opaque,
@@ -1417,14 +1496,14 @@ mod tests {
                 for t in faces.step_by(23) {
                     let [a, b, c] = t.map(|k| v[usize::from(k)].position);
                     let middle = [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.);
-                    let [x, y, z] = facing.rotate(middle);
+                    let [x, y, z] = turned(middle, turn);
                     let origin = [1608. + x, 200., 1608. + z];
                     let ray = Ray {
                         origin,
                         dir: [0., -1., 0.],
                     };
                     let drop = p.hit(&ray, &[i]).expect("a face that looks up");
-                    assert!(200. - drop >= half[1] + y - 0.01, "{model:?} {facing:?}");
+                    assert!(200. - drop >= half[1] + y - 0.01, "{model:?} {turn}");
                 }
             }
         }
@@ -1506,12 +1585,8 @@ mod tests {
         let far = from_afar(&near);
         let scenes = [near, far].map(|v| build_with(&s, &mut cache, &v, None, Some(&catalog)));
         let on = |scene: &Scene, cell| -> Vec<Instance> {
-            scene
-                .instances
-                .iter()
-                .filter(|i| cell_at(i.center[0], i.center[2]) == Some(cell))
-                .copied()
-                .collect()
+            let own = scene.pickables.iter().find(|p| p.cell == cell).unwrap();
+            scene.instances[own.parts.clone()].to_vec()
         };
         let looks = |cell: Cell| {
             let view = s.world_view();
@@ -1554,6 +1629,37 @@ mod tests {
                 assert!(whole.max[a] <= bounds.max[a] + 0.01, "{expected:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_turn_goes_from_the_south_toward_the_east() {
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let near = |a: Vec3, b: Vec3| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+        let front = [0.0, 0.0, 1.0];
+        assert_eq!(turned(front, 0.0), front);
+        assert!(near(turned(front, quarter), [1.0, 0.0, 0.0]));
+        assert!(near(turned(front, 2.0 * quarter), [0.0, 0.0, -1.0]));
+        assert!(near(
+            turned(turned([1.0, 2.0, 3.0], 0.7), -0.7),
+            [1.0, 2.0, 3.0]
+        ));
+        assert!(near(extents([1.0, 2.0, 3.0], quarter), [3.0, 2.0, 1.0]));
+        let half = extents([1.0, 2.0, 1.0], 0.5 * quarter);
+        assert!(near(half, [2.0_f32.sqrt(), 2.0, 2.0_f32.sqrt()]));
+        // A lot and what stands on it turn the same way.
+        let lot = Plot {
+            at: [10.0, 20.0],
+            turn: 0.7,
+        };
+        let mut part = boxed(
+            [12.0, 0.0, 23.0],
+            [14.0, 1.0, 25.0],
+            VisualKey::Frame,
+            Layer::Opaque,
+        );
+        turn(std::slice::from_mut(&mut part), lot);
+        let [x, z] = lot.place([3.0, 4.0]);
+        assert!(near(part.center, [x, 0.5, z]) && part.turn == 0.7);
     }
 
     #[test]

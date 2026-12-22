@@ -4,18 +4,17 @@
 use crate::{
     camera::{Vec3, add, cross, normalize, scale, sub},
     models::Country,
-    roads::Hop,
+    roads::Passage,
     terrain,
     vehicles::Vehicle,
 };
 
 /// Metres per second, for everyone in a stream: nobody overtakes.
 const SPEED: f64 = 8.5;
-const CELL: f32 = 16.0;
-/// Cells from one place in a stream to the next. With the shift below, two
-/// vehicles never meet in one cell.
-const GAP: f64 = 2.4;
-const SHIFT: f64 = 1.1;
+/// Metres from one place in a stream to the next. With the shift below, two
+/// vehicles never meet in one cell, which holds up to `Hop::LONGEST`.
+const GAP: f64 = 40.0;
+const SHIFT: f64 = 12.0;
 /// Metres from the middle of the road.
 const LANE: f32 = 1.95;
 const EDGE: f32 = 2.85;
@@ -260,13 +259,9 @@ impl Country {
 /// The place of at most one vehicle in one road cell.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slot {
-    /// The middle of the cell.
-    pub center: [f32; 2],
-    pub hop: Hop,
-    /// The same stream in the cells before and after, which long vehicles
+    /// The stream here, and in the cells before and after, which long vehicles
     /// reach into.
-    pub before: Option<Hop>,
-    pub after: Option<Hop>,
+    pub passage: Passage,
     pub country: Country,
     /// How many of 256 places in the stream are taken here.
     pub busy: u16,
@@ -346,51 +341,57 @@ fn smooth(t: f32) -> f32 {
 
 impl Slot {
     /// The place in the stream that is in this cell now: a number that stays
-    /// with the vehicle, and how far it is through the cell.
+    /// with the vehicle, and how many metres it is into the cell.
     fn passing(&self, clock: f32) -> Option<(u64, f32)> {
-        let stream = u64::from(self.hop.stream()) + 1;
+        let hop = self.passage.hop;
+        let stream = u64::from(hop.stream) + 1;
         let start = (scramble(stream) % 1024) as f64 / 1024.0 * GAP;
-        let travelled = f64::from(clock) * SPEED / f64::from(CELL) + start;
-        let behind = f64::from(self.hop.place()) - travelled;
+        let travelled = f64::from(clock) * SPEED + start;
+        let behind = f64::from(hop.start) - travelled;
         let first = (behind / GAP).floor() as i64;
         (first..=first + 1).find_map(|k| {
             let own = scramble(stream << 40 ^ k as u64);
             let shift = (own >> 48) as f64 / 65536.0 * SHIFT;
-            let t = k as f64 * GAP + shift - behind;
-            (0.0..1.0).contains(&t).then_some((own, t as f32))
+            let into = k as f64 * GAP + shift - behind;
+            (0.0..f64::from(hop.length))
+                .contains(&into)
+                .then_some((own, into as f32))
         })
     }
 
-    /// A point of the lane, and the way there. `t` runs from 0 to 1 in this
-    /// cell and on into its neighbours.
-    fn lane(&self, t: f32, lane: f32) -> [f32; 2] {
-        let step = |arm: [f32; 2]| [0, 1].map(|a| self.center[a] + arm[a] * CELL);
-        let (hop, middle, t) = match (self.before, self.after) {
-            (Some(before), _) if t < 0.0 => (before, step(self.hop.entry()), t + 1.0),
-            (_, Some(after)) if t > 1.0 => (after, step(self.hop.exit()), t - 1.0),
-            _ => (self.hop, self.center, t),
+    /// A point of the lane, `into` metres from where the stream enters this
+    /// cell. It reaches on into the cells before and after.
+    fn lane(&self, into: f32, lane: f32) -> [f32; 2] {
+        let Passage {
+            hop, before, after, ..
+        } = self.passage;
+        let (hop, into) = match (before, after) {
+            (Some(before), _) if into < 0.0 => (before, into + before.length),
+            (_, Some(after)) if into > hop.length => (after, into - hop.length),
+            _ => (hop, into),
         };
         // Past the end of a stream the road runs straight on.
-        let inside = t.clamp(0.0, 1.0);
-        let (at, way) = hop.course(inside);
-        let over = (t - inside) * CELL;
+        let inside = into.clamp(0.0, hop.length);
+        let (at, way) = hop.course(inside / hop.length);
+        let over = into - inside;
         [
-            middle[0] + at[0] + way[0] * over - way[1] * lane,
-            middle[1] + at[1] + way[1] * over + way[0] * lane,
+            at[0] + way[0] * over - way[1] * lane,
+            at[1] + way[1] * over + way[0] * lane,
         ]
     }
 
     /// Who drives through this cell now, if anyone. `nose` tells how long a
     /// vehicle is, from its middle.
     pub fn at(&self, clock: f32, nose: impl Fn(Vehicle) -> f32) -> Option<Driven> {
-        let (own, t) = self.passing(clock)?;
+        let (own, into) = self.passing(clock)?;
         if own % 256 >= u64::from(self.busy) {
             return None;
         }
-        let ends = [(self.hop.starts(), t), (self.hop.ends(), 1.0 - t)];
+        let hop = self.passage.hop;
+        let ends = [(hop.starts, into), (hop.ends, hop.length - into)];
         let size: f32 = ends
             .into_iter()
-            .map(|(end, t)| if end { smooth(t / 0.4) } else { 1.0 })
+            .map(|(end, gap)| if end { smooth(gap / 6.4) } else { 1.0 })
             .product();
         if size < 0.05 {
             return None;
@@ -410,10 +411,10 @@ impl Slot {
         let livery = liveries[(own >> 24) as usize % liveries.len()];
         // It stands on its axles, so it turns and tilts with the road.
         let lane = self.country.lane(vehicle);
-        let reach = nose(vehicle) * 0.6 / CELL;
+        let reach = nose(vehicle) * 0.6;
         let ground = |[x, z]: [f32; 2]| terrain::point(x, z);
-        let front = ground(self.lane(t + reach, lane));
-        let back = ground(self.lane(t - reach, lane));
+        let front = ground(self.lane(into + reach, lane));
+        let back = ground(self.lane(into - reach, lane));
         let forward = normalize(sub(front, back));
         let middle = scale(add(front, back), 0.5);
         let out = normalize([forward[2], 0.0, -forward[0]]);
@@ -436,28 +437,19 @@ mod tests {
     use crate::camera::dot;
     use std::collections::HashSet;
 
-    fn slot(hop: Hop, x: f32) -> Slot {
-        Slot {
-            center: [x, 1400.0],
-            hop,
-            before: None,
-            after: None,
-            country: Country::China,
-            busy: 256,
-        }
-    }
-
-    /// Slots of a straight eastward road.
-    fn street(cells: i32, country: Country) -> Vec<Slot> {
-        let hop = |i: i32| Hop::pair(i)[0];
-        (0..cells)
-            .map(|i| Slot {
-                before: (i > 0).then(|| hop(i - 1)),
-                after: (i + 1 < cells).then(|| hop(i + 1)),
+    /// Slots of a straight eastward road, away from both of its ends.
+    fn street(cells: usize, country: Country) -> Vec<Slot> {
+        let mut street: Vec<Slot> = Passage::street(cells + 2)
+            .into_iter()
+            .map(|passage| Slot {
+                passage,
                 country,
-                ..slot(hop(i), 1112.0 + 16.0 * i as f32)
+                busy: 256,
             })
-            .collect()
+            .collect();
+        street.remove(0);
+        street.pop();
+        street
     }
 
     #[test]
@@ -529,31 +521,27 @@ mod tests {
     /// The played map, where roads bend, slant, climb and end.
     #[test]
     fn nobody_jumps_or_spins_on_the_real_roads() {
-        use game_core::grid::{Cell, CellUse};
+        use game_core::grid::CHUNK_COUNT;
         let snapshot = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None)
             .unwrap()
             .snapshot();
-        let mut streams = crate::roads::Streams::default();
-        streams.refresh(snapshot.land_use());
-        let owner = |cell| Country::of(snapshot.map().land(cell).owner);
-        let mut slots = Vec::new();
-        for (x, z) in (0..1000).flat_map(|z| (0..1000).map(move |x| (x, z))) {
-            let cell = Cell::new(x, z).unwrap();
-            if snapshot.land_use().at(cell) != CellUse::Road {
-                continue;
-            }
-            for &hop in streams.at(cell) {
-                let [before, after] = streams.around(cell, hop);
-                slots.push(Slot {
-                    center: [x as f32 * 16.0 + 8.0, z as f32 * 16.0 + 8.0],
-                    hop,
-                    before,
-                    after,
-                    country: owner(cell),
-                    busy: 256,
-                });
-            }
+        let mut roads = crate::roads::Roads::default();
+        roads.refresh(&snapshot);
+        let all = || (0..CHUNK_COUNT).flat_map(|chunk| roads.local(chunk).passages.clone());
+        // A few streams share a number and so the same vehicles, on different
+        // roads. Nobody can tell, but here each must be known by its number.
+        let mut begun = std::collections::HashMap::<u16, u32>::new();
+        for (_, p) in all().filter(|(_, p)| p.hop.starts) {
+            *begun.entry(p.hop.stream).or_default() += 1;
         }
+        let slots: Vec<Slot> = all()
+            .filter(|(_, p)| begun[&p.hop.stream] == 1)
+            .map(|(cell, passage)| Slot {
+                passage,
+                country: Country::of(snapshot.map().land(cell).owner),
+                busy: 256,
+            })
+            .collect();
         assert!(slots.len() > 6000);
         let drive = |clock: f32| {
             let mut out = std::collections::HashMap::new();
@@ -561,7 +549,7 @@ mod tests {
                 if let Some((own, _)) = s.passing(clock)
                     && let Some(d) = s.at(clock, |_| 5.8)
                 {
-                    let twice = out.insert((s.hop.stream(), own), (s.country, d));
+                    let twice = out.insert((s.passage.hop.stream, own), (s.country, d));
                     assert!(twice.is_none(), "one vehicle in two places");
                 }
             }
@@ -611,7 +599,7 @@ mod tests {
         }
         let quiet = Slot {
             busy: 0,
-            ..slot(Hop::EASTWARD, 1112.0)
+            ..street(1, Country::China)[0]
         };
         assert!((0..100).all(|k| quiet.at(k as f32, |_| 2.0).is_none()));
         assert!(busy(0) > 0 && busy(10) < busy(100) && busy(5000) < 256);

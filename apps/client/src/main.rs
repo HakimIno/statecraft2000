@@ -1248,15 +1248,21 @@ impl App {
         }
     }
 
-    fn ground_cell(&self, (x, y): (f32, f32)) -> Option<Cell> {
-        let ground = self.camera.ground_point(x, y)?;
-        scene::cell_at(ground[0], ground[2])
+    /// What a tool takes hold of: the road or lot that is seen there, or for a
+    /// zone the square of the map.
+    fn ground_cell(&self, (x, y): (f32, f32), tool: Tool) -> Option<Cell> {
+        let [x, _, z] = self.camera.ground_point(x, y)?;
+        if tool.is_zone() {
+            scene::cell_at(x, z)
+        } else {
+            self.review.roads().cell_at(x, z)
+        }
     }
 
     /// The area between the press and the pointer, shaped by the tool.
     fn planned(&self, press: Press, tool: Tool) -> Option<tools::Area> {
-        let start = self.ground_cell(press.start)?;
-        let end = self.ground_cell(self.cursor)?;
+        let start = self.ground_cell(press.start, tool)?;
+        let end = self.ground_cell(self.cursor, tool)?;
         Some(tool.area(start, end))
     }
 
@@ -1516,7 +1522,8 @@ impl ApplicationHandler for App {
                         let (x, y) = self.cursor;
                         let ray = self.camera.ray(x, y);
                         let ground = self.camera.ground_point(x, y);
-                        let cell = scene::pick(self.review.scene(), &ray, ground);
+                        let cell =
+                            scene::pick(self.review.scene(), self.review.roads(), &ray, ground);
                         self.review.select(cell);
                         self.changed(true);
                     }

@@ -1,6 +1,7 @@
 //! Cosmetic groves. No gameplay RNG, tree entities or occupancy changes.
 use crate::{
     land::chunk_origin,
+    roads::{Plot, Roads},
     scene::{Instance, Layer, VisualKey},
     terrain,
 };
@@ -51,18 +52,43 @@ enum Cover {
     Meadow,
 }
 
+/// What takes room from the woods in a chunk.
+#[derive(Clone, Copy)]
+pub struct Ground<'a> {
+    pub lots: &'a [Lot; CELLS_PER_CHUNK],
+    /// Built lots of other chunks that may reach into this one.
+    pub beside: &'a [Cell],
+    pub roads: &'a Roads,
+}
+
 /// `lots` tells for each cell of the chunk what already uses it. `all` draws
 /// every tree. Otherwise a larger one stands for those of a lot.
 pub fn populate(
     snapshot: &Snapshot,
     chunk: usize,
     all: bool,
-    lots: &[Lot; CELLS_PER_CHUNK],
+    Ground {
+        lots,
+        beside,
+        roads,
+    }: Ground<'_>,
     selected: Option<Cell>,
     out: &mut Vec<Instance>,
 ) {
     let (ox, oz) = chunk_origin(chunk);
     let plan = snapshot.land_use().chunk(chunk);
+    // Lots turn to their roads, so what is built may lie on a cell beside its
+    // own. Nothing grows there, nor on the roads.
+    let own = lots.iter().enumerate().filter(|(_, l)| **l == Lot::Taken);
+    let own = own.filter_map(|(i, _)| {
+        let i = i as u32;
+        Cell::new(ox + i % CHUNK_SIDE, oz + i / CHUNK_SIDE)
+    });
+    let built: Vec<Plot> = own
+        .chain(beside.iter().copied())
+        .filter_map(|cell| roads.plot(cell))
+        .collect();
+    let first = out.len();
     for (i, &lot) in lots.iter().enumerate() {
         if lot == Lot::Taken || plan.is_some_and(|p| p.at(i) != CellUse::Unzoned) {
             continue;
@@ -109,6 +135,7 @@ pub fn populate(
         out.push(Instance {
             center: terrain::point(cx, cz),
             half: [r, h, r],
+            turn: 0.0,
             key: if palm {
                 VisualKey::Palm
             } else {
@@ -124,9 +151,25 @@ pub fn populate(
             out.push(Instance {
                 center: terrain::point(cx + s * 2.2, cz + c * 2.2),
                 half: [radius, radius * (1.45 + 0.55 * s), radius],
+                turn: 0.0,
                 key: VisualKey::Tree,
                 layer: Layer::Opaque,
             });
+        }
+    }
+    thin(out, first, roads, &built);
+}
+
+/// Take out what would grow on a road or on a built lot.
+fn thin(out: &mut Vec<Instance>, first: usize, roads: &Roads, built: &[Plot]) {
+    let mut at = first;
+    while at < out.len() {
+        let ([x, _, z], [r, ..]) = (out[at].center, out[at].half);
+        let on_lot = |p: &Plot| p.covers([x, z], 7.6 + 0.3 * r);
+        if roads.free(x, z, 0.5 * r) && !built.iter().any(on_lot) {
+            at += 1;
+        } else {
+            out.swap_remove(at);
         }
     }
 }
@@ -168,6 +211,7 @@ fn grow(out: &mut Vec<Instance>, [x, z]: [u32; 2], cover: Cover, seed: u32, all:
         out.push(Instance {
             center: terrain::point(cx, cz),
             half: [r * wide, h, r * wide],
+            turn: 0.0,
             key: VisualKey::Tree,
             layer: Layer::Opaque,
         });

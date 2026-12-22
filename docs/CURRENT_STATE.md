@@ -93,6 +93,8 @@ Empty town lots show [gardens, squares, markets and car
 parks](adr/0035-open-ground-on-empty-lots.md), as presentation only, also awaiting review.
 Broad walls and flat roofs have [materials with visible
 detail](adr/0036-walls-and-roofs-with-detail.md), also awaiting review.
+Roads now [run smoothly](adr/0037-roads-that-run-smoothly.md) and lots turn to face
+them, as presentation only, also awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

@@ -4,12 +4,13 @@
 use crate::{
     companies::{Look, Paint},
     land::chunk_origin,
-    models::{Catalog, Country, Facing, Item, Model},
+    models::{Catalog, Country, Item, Model},
+    roads::{Plot, Roads},
     scene::{self, ChunkView, Detail, Instance, Layer, Piece, Trees, VisualKey},
-    terrain, traffic,
+    traffic,
     woods::Lot,
 };
-use game_core::grid::{CELL_METRES, CELLS_PER_CHUNK, CHUNK_SIDE, Cell, CellUse};
+use game_core::grid::{CELLS_PER_CHUNK, CHUNK_SIDE, Cell, CellUse};
 use simulation::{Snapshot, StructureState};
 
 /// The most metres that a filled lot may rise from side to side. Steeper ones
@@ -97,6 +98,7 @@ fn choose(country: Country, street: bool, around: Around, [x, z]: [u32; 2]) -> O
 pub fn fill(
     snapshot: &Snapshot,
     catalog: Option<&Catalog>,
+    roads: &Roads,
     selected: Option<Cell>,
     piece: &mut Piece,
 ) -> [Lot; CELLS_PER_CHUNK] {
@@ -128,6 +130,7 @@ pub fn fill(
     };
     let (ox, oz) = chunk_origin(view.index);
     let (plan, map) = (snapshot.land_use(), snapshot.map());
+    let world = snapshot.world_view();
     for (i, lot) in lots.iter_mut().enumerate() {
         let (x, z) = place(i);
         let (x, z) = (ox + x, oz + z);
@@ -136,8 +139,7 @@ pub fn fill(
         if *lot != Lot::Town || Some(cell) == selected || !land.buildable {
             continue;
         }
-        let roads = scene::frontage(plan, cell);
-        let street = roads.contains(&true);
+        let street = roads.plot(cell).is_some();
         let country = Country::of(land.owner);
         let model = match plan.at(cell) {
             CellUse::Unzoned => choose(country, street, around[i], [x, z]),
@@ -146,21 +148,21 @@ pub fn fill(
             // the zone still shows.
             _ => (street && (x + 2 * z).is_multiple_of(5)).then_some(Model::BuildingPlot),
         };
-        let unit = CELL_METRES as f32;
-        let middle = [(x as f32 + 0.5) * unit, (z as f32 + 0.5) * unit];
-        let (low, high) = terrain::pad(middle[0], middle[1]);
+        let plot = scene::plot(roads, cell);
+        // Lots along a bend may have stepped back into the one behind them, and
+        // where there is little room a building comes first.
+        let taken = scene::neighbours(cell, 2)
+            .filter(|&c| c != cell && (!street || world.parcel(c).occupant.is_some()))
+            .any(|c| roads.plot(c).is_some_and(|p| p.meets(&plot)));
+        if taken {
+            continue;
+        }
+        let (low, high) = scene::relief(plot);
         let Some(model) = model.filter(|_| high - low <= STEEPEST) else {
             continue;
         };
         *lot = Lot::Taken;
-        lay(
-            piece,
-            catalog,
-            model,
-            scene::facing(roads, cell),
-            middle,
-            (roads, country, view),
-        );
+        lay(piece, catalog, model, plot, (country, view));
     }
     lots
 }
@@ -180,14 +182,13 @@ fn lay(
     piece: &mut Piece,
     catalog: &Catalog,
     model: Model,
-    facing: Facing,
-    [cx, cz]: [f32; 2],
-    (roads, country, view): ([bool; 4], Country, ChunkView),
+    plot: Plot,
+    (country, view): (Country, ChunkView),
 ) {
     let near = view.detail == Detail::Near;
     let out = &mut piece.instances;
-    crate::city::lot(out, cx, cz, roads, model.has_lawn());
-    let mut high = terrain::height(cx, cz);
+    crate::city::lot(out, plot, model.has_lawn());
+    let (_, mut high) = scene::relief(plot);
     // Its large parts cost little from afar. Farther still the bare ground
     // and two trees stand for it.
     let all = view.trees == Trees::All;
@@ -203,14 +204,16 @@ fn lay(
             company: "",
         };
         let start = out.len();
-        scene::building(out, catalog, look, facing, [cx, cz], true);
-        high = scene::settle(&mut out[start..], [cx, cz]);
+        scene::building(out, catalog, look, plot.at, true);
+        high = scene::settle(&mut out[start..], plot);
+        scene::turn(&mut out[start..], plot);
     }
     let mut trees = 0;
     for mark in &catalog.design(model).marks {
-        let [dx, y, dz] = facing.rotate(mark.at);
-        let at = [cx + dx, high + y, cz + dz];
-        let turn = mark.turn + f32::from(facing.0) * std::f32::consts::FRAC_PI_2;
+        let [x, y, z] = mark.at;
+        let [x, z] = plot.place([x, z]);
+        let at = [x, high + y, z];
+        let turn = mark.turn + plot.turn;
         match mark.item {
             Item::Tree { height, radius } => {
                 trees += 1;
@@ -218,6 +221,7 @@ fn lay(
                     out.push(Instance {
                         center: at,
                         half: [radius, height, radius],
+                        turn: 0.0,
                         key: VisualKey::Tree,
                         layer: Layer::Opaque,
                     });
@@ -230,6 +234,7 @@ fn lay(
             Item::Person(pose) if near => out.push(Instance {
                 center: at,
                 half: [0.4, 1.0, 0.4],
+                turn: 0.0,
                 key: VisualKey::Person {
                     pose,
                     turn: (turn / std::f32::consts::TAU * 256.0).round() as i32 as u8,
@@ -249,6 +254,7 @@ mod tests {
         land::LandCache,
         models::CATALOG,
         scene::{Scene, ViewParams},
+        terrain,
     };
     use game_core::NationId;
     use simulation::Simulation;
@@ -295,14 +301,20 @@ mod tests {
         }
     }
 
-    fn cell(i: &Instance) -> (u32, u32) {
-        (i.center[0] as u32 / 16, i.center[2] as u32 / 16)
-    }
-
-    /// The filled lots of a scene.
-    fn filled(scene: &Scene) -> BTreeMap<(u32, u32), Model> {
+    /// The filled lots of a scene, and where each lies.
+    fn filled(scene: &Scene, roads: &Roads) -> BTreeMap<(u32, u32), (Plot, Model)> {
         let ground = |i: &Instance| match i.key {
-            VisualKey::Building { model, .. } if model.is_ground() => Some((cell(i), model)),
+            VisualKey::Building { model, .. } if model.is_ground() => {
+                let at = [i.center[0], i.center[2]];
+                let near = scene::neighbours(scene::cell_at(at[0], at[1])?, 1);
+                // Lots step back from a bend, so its middle tells whose it is.
+                let (plot, cell) = near
+                    .map(|c| (scene::plot(roads, c), c))
+                    .find(|(p, _)| p.at == at)
+                    .expect("a lot lies where the roads put it");
+                assert_eq!(i.turn, plot.turn);
+                Some((cell.coordinates(), (plot, model)))
+            }
             _ => None,
         };
         scene.instances.iter().filter_map(ground).collect()
@@ -319,17 +331,20 @@ mod tests {
         let camera = Camera::new(focus, 90.0, 1600, 900);
         let params = ViewParams::from_camera(&camera);
         let mut land = LandCache::default();
-        let mut draw =
-            |selected| scene::build_with(&snapshot, &mut land, &params, selected, CATALOG.as_ref());
-        let town = draw(None);
-        let lots = filled(&town);
-        let kinds: std::collections::BTreeSet<_> = lots.values().collect();
+        let mut draw = |selected| {
+            let catalog = CATALOG.as_ref();
+            let scene = scene::build_with(&snapshot, &mut land, &params, selected, catalog);
+            let lots = filled(&scene, &land.roads);
+            (scene, lots)
+        };
+        let (town, lots) = draw(None);
+        let kinds: std::collections::BTreeSet<_> = lots.values().map(|(_, m)| m).collect();
         assert!(
             lots.len() > 60 && kinds.len() >= 8,
             "{} {kinds:?}",
             lots.len()
         );
-        for (&(x, z), model) in &lots {
+        for (&(x, z), (_, model)) in &lots {
             let cell = Cell::new(x, z).unwrap();
             let plan = snapshot.land_use().at(cell);
             assert!(!matches!(plan, CellUse::Road | CellUse::RoadWorks));
@@ -343,17 +358,21 @@ mod tests {
         // Cars and people stand on the lots that hold them.
         assert!(town.parked.len() > 20);
         for car in &town.parked {
-            let at = (car.position[0] as u32 / 16, car.position[2] as u32 / 16);
-            assert_eq!(lots.get(&at), Some(&Model::CarPark));
+            let at = [car.position[0], car.position[2]];
+            let mut parks = lots.values().filter(|(_, m)| *m == Model::CarPark);
+            assert!(parks.any(|(p, _)| p.covers(at, 8.0)));
         }
         let people = town.instances.iter();
         let mut people = people.filter(|i| matches!(i.key, VisualKey::Person { .. }));
-        assert!(people.all(|i| lots.contains_key(&cell(i))));
+        assert!(people.all(|i| {
+            let at = [i.center[0], i.center[2]];
+            lots.values().any(|(p, _)| p.covers(at, 8.0))
+        }));
         // Selecting one clears it and leaves the others alone.
         let (&(x, z), _) = lots.iter().next().unwrap();
-        let bare = filled(&draw(Cell::new(x, z)));
+        let (_, bare) = draw(Cell::new(x, z));
         assert!(!bare.contains_key(&(x, z)));
         assert_eq!(bare.len(), lots.len() - 1);
-        assert_eq!(filled(&draw(None)), lots);
+        assert_eq!(draw(None).1, lots);
     }
 }

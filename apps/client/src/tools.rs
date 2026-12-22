@@ -32,6 +32,14 @@ impl Tool {
         Tool::Hospital,
     ];
 
+    /// It takes a rectangle of the map.
+    pub fn is_zone(self) -> bool {
+        matches!(
+            self,
+            Tool::Zone | Tool::ZoneShops | Tool::ZoneIndustry | Tool::Unzone
+        )
+    }
+
     /// Roads follow the longer side of the drag, one cell wide. Zones take
     /// the whole rectangle.
     pub fn area(self, start: Cell, end: Cell) -> Area {

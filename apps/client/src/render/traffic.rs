@@ -160,9 +160,9 @@ fn place(
         .iter()
         .filter_map(|slot| {
             // The cell and everything that a vehicle in it can reach.
-            let [x, z] = slot.center;
+            let [x, z] = slot.passage.hop.line[1];
             let y = crate::terrain::height(x, z);
-            let reach = 8.0 + MARGIN;
+            let reach = 14.0 + MARGIN;
             let (min, max) = (
                 [x - reach, y - 8.0, z - reach],
                 [x + reach, y + 14.0, z + reach],
@@ -213,16 +213,14 @@ fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{models::Country, roads::Hop, terrain};
+    use crate::{models::Country, roads::Passage, terrain};
 
     #[test]
     fn everyone_in_view_is_drawn_once_and_plainly_from_afar() {
-        let slots: Vec<Slot> = (0..60)
-            .map(|i| Slot {
-                center: [1000.0 + 16.0 * i as f32, 1400.0],
-                hop: Hop::pair(i)[0],
-                before: None,
-                after: None,
+        let slots: Vec<Slot> = Passage::street(60)
+            .into_iter()
+            .map(|passage| Slot {
+                passage,
                 country: Country::Japan,
                 busy: 256,
             })

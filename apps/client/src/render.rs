@@ -10,6 +10,7 @@ use crate::{
     models::{CATALOG, Model, ModelMesh, ModelVertex, PART_SIZES},
     palette::{FALLBACK, Palette, Rgba, srgb},
     portraits::{self, Picture},
+    roads::Shape,
     scene::{Face, Layer, SUN, Scene, VisualKey},
     shadows::{self, CASCADES, Cascade, Shadows},
     terrain,
@@ -25,6 +26,11 @@ use wgpu::util::DeviceExt;
 
 /// The kind of a person who stays at a place, as the shader knows it.
 const PERSON: u32 = 42;
+const WALKER: u32 = 41;
+/// Patches of the road.
+const ROAD: u32 = 64;
+/// The road lies this far above the ground.
+const ROAD_TOP: f32 = 0.06;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Reversed depth: zero is infinitely far.
 const FAR_DEPTH: f32 = 0.0;
@@ -95,6 +101,29 @@ impl Batches {
     }
 }
 
+/// A turn in 65,536ths of a circle.
+fn quantized(turn: f32) -> u32 {
+    let share = turn.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+    (share * 65536.0).round() as u32 & 0xffff
+}
+
+/// The road through a cell in place of a box. The shader finds who is there.
+fn walker(w: &crate::scene::Walker, skin: Rgba) -> GpuBox {
+    let [a, p, b] = w.hop.line;
+    let hop = &w.hop;
+    let bits = u32::from(hop.starts) | u32::from(hop.ends) << 1;
+    GpuBox {
+        center: [a[0], 0.0, a[1]],
+        contact: f32::from(w.spacing),
+        half: [p[0] - a[0], hop.start, p[1] - a[1]],
+        color: match skin {
+            FALLBACK => FALLBACK,
+            _ => [b[0] - a[0], b[1] - a[1], hop.length, 1.0],
+        },
+        kind: WALKER | bits << 8 | u32::from(hop.stream) << 16,
+    }
+}
+
 pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches) {
     // Neighbours mostly share a material, and looking one up is slow.
     let mut last: Option<(VisualKey, Rgba)> = None;
@@ -108,8 +137,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
     let mut convert = |i: &crate::scene::Instance| GpuBox {
         center: i.center,
         contact: match i.key {
-            // Movers carry their gap here instead of a contact flag, and
-            // buildings the number of floors below the mesh.
+            // Buildings carry the number of floors below the mesh.
             VisualKey::Building { floor, .. } => f32::from(floor),
             VisualKey::Foundation
             | VisualKey::Frame
@@ -117,7 +145,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             | VisualKey::Apartment => 1.0,
             // People who stay carry the way they look.
             VisualKey::Person { turn, .. } => f32::from(turn) * std::f32::consts::TAU / 256.0,
-            key => key.motion().map_or(0.0, |(_, spacing)| f32::from(spacing)),
+            _ => 0.0,
         },
         half: i.half,
         color: match (resolve(i.key), i.key) {
@@ -133,7 +161,6 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             (colour, _) => colour,
         },
         kind: match i.key {
-            VisualKey::Walker { hop, .. } => 41 | hop.bits() << 8,
             VisualKey::Person { pose, .. } => PERSON | (pose as u32) << 8,
             VisualKey::Land {
                 buildable: true, ..
@@ -145,8 +172,6 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Paving => 7,
             VisualKey::Lawn => 14,
             VisualKey::Brace { up, east } => 8 + u32::from(up) + 2 * u32::from(east),
-            VisualKey::Road(shape) => 64 + shape.bits(),
-            VisualKey::RoadWorks(shape) => 192 + (shape.bits() & 63),
             VisualKey::ContactShadow => 13,
             VisualKey::Apartment => 5,
             VisualKey::Workplace => 6,
@@ -156,20 +181,21 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                 Face::Plain => 0,
                 Face::Roof => 16,
             },
-            // Quarter turns for the model shader.
-            VisualKey::Building { facing, .. } => u32::from(facing.0 % 4),
             _ => 0,
+        } | if matches!(i.key, VisualKey::Person { .. }) {
+            0
+        } else {
+            quantized(i.turn) << 16
         },
     };
     let group = |i: &crate::scene::Instance| match i.key {
         VisualKey::Building { .. } => MODELS,
         VisualKey::Tree => 1,
         VisualKey::Palm => 5,
-        VisualKey::Walker { .. } | VisualKey::Person { .. } => 7,
+        VisualKey::Walker | VisualKey::Person { .. } => 7,
         VisualKey::Land { .. } | VisualKey::Selection => 2,
         VisualKey::Lawn => 4,
         VisualKey::Paving => 6,
-        VisualKey::Road(_) | VisualKey::RoadWorks(_) => 8,
         VisualKey::ContactShadow | VisualKey::Preview => 9,
         _ if i.layer == Layer::Overlay => 3,
         _ => 0,
@@ -185,6 +211,24 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         };
         own.push(convert(i));
     }
+    let skin = palette.resolve(VisualKey::Walker);
+    groups[7].extend(scene.walkers.iter().map(|w| walker(w, skin)));
+    let paint = palette.resolve(VisualKey::Road);
+    groups[8].extend(scene.roads.iter().map(|p| {
+        let (x, z) = p.cell.coordinates();
+        let place = |v: u32| v as f32 * 16.0 + 8.0;
+        GpuBox {
+            center: [place(x), ROAD_TOP * 0.5, place(z)],
+            contact: 0.0,
+            half: [8.0, ROAD_TOP * 0.5, 8.0],
+            // The shapes of the patch in place of a colour.
+            color: match paint {
+                FALLBACK => FALLBACK,
+                _ => [p.first as f32, p.count as f32, 0.0, 1.0],
+            },
+            kind: ROAD,
+        }
+    }));
     let mut out = Vec::with_capacity(scene.instances.len());
     let models = meshes
         .into_iter()
@@ -425,6 +469,10 @@ pub struct Renderer {
     palm: Mesh,
     person: Mesh,
     globals: wgpu::Buffer,
+    heights: wgpu::Buffer,
+    /// What the road patches of the scene consist of.
+    shapes: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
     /// The whole scene. Land and overlays are drawn from it.
     instances: wgpu::Buffer,
@@ -493,22 +541,20 @@ impl Renderer {
                     },
                     count: None,
                 },
-            ],
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("globals"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: globals.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: heights.as_entire_binding(),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
             ],
         });
+        let shapes = Self::shape_buffer(device, 1024);
+        let bind_group = Self::bind(device, &layout, [&globals, &heights, &shapes]);
         let shadows = Shadows::new(device, quality.shadow_size());
         let frame = Frame::new(device, &layout, format, quality);
         let (surface_layout, materials) = materials::upload(device, queue);
@@ -686,6 +732,9 @@ impl Renderer {
             palm: Mesh::new(device, foliage::palm()),
             person: Mesh::new(device, foliage::person()),
             globals,
+            heights,
+            shapes,
+            layout,
             bind_group,
             instances: Self::instance_buffer(device, capacity),
             capacity,
@@ -732,8 +781,35 @@ impl Renderer {
             + self.trees.iter().flatten().map(Mesh::bytes).sum::<u64>()
             + self.models.bytes()
             + self.traffic.bytes()
+            + self.shapes.size()
             + (size_of::<Globals>() + terrain::GRID.len() * size_of::<f32>()) as u64;
         instances + mesh + self.frame.bytes() + self.shadows.bytes() + materials::BYTES
+    }
+
+    fn bind(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        buffers: [&wgpu::Buffer; 3],
+    ) -> wgpu::BindGroup {
+        let mut binding = 0..;
+        let entries = buffers.map(|b| wgpu::BindGroupEntry {
+            binding: binding.next().expect("without end"),
+            resource: b.as_entire_binding(),
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout,
+            entries: &entries,
+        })
+    }
+
+    fn shape_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("road shapes"),
+            size: (capacity * size_of::<Shape>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
     }
 
     fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
@@ -759,6 +835,13 @@ impl Renderer {
             self.instances = Self::instance_buffer(device, self.capacity);
         }
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&boxes));
+        let shapes: &[u8] = bytemuck::cast_slice(&scene.shapes);
+        if shapes.len() as u64 > self.shapes.size() {
+            self.shapes = Self::shape_buffer(device, scene.shapes.len().next_power_of_two());
+            let buffers = [&self.globals, &self.heights, &self.shapes];
+            self.bind_group = Self::bind(device, &self.layout, buffers);
+        }
+        queue.write_buffer(&self.shapes, 0, shapes);
         self.solids = Solids::new(&boxes, &batches);
         self.batches = batches;
         self.total = boxes.len() as u32;
@@ -1126,7 +1209,6 @@ pub fn capture(
 mod tests {
     use super::*;
     use crate::scene::{Instance, Scene};
-    use game_core::Tick;
 
     #[test]
     fn terrain_indices_use_the_picking_diagonal_and_cover_each_cell() {
@@ -1167,19 +1249,17 @@ mod tests {
         let boxed = |key, layer| Instance {
             center: [1.0, 2.0, 3.0],
             half: [0.5, 0.5, 0.5],
+            turn: 0.0,
             key,
             layer,
         };
-        let scene = Scene {
-            tick: Tick::ZERO,
-            traffic: vec![],
-            parked: vec![],
-            instances: vec![
+        let scene = Scene::of(
+            vec![
                 boxed(VisualKey::ContactShadow, Layer::Overlay),
                 boxed(VisualKey::Apartment, Layer::Opaque),
             ],
-            pickables: vec![],
-        };
+            vec![],
+        );
         let (full, opaque) = gpu_instances(&scene, &Palette::placeholder());
         let (bare, bare_opaque) = gpu_instances(&scene, &Palette::empty());
         assert_eq!(opaque, bare_opaque);

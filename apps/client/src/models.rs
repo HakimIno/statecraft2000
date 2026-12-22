@@ -166,6 +166,11 @@ pub struct Style {
 impl Country {
     pub const ALL: [Self; 4] = [Self::China, Self::Japan, Self::Korea, Self::Singapore];
 
+    /// The side of the road that traffic keeps to.
+    pub fn keeps_left(self) -> bool {
+        matches!(self, Self::Japan | Self::Singapore)
+    }
+
     /// Nations take the countries in turn, by their number.
     pub fn of(nation: game_core::NationId) -> Self {
         Self::ALL[(nation.get() as usize - 1) % Self::ALL.len()]
@@ -246,37 +251,6 @@ impl Model {
                 | Self::BuildingPlot
                 | Self::ChinaGarden
         )
-    }
-}
-
-/// Quarter turns about the vertical axis. The model's front faces +Z
-/// (south) at zero and turns toward east, north and west.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, PartialOrd, Ord)]
-pub struct Facing(pub u8);
-
-impl Facing {
-    pub const SOUTH: Facing = Facing(0);
-    #[cfg(test)]
-    pub const EAST: Facing = Facing(1);
-
-    /// Rotate a model-space offset into world space, as `turn` in WGSL does.
-    pub fn rotate(self, [x, y, z]: Vec3) -> Vec3 {
-        match self.0 % 4 {
-            0 => [x, y, z],
-            1 => [z, y, -x],
-            2 => [-x, y, -z],
-            _ => [-z, y, x],
-        }
-    }
-
-    /// The turn that undoes this one.
-    pub fn inverse(self) -> Self {
-        Self((4 - self.0 % 4) % 4)
-    }
-
-    /// Half extents after the turn. Quarter turns keep boxes axis aligned.
-    pub fn extents(self, [x, y, z]: Vec3) -> Vec3 {
-        self.rotate([x, y, z]).map(f32::abs)
     }
 }
 
@@ -946,15 +920,5 @@ mod tests {
         assert_eq!(finish("ceramic.accent").unwrap(), [15, ACCENT, 0, 0]);
         assert_eq!(finish("glass").unwrap()[1], GLASS);
         assert!(finish("marble").is_err() && finish("brick.floor").is_err());
-    }
-
-    #[test]
-    fn facings_turn_the_front_toward_each_side() {
-        let front = [0.0, 0.0, 1.0];
-        assert_eq!(Facing::SOUTH.rotate(front), [0.0, 0.0, 1.0]);
-        assert_eq!(Facing::EAST.rotate(front), [1.0, 0.0, 0.0]);
-        assert_eq!(Facing(2).rotate(front), [-0.0, 0.0, -1.0]);
-        assert_eq!(Facing(3).rotate(front), [-1.0, 0.0, 0.0]);
-        assert_eq!(Facing::EAST.extents([1.0, 2.0, 3.0]), [3.0, 2.0, 1.0]);
     }
 }

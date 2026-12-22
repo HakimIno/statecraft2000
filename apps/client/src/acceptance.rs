@@ -100,19 +100,17 @@ fn first_playable_scenario_through_the_client() {
     let mut centre = crate::focus_point(workplace.cell);
     centre[1] += 3.0;
     let street = Camera::new(centre, 60.0, 1600, 900);
-    let local = scene::build(
-        &start,
-        &mut LandCache::default(),
-        &ViewParams::from_camera(&street),
-        None,
-    );
+    let mut land = LandCache::default();
+    let view = ViewParams::from_camera(&street);
+    let local = scene::build(&start, &mut land, &view, None);
     // Aim high on the building. The offices in front hide the rest.
     let shown = local.pickables.iter().find(|p| p.cell == workplace.cell);
     let bounds = shown.unwrap().bounds;
     let mut middle = [0, 1, 2].map(|a| (bounds.min[a] + bounds.max[a]) * 0.5);
     middle[1] = bounds.min[1] + (bounds.max[1] - bounds.min[1]) * 0.8;
     let (px, py) = street.project(middle);
-    let picked = scene::pick(&local, &street.ray(px, py), street.ground_point(px, py));
+    let ground = street.ground_point(px, py);
+    let picked = scene::pick(&local, &land.roads, &street.ray(px, py), ground);
     assert_eq!(picked, Some(workplace.cell));
     let text = crate::inspect::describe(&start, workplace.cell);
     assert!(text.contains("workplace | 50 jobs | opening"), "{text}");
@@ -220,6 +218,7 @@ fn first_playable_scenario_through_the_client() {
     let (px, py) = camera.project([1608.0, roof - 1.0, 1608.0]);
     let picked = scene::pick(
         review.scene(),
+        review.roads(),
         &camera.ray(px, py),
         camera.ground_point(px, py),
     );

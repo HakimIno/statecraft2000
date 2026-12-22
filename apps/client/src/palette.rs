@@ -1,9 +1,6 @@
 //! Placeholder material table. A missing entry falls back to a visible colour
 //! and never removes or reshapes geometry.
-use crate::{
-    roads::{Hop, Shape},
-    scene::VisualKey,
-};
+use crate::scene::VisualKey;
 use std::collections::HashMap;
 
 pub type Rgba = [f32; 4];
@@ -63,12 +60,10 @@ impl Palette {
             }
         }
         // Buildings carry their own colours. The entries only mark them present.
-        let (model, facing) = (crate::models::Model::ALL[0], crate::models::Facing::SOUTH);
         let building = VisualKey::Building {
-            model,
+            model: crate::models::Model::ALL[0],
             piece: 0,
             floor: 0,
-            facing,
             paint: Default::default(),
         };
         let distant = VisualKey::Distant {
@@ -93,8 +88,7 @@ impl Palette {
         map.insert(VisualKey::Tree, srgb(0x50753a, 1.0));
         map.insert(VisualKey::ContactShadow, [0.01, 0.018, 0.025, 0.34]);
         map.insert(VisualKey::Selection, srgb(0xf2f2ee, 1.0));
-        map.insert(VisualKey::Road(Shape::default()), srgb(0x5d5f61, 1.0));
-        map.insert(VisualKey::RoadWorks(Shape::default()), srgb(0xa3815a, 1.0));
+        map.insert(VisualKey::Road, srgb(0x5d5f61, 1.0));
         map.insert(VisualKey::Clinic, srgb(0xf4f4f0, 1.0));
         map.insert(VisualKey::Residential, srgb(0xe0b84a, 0.17));
         map.insert(VisualKey::Commercial, srgb(0x4a8fe0, 0.17));
@@ -108,12 +102,10 @@ impl Palette {
         // Vehicles carry their own colours. The entry only marks them present.
         map.insert(VisualKey::Vehicle, srgb(0xd8d6d0, 1.0));
         // Base colours. The shader varies clothing per walker.
-        let (hop, spacing) = (Hop::EASTWARD, 0);
-        map.insert(VisualKey::Walker { hop, spacing }, srgb(0x8c8070, 1.0));
+        map.insert(VisualKey::Walker, srgb(0x8c8070, 1.0));
         Self(map)
     }
 
-    /// Streams and road shapes describe geometry, not material.
     pub fn resolve(&self, key: VisualKey) -> Rgba {
         self.0.get(&key.material()).copied().unwrap_or(FALLBACK)
     }
@@ -140,17 +132,9 @@ mod tests {
             buildable: true,
         };
         assert_eq!(full.resolve(unknown_nation), FALLBACK);
-        let shape = Shape {
-            arms: 7,
-            slants: 0,
-            country: true,
-        };
-        assert_ne!(full.resolve(VisualKey::Road(shape)), FALLBACK);
-        for (hop, spacing) in Hop::pair(3).into_iter().zip([90, 20]) {
-            for key in [VisualKey::Vehicle, VisualKey::Walker { hop, spacing }] {
-                assert_ne!(full.resolve(key), FALLBACK, "{key:?}");
-                assert_eq!(empty.resolve(key), FALLBACK);
-            }
+        for key in [VisualKey::Road, VisualKey::Vehicle, VisualKey::Walker] {
+            assert_ne!(full.resolve(key), FALLBACK, "{key:?}");
+            assert_eq!(empty.resolve(key), FALLBACK);
         }
     }
 }

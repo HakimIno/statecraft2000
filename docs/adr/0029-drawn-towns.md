@@ -29,7 +29,8 @@ edges and have villages around them.
 4. **AI governors work with streets.** In a drawn town they zone 5 × 5 squares
    with open lots on a street, and order a side street when none is left. Both
    are worked out from the month's view, so the AI still keeps no memory.
-5. **The client draws what the rules hold.** Road cells become curves, and the
+5. **The client draws what the rules hold.** Road cells become curves
+   (since [0037](0037-roads-that-run-smoothly.md), smooth over many cells), and the
    building on a lot follows from its homes or jobs. None of it is simulated.
 6. **The block grid stays** as `[[town.districts]]`. `term_grid.toml` keeps the
    step 20 term for tests of rules that name cells and amounts.

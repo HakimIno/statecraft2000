@@ -5,7 +5,7 @@ use super::{Batches, GpuBox, foliage::SPECIES};
 use crate::{
     camera::{Camera, Frustum, Vec3},
     models::{Model, PART_SIZES},
-    scene::SUN,
+    scene::{SUN, extents},
     shadows::{CASCADES, Cascade},
     terrain,
 };
@@ -119,6 +119,19 @@ fn bounds(kind: Kind, b: &GpuBox) -> Bounds {
     let [x, y, z] = b.center;
     // A shape turned inside out by mistake is still only a wrong shape.
     let [w, h, d] = b.half.map(f32::abs);
+    if let Kind::Model(..) | Kind::Cube = kind {
+        let turn = (b.kind >> 16) as f32 / 65536.0 * std::f32::consts::TAU;
+        // Slanting braces reach out of their box.
+        let h = if matches!(b.kind & 255, 8..=11) {
+            h + 0.8
+        } else {
+            h
+        };
+        return Bounds {
+            center: b.center,
+            half: extents([w, h, d], turn),
+        };
+    }
     match kind {
         // Unit crowns are wider than one and stand on their centre.
         Kind::Tree | Kind::Palm => Bounds {
@@ -131,15 +144,13 @@ fn bounds(kind: Kind, b: &GpuBox) -> Bounds {
             half: [1.2, 1.2, 1.2],
         },
         // The shader moves walkers through their cell and drapes them.
-        Kind::Person => Bounds {
-            center: [x, y + terrain::height(x, z), z],
-            half: [10.0, 6.0, 10.0],
-        },
-        // Slanting braces reach out of their box.
-        Kind::Cube if matches!(b.kind, 8..=11) => Bounds {
-            center: b.center,
-            half: [w, h + 0.8, d],
-        },
+        Kind::Person => {
+            let (x, z) = (x + b.color[0] * 0.5, z + b.color[1] * 0.5);
+            Bounds {
+                center: [x, terrain::height(x, z), z],
+                half: [16.0, 6.0, 16.0],
+            }
+        }
         _ => Bounds {
             center: b.center,
             half: [w, h, d],
