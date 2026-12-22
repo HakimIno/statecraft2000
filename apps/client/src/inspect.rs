@@ -19,7 +19,7 @@ pub fn picture(snapshot: &Snapshot, cell: Cell) -> Option<Picture> {
         (Some(s), _) if matches!(s.state, StructureState::UnderConstruction { .. }) => {
             Some(Picture::Site)
         }
-        (Some(s), _) => crate::scene::style(&s).map(Picture::Building),
+        (Some(s), _) => crate::companies::look(&s).map(|l| Picture::Building(l.model)),
         (None, CellUse::Road | CellUse::RoadWorks) => Some(Picture::Road),
         (None, _) => None,
     }

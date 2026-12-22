@@ -45,9 +45,16 @@ pub(super) fn tree(detailed: bool) -> (Vec<Vertex>, Vec<u16>) {
         let mut ring = |h, w, tilt, start| {
             p.ring([c * dist, y + h * r, s * dist], w * r, tilt, start);
         };
-        ring(-0.48, 0., -1., true);
-        ring(-0.14, 0.93, -0.5, false);
+        // Near crowns are round below, where people look up at them.
+        ring(if detailed { -0.38 } else { -0.48 }, 0., -1., true);
+        if detailed {
+            ring(-0.31, 0.62, -0.9, false);
+        }
+        ring(-0.10, 0.95, -0.25, false);
         ring(0.18, 0.79, 0.78, false);
+        if detailed {
+            ring(0.34, 0.45, 1.6, false);
+        }
         ring(0.43, 0., 2., false);
     }
     (p.vertices, p.indices)

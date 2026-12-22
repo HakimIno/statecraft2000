@@ -33,7 +33,46 @@ def designs(spare=False):
     import works
 
     modules = (china, japan, korea, singapore, homes, blocks, works)
-    return {f.__name__: f for m in modules for f in (getattr(m, "SPARE", []) if spare else m.DESIGNS)}
+    return {f.__name__: f for m in modules for f in (getattr(m, "SPARE", []) if spare else [*m.DESIGNS, *stacks(m)])}
+
+
+def stacks(module):
+    return getattr(module, "STACKS", [])
+
+
+def is_stack(design):
+    return design in stacks(sys.modules[design.__module__])
+
+
+def assemble(bpy, stack):
+    """Put the pieces on each other and shade each between its neighbours."""
+    things = []
+    for piece, z in zip(stack.pieces, stack.rises()):
+        things.append(piece.object())
+        things[-1].location.z = z
+    floors = things[1:-1]
+    for i, thing in enumerate(things):
+        # A floor may stand anywhere, so floors lie above and below it.
+        around = []
+        if i:
+            z = thing.location.z
+            around.append((floors[(i - 2) % len(floors)], z - stack.floor))
+        if i < len(things) - 1:
+            z = thing.location.z + (stack.floor if i else stack.ground)
+            around.append((floors[i % len(floors)], z))
+        ghosts = []
+        for other, z in around:
+            ghosts.append(bpy.data.objects.new("ghost", other.data.copy()))
+            ghosts[-1].location.z = z
+            bpy.context.scene.collection.objects.link(ghosts[-1])
+        for other in things:
+            other.hide_render = other is not thing
+        shade_corners(bpy, thing)
+        for ghost in ghosts:
+            bpy.data.objects.remove(ghost)
+    for thing in things:
+        thing.hide_render = False
+    return things
 
 
 def shade_corners(bpy, thing):
@@ -64,12 +103,23 @@ def shade_corners(bpy, thing):
     colours.render_color_index = 0
 
 
-def photograph(bpy, thing, path, size=440):
+def pile(bpy, stack, things, floors):
+    """Preview a stack at another height, much as the client piles it."""
+    base, *versions, top = things
+    out = []
+    for k in range(len(versions), floors):
+        out.append(bpy.data.objects.new(f"more {k}", versions[(k + k // len(versions)) % len(versions)].data))
+        out[-1].location.z = stack.ground + k * stack.floor
+        bpy.context.scene.collection.objects.link(out[-1])
+    top.location.z = stack.ground + max(floors, len(versions)) * stack.floor
+    return [*out, top]
+
+
+def photograph(bpy, size_, path, size=440):
     """A quick picture from the front right, much as the client frames it."""
     from mathutils import Vector
 
     scene = bpy.context.scene
-    size_ = thing.dimensions
     middle = Vector((0, 0, size_.z * 0.48))
     reach = max(size_.z * 1.12, 1.25 * max(size_.x, size_.y))
     camera = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
@@ -107,6 +157,7 @@ def make(job):
     import bpy
 
     import kit
+    from mathutils import Vector
 
     # Blender reports every step on stdout. Keep only our own summary.
     quiet = os.open(os.devnull, os.O_WRONLY)
@@ -120,14 +171,26 @@ def make(job):
         scene.world = bpy.data.worlds.new("sky")
         scene.render.threads_mode, scene.render.threads = "FIXED", options.threads
         kit.TEXTURES = OUT / "textures"
-        model = kit.Model(name)
-        (designs() | designs(spare=True))[name](model)
-        thing = model.object()
-        shade_corners(bpy, thing)
+        design = (designs() | designs(spare=True))[name]
+        if is_stack(design):
+            model = kit.Stack(name)
+            design(model)
+            things = assemble(bpy, model)
+            pieces, rises = model.pieces, model.rises()
+        else:
+            model = kit.Model(name)
+            design(model)
+            things, pieces, rises = [model.object()], [model], [0.0]
+            shade_corners(bpy, things[0])
         path = OUT / f"{name}.glb"
-        far = model.blocks()
-        for block in far:
-            block.select_set(True)
+        far = []
+        for piece, rise in zip(pieces, rises):
+            for block in piece.blocks():
+                block.location.z = rise
+                far.append(block)
+        bpy.context.view_layer.update()
+        for o in [*things, *far]:
+            o.select_set(True)
         bpy.ops.export_scene.gltf(
             filepath=str(path),
             export_format="GLB",
@@ -140,13 +203,20 @@ def make(job):
         )
         for block in far:
             bpy.data.objects.remove(block)
-        size = thing.dimensions.copy()
-        thing.data.calc_loop_triangles()
-        triangles = len(thing.data.loop_triangles)
+        corners = [t.matrix_world @ v.co for t in things for v in t.data.vertices]
+        low, high = (Vector([f(c[a] for c in corners) for a in range(3)]) for f in (min, max))
+        size = high - low
+        triangles = []
+        for t in things:
+            t.data.calc_loop_triangles()
+            triangles.append(len(t.data.loop_triangles))
         if options.blend:
             bpy.ops.wm.save_as_mainfile(filepath=str(Path(options.blend).resolve() / f"{name}.blend"))
         if options.preview:
-            photograph(bpy, thing, Path(options.preview).resolve() / f"{name}.png")
+            if is_stack(design) and options.floors:
+                things += pile(bpy, model, things, options.floors)
+                high.z = low.z + max(t.location.z for t in things) + things[-1].dimensions.z
+            photograph(bpy, high - low, Path(options.preview).resolve() / f"{name}.png")
     finally:
         os.dup2(loud, 1)
         os.close(quiet)
@@ -155,9 +225,10 @@ def make(job):
     note = ""
     if vertices > MAX_VERTICES:
         note = "  TOO MANY VERTICES"
-    if max(size.x, size.y) > LOT + 1e-3:
+    if max(abs(c) for v in (low, high) for c in v[:2]) > LOT / 2 + 1e-3:
         note += "  LEAVES ITS LOT"
-    line = f"{name:<15} {size.x:5.1f} x {size.y:4.1f} x {size.z:4.1f} m {triangles:6} triangles {vertices:6} vertices {path.stat().st_size >> 10:5} KiB{note}"
+    count = "+".join(map(str, triangles))
+    line = f"{name:<18} {size.x:5.1f} x {size.y:4.1f} x {size.z:4.1f} m {count:>26} triangles {vertices:6} vertices {path.stat().st_size >> 10:5} KiB{note}"
     return line, not note
 
 
@@ -168,7 +239,8 @@ def glb_vertices(path):
     data = path.read_bytes()
     (length,) = struct.unpack_from("<I", data, 12)
     doc = json.loads(data[20 : 20 + length])
-    return sum(doc["accessors"][p["attributes"]["POSITION"]]["count"] for m in doc["meshes"] for p in m["primitives"] if not m["name"].startswith("far "))
+    # The client loads each piece as a mesh of its own.
+    return max(sum(doc["accessors"][p["attributes"]["POSITION"]]["count"] for p in m["primitives"]) for m in doc["meshes"] if not m["name"].startswith("far "))
 
 
 def texture(name):
@@ -190,6 +262,7 @@ def main():
     parser.add_argument("names", nargs="*")
     parser.add_argument("--preview", metavar="DIR")
     parser.add_argument("--blend", metavar="DIR")
+    parser.add_argument("--floors", type=int, default=0, help="floors in the preview of a building in pieces")
     parser.add_argument("--jobs", type=int, default=max(1, min(5, (os.cpu_count() or 2) // 2)))
     options = parser.parse_args()
     from textures import METRES

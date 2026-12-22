@@ -64,7 +64,7 @@ def singapore_house(m):
     m.steps(Frame((1.0, -3.55, 0), 0), 0, 2.4, base, 3, 0.3, LIMESTONE)
     palm(m, -5.8, -5.6, 5.2)
     palm(m, 6.0, -5.4, 4.4)
-    tree(m, -6.2, 5.6, 4.2, 1.4)
+    tree(m, -5.9, 5.6, 4.2, 1.4)
     for a, b, r in ((-4.0, -4.6, 0.7), (-2.4, -4.8, 0.55), (4.6, -4.5, 0.65), (6.6, -1.5, 0.7), (-6.8, 0.0, 0.75), (-6.9, 2.5, 0.65)):
         m.blob(a, b, r * 0.75, r, SHRUB if a > 0 else HEDGE, 0.85)
     for a in (-3.2, 5.4):
@@ -133,148 +133,6 @@ def singapore_row(m):
         pots(m, front, (-1.3, 1.3) if i % 2 else (1.3,), 0.12, 0.45, 0.28)
     lantern(m, -5.9, -5.0, 3.2, 0.24)
     lantern(m, 2.0, -5.0, 3.2, 0.24)
-
-
-def singapore_block(m):
-    """Streamlined flats of the 1930s: white, rounded, red-roofed at the stair."""
-    w, d, y, floor, floors = 14.2, 9.2, 1.4, 3.2, 4
-    top = floors * floor + 0.5
-    white, red = Finish("plaster", 0xF4F0E6), Finish("smooth", 0xA8402F)
-    body = rounded(0, y, w, d, 3.2, 7, (1, 1, 0, 0))
-    m.box(0, 0, 0, 15.8, 15.0, 0.06, Finish("leaves", 0x6C9A40))
-    m.yard(0, -4.9, 15.6, 3.0, Finish("paving", 0xB8AFA0), 0.09)
-    m.core(0, y + 0.3, w - 1.8, d - 1.8, 0, top, 0.6)
-    long = {i: f for i, f in enumerate(edges(body)) if f.half > 1.2}
-    for i, f in enumerate(edges(body)):
-        straight = f.half > 1.2
-        for k in range(floors):
-            v = 0.5 + k * floor
-            if straight:
-                with m.facade(f, v if k else 0, v + floor, white) as g:
-                    if f.degrees % 360 == 0:
-                        for u in (-3.0, 3.0):
-                            if k == 0:
-                                g.shopfront(u, 0.12, 2.8, 2.6, red, 3, door=1)
-                            else:
-                                g.door(u, v + 0.1, 2.4, 2.25, Finish("smooth", 0x3E5A4E), leaves=3, glazed=True)
-                    else:
-                        g.row(spread(max(2, round(f.half / 1.4)), f.half, 0.3), v + 0.95, Window(1.3, 1.35, cols=3, rows=2, frame=Finish("smooth", 0x3E5A4E), sill=white))
-            else:
-                # Strip windows follow the curve.
-                m.wall(f, -f.half, f.half, v if k else 0, v + 0.95, white)
-                m.glazing(f, -f.half, f.half, v + 0.95, v + 2.3, -0.04, 1, 2, Finish("smooth", 0x3E5A4E), 0.05, 0.05, 1)
-                m.wall(f, -f.half, f.half, v + 2.3, v + floor, white)
-    for k in range(1, floors + 1):
-        v = 0.5 + k * floor
-        # Thin sunshades wrap the building like the decks of a ship.
-        m.ring(body, [(0.0, v - 0.12), (0.7, v - 0.12), (0.7, v + 0.02), (0.0, v + 0.02)], white)
-        if k < floors:
-            m.ring(body, [(0.03, v + 0.55), (0.03, v + 0.68)], red)
-    front = [f for f in edges(body) if f.degrees % 360 == 0][0]
-    for k in range(1, floors):
-        v = 0.5 + k * floor
-        for u in (-3.0, 3.0):
-            m.bar(front, u - 1.6, u + 1.6, v, v + 0.85, 0.95, 1.05, white, back=True)
-            m.bar(front, u - 1.6, u + 1.6, v - 0.12, v + 0.02, 0.6, 1.05, white)
-            m.bar(front, u - 1.6, u + 1.6, v + 1.0, v + 1.05, 0.98, 1.03, red, back=True)
-            pots(m, front, (u - 1.1, u + 0.9), v, 0.75, 0.24)
-    # The stair tower with porthole windows and a flag mast.
-    tower = rounded(0, y - d / 2 + 0.2, 2.6, 2.6, 1.25, 6, (1, 1, 0, 0))
-    m.slab(tower, 0, top + 2.4, white, red, None, False)
-    m.ring(tower, [(0.0, top + 2.25), (0.18, top + 2.25), (0.18, top + 2.45), (0.0, top + 2.45)], red)
-    f = Frame((0, y - d / 2 - 1.1, 0), 0)
-    for k in range(floors + 1):
-        v = 4.2 + k * 2.6
-        if v < top + 1.4:
-            circle = [f.at(0.42 * math.cos(t * math.pi / 6), v + 0.42 * math.sin(t * math.pi / 6), 0.03) for t in range(12)]
-            m.face(circle, Finish("smooth", 0x33464C))
-            for t in range(12):
-                a, b = t * math.pi / 6, (t + 1) * math.pi / 6
-                q = [f.at(r * math.cos(c), v + r * math.sin(c), 0.06) for r, c in ((0.42, a), (0.56, a), (0.56, b), (0.42, b))]
-                m.face(q, red)
-    m.bar(f, -0.75, 0.75, 0.1, 2.5, 0, 0.05, Finish("smooth", 0x3E5A4E))
-    m.bar(f, -1.3, 1.3, 2.7, 2.85, -0.4, 0.9, white)
-    m.tube([(0, y - d / 2 + 0.4, top + 2.4), (0, y - d / 2 + 0.4, top + 5.4)], 0.05, INOX, 5)
-    m.flat_roof(rect(0, y + 0.4, w - 1.6, d - 1.8), top + 0.02, white, 0.75, red, Finish("paving", 0xB98A68), 0.2)
-    m.slab(offset(body, -0.05), top - 0.1, top + 0.03, white, DECK)
-    m.penthouse(4.2, y + 2.0, top + 0.17, 2.8, 2.6, 2.3, white)
-    m.pergola(-3.8, y + 0.8, top + 0.17, 4.2, 3.4, 2.3, white, 8)
-    palm(m, -6.0, -5.7, 5.0)
-    palm(m, 6.0, -5.7, 4.5)
-    for x in (-4.4, -2.4, 2.4, 4.4):
-        m.blob(x, -4.2, 0.4, 0.5, SHRUB, 0.85)
-
-
-def singapore_tower(m):
-    """Public housing: a void deck, open corridors, colour and laundry poles."""
-    w, d, y, floor, floors, base = 15.4, 8.8, 1.4, 2.85, 13, 3.6
-    top = base + floors * floor
-    body = rect(0, y, w, d)
-    front, right, back, left = edges(body)
-    white = Finish("smooth", 0xF0EEE6)
-    # Every block of an estate has its own colour.
-    bands = [Finish("smooth.accent", c) for c in (0xFFFFFF, 0xC4C4C4)] + [Finish("smooth", 0xE9D9AE)]
-    m.box(0, 0, 0, 15.8, 15.2, 0.06, Finish("leaves", 0x6C9A40))
-    m.yard(0, 0.6, 15.6, 11.0, Finish("paving", 0xB5ADA0), 0.1)
-    m.core(0, y + 0.2, w - 0.9, d - 1.2, base, top, 0.35)
-    # The void deck is open: columns, tables and letter boxes.
-    m.far.append(("wall", 0, y + 0.6, w - 3.0, d - 2.0, 0, base))
-    for x in spread(6, w / 2, -0.9):
-        for b in (-2.7, 1.4, 5.5):
-            m.post(x, b, 0, base, 0.42, white)
-    m.slab(body, base - 0.3, base, white, None, OLD)
-    for x in (-4.6, 4.8):
-        table(m, x, -0.6, 0.1, TONES[3])
-    m.box(0, 2.6, 0.1, 5.0, 4.6, base - 0.4, Finish("ceramic", 0xE5DDCB))
-    for a in range(10):
-        for b in range(4):
-            m.bar(Frame((0, 0.3, 0), 0), -2.2 + a * 0.44, -1.84 + a * 0.44, 0.7 + b * 0.36, 0.98 + b * 0.36, 0, 0.05, INOX)
-    homes = [-5.55, -1.85, 1.85, 5.55]
-    for k in range(floors):
-        v = base + k * floor
-        with m.facade(front, v, v + floor, white) as g:
-            for u in homes:
-                g.window(u - 0.75, v + 0.85, Window(1.5, 1.45, cols=3, frame=INOX, sill=None))
-                g.window(u + 0.95, v + 0.85, Window(1.0, 1.45, cols=2, frame=INOX, sill=None))
-        for j, u in enumerate(homes):
-            m.bar(front, u - 1.65, u + 1.6, v + 2.38, v + 2.46, 0, 0.75, white)
-            unit(m, front, u + 0.95, v + 0.08)
-            mark = (k * 5 + j * 3) % 7
-            if mark in (0, 2, 5):
-                # Bamboo poles of washing point straight out.
-                for n in range(3):
-                    x = u - 1.35 + n * 0.45
-                    p, q = front.at(x, v + 0.72, 0.05), front.at(x, v + 0.98, 1.45)
-                    m.tube([p, q], 0.025, CHICK, 4)
-                    side = Frame(front.at(x, 0, 0.8), front.degrees + 90)
-                    for c in range(2):
-                        a = -0.45 + c * 0.55
-                        tone = m.random.choice(TONES)
-                        m.bar(side, a, a + 0.42, v + 0.2, v + 0.86, -0.012, 0.012, tone, back=True)
-        for u in [homes[0] - 1.85] + [h + 1.85 for h in homes]:
-            u = max(-w / 2 + 0.14, min(w / 2 - 0.14, u))
-            m.bar(front, u - 0.14, u + 0.14, v, v + floor, 0, 0.8, white, under=k == 0)
-        m.bar(front, -w / 2, w / 2, v - 0.08, v + 0.06, 0, 0.12, bands[k // 2 % 3])
-        for f in (right, left):
-            m.wall(f, -d / 2, d / 2, v, v + floor, white)
-            m.bar(f, -d / 2, d / 2 - 3.2, v, v + floor, 0, 0.04, bands[k // 2 % 3], ends=False, under=False)
-        # The common corridor runs along the back.
-        with m.facade(back, v, v + floor, white) as g:
-            for u in spread(4, back.half):
-                g.door(u - 0.8, v + 0.05, 0.95, 2.1, Finish("smooth", 0x7A5A40))
-                g.window(u + 0.7, v + 0.95, Window(1.2, 1.15, cols=3, frame=INOX, sill=None))
-        m.bar(back, -w / 2, w / 2, v - 0.1, v + 0.95, 1.2, 1.3, bands[k // 2 % 3] if k % 2 == 0 else white, back=True)
-        m.bar(back, -w / 2, w / 2, v - 0.12, v, 0, 1.3, white)
-    m.flat_roof(body, top, white, 0.9, white, DECK, 0.22)
-    z = top + 0.15
-    for x in (-4.4, 4.4):
-        # Pitched caps were added to many blocks in the 1990s.
-        m.box(x, y + 0.6, z, 3.6, 4.2, 2.6, white)
-        m.hip(x, y + 0.6, 3.6, 4.2, z + 2.6, 1.5, TERRACOTTA, 0.45, white)
-    m.solar(0, y + 0.3, z, 4, 3)
-    for x, r in ((-6.2, 1.0), (6.1, 1.05), (-2.4, 0.9)):
-        tree(m, x, -5.7, 3.8, r)
-    palm(m, 2.6, -5.8, 4.6)
 
 
 def singapore_shop(m):
@@ -506,4 +364,402 @@ def singapore_spire(m):
         m.blob(a * 0.92 + 0.9, -6.4, 0.35, 0.45, vine[0], 0.9, 1)
 
 
-DESIGNS = [singapore_house, singapore_semi, singapore_row, singapore_block, singapore_tower, singapore_shop, singapore_hall, singapore_spire]
+def singapore_modern(m):
+    """A new tropical bungalow: stacked flat roofs with deep eaves, timber
+    screens, stone walls and a pool."""
+    m.box(0, 0, 0, 15.6, 15.2, 0.06, Finish("leaves", 0x6C9A40))
+    white, stone, teak = Finish("plaster.wall"), Finish("rubble", 0x8E877C), Finish("wood", 0x9A6238)
+    m.yard(4.4, -4.8, 5.4, 5.6, Finish("stone", 0xC9C2B4), 0.1)
+    x, y, w, d, one = 0.4, 2.2, 13.4, 8.0, 3.4
+    m.core(x + 1.2, y, w - 3.6, d - 1.2, 0, one, 0.5)
+    front = Frame((x - 1.4, y - 3.6, 0), 0, 5.0)
+    # The living room opens on the pool with glass from floor to ceiling.
+    m.glazing(front, -4.6, 3.0, 0.12, one - 0.2, 0, 5, 1, BLACK, 0.08, 0.08, 2)
+    m.bar(front, 3.0, 4.8, 0, one, -0.3, 0.25, stone, back=True)
+    for f, u in ((Frame((x + 6.2, y, 0), 90, 3.9), 0), (Frame((x - 5.9, y, 0), -90, 3.9), 0), (Frame((x, y + 3.8, 0), 180, 6.0), 1)):
+        with m.facade(f, 0, one, stone if not u else white) as g:
+            g.row([-2.2, 1.4], 1.0, Window(1.6, 1.4, cols=2, frame=BLACK, sill=None))
+    porch = Frame((x + 4.9, y - 3.6, 0), 0, 1.5)
+    with m.facade(porch, 0, one, white) as g:
+        g.door(0, 0.12, 1.4, 2.5, teak, leaves=2)
+    m.slab(rect(x, y - 0.8, w + 0.6, d + 1.8), one, one + 0.35, STONE, Finish("gravel", 0xB9B3A6), teak)
+    for a in (-6.2, 6.6):
+        m.post(x + a, y - 5.2, 0, one, 0.16, BLACK)
+    # Upstairs: a long box behind sliding screens.
+    ux, uy, uw, ud, high = -0.6, 2.8, 10.6, 6.4, 6.8
+    m.core(ux, uy, uw - 0.9, ud - 0.9, one + 0.3, high, 0.45)
+    for i, f in enumerate(sides(ux, uy, uw, ud)):
+        with m.facade(f, one + 0.35, high, white) as g:
+            if i == 0:
+                g.door(-2.4, one + 0.45, 4.6, 2.5, BLACK, leaves=4, glazed=True)
+                g.door(2.8, one + 0.45, 3.4, 2.5, BLACK, leaves=3, glazed=True)
+            else:
+                g.row(spread(2, f.half, 0.6), one + 1.3, Window(1.5, 1.4, cols=2, frame=BLACK, sill=None))
+    up = sides(ux, uy, uw, ud)[0]
+    for a, b in ((-4.9, -3.1), (-0.6, 1.0), (3.0, 4.9)):
+        lattice(m, up, a, b, one + 0.4, high - 0.1, teak, 0.25, 0.14, 2, 0.07)
+    m.slab(rect(ux + 0.4, uy - 0.5, uw + 2.6, ud + 2.4), high, high + 0.3, STONE, DECK, teak)
+    m.solar(ux + 1.0, uy + 0.4, high + 0.3, 5, 2, 10)
+    m.railing([(x - 6.6, y - 4.9), (x + 6.9, y - 4.9)], one + 0.35, "glass", INOX, 1.0)
+    for a in (-5.4, 5.6):
+        m.planter(x + a, y - 4.2, one + 0.35, 1.8, 0.7, 0.4, BLACK)
+    # The pool with a timber deck, loungers, palms and a carport.
+    m.box(-3.1, -4.6, 0, 7.4, 3.6, 0.14, STONE, STONE)
+    m.box(-3.1, -4.6, 0.02, 6.7, 2.9, 0.14, Finish("smooth", 0x4FB3BF), Finish("smooth", 0x4FB3BF))
+    m.box(-3.1, -2.4, 0, 7.4, 0.9, 0.18, teak)
+    for a in (-5.0, -3.4):
+        m.box(a, -2.35, 0.18, 0.6, 0.7, 0.3, WHITE)
+        m.box(a, -2.1, 0.48, 0.6, 0.2, 0.3, WHITE)
+    parasol(m, -1.9, -2.2, STONE, 1.2, 0.18)
+    car(m, 5.4, -4.9, Finish("smooth", 0x2B3138), 0.1)
+    palm(m, -5.7, -5.7, 4.6)
+    palm(m, 1.5, -5.7, 4.0)
+    m.hedge(-2.4, -7.2, 7.6, 0.5, 0.9)
+    for a, b in ((-7.1, 3.0), (-7.0, 5.4), (7.2, 5.8)):
+        m.blob(a, b, 0.5, 0.55, SHRUB, 1.0)
+
+
+def singapore_walkup(s):
+    """Walk-up flats of the 1930s: round white corners, thin sunshades like the
+    decks of a ship, green shutters and portholes at the stair."""
+    floor, base = 3.2, 3.7
+    s.heights(base, floor)
+    w, d, y = 14.2, 9.2, 1.4
+    white, red, green = Finish("plaster.wall"), Finish("smooth", 0xA8402F), Finish("smooth", 0x3E5A4E)
+    body = rounded(0, y, w, d, 3.2, 6, (1, 1, 0, 0))
+    stair = rounded(0, y - d / 2 + 0.2, 2.6, 2.6, 1.25, 5, (1, 1, 0, 0))
+    inside = lambda m, high: m.core(0, y + 0.3, w - 1.8, d - 1.8, 0, high, 0.6)
+    face = Frame((0, y - d / 2 - 1.1, 0), 0)
+
+    def porthole(m, v):
+        ring = lambda r, n: [face.at(r * math.cos(t * math.pi / 6), v + r * math.sin(t * math.pi / 6), n) for t in range(12)]
+        m.face(ring(0.42, 0.03), Finish("smooth", 0x33464C))
+        inner, outer = ring(0.42, 0.06), ring(0.56, 0.06)
+        for t in range(12):
+            q = (t + 1) % 12
+            m.face([inner[t], outer[t], outer[q], inner[q]], red)
+
+    m = s.base()
+    inside(m, base)
+    m.box(0, 0, 0, 15.8, 15.0, 0.06, Finish("leaves", 0x6C9A40))
+    m.yard(0, -4.9, 15.6, 3.0, Finish("paving", 0xB8AFA0), 0.09)
+    for f in edges(body):
+        if f.half > 1.2:
+            with m.facade(f, 0, base, white) as g:
+                if f.degrees % 360 == 0:
+                    for u in (-3.0, 3.0):
+                        g.shopfront(u, 0.12, 2.8, 2.6, red, 3, door=1)
+                else:
+                    g.row(spread(max(2, round(f.half / 1.4)), f.half, 0.3), 1.2, Window(1.3, 1.35, cols=3, rows=2, frame=green, sill=None))
+        else:
+            m.wall(f, -f.half, f.half, 0, 1.2, white)
+            m.glazing(f, -f.half, f.half, 1.2, 2.6, -0.04, 1, 2, green, 0.05, 0.05, 1)
+            m.wall(f, -f.half, f.half, 2.6, base, white)
+    m.slab(stair, 0, base, white)
+    m.bar(face, -0.75, 0.75, 0.1, 2.5, 0, 0.05, green)
+    m.bar(face, -1.3, 1.3, 2.7, 2.85, -0.4, 0.9, white)
+    for u, tone in ((-3.4, TONES[0]), (3.4, TONES[2])):
+        front = Frame((0, y - d / 2, 0), 0)
+        m.awning(front, u, 3.3, 3.4, 1.3, 0.5, tone)
+    palm(m, -6.0, -5.7, 5.0)
+    palm(m, 6.0, -5.7, 4.5)
+    for x in (-4.4, 4.4):
+        m.blob(x, -6.3, 0.4, 0.5, SHRUB, 0.85)
+    for k, m in s.floors(3):
+        inside(m, floor)
+        for f in edges(body):
+            if f.half > 1.2:
+                with m.facade(f, 0, floor, white) as g:
+                    if f.degrees % 360 == 0:
+                        for u in (-3.0, 3.0):
+                            g.door(u, 0.1, 2.4, 2.25, green, leaves=3, glazed=True)
+                    else:
+                        us = spread(max(2, round(f.half / 1.4)), f.half, 0.3)
+                        g.row(us, 0.95, Window(1.3, 1.35, cols=3, rows=2, frame=green, sill=None))
+                if f.degrees % 360 == 180:
+                    for u in (-4.6, 0.2):
+                        unit(m, f, u + k * 1.4, 0.2)
+            else:
+                # Strip windows follow the curve.
+                m.wall(f, -f.half, f.half, 0, 0.95, white)
+                m.glazing(f, -f.half, f.half, 0.95, 2.3, -0.04, 1, 2, green, 0.05, 0.05, 1)
+                m.wall(f, -f.half, f.half, 2.3, floor, white)
+        m.ring(body, [(0.0, -0.12), (0.7, -0.12), (0.7, 0.02), (0.0, 0.02)], white)
+        m.ring(body, [(0.03, 0.55), (0.03, 0.68)], red)
+        front = [f for f in edges(body) if f.degrees % 360 == 0][0]
+        for q, u in enumerate((-3.0, 3.0)):
+            m.bar(front, u - 1.6, u + 1.6, 0, 0.85, 0.95, 1.05, white, back=True)
+            m.bar(front, u - 1.6, u + 1.6, -0.12, 0.02, 0.6, 1.05, white)
+            m.bar(front, u - 1.6, u + 1.6, 1.0, 1.05, 0.98, 1.03, red, back=True)
+            if (k + q) % 3 != 1:
+                pots(m, front, (u - 1.1, u + 0.9), 0, 0.75, 0.24)
+            else:
+                laundry(m, front, u - 1.3, u + 1.3, 2.4, 0.7)
+            if (k + q) % 3 == 0:
+                # Bamboo blinds, half let down.
+                m.bar(front, u - 1.5, u + 1.5, 1.7, 2.75, 0.86, 0.9, CHICK, back=True)
+        m.slab(stair, 0, floor, white)
+        porthole(m, 1.7)
+    m = s.top()
+    m.ring(body, [(0.0, -0.12), (0.7, -0.12), (0.7, 0.02), (0.0, 0.02)], white)
+    m.slab(offset(body, -0.05), -0.1, 0.03, white, DECK)
+    m.flat_roof(rect(0, y + 0.4, w - 1.6, d - 1.8), 0.02, white, 0.75, red, Finish("paving", 0xB98A68), 0.2)
+    m.far.append(("wall", 0, y + 0.4, w - 1.6, d - 1.8, 0, 0.8))
+    m.slab(stair, 0, 2.4, white, red)
+    m.ring(stair, [(0.0, 2.25), (0.18, 2.25), (0.18, 2.45), (0.0, 2.45)], red)
+    porthole(m, 1.1)
+    m.tube([(0, y - d / 2 + 0.4, 2.4), (0, y - d / 2 + 0.4, 5.4)], 0.05, INOX, 5)
+    m.penthouse(4.2, y + 2.0, 0.17, 2.8, 2.6, 2.3, white)
+    m.pergola(-3.8, y + 0.8, 0.17, 4.2, 3.4, 2.3, white, 8)
+
+
+def singapore_condo(s):
+    """A garden condominium: planted balconies that step from side to side,
+    timber screens and a pool in front."""
+    floor, base = 3.2, 3.8
+    s.heights(base, floor)
+    w, d, y = 13.0, 8.8, 2.2
+    white, teak, dark = Finish("smooth.wall"), Finish("wood", 0x9A6238), Finish("smooth", 0x4A5356)
+    body = rect(0, y, w, d)
+    inside = lambda m, high: m.core(0, y, w - 1.0, d - 1.0, 0, high, 0.5)
+    m = s.base()
+    inside(m, base)
+    m.box(0, 0, 0, 15.8, 15.2, 0.06, Finish("leaves", 0x6C9A40))
+    m.yard(0, -0.4, 15.0, 6.6, Finish("stone", 0xC9C2B4), 0.1)
+    for i, f in enumerate(edges(body)):
+        if i == 0:
+            m.glazing(f, -f.half, f.half, 0.1, base - 0.2, -0.4, 8, 1, BLACK, 0.08, 0.08, 4)
+            for u in spread(4, f.half, -0.6):
+                p = f.at(u, 0, 0.1)
+                m.cylinder(p.x, p.y, 0.1, base, 0.24, white, 12)
+        else:
+            with m.facade(f, 0, base, Finish("rubble", 0x8E877C)) as g:
+                g.row(spread(3, f.half, 0.8), 1.3, Window(1.5, 1.2, cols=2, frame=BLACK, sill=None))
+    m.box(-1.6, -5.3, 0, 9.6, 3.2, 0.16, STONE, STONE)
+    m.box(-1.6, -5.3, 0.02, 8.9, 2.5, 0.16, Finish("smooth", 0x4FB3BF), Finish("smooth", 0x4FB3BF))
+    for x in (-5.0, -3.4, 0.6):
+        m.box(x, -3.35, 0.1, 0.6, 0.7, 0.3, WHITE)
+        m.box(x, -3.1, 0.4, 0.6, 0.2, 0.3, WHITE)
+    parasol(m, -4.2, -3.3, STONE, 1.2, 0.1)
+    palm(m, 5.0, -5.6, 5.0)
+    palm(m, 6.2, -3.6, 4.2)
+    palm(m, -6.4, -5.9, 4.6)
+    m.hedge(-1.0, -7.2, 9.0, 0.45, 0.7)
+    for k, m in s.floors(3):
+        inside(m, floor)
+        for i, f in enumerate(edges(body)):
+            n = 3 if i % 2 == 0 else 2
+            bays = spread(n, f.half)
+            with m.facade(f, 0, floor, white) as g:
+                for q, u in enumerate(bays):
+                    if i == 2:
+                        g.row([u - 0.9, u + 0.9], 0.9, Window(1.2, 1.5, cols=2, frame=BLACK, sill=None))
+                    else:
+                        g.door(u, 0.1, f.half * 2 / n * 0.74, 2.6, BLACK, leaves=3, glazed=True)
+            for q, u in enumerate(bays):
+                if i == 2:
+                    if (q + k) % 2:
+                        unit(m, f, u, 0.1)
+                    continue
+                half = f.half / n
+                out = 1.75 if (q + k + i) % 2 == 0 else 1.05
+                if i != 0:
+                    out = 1.25 if (q + k) % 2 == 0 else 0.7
+                a, b = u - half + 0.08, u + half - 0.08
+                m.bar(f, a, b, -0.2, 0.02, 0, out, white)
+                # A trough of green hangs over the edge of every deck.
+                m.bar(f, a, b, 0.0, 0.5, out - 0.42, out, white, back=True)
+                for t in range(4):
+                    p = f.at(a + (b - a) * (t + 0.5) / 4, 0.62, out - 0.2)
+                    m.blob(p.x, p.y, p.z, 0.36, HEDGE if (t + k) % 2 else SHRUB, 0.85, 1)
+                m.bar(f, a, b, 1.02, 1.07, out - 0.06, out - 0.02, INOX, back=True)
+                if (q * 2 + k + i) % 3 == 0:
+                    lattice(m, f, a + 0.05, a + half * 0.9, 0.05, floor - 0.25, teak, out - 0.5, 0.16, 2, 0.06)
+            for u in [-f.half + 0.08] + [(a + b) / 2 for a, b in zip(bays, bays[1:])] + [f.half - 0.08]:
+                if i != 2:
+                    m.bar(f, u - 0.08, u + 0.08, 0, floor, 0, 0.7, white, under=False)
+    m = s.top()
+    m.slab(offset(body, 0.6), -0.2, 0.05, white, DECK, white)
+    m.flat_roof(body, 0, white, 0.8, white, Finish("wood", 0x9A7A58), 0.22)
+    m.far.append(("wall", 0, y, w, d, 0, 0.8))
+    # A roof garden under a floating canopy.
+    for a in (-4.8, 4.8):
+        for b in (-2.6, 2.6):
+            m.post(a, y + b, 0.15, 3.4, 0.2, white)
+    m.slab(rect(0, y, 12.0, 7.4), 3.4, 3.65, white, None, teak)
+    m.solar(0, y + 0.2, 3.65, 8, 2, 8)
+    m.face([(x, b, 3.65) for x, b in rect(0, y, 12.0, 7.4)], DECK)
+    m.far.append(("wall", 0, y, 12.0, 7.4, 3.3, 3.7))
+    m.penthouse(-3.6, y + 2.2, 0.15, 2.8, 2.6, 3.2, dark)
+    for x in (-5.4, 0.8, 5.4):
+        m.planter(x, y - 3.4, 0.15, 1.8, 0.7, 0.45, STONE)
+    tree(m, 4.2, y + 1.6, 2.7, 0.8, HEDGE, 0.15)
+    table(m, 1.4, y + 0.2, 0.15, teak)
+
+
+def singapore_hdb(s):
+    """Public housing: a void deck, bamboo poles of washing, a corridor along
+    the back and a colour for each block of the estate."""
+    floor, base = 2.85, 3.6
+    s.heights(base, floor)
+    w, d, y = 15.4, 8.8, 1.4
+    body = rect(0, y, w, d)
+    white, colour, soft = Finish("smooth", 0xF0EEE6), Finish("smooth.accent"), Finish("smooth.wall")
+    homes = [-5.55, -1.85, 1.85, 5.55]
+    inside = lambda m, high: m.core(0, y + 0.2, w - 0.9, d - 1.2, 0, high, 0.35)
+    m = s.base()
+    m.box(0, 0, 0, 15.8, 15.2, 0.06, Finish("leaves", 0x6C9A40))
+    m.yard(0, 0.6, 15.6, 11.0, Finish("paving", 0xB5ADA0), 0.1)
+    # The void deck is open: columns, tables and letter boxes.
+    m.far.append(("wall", 0, y + 0.6, w - 3.0, d - 2.0, 0, base))
+    for x in spread(6, w / 2, -0.9):
+        for b in (-2.7, 1.4, 5.5):
+            m.post(x, b, 0, base, 0.42, white)
+    m.slab(body, base - 0.3, base, colour, None, OLD)
+    for x in (-4.6, 4.8):
+        table(m, x, -0.6, 0.1, TONES[3])
+    m.box(0, 2.6, 0.1, 5.0, 4.6, base - 0.4, Finish("ceramic", 0xE5DDCB))
+    for a in range(10):
+        for b in range(4):
+            m.bar(Frame((0, 0.3, 0), 0), -2.2 + a * 0.44, -1.84 + a * 0.44, 0.7 + b * 0.36, 0.98 + b * 0.36, 0, 0.05, INOX)
+    # A covered walk, rain trees and a place to exercise.
+    m.box(4.9, -5.7, 2.5, 1.9, 3.4, 0.14, colour)
+    for a, b in ((4.2, -7.0), (5.6, -7.0), (4.2, -4.4), (5.6, -4.4)):
+        m.post(a, b, 0, 2.5, 0.12, white)
+    for x, r in ((-6.1, 1.0), (-2.6, 0.95)):
+        tree(m, x, -5.9, 4.0, r)
+    palm(m, 1.6, -5.9, 4.6)
+    cycles(m, -5.2, -3.9 + 0.2, 4)
+    for k, m in s.floors(4):
+        inside(m, floor)
+        front, right, back, left = edges(body)
+        with m.facade(front, 0, floor, soft) as g:
+            for u in homes:
+                g.window(u - 0.75, 0.85, Window(1.5, 1.45, cols=3, frame=INOX, sill=None))
+                g.window(u + 0.95, 0.85, Window(1.0, 1.45, cols=2, frame=INOX, sill=None))
+        for j, u in enumerate(homes):
+            m.bar(front, u - 1.65, u + 1.6, 2.38, 2.46, 0, 0.75, white)
+            unit(m, front, u + 0.95, 0.08)
+            if (k * 3 + j * 2) % 5 < 2:
+                # Poles of washing point straight out.
+                for n in range(3):
+                    x = u - 1.35 + n * 0.45
+                    m.tube([front.at(x, 0.72, 0.05), front.at(x, 0.98, 1.4)], 0.025, CHICK, 4)
+                    side = Frame(front.at(x, 0, 0.8), front.degrees + 90)
+                    for c in range(2):
+                        a = -0.45 + c * 0.52
+                        m.bar(side, a, a + 0.42, 0.2, 0.86, -0.012, 0.012, m.random.choice(CLOTHES), back=True)
+        for u in [homes[0] - 1.85] + [h + 1.85 for h in homes]:
+            u = max(-w / 2 + 0.14, min(w / 2 - 0.14, u))
+            m.bar(front, u - 0.14, u + 0.14, 0, floor, 0, 0.8, white, under=False)
+        m.bar(front, -w / 2, w / 2, -0.08, 0.06, 0, 0.12, colour)
+        for f in (right, left):
+            m.wall(f, -d / 2, d / 2, 0, floor, white)
+            m.bar(f, -d / 2, d / 2 - 3.2, 0, floor, 0, 0.04, colour, ends=False, under=False)
+        with m.facade(back, 0, floor, soft) as g:
+            for u in spread(4, back.half):
+                g.door(u - 0.8, 0.05, 0.95, 2.1, Finish("smooth", 0x7A5A40))
+                g.window(u + 0.7, 0.95, Window(1.2, 1.15, cols=3, frame=INOX, sill=None))
+        for j, u in enumerate(spread(4, back.half)):
+            if (j + k) % 2:
+                pots(m, back, (u - 0.1, u + 1.6), 0.0, 0.28, 0.2)
+        m.bar(back, -w / 2, w / 2, -0.1, 0.95, 1.2, 1.3, colour if k % 2 == 0 else white, back=True)
+        m.bar(back, -w / 2, w / 2, -0.12, 0, 0, 1.3, white)
+    m = s.top()
+    m.flat_roof(body, 0, white, 0.9, colour, DECK, 0.22)
+    m.far.append(("wall", 0, y, w, d, 0, 0.9))
+    for x in (-4.4, 4.4):
+        # Pitched caps were added to many blocks in the 1990s.
+        m.box(x, y + 0.6, 0.15, 3.6, 4.2, 2.6, white)
+        m.far.append(("wall", x, y + 0.6, 3.6, 4.2, 0.2, 2.75))
+        m.hip(x, y + 0.6, 3.6, 4.2, 2.75, 1.5, Finish("tiles.roof"), 0.45, white)
+    m.solar(0, y + 0.3, 0.15, 4, 3)
+
+
+def singapore_highrise(s):
+    """A slim residence in the trees: white fins that lean on each other, decks
+    full of plants, and an open garden under the roof."""
+    floor, base = 3.2, 6.0
+    s.heights(base, floor)
+    cx, cy = 0.0, 0.6
+    body = rounded(cx, cy, 11.2, 10.4, 2.6, 4)
+    deck = rounded(cx, cy, 13.6, 12.6, 3.6, 5)
+    white, teak = Finish("smooth", 0xF3F1EA), Finish("wood", 0xA97C50)
+    band = Finish("smooth.wall")
+
+    def inside(m, high):
+        m.slab(rounded(cx, cy, 10.2, 9.4, 2.3, 4), 0, high, INSIDE, INSIDE)
+        m.far.append(("wall", cx, cy, 12.4, 9.4, 0, high))
+        m.far.append(("wall", cx, cy, 9.4, 11.6, 0, high))
+
+    m = s.base()
+    inside(m, base)
+    m.box(0, 0, 0, 15.8, 15.6, 0.06, Finish("leaves", 0x6C9A40))
+    m.yard(0, -5.4, 6.0, 4.6, Finish("stone", 0xC9C2B4), 0.1)
+    for f in edges(body):
+        m.glazing(f, -f.half, f.half, 0.1, base - 0.4, 0, max(1, round(f.half * 2 / 1.4)), 2, BLACK, 0.08, 0.08)
+    for t in range(12):
+        a = 2 * math.pi * (t + 0.5) / 12
+        p, q = Vector((cx + 5.9 * math.cos(a), cy + 5.5 * math.sin(a), 0)), Vector((cx + 6.3 * math.cos(a + 0.14), cy + 5.9 * math.sin(a + 0.14), base - 0.3))
+        m.tube([p, q], 0.2, white, 6)
+    m.slab(deck, base - 0.35, base - 0.1, band, None, teak)
+    m.slab(rect(0, -6.0, 4.4, 3.2), 3.2, 3.4, white, DECK, teak)
+    for x in (-1.9, 1.9):
+        m.post(x, -7.3, 0, 3.2, 0.14, BLACK)
+    for a, b in ((-5.5, -5.7), (5.5, -5.7), (-5.6, 5.6)):
+        palm(m, a, b, 4.4)
+    for a, b in ((-4.0, -6.9), (4.0, -6.9), (6.8, 6.6), (6.9, -4.0)):
+        m.blob(a, b, 0.45, 0.55, SHRUB, 0.9)
+    for k, m in s.floors(3):
+        inside(m, floor)
+        for i, f in enumerate(edges(body)):
+            wide = f.half > 1.5
+            m.glazing(f, -f.half, f.half, 0.05, floor - 0.25, 0, 4 if wide else 1, 1, BLACK, 0.06, 0.05, rooms=2 if wide else 1)
+        m.slab(deck, -0.22, 0.0, band, Finish("paving", 0xC9C2B4), white)
+        path = offset(deck, -0.07)
+        m.railing([*path, path[0]], 0.0, "glass", INOX, 1.05)
+        marks = edges(deck)
+        for i, f in enumerate(marks):
+            if f.half < 1.5:
+                # Trees in tubs at one corner after another.
+                continue
+            for q, u in enumerate((-1.55, 1.55)):
+                if (i // 2 + q + k) % 3 == 0:
+                    m.bar(f, u - 1.1, u + 1.1, 0, 0.55, -0.75, -0.14, white, back=True)
+                    for t in range(4):
+                        p = f.at(u - 0.8 + t * 0.53, 0.75, -0.42)
+                        m.blob(p.x, p.y, p.z, 0.4, SHRUB if t % 2 else HEDGE, 1.0, 1)
+                elif (i // 2 + q + k) % 3 == 1:
+                    lattice(m, f, u - 0.9, u + 0.9, 0.05, floor - 0.3, teak, -0.16, 0.2, 1, 0.07)
+            m.bar(f, -0.05, 0.05, 0, floor - 0.22, -1.1, -0.12, white, back=True, under=False)
+        # Fins lean left and right by turns and draw a net around the tower.
+        lean = 0.36
+        outer = offset(deck, 0.1)
+        count = len(outer)
+        for t in range(0, count):
+            if t % 3 == 0:
+                a = Vector((*outer[t], 0))
+                way = (Vector((*outer[(t + 1) % count], 0)) - a).normalized()
+                e = 1
+                low, high = a - way * lean * 0.0, a + way * lean * 0.0
+                m.tube([low - UP * 0.2, high + UP * (floor - 0.2)], 0.11, white, 5)
+    m = s.top()
+    inside(m, 0.05)
+    m.slab(deck, -0.22, 0.05, band, Finish("wood", 0x9A7A58), white)
+    path = offset(deck, -0.07)
+    m.railing([*path, path[0]], 0.05, "glass", INOX, 1.1)
+    m.box(cx, cy + 1.4, 0.05, 5.0, 4.0, 4.6, white)
+    for t in range(8):
+        a = 2 * math.pi * (t + 0.5) / 8
+        p = Vector((cx + 5.2 * math.cos(a), cy + 4.8 * math.sin(a), 0))
+        m.tube([p, p + UP * 4.7], 0.13, white, 6)
+    for a, b, h, r in ((-3.9, -3.4, 2.7, 0.95), (3.9, -3.2, 2.9, 1.0), (-4.4, 2.6, 2.6, 0.85), (4.4, 2.8, 2.5, 0.85)):
+        tree(m, cx + a, cy + b, h, r, HEDGE, 0.05)
+    m.planter(0, cy - 4.6, 0.05, 4.0, 0.8, 0.45, white)
+    m.slab(rounded(cx, cy, 12.6, 11.6, 3.4, 5), 4.6, 4.95, white, DECK, teak)
+    m.far.append(("wall", cx, cy, 11.0, 10.0, 4.4, 4.9))
+    m.solar(0, cy, 4.95, 7, 3, 8)
+
+
+DESIGNS = [singapore_house, singapore_semi, singapore_modern, singapore_row, singapore_shop, singapore_hall, singapore_spire]
+STACKS = [singapore_walkup, singapore_condo, singapore_hdb, singapore_highrise]

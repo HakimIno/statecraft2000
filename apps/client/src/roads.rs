@@ -98,7 +98,13 @@ pub struct Hop {
     starts: bool,
     ends: bool,
     place: u16,
-    stream: u8,
+    stream: u16,
+}
+
+/// The way out of a cell through a side: x and z.
+fn side(arm: u8) -> [f32; 2] {
+    let s = if arm & 1 == 1 { 1.0 } else { -1.0 };
+    if arm >= NORTH { [0.0, s] } else { [s, 0.0] }
 }
 
 impl Hop {
@@ -130,6 +136,53 @@ impl Hop {
         [east, west]
     }
 
+    /// Its stream among all of them, and its place in it.
+    pub fn stream(self) -> u16 {
+        self.stream
+    }
+
+    pub fn place(self) -> u16 {
+        self.place
+    }
+
+    pub fn starts(self) -> bool {
+        self.starts
+    }
+
+    pub fn ends(self) -> bool {
+        self.ends
+    }
+
+    /// Toward the cell before, and toward the one after.
+    pub fn entry(self) -> [f32; 2] {
+        side(self.from)
+    }
+
+    pub fn exit(self) -> [f32; 2] {
+        side(self.to)
+    }
+
+    /// The middle line of the road at `t` in 0..1, in metres from the middle
+    /// of the cell, and the unit direction of travel. Matches `course` in WGSL.
+    pub fn course(self, t: f32) -> ([f32; 2], [f32; 2]) {
+        let (a, b) = (side(self.from), side(self.to));
+        let turn = [b[0] - a[0], b[1] - a[1]];
+        let long = turn[0].hypot(turn[1]);
+        let reach = if long > 1.9 { 16.0 / 3.0 } else { 4.4 };
+        let s = 1.0 - t;
+        let (mut at, mut way) = ([0.0; 2], [0.0; 2]);
+        for k in 0..2 {
+            let turn = turn[k] / long;
+            let (p0, p3) = (a[k] * 8.0, b[k] * 8.0);
+            let p1 = p0 + reach * if self.slants[0] { turn } else { -a[k] };
+            let p2 = p3 - reach * if self.slants[1] { turn } else { b[k] };
+            at[k] = s * s * s * p0 + 3.0 * s * s * t * p1 + 3.0 * s * t * t * p2 + t * t * t * p3;
+            way[k] = s * s * (p1 - p0) + 2.0 * s * t * (p2 - p1) + t * t * (p3 - p2);
+        }
+        let speed = way[0].hypot(way[1]);
+        (at, way.map(|w| w / speed))
+    }
+
     /// 24 bits for the shader.
     pub fn bits(self) -> u32 {
         u32::from(self.from)
@@ -153,6 +206,19 @@ pub struct Streams {
 impl Streams {
     pub fn at(&self, cell: Cell) -> &[Hop] {
         self.hops.get(&cell).map_or(&[], Vec::as_slice)
+    }
+
+    /// The same stream in the cells before and after this one.
+    pub fn around(&self, cell: Cell, hop: Hop) -> [Option<Hop>; 2] {
+        let find = |arm: u8, place: Option<u16>| {
+            let next = neighbour(cell, arm)?;
+            let same = |h: &&Hop| h.stream == hop.stream && Some(h.place) == place;
+            self.at(next).iter().find(same).copied()
+        };
+        [
+            find(hop.from, hop.place.checked_sub(1)),
+            find(hop.to, hop.place.checked_add(1)),
+        ]
     }
 
     pub fn refresh(&mut self, land: &LandUse) {
@@ -235,7 +301,7 @@ fn trace(land: &LandUse) -> HashMap<Cell, Vec<Hop>> {
                         starts: place == 0,
                         ends,
                         place,
-                        stream: (streams % 16) as u8,
+                        stream: streams as u16,
                     });
                     (cell, side) = (next, onward);
                     place += 1;
@@ -308,6 +374,17 @@ mod tests {
                 assert_eq!(onward.stream, hop.stream);
                 assert_eq!(onward.slants[0], hop.slants[1]);
                 assert!(!onward.starts);
+                assert_eq!(streams.around(cell, *hop)[1], Some(*onward));
+                assert_eq!(
+                    streams.around(neighbour(cell, hop.to).unwrap(), *onward)[0],
+                    Some(*hop)
+                );
+                // The line runs on without a corner.
+                let ((at, way), (next, on)) = (hop.course(1.0), onward.course(0.0));
+                for k in 0..2 {
+                    assert!((at[k] - next[k] - 16.0 * hop.exit()[k]).abs() < 1e-3);
+                    assert!((way[k] - on[k]).abs() < 1e-3, "{hop:?} {onward:?}");
+                }
             }
         }
         // Two directions on nearly every cell. Only stems and dead ends have none.

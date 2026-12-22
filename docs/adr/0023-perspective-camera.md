@@ -54,7 +54,7 @@ shaders fade colour into the horizon with distance. The fade is complete
 before the view distance. Shading detail such as facade windows, water
 ripples and grass grain follows the scale at each fragment.
 
-**Ambient life.** At near detail every road cell carries slots for two cars
+**Ambient life.** ([0032](0032-traffic-of-own-vehicles.md) replaces the cars.) At near detail every road cell carries slots for two cars
 and, on straight roads, two walkers. They keep to the right. A presentation
 clock moves them along conveyor lanes shared by every cell on the same line,
 so they cross cells without a seam. The shader paints each car and walker

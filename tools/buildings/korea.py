@@ -155,124 +155,6 @@ def korea_row(m):
     tree(m, -5.9, -5.2, 3.0, 0.95)
 
 
-def korea_block(m):
-    """One-room flats on stilts whose upper floors lean back for the sun."""
-    w, d, y, ground, floor = 14.2, 11.4, 1.2, 3.2, 2.85
-    m.yard(0, 0, 15.6, 15.0, Finish("concrete", 0xB3AEA3), 0.08)
-    stone, dark, wood = Finish("stone", 0xD6CFBF), Finish("brick", 0x5E5753), Finish("wood", 0xA9743F)
-    body = rect(0, y, w, d)
-    front, right, back, left = edges(body)
-    m.core(0, y + 1.6, w - 5.0, d - 4.0, 0, ground, 0.5)
-    for x in (-6.7, -3.5, 3.5, 6.7):
-        for b in (-4.1, 0.6, 6.4):
-            m.post(x, b, 0, ground, 0.5, GRANITE)
-    m.slab(body, ground - 0.3, ground, stone, None, OLD)
-    hall = Frame((0, -2.7, 0), 0, 2.2)
-    with m.facade(hall, 0, ground - 0.3, wood) as g:
-        g.door(0, 0.08, 1.8, 2.4, BLACK, leaves=2, glazed=True)
-    for s, turn in ((1, 90), (-1, -90)):
-        m.wall(Frame((s * 2.2, 1.0, 0), turn), -3.7, 3.7, 0, ground - 0.3, wood)
-    car(m, -5.1, -1.6, Finish("smooth", 0x2B3138))
-    car(m, 5.1, -1.8, Finish("smooth", 0xB33A32))
-    full = 3
-    for k in range(5):
-        v = ground + k * floor
-        back_off = max(0, k - full + 1) * 1.9
-        shape = rect(0, y + back_off / 2, w, d - back_off)
-        m.core(0, y + back_off / 2, w - 0.9, d - 0.9 - back_off, v, v + floor)
-        for i, f in enumerate(edges(shape)):
-            with m.facade(f, v, v + floor, stone if (i % 2 == 0) else dark) as g:
-                if i == 0:
-                    g.row([-5.3, -1.9, 1.9, 5.3], v + 0.7, Window(1.9, 1.65, cols=2, frame=BLACK, sill=None))
-                elif i == 2:
-                    g.row(spread(5, f.half, 0.4), v + 0.9, Window(1.2, 1.2, cols=2, frame=BLACK, sill=None))
-                else:
-                    g.row([-2.6 if i == 1 else 2.6, 0.8 if i == 1 else -0.8], v + 1.0, Window(1.0, 1.2, cols=1, frame=BLACK, sill=None))
-            m.bar(f, -f.half, f.half, v - 0.07, v + 0.1, 0, 0.06, STONE)
-        f = edges(shape)[0]
-        m.bar(f, -0.55, 0.55, v + 0.1, v + floor - 0.1, 0, 0.16, wood)
-        for u in (-3.6, 3.6):
-            unit(m, f, u, v + 0.15)
-            m.bar(f, u - 0.6, u + 0.6, v + 0.75, v + 2.4, 0, 0.12, dark)
-        if k >= full:
-            # The step left by the floor below is a green terrace.
-            low = edges(rect(0, y + (back_off - 1.9) / 2, w, d - back_off + 1.9))[0]
-            m.bar(low, -w / 2, w / 2, v - 0.02, v + 0.02, -1.9, 0, GREEN_ROOF)
-            m.railing([(-w / 2 + 0.1, low.at(0, 0, -0.1).y), (w / 2 - 0.1, low.at(0, 0, -0.1).y)], v, "glass", INOX, 1.0)
-            pots(m, low, (-6.2, -3.4, 0.2, 3.5, 6.3), v, -0.6, 0.26)
-    top = ground + 5 * floor
-    last = rect(0, y + 1.9, w, d - 3.8)
-    green_roof(m, last, top, stone)
-    z = top + 0.15
-    m.penthouse(-3.2, y + 3.0, z, 3.4, 3.4, 2.5, dark)
-    m.lathe(2.8, y + 3.2, [(0.95, z + 0.4), (1.05, z + 1.9), (0.4, z + 2.15), (0, z + 2.2)], TONES[2], 14)
-    m.box(2.8, y + 3.2, z, 2.1, 2.1, 0.4, GRANITE)
-    sign(m, front, 0, ground + 0.35, 3.2, 0.7, BLACK, STONE, 0.24)
-    for x in (-6.7, 6.7):
-        tree(m, x, -6.2, 2.8, 0.75)
-
-
-def korea_tower(m):
-    """A slab of an apartment estate: glazed balconies and a painted number."""
-    w, d, y, floor, floors, base = 15.6, 8.8, 1.0, 2.8, 14, 0.8
-    top = base + floors * floor
-    white, grey = Finish("smooth", 0xEDEBE4), Finish("smooth", 0xC4C8C8)
-    stripe = Finish("smooth.accent", 0xFFFFFF)
-    body = rect(0, y, w, d)
-    front, right, back, left = edges(body)
-    m.yard(0, 0, 15.9, 15.0, Finish("paving", 0xB5B1A6), 0.06)
-    m.core(0, y, w - 0.9, d - 0.9, 0, top)
-    for i, f in enumerate(edges(body)):
-        m.wall(f, -f.half, f.half, 0, base, GRANITE)
-    homes = [-5.85, -1.95, 1.95, 5.85]
-    for k in range(floors):
-        v = base + k * floor
-        wall = Finish("smooth", 0xB9A88E) if k < 3 else white
-        m.wall(front, -w / 2, w / 2, v, v + 0.95, wall)
-        m.wall(front, -w / 2, w / 2, v + 2.55, v + floor, wall)
-        for u in homes:
-            # Balconies are glazed from side to side.
-            m.glazing(front, u - 1.75, u + 0.75, v + 0.95, v + 2.55, -0.08, 4, 1, INOX, 0.06, 0.06, 1)
-            m.glazing(front, u + 0.95, u + 1.75, v + 0.95, v + 2.55, -0.08, 1, 1, INOX, 0.06, 0.06, 1)
-            m.bar(front, u + 0.72, u + 0.98, v + 0.95, v + 2.55, -0.08, 0.02, wall, under=False)
-            for n in range(9):
-                x = u - 1.7 + n * 0.3
-                m.bar(front, x - 0.015, x + 0.015, v + 0.95, v + 1.45, 0.05, 0.08, INOX, under=False)
-            m.bar(front, u - 1.75, u + 0.75, v + 1.43, v + 1.48, 0.05, 0.09, INOX)
-        for u in [homes[0] - 1.95] + [h + 1.95 for h in homes]:
-            u = max(-w / 2 + 0.2, min(w / 2 - 0.2, u))
-            m.bar(front, u - 0.2, u + 0.2, v, v + floor, -0.08, 0.22, wall, under=False)
-        m.bar(front, -w / 2, w / 2, v - 0.05, v + 0.07, 0, 0.1, grey)
-        with m.facade(back, v, v + floor, wall) as g:
-            g.row(spread(8, back.half, 0.3), v + 0.95, Window(1.1, 1.2, cols=2, frame=INOX, sill=None))
-        for f in (right, left):
-            m.wall(f, -d / 2, d / 2, v, v + floor, wall)
-    # The gable ends carry a stripe and the builder's name.
-    for f in (right, left):
-        m.bar(f, -d / 2, -d / 2 + 1.5, base + 3 * floor, top, 0, 0.05, stripe)
-        m.bar(f, -d / 2 + 1.7, -d / 2 + 2.0, base + 3 * floor, top, 0, 0.05, stripe)
-        for n in range(3):
-            glyph(m, f, 0.9, top - 3.4 - n * 2.4, 1.9, stripe, 0.0)
-    for u in (-3.9, 3.9):
-        m.bar(front, u - 0.55, u + 0.55, base + 3 * floor, top + 1.2, 0.22, 0.34, stripe)
-        m.bar(front, u - 1.3, u + 1.3, 2.9, 3.1, 0, 1.7, grey)
-        m.door(front.moved(n=0.24), u, 0.1, 1.6, 2.3, BLACK, leaves=2, glazed=True)
-    m.flat_roof(body, top, white, 1.1, grey, GREEN_ROOF, 0.24)
-    z = top + 0.15
-    for x in (-3.9, 3.9):
-        # Lift houses under a winged crown.
-        m.box(x, y + 0.6, z, 4.2, 4.8, 3.1, white, DECK)
-        m.bar(Frame((x, y - 1.8, 0), 0), -2.1, 2.1, z + 1.0, z + 1.9, 0, 0.08, stripe)
-        for s in (-1, 1):
-            m.tube([(x + s * 1.9, y - 2.2, z + 3.1), (x + s * 2.7, y - 2.2, z + 4.0), (x + s * 3.4, y - 2.2, z + 4.3)], 0.14, grey, 5)
-            m.tube([(x + s * 1.9, y + 3.2, z + 3.1), (x + s * 2.7, y + 3.2, z + 4.0), (x + s * 3.4, y + 3.2, z + 4.3)], 0.14, grey, 5)
-            m.box(x + s * 2.75, y + 0.5, z + 4.0, 1.5, 6.0, 0.14, grey)
-    for x in (-6.4, -1.0, 1.0, 6.4):
-        tree(m, x, -5.6, 3.2, 0.95, PINE if abs(x) > 2 else HEDGE)
-    m.hedge(-3.9, -6.6, 4.0, 0.6)
-    m.hedge(3.9, -6.6, 4.0, 0.6)
-
-
 def korea_shop(m):
     """A corner diner: loud signs, plastic tables and a green roof."""
     w, d, y, one, two = 11.6, 9.0, 1.8, 3.5, 6.6
@@ -524,4 +406,380 @@ def korea_spire(m):
         m.planter(x, -6.9, 0.1, 2.2, 0.7, 0.45, OLD)
 
 
-DESIGNS = [korea_house, korea_brick, korea_row, korea_block, korea_tower, korea_shop, korea_hall, korea_spire]
+def korea_modern(m):
+    """A new detached house: a white gabled volume resting on a long base of
+    dark brick, with a deep window and a pine by the gate."""
+    m.yard(0, 0, 15.4, 15.2, Finish("leaves", 0x7E9E4C), 0.06)
+    m.yard(3.9, -4.6, 6.6, 5.6, Finish("paving", 0xB5B1A6), 0.1)
+    white, brick, seam = Finish("plaster.wall", 0xFFFFFF), Finish("brick", 0x554B47), Finish("seam.roof")
+    x, y, w, d, low = 0.2, 2.0, 13.0, 8.4, 3.2
+    m.core(x, y, w - 0.8, d - 0.8, 0, low, 0.4)
+    wide = Window(3.4, 2.4, cols=3, frame=BLACK, sill=None, inset=0.3)
+    for i, f in enumerate(sides(x, y, w, d)):
+        with m.facade(f, 0, low, brick) as g:
+            if i == 0:
+                g.window(-3.6, 0.35, wide)
+                g.door(-0.1, 0.12, 1.3, 2.4, PINEWOOD)
+                g.hole(4.0, 0.1, 4.4, 2.6)
+            elif i == 2:
+                g.row(spread(3, f.half, 0.8), 1.0, Window(1.6, 1.3, cols=2, frame=BLACK, sill=None))
+            else:
+                g.window(1.0, 1.0, Window(1.2, 1.4, cols=1, frame=BLACK, sill=None))
+    front = sides(x, y, w, d)[0]
+    # The garage door of timber slats, set back.
+    m.face([front.at(u, v, -0.35) for u, v in ((1.8, 0.1), (6.2, 0.1), (6.2, 2.7), (1.8, 2.7))], PINEWOOD)
+    for k in range(11):
+        m.bar(front, 1.8, 6.2, 0.2 + k * 0.235, 0.36 + k * 0.235, -0.35, -0.28, PINEWOOD, ends=False)
+    m.bar(front, 1.75, 1.8, 0.1, 2.7, -0.36, 0, brick)
+    m.slab(rect(x, y, w + 0.3, d + 0.3), low, low + 0.25, STONE, Finish("wood", 0x9A7A58), STONE)
+    # The upper volume turns its gable to the street and leans out over the door.
+    ux, uy, uw, ud, high = -2.6, 1.2, 7.4, 9.2, 6.3
+    m.core(ux, uy, uw - 0.8, ud - 0.8, low + 0.25, high, 0.4)
+    m.slab(rect(ux, uy, uw, ud), low + 0.2, low + 0.3, white, None, PINEWOOD)
+    for i, f in enumerate(sides(ux, uy, uw, ud)):
+        with m.facade(f, low + 0.25, high, white) as g:
+            if i == 0:
+                g.window(-0.9, 3.8, Window(3.8, 2.2, cols=2, frame=BLACK, sill=None, inset=0.45))
+                g.window(2.5, 3.8, Window(0.8, 2.2, cols=1, frame=BLACK, sill=None, inset=0.45))
+            elif i == 1:
+                g.door(-1.0, 3.5, 3.2, 2.3, BLACK, leaves=2, glazed=True)
+                g.window(2.8, 4.2, Window(1.0, 1.3, cols=1, frame=BLACK, sill=None))
+            else:
+                g.row(spread(2, f.half, 0.8), 4.2, Window(1.1, 1.2, cols=1, frame=BLACK, sill=None))
+    m.gable(ux, uy, ud, uw, high, 2.5, seam, white, "y", 0.12, 0.12, 0.2, BLACK)
+    gable = sides(ux, uy, uw, ud)[0]
+    lattice(m, gable, -0.9, 0.9, high + 0.15, high + 1.4, PINEWOOD, 0.02, 0.15, 1, 0.07)
+    # The terrace on the long base.
+    rail = [(ux + uw / 2 + 0.1, y - d / 2 + 0.05), (x + w / 2, y - d / 2 + 0.05), (x + w / 2, y + d / 2)]
+    m.railing(rail, low + 0.25, "glass", INOX, 1.05)
+    table(m, 4.3, 0.6, low + 0.25, WHITE)
+    parasol(m, 4.3, 0.6, STONE, 1.3, low + 0.25)
+    m.planter(5.9, 4.4, low + 0.25, 0.8, 3.0, 0.5, BLACK)
+    for k in range(3):
+        m.box(-0.1 + x, -3.0 - k * 0.9, 0, 1.9, 0.7, 0.14, GRANITE)
+    # A low wall of stone, onggi jars and a pine.
+    street = Frame((0, -7.2, 0), 0)
+    for a, b in ((-7.4, -1.6), (0.7, 1.2)):
+        m.bar(street, a, b, 0, 1.1, -0.35, 0, Finish("rubble", 0xB3A996), back=True)
+        m.bar(street, a - 0.05, b + 0.05, 1.1, 1.22, -0.42, 0.07, GRANITE, back=True)
+    garden_pine(m, -5.4, -5.2, 3.8)
+    for k, (a, b, r) in enumerate(((-6.6, -1.2 - 1.9, 0.42), (-5.8, -3.4, 0.34), (-6.9, -4.1, 0.3))):
+        m.lathe(a, b, [(r * 0.6, 0.06), (r, 0.06 + r * 0.9), (r * 0.7, 0.06 + r * 1.7), (r * 0.8, 0.06 + r * 1.8), (0, 0.06 + r * 2.1)], Finish("ceramic", 0x4A342A), 10)
+    m.hedge(-7.2, 2.0, 0.5, 7.0, 1.1)
+    car(m, 4.0, -4.7, Finish("smooth", 0xD9DCDD), 0.1)
+
+
+def korea_pilotis(s):
+    """One-room flats over a car park on stilts: pale stone in front, dark
+    brick at the sides, and a green roof."""
+    floor, base = 2.85, 3.2
+    s.heights(base, floor)
+    w, d, y = 14.0, 10.8, 1.5
+    stone, dark, wood = Finish("stone.wall"), Finish("brick", 0x5E5753), Finish("wood", 0xA9743F)
+    body = rect(0, y, w, d)
+    inside = lambda m, high: m.core(0, y, w - 0.9, d - 0.9, 0, high)
+    m = s.base()
+    m.yard(0, 0, 15.6, 15.0, Finish("concrete", 0xB3AEA3), 0.08)
+    m.core(0, y + 1.6, w - 5.6, d - 4.0, 0, base, 0.5)
+    for x in (-6.6, -3.4, 3.4, 6.6):
+        for b in (-3.5, 0.9, 6.5):
+            m.post(x, b, 0, base, 0.5, GRANITE)
+    m.slab(body, base - 0.35, base, stone, None, OLD)
+    hall = Frame((0, -2.0, 0), 0, 2.2)
+    with m.facade(hall, 0, base - 0.35, wood) as g:
+        g.door(0, 0.08, 1.8, 2.4, BLACK, leaves=2, glazed=True)
+    for e, turn in ((1, 90), (-1, -90)):
+        m.wall(Frame((e * 2.2, 1.0, 0), turn), -3.0, 3.0, 0, base - 0.35, wood)
+    car(m, -5.0, -1.2, Finish("smooth", 0x2B3138))
+    car(m, 5.0, -1.4, Finish("smooth", 0xB33A32))
+    car(m, 5.0, 3.6, Finish("smooth", 0xE8EAE6), 0, True)
+    sign(m, edges(body)[0], 0, base - 0.32, 3.2, 0.3, BLACK, STONE, 0.1)
+    for x in (-6.7, 6.7):
+        tree(m, x, -6.1, 2.8, 0.75)
+    for x in (-2.0, 2.0):
+        m.planter(x, -6.6, 0.08, 2.0, 0.8, 0.45, GRANITE)
+    # Post boxes and a shed for sorting waste.
+    m.box(2.95, -2.6, 0.5, 0.9, 0.3, 1.1, INOX)
+    m.box(-7.0, 5.9, 0, 1.2, 1.8, 1.4, Finish("corrugated", 0x5E8F7A))
+    for k, m in s.floors(3):
+        inside(m, floor)
+        front, right, back, left = edges(body)
+        bays = [[-5.3, -1.9, 1.9, 5.3], [-5.3, -2.3, 1.5, 5.3], [-4.9, -1.5, 2.3, 5.3]][k]
+        with m.facade(front, 0, floor, stone) as g:
+            for q, u in enumerate(bays):
+                g.window(u, 0.55, Window(1.9 if (q + k) % 3 else 1.5, 1.8, cols=2, frame=BLACK, sill=None, inset=0.22))
+        for q, u in enumerate(bays):
+            if (q + k) % 2 == 0:
+                # Frames of steel stand out around some of the windows.
+                for a, b, c, e in ((u - 1.12, u - 1.0, 0.4, 2.5), (u + 1.0, u + 1.12, 0.4, 2.5), (u - 1.12, u + 1.12, 2.4, 2.52), (u - 1.12, u + 1.12, 0.36, 0.48)):
+                    m.bar(front, a, b, c, e, 0, 0.35, BLACK)
+        with m.facade(back, 0, floor, stone) as g:
+            g.row(spread(5, back.half, 0.4), 0.9, Window(1.2, 1.2, cols=2, frame=BLACK, sill=None))
+        for f, us in ((right, [-2.6, 0.8]), (left, [2.6, -0.8])):
+            with m.facade(f, 0, floor, dark) as g:
+                g.row(us, 0.95, Window(1.0, 1.3, cols=1, frame=BLACK, sill=None))
+        gaps = [(a + b) / 2 for a, b in zip(bays, bays[1:])]
+        for q, u in enumerate(gaps):
+            if (q + k) % 2:
+                m.bar(front, u - 0.32, u + 0.32, 0, floor, 0, 0.1, wood, under=False)
+            else:
+                unit(m, front, u, 0.12)
+                m.bar(front, u - 0.5, u + 0.5, 0.05, 0.12, 0, 0.45, BLACK)
+        m.band(body, -0.07, STONE, 0.06, 0.16)
+        downpipe(m, right, 4.6, floor)
+        for u in (-3.6, 0.4, 4.4):
+            unit(m, back, u, 0.12)
+    m = s.top()
+    green_roof(m, body, 0, stone, 1.0)
+    m.far.append(("wall", 0, y, w, d, 0, 1.0))
+    # A flat put up on the roof later, and the tank.
+    m.core(-3.4, y + 1.8, 5.2, 4.2, 0.15, 2.7, 0.3)
+    for i, f in enumerate(sides(-3.4, y + 1.8, 5.8, 4.8)):
+        with m.facade(f, 0.15, 2.7, dark) as g:
+            if i == 0:
+                g.door(1.7, 0.2, 0.9, 2.0, Finish("smooth", 0x3E5563))
+                g.window(-0.9, 0.95, Window(1.9, 1.1, cols=2, frame=INOX, sill=STONE))
+            elif i == 1:
+                g.window(0, 0.95, Window(1.2, 1.1, cols=2, frame=INOX, sill=STONE))
+    m.slab(offset(rect(-3.4, y + 1.8, 5.8, 4.8), 0.3), 2.7, 2.9, STONE, GREEN_ROOF, STONE)
+    m.lathe(3.6, y + 2.8, [(0.95, 0.55), (1.05, 2.0), (0.4, 2.25), (0, 2.3)], TONES[2], 14)
+    m.box(3.6, y + 2.8, 0.15, 2.1, 2.1, 0.4, GRANITE)
+    front = Frame((0, y - 3.6, 0), 0)
+    laundry(m, front, 0.6, 5.6, 1.9, 0.0)
+    for u in (0.6, 5.6):
+        p = front.at(u, 0, 0)
+        m.post(p.x, p.y, 0.15, 1.95, 0.06, INOX)
+    m.box(-4.6, y - 2.9, 0.15, 2.4, 1.6, 0.42, wood)
+    pots(m, front, (-2.6, -2.0, -1.4), 0.15, 0.2, 0.26)
+
+
+def korea_officetel(s):
+    """Studios over shops: a tight grid of windows in dark and light panels,
+    and signs up to the second floor."""
+    floor, base = 2.9, 6.6
+    s.heights(base, floor)
+    w, d, y = 13.6, 10.6, 1.4
+    panel, dark = Finish("smooth.wall"), Finish("smooth", 0x4A5054)
+    body = rect(0, y, w, d)
+    inside = lambda m, high: m.core(0, y, w - 0.9, d - 0.9, 0, high)
+    m = s.base()
+    inside(m, base)
+    m.yard(0, 0, 15.6, 15.0, Finish("paving", 0xB5B1A6), 0.1)
+    for i, f in enumerate(edges(body)):
+        n = 4 if i % 2 == 0 else 3
+        for v0, v1 in ((0.1, 3.0), (3.5, 6.2)):
+            m.glazing(f, -f.half + 0.3, f.half - 0.3, v0, v1, -0.12, n * 2, 1, BLACK, 0.08, 0.08, rooms=n)
+        m.wall(f, -f.half, f.half, 3.0, 3.5, GRANITE)
+        m.wall(f, -f.half, f.half, 6.2, base, GRANITE)
+        for e in (-1, 1):
+            a, b = sorted((e * f.half, e * (f.half - 0.3)))
+            m.wall(f, a, b, 0, 6.2, GRANITE)
+        if i in (0, 1):
+            for k, u in enumerate(spread(n, f.half, 0.3)):
+                sign(m, f, u, 3.0, 2.9 if i == 0 else 3.0, 0.62, TONES[(k * 3 + i) % 8], STONE if (k * 3 + i) % 8 != 6 else BLACK, 0.16)
+                if (k + i) % 2 == 0:
+                    sign(m, f, u, 5.55, 2.6, 0.55, TONES[(k + 2 + i) % 6], STONE, 0.1)
+    front, right, *_ = edges(body)
+    for k in range(4):
+        blade(m, front, -front.half + 0.25, 3.7 + k * 0.72, 0.62, TONES[(k * 2 + 1) % 6], 1.0)
+    for x in (-5.4, 0, 5.4):
+        tree(m, x, -6.2, 3.4, 0.85)
+    for k in range(4):
+        m.cylinder(-6.4 + k * 0.9, -5.0, 0.1, 0.75, 0.12, INOX, 8)
+    for k, m in s.floors(3):
+        inside(m, floor)
+        for i, f in enumerate(edges(body)):
+            n = 6 if i % 2 == 0 else 4
+            us = spread(n, f.half, 0.25)
+            pitch = us[1] - us[0]
+            with m.facade(f, 0, floor, panel) as g:
+                g.row(us, 0.5, Window(pitch * 0.66, 2.0, cols=2, rows=1, frame=BLACK, sill=None, inset=0.24))
+            for q, u in enumerate(us):
+                # Panels change places from floor to floor.
+                e = 1 if (q + k + i) % 2 else -1
+                a, b = sorted((u + e * pitch * 0.34, u + e * pitch * 0.5))
+                m.bar(f, a, b, 0.05, floor - 0.05, 0, 0.09, dark, under=False)
+                if (q * 2 + k + i) % 5 == 0:
+                    m.bar(f, u - pitch * 0.36, u + pitch * 0.36, 0.44, 0.5, 0, 0.42, dark)
+                    unit(m, f, u, 0.5)
+            m.bar(f, -f.half, f.half, -0.06, 0.06, 0, 0.12, dark, ends=False)
+    m = s.top()
+    m.flat_roof(body, 0, panel, 1.1, dark, GREEN_ROOF, 0.22)
+    m.far.append(("wall", 0, y, w, d, 0, 1.1))
+    m.core(1.6, y + 0.9, 6.2, 5.0, 0.15, 3.4, 0.0)
+    for f in sides(1.6, y + 0.9, 6.2, 5.0):
+        m.wall(f, -f.half, f.half, 0.15, 3.4, dark)
+        lattice(m, f, -f.half + 0.2, f.half - 0.2, 0.9, 3.3, INOX, 0.03, 0.3)
+    m.slab(rect(1.6, y + 0.9, 6.5, 5.3), 3.4, 3.6, STONE, DECK)
+    sign(m, Frame((1.6, y - 1.6, 0), 0), 0, 1.5, 4.6, 1.3, Finish("smooth.accent"), STONE, 0.14)
+    m.box(-4.6, y + 3.0, 0.15, 2.0, 2.0, 2.0, Finish("smooth", 0xDCE2E0))
+    for x in (-5.0, -3.4):
+        m.cooler(x, y - 1.6, 0.15)
+    m.pergola(-4.2, y - 3.6, 0.15, 3.0, 1.8, 2.2, PINEWOOD, 7)
+
+
+def korea_estate(s):
+    """A slab of an apartment estate: glazed balconies from side to side, a
+    painted stripe, the builder's name on the end walls and a winged crown."""
+    floor, base = 2.8, 3.4
+    s.heights(base, floor)
+    w, d, y = 15.6, 8.8, 1.0
+    white, grey = Finish("smooth.wall"), Finish("smooth", 0xC4C8C8)
+    stripe = Finish("smooth.accent")
+    body = rect(0, y, w, d)
+    homes = [-5.85, -1.95, 1.95, 5.85]
+    inside = lambda m, high: m.core(0, y, w - 0.9, d - 0.9, 0, high)
+    m = s.base()
+    inside(m, base)
+    m.yard(0, 0, 15.9, 15.0, Finish("paving", 0xB5B1A6), 0.06)
+    m.box(0, -5.8, 0, 15.8, 3.2, 0.1, Finish("leaves", 0x7E9E4C))
+    m.box(0, -5.0, 0, 2.6, 4.8, 0.14, Finish("paving", 0xC9BFAE))
+    for i, f in enumerate(edges(body)):
+        with m.facade(f, 0, base, GRANITE) as g:
+            if i == 0:
+                for u in (-3.9, 3.9):
+                    g.door(u, 0.1, 1.8, 2.4, BLACK, leaves=2, glazed=True)
+                g.row([-6.6, -1.4, 1.4, 6.6], 1.0, Window(1.3, 1.5, cols=2, frame=INOX, sill=None))
+            elif i == 2:
+                g.row(spread(8, f.half, 0.3), 1.0, Window(1.1, 1.2, cols=2, frame=INOX, sill=None))
+    front = edges(body)[0]
+    for u in (-3.9, 3.9):
+        m.bar(front, u - 1.5, u + 1.5, 2.75, 3.0, 0, 1.9, grey)
+        m.bar(front, u - 1.45, u - 1.3, 0, 2.75, 1.6, 1.8, stripe, back=True)
+        m.bar(front, u + 1.3, u + 1.45, 0, 2.75, 1.6, 1.8, stripe, back=True)
+    for x in (-6.4, -2.9, 2.9, 6.3):
+        tree(m, x, -5.7, 3.4, 0.95, PINE if abs(x) > 4 else HEDGE)
+    for x in (-4.7, 4.7):
+        m.hedge(x, -7.1, 5.0, 0.5, 0.6, 0.1)
+    # A bench by the path.
+    m.box(1.9, -4.0 - 0.3, 0.1, 0.5, 1.6, 0.42, PINEWOOD)
+    for k, m in s.floors(3):
+        inside(m, floor)
+        front, right, back, left = edges(body)
+        m.wall(front, -w / 2, w / 2, 0, 0.95, white)
+        m.wall(front, -w / 2, w / 2, 2.55, floor, white)
+        for q, u in enumerate(homes):
+            m.glazing(front, u - 1.75, u + 0.75, 0.95, 2.55, -0.08, 4 if (q + k) % 2 else 3, 1, INOX, 0.06, 0.06, 1)
+            m.glazing(front, u + 0.95, u + 1.75, 0.95, 2.55, -0.08, 1, 1, INOX, 0.06, 0.06, 1)
+            m.bar(front, u + 0.72, u + 0.98, 0.95, 2.55, -0.08, 0.02, white, under=False)
+            for n in range(9):
+                x = u - 1.7 + n * 0.3
+                m.bar(front, x - 0.015, x + 0.015, 0.95, 1.45, 0.05, 0.08, INOX, under=False)
+            m.bar(front, u - 1.75, u + 0.75, 1.43, 1.48, 0.05, 0.09, INOX)
+            if (q * 2 + k) % 3 == 0:
+                unit(m, front, u - 0.4, 0.2)
+        for u in [homes[0] - 1.95] + [h + 1.95 for h in homes]:
+            u = max(-w / 2 + 0.2, min(w / 2 - 0.2, u))
+            m.bar(front, u - 0.2, u + 0.2, 0, floor, -0.08, 0.22, white, under=False)
+        for u in (-3.9, 3.9):
+            m.bar(front, u - 0.5, u + 0.5, 0, floor, 0.22, 0.34, stripe, under=False)
+        m.bar(front, -w / 2, w / 2, -0.05, 0.07, 0, 0.1, grey)
+        with m.facade(back, 0, floor, white) as g:
+            g.row(spread(8, back.half, 0.3), 0.95, Window(1.1, 1.2, cols=2, frame=INOX, sill=None))
+        for u in (-5.8, -1.9, 3.9):
+            unit(m, back, u, 0.15)
+        for f in (right, left):
+            m.wall(f, -d / 2, d / 2, 0, floor, white)
+            m.bar(f, -d / 2, -d / 2 + 1.5, 0, floor, 0, 0.05, stripe, under=False)
+            m.bar(f, -d / 2 + 1.7, -d / 2 + 2.0, 0, floor, 0, 0.05, stripe, under=False)
+    m = s.top()
+    front, right, back, left = edges(body)
+    m.flat_roof(body, 0, white, 1.1, grey, GREEN_ROOF, 0.24)
+    m.far.append(("wall", 0, y, w, d, 0, 1.1))
+    for f in (right, left):
+        for n in range(3):
+            glyph(m, f, 0.9, -3.4 - n * 2.4, 1.9, stripe, 0.0)
+    for x in (-3.9, 3.9):
+        # Lift houses under a winged crown.
+        m.box(x, y + 0.6, 0.15, 4.2, 4.8, 3.1, white, DECK)
+        m.far.append(("wall", x, y + 0.6, 4.2, 4.8, 0.2, 3.2))
+        m.bar(Frame((x, y - 1.8, 0), 0), -2.1, 2.1, 1.15, 2.05, 0, 0.08, stripe)
+        for e in (-1, 1):
+            for b in (-2.2, 3.2):
+                m.tube([(x + e * 1.9, y + b, 3.25), (x + e * 2.7, y + b, 4.15), (x + e * 3.4, y + b, 4.45)], 0.14, grey, 5)
+            m.box(x + e * 2.75, y + 0.5, 4.15, 1.5, 6.0, 0.14, grey)
+
+
+def korea_highrise(s):
+    """A landmark residence: three wings of glass around a core, white fins up
+    to a glowing crown."""
+    floor, base = 3.0, 6.4
+    s.heights(base, floor)
+    cx, cy = 0.0, 0.6
+    turn = lambda a: (math.cos(math.radians(a)), math.sin(math.radians(a)))
+
+    def plan(reach, half):
+        """A star with three blunt arms, one of them to the back."""
+        points = []
+        for a in (-30, 90, 210):
+            (ax, ay), (bx, by) = turn(a), turn(a + 90)
+            points += [(cx + ax * reach - bx * half, cy + ay * reach - by * half), (cx + ax * reach + bx * half, cy + ay * reach + by * half)]
+            inner = half / math.cos(math.radians(30))
+            c = turn(a + 60)
+            points.append((cx + c[0] * inner, cy + c[1] * inner))
+        return points
+
+    body = plan(6.2, 3.0)
+    white, glass, fin = Finish("smooth.wall"), Finish("smooth", 0x51656F), Finish("smooth", 0xE8EBEB)
+
+    def inside(m, high):
+        m.slab(plan(5.6, 2.4), 0, high, INSIDE, INSIDE)
+        m.far.append(("wall", cx, cy - 1.6, 11.4, 5.4, 0, high))
+        m.far.append(("wall", cx, cy + 2.8, 5.8, 6.6, 0, high))
+
+    m = s.base()
+    inside(m, base)
+    m.yard(0, 0, 15.6, 15.6, Finish("paving", 0xBDBAB2), 0.1)
+    for f in edges(body):
+        n = max(1, round(f.half * 2 / 1.5))
+        m.glazing(f, -f.half, f.half, 0.1, base - 0.6, -0.3, n, 2, BLACK, 0.08, 0.08)
+        m.bar(f, -f.half, f.half, base - 0.6, base, -0.35, 0.05, GRANITE)
+        for e in (-1, 1):
+            a, b = sorted((e * f.half, e * (f.half - 0.35)))
+            m.bar(f, a, b, 0, base - 0.6, -0.35, 0.05, GRANITE)
+    m.slab(rect(cx, cy - 4.4, 5.6, 3.4), 3.6, 3.85, fin, DECK, PINEWOOD)
+    for x in (-2.5, 2.5):
+        m.post(cx + x, cy - 5.9, 0, 3.6, 0.2, BLACK)
+    m.box(0, -6.7, 0.1, 4.4, 1.0, 0.35, GRANITE, Finish("smooth", 0x6FA0B0))
+    for x in (-5.9, 5.9):
+        tree(m, x, 5.4, 3.8, 1.1, PINE)
+        tree(m, x * 0.98, -6.0, 3.3, 0.95)
+    for k, m in s.floors(3):
+        inside(m, floor)
+        for i, f in enumerate(edges(body)):
+            tip = i % 3 == 0
+            n = 4 if tip else max(2, round(f.half * 2 / 1.25))
+            m.glazing(f, -f.half, f.half, 0.55, floor - 0.1, 0, n, 1, BLACK, 0.06, 0.05, rooms=max(1, round(f.half / 1.4)))
+            m.bar(f, -f.half, f.half, -0.1, 0.55, -0.05, 0.08, white, ends=False)
+            if tip:
+                # Balconies at the end of each arm move from side to side.
+                u = (-0.9, 0.0, 0.9)[(k + i // 3) % 3]
+                m.balcony(f, u, 0.05, 3.2, 1.0, "glass", fin, fin, 0.14)
+                if (k + i) % 2:
+                    pots(m, f, (u - 1.1, u + 1.0), 0.05, 0.65, 0.22)
+            else:
+                for t in range(1, n):
+                    if (t + k) % 2 == 0:
+                        u = -f.half + 2 * f.half * t / n
+                        m.bar(f, u - 0.05, u + 0.05, 0.55, floor - 0.1, 0.04, 0.24, fin, under=False)
+            for e in (-1, 1):
+                u = e * (f.half - 0.12)
+                m.bar(f, u - 0.14, u + 0.14, -0.1, floor - 0.1, 0, 0.34, white, under=False)
+    m = s.top()
+    m.slab(body, -0.1, 0.5, white, DECK)
+    m.slab(plan(5.3, 2.3), 0.5, 3.6, glass, DECK)
+    for f in edges(body):
+        n = max(2, round(f.half * 2 / 0.8))
+        for t in range(n + 1):
+            u = -f.half + 2 * f.half * t / n
+            m.bar(f, u - 0.07, u + 0.07, -0.1, 5.2, -0.1, 0.3, fin, under=False, back=True)
+        m.bar(f, -f.half, f.half, 4.7, 4.95, -0.16, 0.16, Finish("smooth", 0xF4E3B0), back=True)
+        m.bar(f, -f.half, f.half, 2.4, 2.55, -0.12, 0.12, fin, back=True)
+    m.far.append(("wall", cx, cy - 1.6, 11.0, 5.0, 0, 4.9))
+    m.far.append(("wall", cx, cy + 2.8, 5.4, 6.2, 0, 4.9))
+    m.lathe(cx, cy, [(1.7, 3.6), (1.7, 6.2), (1.4, 6.4), (0, 6.5)], white, 16)
+    m.tube([(cx, cy, 6.4), (cx, cy, 11.0)], 0.12, INOX, 6)
+
+
+DESIGNS = [korea_house, korea_brick, korea_modern, korea_row, korea_shop, korea_hall, korea_spire]
+STACKS = [korea_pilotis, korea_officetel, korea_estate, korea_highrise]

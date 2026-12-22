@@ -1,16 +1,18 @@
 //! Instanced terrain patches, trees, structures and overlays. Owns no gameplay state.
 mod foliage;
 mod materials;
+mod traffic;
 use crate::{
     camera::Camera,
-    models::{CATALOG, Model, ModelVertex},
-    palette::Palette,
+    models::{CATALOG, Model, ModelMesh, ModelVertex},
+    palette::{FALLBACK, Palette, srgb},
     portraits::{self, Picture},
-    scene::{Layer, SUN, Scene, VisualKey},
+    scene::{Face, Layer, SUN, Scene, VisualKey},
     shadows::{self, Shadows},
     terrain,
 };
 use bytemuck::{Pod, Zeroable};
+use traffic::Traffic;
 use wgpu::util::DeviceExt;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -60,10 +62,11 @@ struct Globals {
 }
 
 // Boundaries between the fixed batches. Material numbers are shared with WGSL.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Batches {
-    /// One batch per building model, in `Model::ALL` order, before the boxes.
-    models: [u32; Model::ALL.len()],
+    /// The end of one batch per building mesh, before the boxes. Each is a
+    /// design and the place of the mesh in it.
+    models: Vec<(Model, u8, u32)>,
     solid: u32,
     trees: u32,
     palms: u32,
@@ -72,33 +75,24 @@ pub struct Batches {
 }
 
 impl Batches {
-    /// Nothing to draw.
-    const EMPTY: Self = Self {
-        models: [0; Model::ALL.len()],
-        solid: 0,
-        trees: 0,
-        palms: 0,
-        terrain: 0,
-        overlays: 0,
-    };
-
-    /// Skip absent styles in both passes, including all models at far detail.
-    fn model_ranges(&self) -> impl Iterator<Item = (usize, std::ops::Range<u32>)> {
+    fn model_ranges(&self) -> impl Iterator<Item = (Model, u8, std::ops::Range<u32>)> {
         let mut start = 0;
-        self.models
-            .iter()
-            .enumerate()
-            .filter_map(move |(index, &end)| {
-                let range = start..end;
-                start = end;
-                (!range.is_empty()).then_some((index, range))
-            })
+        self.models.iter().map(move |&(model, piece, end)| {
+            let range = start..end;
+            start = end;
+            (model, piece, range)
+        })
     }
 
-    /// The sky, six colour batches and one per model, plus three box
-    /// caster batches and one per model at district scale.
+    /// Where the boxes begin.
+    fn boxes(&self) -> u32 {
+        self.models.last().map_or(0, |m| m.2)
+    }
+
+    /// The sky, six colour batches and one per building mesh, plus three
+    /// box caster batches and one per mesh at district scale.
     pub fn draw_calls(&self, camera: &Camera) -> u32 {
-        let models = self.model_ranges().count() as u32;
+        let models = self.models.len() as u32;
         if Renderer::casts_shadows(camera) {
             10 + 2 * models
         } else {
@@ -110,23 +104,31 @@ impl Batches {
 pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches) {
     let convert = |i: &crate::scene::Instance| GpuBox {
         center: i.center,
-        // Movers carry their gap here instead of a contact flag.
-        contact: match i.key.motion() {
-            Some((_, spacing)) => f32::from(spacing),
-            None => f32::from(matches!(
-                i.key,
-                VisualKey::Foundation
-                    | VisualKey::Frame
-                    | VisualKey::Scaffold
-                    | VisualKey::Apartment
-            )),
+        contact: match i.key {
+            // Movers carry their gap here instead of a contact flag, and
+            // buildings the number of floors below the mesh.
+            VisualKey::Building { floor, .. } => f32::from(floor),
+            VisualKey::Foundation
+            | VisualKey::Frame
+            | VisualKey::Scaffold
+            | VisualKey::Apartment => 1.0,
+            key => key.motion().map_or(0.0, |(_, spacing)| f32::from(spacing)),
         },
         half: i.half,
-        color: palette.resolve(i.key),
+        color: match (palette.resolve(i.key), i.key) {
+            (FALLBACK, _) => FALLBACK,
+            // Three colours of 24 bits, which a float holds exactly.
+            (_, VisualKey::Building { paint, .. }) => [
+                paint.wall as f32,
+                paint.roof as f32,
+                paint.accent as f32,
+                1.0,
+            ],
+            (_, VisualKey::Distant { colour, .. }) => srgb(colour, 1.0),
+            (colour, _) => colour,
+        },
         kind: match i.key {
-            VisualKey::Car { hop, .. } => 40 | hop.bits() << 8,
             VisualKey::Walker { hop, .. } => 41 | hop.bits() << 8,
-            VisualKey::CarCabin { hop, .. } => 42 | hop.bits() << 8,
             VisualKey::WalkerHead { hop, .. } => 43 | hop.bits() << 8,
             VisualKey::Land {
                 buildable: true, ..
@@ -137,7 +139,6 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Palm => 12,
             VisualKey::Paving => 7,
             VisualKey::Lawn => 14,
-            VisualKey::Roof => 16,
             VisualKey::Brace { up, east } => 8 + u32::from(up) + 2 * u32::from(east),
             VisualKey::Road(shape) => 64 + shape.bits(),
             VisualKey::RoadWorks(shape) => 192 + (shape.bits() & 63),
@@ -145,13 +146,19 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::ContactShadow => 13,
             VisualKey::Apartment => 5,
             VisualKey::Workplace => 6,
+            VisualKey::Distant { face, .. } => match face {
+                Face::Homes => 5,
+                Face::Work => 6,
+                Face::Plain => 0,
+                Face::Roof => 16,
+            },
             // Quarter turns for the model shader.
             VisualKey::Building { facing, .. } => u32::from(facing.0 % 4),
             _ => 0,
         },
     };
     let group = |i: &crate::scene::Instance| match i.key {
-        VisualKey::Building { model, .. } => 20 + model as u8,
+        VisualKey::Building { .. } => MODELS,
         VisualKey::Tree => 1,
         VisualKey::Palm => 5,
         VisualKey::Land { .. } | VisualKey::Selection => 2,
@@ -162,9 +169,23 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         _ if i.layer == Layer::Overlay => 3,
         _ => 0,
     };
-    // Every model is a batch of its own, so look the groups up only once.
+    const MODELS: u8 = 20;
     let groups: Vec<u8> = scene.instances.iter().map(group).collect();
     let mut out = Vec::with_capacity(scene.instances.len());
+    // Every mesh is a batch of its own.
+    let mut meshes = std::collections::BTreeMap::<(Model, u8), Vec<GpuBox>>::new();
+    for i in &scene.instances {
+        if let VisualKey::Building { model, piece, .. } = i.key {
+            meshes.entry((model, piece)).or_default().push(convert(i));
+        }
+    }
+    let models = meshes
+        .into_iter()
+        .map(|((model, piece), own)| {
+            out.extend(own);
+            (model, piece, out.len() as u32)
+        })
+        .collect();
     let mut batch = |id| {
         let own = scene
             .instances
@@ -175,7 +196,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         out.len() as u32
     };
     let ends = Batches {
-        models: Model::ALL.map(|m| batch(20 + m as u8)),
+        models,
         solid: batch(0),
         trees: batch(1),
         palms: batch(5),
@@ -307,8 +328,12 @@ pub struct Renderer {
     tree_pipeline: wgpu::RenderPipeline,
     model_pipeline: wgpu::RenderPipeline,
     shadow_model: wgpu::RenderPipeline,
-    /// Building meshes in `Model::ALL` order. Empty if they failed to load.
-    models: Vec<Mesh>,
+    vehicle_pipeline: wgpu::RenderPipeline,
+    shadow_vehicle: wgpu::RenderPipeline,
+    traffic: Traffic,
+    /// The meshes of each design, in `Model::ALL` order. Empty if they failed
+    /// to load.
+    models: Vec<Vec<Mesh>>,
     cube: Mesh,
     grid: Mesh,
     tree: Mesh,
@@ -402,25 +427,28 @@ impl Renderer {
         let model_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 7 => Unorm8x4, 8 => Float32x2, 9 => Uint8x4];
         let instance_attrs = wgpu::vertex_attr_array![2 => Float32x3, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Uint32];
         let pipeline = |vs: &str, fs: Option<&str>, overlay: bool| {
-            let model = vs.starts_with("vs_model");
+            let boxes = size_of::<GpuBox>() as u64;
+            // Bytes and attributes of a vertex and of an instance.
+            let ([vertex, instance], [own, each]): (_, [&[_]; 2]) = if vs.starts_with("vs_vehicle")
+            {
+                (Traffic::STRIDES, [&Traffic::VERTEX, &Traffic::INSTANCE])
+            } else if vs.starts_with("vs_model") {
+                let vertex = size_of::<ModelVertex>() as u64;
+                ([vertex, boxes], [&model_attrs, &instance_attrs])
+            } else {
+                let vertex = size_of::<Vertex>() as u64;
+                ([vertex, boxes], [&vertex_attrs, &instance_attrs])
+            };
             let buffers = [
                 Some(wgpu::VertexBufferLayout {
-                    array_stride: if model {
-                        size_of::<ModelVertex>()
-                    } else {
-                        size_of::<Vertex>()
-                    } as u64,
+                    array_stride: vertex,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: if model {
-                        &model_attrs[..]
-                    } else {
-                        &vertex_attrs[..]
-                    },
+                    attributes: own,
                 }),
                 Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<GpuBox>() as u64,
+                    array_stride: instance,
                     step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &instance_attrs,
+                    attributes: each,
                 }),
             ];
             let targets = &[Some(wgpu::ColorTargetState {
@@ -521,12 +549,17 @@ impl Renderer {
             shadow_tree: pipeline("vs_canopy", None, false),
             model_pipeline: pipeline("vs_model", Some("fs_model"), false),
             shadow_model: pipeline("vs_model_caster", None, false),
+            vehicle_pipeline: pipeline("vs_vehicle", Some("fs_vehicle"), false),
+            shadow_vehicle: pipeline("vs_vehicle_caster", None, false),
+            traffic: Traffic::new(device),
             models: CATALOG.as_ref().map_or_else(Vec::new, |catalog| {
                 Model::ALL
                     .iter()
                     .map(|&m| {
-                        let mesh = catalog.mesh(m);
-                        Mesh::new(device, (mesh.vertices.clone(), mesh.indices.clone()))
+                        let load = |mesh: &ModelMesh| {
+                            Mesh::new(device, (mesh.vertices.clone(), mesh.indices.clone()))
+                        };
+                        catalog.design(m).meshes.iter().map(load).collect()
                     })
                     .collect()
             }),
@@ -541,7 +574,7 @@ impl Renderer {
             bind_group,
             instances: Self::instance_buffer(device, capacity),
             capacity,
-            batches: Batches::EMPTY,
+            batches: Batches::default(),
             total: 0,
             targets: None,
             clock: 0.0,
@@ -558,11 +591,11 @@ impl Renderer {
     }
 
     pub fn draw_calls(&self, camera: &Camera) -> u32 {
-        self.batches.draw_calls(camera)
+        self.batches.draw_calls(camera) + self.traffic.draw_calls(Self::casts_shadows(camera))
     }
 
     pub fn instances(&self) -> u32 {
-        self.total
+        self.total + self.traffic.vehicles()
     }
 
     /// Estimated GPU memory owned by the scene renderer, in bytes.
@@ -573,7 +606,8 @@ impl Renderer {
             + self.palm.bytes()
             + self.canopy.bytes()
             + self.tree.bytes()
-            + self.models.iter().map(Mesh::bytes).sum::<u64>()
+            + self.models.iter().flatten().map(Mesh::bytes).sum::<u64>()
+            + self.traffic.bytes()
             + (size_of::<Globals>() + terrain::GRID.len() * size_of::<f32>()) as u64;
         let targets = self.targets.as_ref().map_or(0, |t| {
             let pixels = u64::from(t.size.0) * u64::from(t.size.1) * u64::from(self.samples);
@@ -608,6 +642,8 @@ impl Renderer {
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&boxes));
         self.batches = batches;
         self.total = boxes.len() as u32;
+        let painted = palette.resolve(VisualKey::Vehicle) != FALLBACK;
+        self.traffic.upload(&scene.traffic, painted);
     }
 
     fn targets(&mut self, device: &wgpu::Device, size: (u32, u32)) -> &Targets {
@@ -671,8 +707,9 @@ impl Renderer {
             });
             self.draw(device, queue, &view, &camera, false);
         }
-        self.batches = Batches::EMPTY;
+        self.batches = Batches::default();
         self.total = 0;
+        self.traffic.upload(&[], true);
         texture
     }
 
@@ -700,9 +737,9 @@ impl Renderer {
         let focus = camera.focus();
         let globals = Globals {
             view_proj: camera.view_proj(),
-            sun: [sun[0], sun[1], sun[2], 0.85],
-            sky: [0.42, 0.47, 0.56, camera.pixel_angle()],
-            ground: [0.22, 0.23, 0.27, shadows::SIZE as f32],
+            sun: [sun[0], sun[1], sun[2], 1.08],
+            sky: [0.47, 0.51, 0.57, camera.pixel_angle()],
+            ground: [0.34, 0.32, 0.28, shadows::SIZE as f32],
             focus: [focus[0], focus[1], focus[2], camera.half_height()],
             eye: [
                 view.eye[0],
@@ -720,6 +757,7 @@ impl Renderer {
             ],
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
+        self.traffic.drive(device, queue, camera, self.clock);
         let mut encoder = device.create_command_encoder(&Default::default());
         let detailed = camera.half_height() < 160.0;
         if Self::casts_shadows(camera) {
@@ -740,14 +778,14 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_vertex_buffer(1, self.instances.slice(..));
-            for (index, range) in self.batches.model_ranges() {
-                let mesh = &self.models[index];
+            for (model, piece, range) in self.batches.model_ranges() {
+                let mesh = &self.models[model as usize][usize::from(piece)];
                 pass.set_pipeline(&self.shadow_model);
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
                 pass.draw_indexed(0..mesh.count, 0, range);
             }
-            let boxes = self.batches.models.last().copied().unwrap_or(0);
+            let boxes = self.batches.boxes();
             for (mesh, pipeline, range) in [
                 (&self.cube, &self.shadow_solid, boxes..self.batches.solid),
                 (
@@ -766,6 +804,7 @@ impl Renderer {
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
                 pass.draw_indexed(0..mesh.count, 0, range);
             }
+            self.traffic.draw(&mut pass, &self.shadow_vehicle);
         }
         let targets = self.targets(device, camera.viewport());
         let (view, resolve) = match &targets.msaa {
@@ -807,6 +846,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.set_bind_group(1, &self.shadows.textures, &[]);
             pass.set_bind_group(2, &self.materials, &[]);
+            self.traffic.draw(&mut pass, &self.vehicle_pipeline);
             pass.set_vertex_buffer(1, self.instances.slice(..));
             let b = &self.batches;
             let draw = |pass: &mut wgpu::RenderPass<'_>,
@@ -819,11 +859,11 @@ impl Renderer {
                 pass.set_pipeline(pipeline);
                 pass.draw_indexed(0..count, 0, range);
             };
-            for (index, range) in b.model_ranges() {
-                let mesh = &self.models[index];
+            for (model, piece, range) in b.model_ranges() {
+                let mesh = &self.models[model as usize][usize::from(piece)];
                 draw(&mut pass, mesh, &self.model_pipeline, range, mesh.count);
             }
-            let boxes = b.models.last().copied().unwrap_or(0);
+            let boxes = b.boxes();
             draw(
                 &mut pass,
                 &self.cube,
@@ -1013,6 +1053,7 @@ mod tests {
         };
         let scene = Scene {
             tick: Tick::ZERO,
+            traffic: vec![],
             instances: vec![
                 boxed(VisualKey::ContactShadow, Layer::Overlay),
                 boxed(VisualKey::Apartment, Layer::Opaque),

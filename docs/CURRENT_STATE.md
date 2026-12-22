@@ -59,9 +59,12 @@ and plays the term at 1×, 2× or 4×, saving to and loading from three slots. T
 loopback host can seat AI governors until clients claim their nations, at
 protocol 10. **Step 16 (art and feel) has started.** A [perspective orbit
 camera](adr/0023-perspective-camera.md) with sky, haze and ambient traffic is
-awaiting review. All 32 building designs and their textures are now
-[our own](adr/0031-own-building-models.md), made with Blender scripts, also
-awaiting review. The client draws its own
+awaiting review. All 53 building designs and their textures are now
+[our own](adr/0031-own-building-models.md), made with Blender scripts. Taller ones
+are [piled up in storeys](adr/0033-stacked-buildings-and-companies.md) by
+companies with their own styles, also awaiting review. Streets carry 36 kinds of
+[our own vehicles](adr/0032-traffic-of-own-vehicles.md), different in each country,
+also awaiting review. The client draws its own
 [interface](systems/client.md#interface) and no longer uses egui, also
 awaiting review. **Step 17 (growth loop) is awaiting
 review.** Developers run several [projects at once](adr/0024-growth-loop.md),

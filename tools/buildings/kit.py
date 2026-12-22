@@ -56,6 +56,8 @@ SHRUB = Finish("leaves", 0x6F9140)
 SOIL = Finish("smooth", 0x4A382B)
 SOLAR = Finish("solar")
 GLASS = "glass"
+# The dark behind every wall. It never shows from afar.
+INSIDE = Finish("smooth", 0x15191C)
 
 
 class Frame:
@@ -73,6 +75,25 @@ class Frame:
 
     def moved(self, u=0.0, v=0.0, n=0.0, half=None):
         return Frame(self.at(u, v, n), self.degrees, self.half if half is None else half)
+
+
+# Metres from one level joint to the next.
+COURSES = {
+    "smooth": 2.0,
+    "plaster": 3.0,
+    "brick": 2.0 / 32,
+    "stone": 0.4,
+    "concrete": 1.2,
+    "ceramic": 0.05,
+    "cast": 3.0,
+}
+
+
+def small(finish):
+    """The finish for a slim part. Joints between large panels do not fit on a
+    column, a rail or a sill, so those are cast in one piece."""
+    base, dot, kind = finish.material.partition(".")
+    return finish._replace(material="cast" + dot + kind) if base in ("concrete", "stone") else finish
 
 
 def rect(cx, cy, w, d):
@@ -168,23 +189,29 @@ class Model:
     def __init__(self, name):
         self.name = name
         self.points, self.faces = [], []
+        # The height of a storey that others stand on, or zero.
+        self.rise = 0.0
         # Blocks that stand for the building from afar: footprint, heights and
         # whether it is a roof.
         self.far = []
+        # What the object is called in the file, for a piece of a stack.
+        self.label = ""
         self.random = random.Random(name)
 
     # Faces and solids
 
-    def mesh(self, points, faces, finish, smooth=False, uv=None, colour=None):
+    def mesh(self, points, faces, finish, smooth=False, uv=None, colour=None, clad=False):
+        """`clad` keeps timber boards upright, as on a wall. Elsewhere their
+        grain follows the longer side of a face."""
         start = len(self.points)
         self.points.extend(Vector(p) for p in points)
         for i, face in enumerate(faces):
             self.faces.append(
-                ([start + k for k in face], finish, smooth, uv and uv[i], colour)
+                ([start + k for k in face], finish, smooth, uv and uv[i], colour, clad)
             )
 
-    def face(self, points, finish, uv=None, colour=None):
-        self.mesh(points, [range(len(points))], finish, uv=uv and [uv], colour=colour)
+    def face(self, points, finish, uv=None, colour=None, clad=False):
+        self.mesh(points, [range(len(points))], finish, uv=uv and [uv], colour=colour, clad=clad)
 
     def slab(self, footprint, low, high, side, top=None, bottom=None, smooth=False):
         """Extrude a footprint. A missing finish leaves that end open."""
@@ -206,10 +233,14 @@ class Model:
 
     def box(self, x, y, z, w, d, h, finish, top=None):
         """A block standing on `z`, open underneath only when on the ground."""
+        if sorted((w, d, h))[1] < 1.3:
+            finish, top = small(finish), top and small(top)
         self.slab(rect(x, y, w, d), z, z + h, finish, top or finish, finish if z > 0.05 else None)
 
     def bar(self, f, u0, u1, v0, v1, n0, n1, finish, ends=True, under=True, back=False):
         """A block on a wall, without the hidden face against it."""
+        if sorted((u1 - u0, v1 - v0, n1 - n0))[1] < 1.3:
+            finish = small(finish)
         p = lambda u, v, n: f.at(u, v, n)
         self.face([p(u0, v0, n1), p(u1, v0, n1), p(u1, v1, n1), p(u0, v1, n1)], finish)
         self.face([p(u0, v1, n1), p(u1, v1, n1), p(u1, v1, n0), p(u0, v1, n0)], finish)
@@ -223,6 +254,7 @@ class Model:
 
     def ring(self, footprint, profile, finish, smooth=False):
         """Sweep `[(out, z), ...]` around a footprint, from the bottom up."""
+        finish = small(finish)
         rings = [[(x, y, z) for x, y in offset(footprint, out)] for out, z in profile]
         count = len(footprint)
         for low, high in zip(rings, rings[1:]):
@@ -257,6 +289,7 @@ class Model:
 
     def lathe(self, x, y, profile, finish, steps=16, smooth=True, turn=0.0):
         """Spin `[(radius, z), ...]` around a vertical axis, bottom up."""
+        finish = small(finish)
         points, faces, uv = [], [], []
         scale = METRES[finish.material.split(".")[0]]
         run = 0.0
@@ -286,10 +319,12 @@ class Model:
         tip = radius if tip is None else tip
         self.lathe(x, y, [(radius, low), (tip, high)], finish, steps)
         ring = [2 * math.pi * i / steps for i in range(steps)]
+        finish = small(finish)
         self.face([(x + tip * math.cos(a), y + tip * math.sin(a), high) for a in ring], top or finish)
 
     def tube(self, path, radius, finish, steps=6):
         """A pipe along a path."""
+        finish = small(finish)
         path = [Vector(p) for p in path]
         points, faces = [], []
         for i, p in enumerate(path):
@@ -340,7 +375,7 @@ class Model:
             for c, d in zip(vs, vs[1:]):
                 u, v = (a + b) / 2, (c + d) / 2
                 if not any(h[0] < u < h[1] and h[2] < v < h[3] for h in holes):
-                    self.face([f.at(a, c, n), f.at(b, c, n), f.at(b, d, n), f.at(a, d, n)], finish)
+                    self.face([f.at(a, c, n), f.at(b, c, n), f.at(b, d, n), f.at(a, d, n)], finish, clad=True)
         for a, b, _, top, arch in holes:
             if arch:
                 arc = outline((a + b) / 2, top - 2 * arch, b - a, 2 * arch, arch)[2:]
@@ -348,29 +383,41 @@ class Model:
                 for corner, part in ((b, arc[: middle + 1]), (a, arc[middle:])):
                     fan = [f.at(corner, top, n)] + [f.at(u, v, n) for u, v in part]
                     for k in range(1, len(fan) - 1):
-                        self.face([fan[0], fan[k + 1], fan[k]], finish)
+                        self.face([fan[0], fan[k + 1], fan[k]], finish, clad=True)
 
     def facade(self, f, v0, v1, finish, u0=None, u1=None):
         u0 = -f.half if u0 is None else u0
         u1 = f.half if u1 is None else u1
         return Facade(self, f, u0, u1, v0, v1, finish)
 
-    def pane(self, f, points, n, room=None):
-        """Glass. The client draws a room behind it from the pane's size and a
-        random number, kept in place of a colour."""
-        us, vs = [p[0] for p in points], [p[1] for p in points]
-        u0, v0, w, h = min(us), min(vs), max(us) - min(us), max(vs) - min(vs)
+    def pane(self, f, points, n, room=None, window=None):
+        """Glass. The client draws a room behind it from the size of the whole
+        window (u0, u1, v0, v1) and a random number for the room. No two panes
+        of a wall have quite the same tone. Both stand in place of a colour."""
+        if window is None:
+            us, vs = [p[0] for p in points], [p[1] for p in points]
+            window = (min(us), max(us), min(vs), max(vs))
+        u0, u1, v0, v1 = window
+        w, h = u1 - u0, v1 - v0
         uv = [((u - u0) / w, (v - v0) / h) for u, v in points]
-        pick = self.random.random() if room is None else room
+        room = self.random.randrange(16) if room is None else room
+        pick = (room * 16 + self.random.randrange(16)) / 255
         colour = (pick, min(w / 16, 1), min(h / 16, 1))
         self.face([f.at(u, v, n) for u, v in points], Finish(GLASS), uv, colour)
 
     def glazing(self, f, u0, u1, v0, v1, n=0.0, cols=1, rows=1, bar=DARK, width=0.07, out=0.06, rooms=None):
         """A glass wall with bars standing in front of it."""
-        rooms = rooms or max(1, round((u1 - u0) / 3.2))
+        rooms = min(cols, rooms or max(1, round((u1 - u0) / 3.2)))
+        at = lambda k: u0 + (u1 - u0) * k / cols
         for k in range(rooms):
-            a, b = (u0 + (u1 - u0) * c / rooms for c in (k, k + 1))
-            self.pane(f, [(a, v0), (b, v0), (b, v1), (a, v1)], n)
+            # Whole bays belong to a room, so its walls stand behind bars.
+            first, last = cols * k // rooms, cols * (k + 1) // rooms
+            room = self.random.randrange(16)
+            window = (at(first), at(last), v0, v1)
+            for c in range(first, last):
+                for r in range(rows):
+                    a, b = (v0 + (v1 - v0) * q / rows for q in (r, r + 1))
+                    self.pane(f, [(at(c), a), (at(c + 1), a), (at(c + 1), b), (at(c), b)], n, room, window)
         half = width / 2
         for k in range(cols + 1):
             u = u0 + (u1 - u0) * k / cols
@@ -543,7 +590,7 @@ class Model:
         self.box(x, y, high - 0.18, r * 2.7, r * 2.7, 0.18, finish)
 
     def post(self, x, y, low, high, size=0.14, finish=WHITE):
-        self.slab(rect(x, y, size, size), low, high, finish)
+        self.slab(rect(x, y, size, size), low, high, small(finish))
 
     def steps(self, f, u, w, high, count=3, tread=0.3, finish=CONCRETE):
         """Stairs up to a door sill at `high`, straight out from the wall."""
@@ -766,15 +813,45 @@ class Model:
         """A dark block inside the walls, so no joint shows daylight. Grown by
         `out` to the walls, it is also the building's shape from afar."""
         self.far.append(("wall", x, y, w + 2 * out, d + 2 * out, low, high))
-        self.slab(rect(x, y, w, d), low, high, Finish("smooth", 0x15191C), Finish("smooth", 0x15191C))
+        self.slab(rect(x, y, w, d), low, high, INSIDE, INSIDE)
 
     # Blender objects
 
+    def paint(self, roof):
+        """What the walls or the roof look like from afar: the class the client
+        colours, or the colour of the finish that covers most of them."""
+        areas = {}
+        for face, finish, *_ in self.faces:
+            if finish.material == GLASS or finish.colour == INSIDE.colour:
+                continue
+            normal = Vector((0, 0, 0))
+            ring = [self.points[i] for i in face]
+            for a, b in zip(ring, ring[1:] + ring[:1]):
+                normal += a.cross(b)
+            size = normal.length / 2
+            up = normal.z / (2 * size) if size else 0
+            if size > 0.4 and (up > 0.25 if roof else abs(up) < 0.25):
+                areas[finish] = areas.get(finish, 0) + size
+        if not areas:
+            return "wall"
+        finish = max(areas, key=areas.get)
+        return finish.material.partition(".")[2] or f"{finish.colour:06x}"
+
     def blocks(self):
-        """The distant blocks as objects, named by what they stand for."""
+        """The distant blocks as objects, named by what they stand for and how
+        they are coloured."""
         out = []
-        for i, (kind, x, y, w, d, low, high) in enumerate(self.far):
-            mesh = bpy.data.meshes.new(f"far {kind} {i}")
+        paints = {kind: self.paint(kind == "roof") for kind in ("wall", "roof")}
+        # From afar a small part is a few pixels, and every block counts. A
+        # chimney or a spire stays, since it makes the outline.
+        size = lambda b: b[3] * b[4] * (b[6] - b[5])
+        largest = max(map(size, self.far), default=0)
+        kept = [b for b in self.far if size(b) >= 0.12 * largest]
+        for b in sorted(self.far, key=lambda b: b[6]):
+            if b not in kept and b[6] > max(k[6] for k in kept) + 1.5:
+                kept.append(b)
+        for i, (kind, x, y, w, d, low, high) in enumerate(kept):
+            mesh = bpy.data.meshes.new(" ".join(filter(None, ("far", self.label, kind, str(i), paints[kind]))))
             mesh.from_pydata([(*p, z) for z in (low, high) for p in rect(x, y, w, d)], [], [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)])
             out.append(bpy.data.objects.new(mesh.name, mesh))
             bpy.context.scene.collection.objects.link(out[-1])
@@ -784,7 +861,7 @@ class Model:
         mesh = bpy.data.meshes.new(self.name)
         mesh.from_pydata([tuple(p) for p in self.points], [], [f[0] for f in self.faces])
         slots, indices, smooths, places, tints = {}, [], [], [], []
-        for polygon, (_, finish, smooth, at, own) in zip(mesh.polygons, self.faces):
+        for polygon, (_, finish, smooth, at, own, clad) in zip(mesh.polygons, self.faces):
             if finish.material not in slots:
                 slots[finish.material] = len(slots)
                 mesh.materials.append(material(finish.material))
@@ -795,7 +872,20 @@ class Model:
                 # Turned faces keep level courses: u follows the horizon.
                 u = Vector((1, 0, 0)) if abs(n.z) > 0.999 else UP.cross(n).normalized()
                 v = n.cross(u) if n.z > -0.999 else Vector((0, 1, 0))
-                scale = METRES[finish.material.split(".")[0]]
+                base = finish.material.split(".")[0]
+                if base == "wood" and not clad:
+                    ring = [self.points[i] for i in polygon.vertices]
+                    spans = [max(p.dot(a) for p in ring) - min(p.dot(a) for p in ring) for a in (u, v)]
+                    # A large upright face is a clad wall as well.
+                    wall = abs(n.z) < 0.2 and min(spans) > 0.8
+                    way = max((b - a for a, b in zip(ring, ring[1:] + ring[:1])), key=lambda e: e.length)
+                    if not wall and abs(way.dot(u)) > abs(way.dot(v)):
+                        u, v = v, -u
+                scale = METRES[base]
+                if self.rise and base in COURSES and v.z > 0.7:
+                    # Whole courses fill a storey, so they run on over a joint.
+                    count = max(1, round(self.rise / COURSES[base]))
+                    v = v * (count * COURSES[base] / self.rise)
                 at = [
                     (self.points[i].dot(u) / scale, self.points[i].dot(v) / scale)
                     for i in polygon.vertices
@@ -809,9 +899,48 @@ class Model:
         mesh.uv_layers.new(name="UVMap").data.foreach_set("uv", places)
         mesh.color_attributes.new("Colour", "FLOAT_COLOR", "CORNER").data.foreach_set("color", tints)
         mesh.validate()
-        out = bpy.data.objects.new(self.name, mesh)
+        out = bpy.data.objects.new(self.label or self.name, mesh)
         bpy.context.scene.collection.objects.link(out)
         return out
+
+
+class Stack:
+    """A building in pieces: a ground floor, several versions of the floor
+    above it and a roof. The client piles up as many floors as the company that
+    builds it wants, so each floor is modelled once and may be detailed.
+
+    Every piece starts at height zero. A piece belongs to its building alone:
+    nothing is shared between kinds of building."""
+
+    def __init__(self, name):
+        self.name, self.pieces = name, []
+        self.ground = self.floor = 0.0
+
+    def heights(self, ground, floor):
+        self.ground, self.floor = ground, floor
+
+    def piece(self, label):
+        out = Model(f"{self.name} {label}")
+        out.label = label
+        out.rise = {"base": self.ground, "top": 0.0}.get(label, self.floor)
+        self.pieces.append(out)
+        return out
+
+    def base(self):
+        return self.piece("base")
+
+    def floors(self, count=3):
+        """Versions of one floor, numbered. They differ in how people live."""
+        for k in range(count):
+            yield k, self.piece(f"floor {k}")
+
+    def top(self):
+        return self.piece("top")
+
+    def rises(self):
+        """Where each piece stands in the file: a complete small building."""
+        count = len(self.pieces) - 2
+        return [0.0] + [self.ground + self.floor * k for k in range(count + 1)]
 
 
 class Facade:

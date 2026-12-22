@@ -29,12 +29,15 @@ METRES = {
     "slate": 2.0,
     "seam": 2.0,
     "corrugated": 2.0,
-    "gravel": 3.0,
+    "gravel": 2.4,
     "paving": 2.4,
     "leaves": 1.6,
     "solar": 1.0,
     "rubble": 2.4,
-    "ceramic": 1.2,
+    "ceramic": 1.6,
+    "cast": 3.0,
+    "grass": 5.0,
+    "asphalt": 5.0,
 }
 
 Y, X = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
@@ -119,29 +122,31 @@ def smooth():
 def plaster():
     fine, patch = spectrum(11, 30, 230, 0.3), spectrum(12, 1, 7)
     runs = spectrum(13, 2, 60, 0.8, (1, 9))
-    v = 0.9 + 0.1 * patch + 0.06 * fine - 0.07 * step(0.62, 1.0, runs)
-    return hue(v, 0.02 * (patch - 0.5)), 0.003 * fine + 0.004 * patch, 0.86 + 0.08 * fine, 1.0
+    v = 0.92 + 0.08 * patch + 0.09 * fine - 0.05 * step(0.62, 1.0, runs)
+    return hue(v, 0.02 * (patch - 0.5)), 0.004 * fine + 0.003 * patch, 0.88 + 0.08 * fine, 1.0
 
 
 def brick():
     edge, (tone, warm, burnt, tilt), _, _ = bond(8, 32, 21)
     rough = spectrum(22, 25, 220, 0.4)
-    face = step(0.4, 2.2, edge + 0.9 * (rough - 0.5))
-    v = 0.78 + 0.4 * tone + 0.16 * (rough - 0.5)
-    v = np.where(burnt > 0.9, v * 0.62, v)
-    clay = hue(v, 0.14 * (warm - 0.5))
-    mortar = np.array([0.50, 0.47, 0.42]) * (0.85 + 0.3 * rough[..., None])
+    face = step(0.9, 2.1, edge + 0.7 * (rough - 0.5))
+    # Fired bricks differ a lot, and pale mortar draws every course.
+    v = 0.66 + 0.62 * tone + 0.14 * (rough - 0.5)
+    v = np.where(burnt > 0.88, v * 0.55, v)
+    clay = hue(v, 0.20 * (warm - 0.5))
+    mortar = np.array([0.60, 0.57, 0.52]) * (0.88 + 0.24 * rough[..., None])
     colour = np.where(face[..., None] > 0.5, clay * TEXTURE_MEAN, mortar)
-    height = 0.007 * face + 0.0016 * rough + 0.002 * tilt * face
-    return colour, height, 0.95 - 0.12 * face, step(0.3, 0.7, face)
+    height = 0.009 * face + 0.0016 * rough + 0.002 * tilt * face
+    return colour, height, 0.95 - 0.14 * face, step(0.3, 0.7, face)
 
 
 def stone():
+    """Sawn slabs, 80 by 40 cm, with fine open joints."""
     edge, (tone, warm, _, tilt), _, _ = bond(4, 8, 31)
     grain, veins = spectrum(32, 20, 200, 0.5), spectrum(33, 2, 30, 1.2, (1, 2.5))
-    joint = step(0.6, 2.6, edge)
-    v = (0.88 + 0.16 * tone + 0.12 * (veins - 0.5) + 0.08 * (grain - 0.5)) * (0.55 + 0.45 * joint)
-    return hue(v, 0.05 * (warm - 0.5)), 0.01 * joint + 0.0014 * grain + 0.002 * tilt, 0.78 + 0.1 * grain, 1.0
+    joint = step(0.5, 1.7, edge)
+    v = (0.84 + 0.26 * tone + 0.14 * (veins - 0.5) + 0.08 * (grain - 0.5)) * (0.38 + 0.62 * joint)
+    return hue(v, 0.07 * (warm - 0.5)), 0.008 * joint + 0.0014 * grain + 0.002 * tilt, 0.72 + 0.1 * grain, 1.0
 
 
 def concrete():
@@ -149,7 +154,7 @@ def concrete():
     runs = spectrum(43, 2, 50, 0.9, (1, 12))
     edge, (tone, _, _, _), across, down = bond(2, 3, 44, offset=0)
     joint = step(0.4, 1.8, edge)
-    v = 0.86 + 0.14 * cloud + 0.06 * grain + 0.07 * tone - 0.12 * step(0.55, 1.0, runs)
+    v = 0.82 + 0.14 * cloud + 0.06 * grain + 0.14 * tone - 0.12 * step(0.55, 1.0, runs)
     px, py = across * SIDE / 2, down * SIDE / 3
     tie = np.ones_like(v)
     for tx in (0.2, 0.8):
@@ -160,7 +165,7 @@ def concrete():
 
 
 def wood():
-    boards = 16
+    boards = 14
     w = SIDE / boards
     board = np.floor(X / w).astype(int)
     across = X - board * w
@@ -171,8 +176,8 @@ def wood():
     rows = (Y + np.floor(shift * SIDE)).astype(int) % SIDE
     grain = grain[rows, X.astype(int)]
     gap = step(0.3, 1.9, edge)
-    v = (0.74 + 0.3 * tone + 0.42 * (grain - 0.5)) * (0.25 + 0.75 * gap)
-    return hue(v, 0.10 * (warm - 0.5)), 0.008 * gap + 0.0012 * grain, 0.72 + 0.12 * grain, 1.0
+    v = (0.74 + 0.3 * tone + 0.42 * (grain - 0.5)) * (0.18 + 0.82 * gap)
+    return hue(v, 0.08 * (warm - 0.5)), 0.008 * gap + 0.0012 * grain, 0.72 + 0.12 * grain, 1.0
 
 
 def tiles():
@@ -185,12 +190,12 @@ def tiles():
     crown = np.sin(np.pi * np.clip(u * 1.28, 0, 1)) ** 0.8
     pan = 0.25 * np.sin(np.pi * np.clip((u - 0.78) / 0.22, 0, 1))
     # Every course laps over the one below it, at the bottom of the row.
-    lap = step(0.0, 0.10, v)
+    lap = step(0.0, 0.13, v)
     height = 0.045 * crown - 0.02 * pan + 0.022 * v + 0.001 * grain
-    shade = (0.45 + 0.55 * lap) * (0.62 + 0.38 * step(0.0, 0.5, crown))
-    value = (0.82 + 0.34 * tone + 0.12 * (grain - 0.5)) * shade
-    value = np.where(moss > 0.93, value * 0.74, value)
-    return hue(value, 0.12 * (warm - 0.5)), height, 0.8 + 0.1 * grain, 1.0
+    shade = (0.32 + 0.68 * lap) * (0.46 + 0.54 * step(0.0, 0.5, crown))
+    value = (0.72 + 0.56 * tone + 0.12 * (grain - 0.5)) * shade
+    value = np.where(moss > 0.93, value * 0.66, value)
+    return hue(value, 0.18 * (warm - 0.5)), height, 0.74 + 0.12 * grain, 1.0
 
 
 def slate():
@@ -223,20 +228,21 @@ def corrugated():
 
 
 def gravel():
-    near, second, index = cells(2600, 101)
-    tone = np.random.default_rng(102).random(2600)[index]
-    patch = spectrum(103, 1, 8)
-    dome = step(0.0, 5.0, second - near)
-    v = (0.68 + 0.5 * tone) * (0.7 + 0.3 * dome) * (0.86 + 0.2 * patch)
-    return hue(v, 0.06 * (tone - 0.5)), 0.012 * dome, 0.95, 1.0
+    """A flat roof: felt under fine chippings, with darker damp patches."""
+    near, second, index = cells(9000, 101)
+    tone = np.random.default_rng(102).random(9000)[index]
+    patch, broad = spectrum(103, 2, 12), spectrum(104, 1, 4)
+    dome = step(0.0, 2.4, second - near)
+    v = (0.80 + 0.32 * tone) * (0.82 + 0.18 * dome) * (0.80 + 0.22 * patch + 0.12 * broad)
+    return hue(v, 0.05 * (tone - 0.5)), 0.004 * dome, 0.95, 1.0
 
 
 def paving():
-    edge, (tone, warm, _, tilt), _, _ = bond(4, 4, 111, offset=0)
+    edge, (tone, warm, _, tilt), _, _ = bond(6, 6, 111, offset=0)
     grain, patch = spectrum(112, 30, 230, 0.3), spectrum(113, 1, 8)
-    joint = step(0.5, 2.2, edge)
-    v = (0.84 + 0.16 * tone + 0.08 * (grain - 0.5) + 0.1 * (patch - 0.5)) * (0.5 + 0.5 * joint)
-    return hue(v, 0.05 * (warm - 0.5)), 0.006 * joint + 0.001 * grain, 0.86, 1.0
+    joint = step(0.4, 1.6, edge)
+    v = (0.80 + 0.28 * tone + 0.10 * (grain - 0.5) + 0.12 * (patch - 0.5)) * (0.45 + 0.55 * joint)
+    return hue(v, 0.06 * (warm - 0.5)), 0.006 * joint + 0.001 * grain, 0.86, 1.0
 
 
 def leaves():
@@ -298,11 +304,66 @@ def rubble():
 
 
 def ceramic():
-    edge, (tone, warm, _, _), _, down = bond(2, 8, 151)
-    joint = step(0.6, 3.0, edge)
+    """Small glazed tiles, 10 by 5 cm, laid in sheets of slightly different
+    batches as they are on a real facade."""
+    edge, (tone, warm, odd, _), _, down = bond(16, 32, 151, offset=0)
+    sheet = np.random.default_rng(153).random((4, 4))[(Y // (SIDE / 4)).astype(int), (X // (SIDE / 4)).astype(int)]
+    joint = step(0.3, 1.5, edge)
     grain = spectrum(152, 10, 200, 0.5)
-    v = (0.84 + 0.2 * tone + 0.05 * (grain - 0.5)) * (0.42 + 0.58 * joint) * (1.04 - 0.1 * down)
-    return hue(v, 0.06 * (warm - 0.5)), 0.012 * joint, 0.5 + 0.1 * grain, 1.0
+    v = (0.78 + 0.26 * tone + 0.14 * sheet + 0.04 * (grain - 0.5)) * (0.52 + 0.48 * joint) * (1.03 - 0.08 * down)
+    v = np.where(odd > 0.95, v * 0.78, v)
+    return hue(v, 0.08 * (warm - 0.5)), 0.006 * joint, 0.34 + 0.12 * grain, 1.0
+
+
+def cast():
+    """Concrete without panels, for columns, rails, planters and trims."""
+    cloud, grain = spectrum(161, 1, 9), spectrum(162, 30, 240, 0.3)
+    pores = step(0.93, 0.99, spectrum(163, 40, 200, 0.2))
+    v = 0.88 + 0.13 * cloud + 0.07 * grain - 0.25 * pores
+    return hue(v, 0.02 * (cloud - 0.5)), 0.001 * grain - 0.002 * pores, 0.84, 1.0
+
+
+def blades(seed, count, long, base):
+    """Short strokes laid over each other, from dark to light."""
+    rng = np.random.default_rng(seed)
+    value, height = np.full((SIDE, SIDE), base), np.zeros((SIDE, SIDE))
+    warm = np.zeros((SIDE, SIDE))
+    lean = rng.normal(np.pi / 2, 0.9, count)
+    for i in range(count):
+        level = i / count
+        x, y, reach = rng.random() * SIDE, rng.random() * SIDE, long * (0.6 + 0.8 * rng.random())
+        t = np.arange(0, reach, 0.7)
+        bend = lean[i] + 0.03 * t * rng.normal()
+        px, py = (x + np.cos(bend) * t).astype(int) % SIDE, (y - np.sin(bend) * t).astype(int) % SIDE
+        tone = (0.45 + 0.75 * level) * (0.8 + 0.4 * rng.random())
+        value[py, px] = tone * (0.72 + 0.4 * t / reach)
+        warm[py, px] = 0.5 * (rng.random() - 0.42)
+        height[py, px] = 0.02 * level + 0.01 * t / reach
+    return value, height, warm
+
+
+def grass():
+    value, height, warm = blades(171, 26000, 13, 0.3)
+    patch, broad = spectrum(172, 2, 14), spectrum(173, 1, 4)
+    clover = step(0.72, 0.9, spectrum(174, 5, 26, 0.6))
+    value = value * (0.74 + 0.36 * patch + 0.16 * broad) * (1 - 0.22 * clover)
+    # Drier where it is lighter.
+    dry = np.dstack([1 + 0.34 * warm + 0.22 * (patch - 0.5), np.ones_like(warm), 1 - 0.3 * warm - 0.25 * (patch - 0.5)])
+    return grey(value) * dry, height, 0.92, 1.0
+
+
+def asphalt():
+    near, second, index = cells(9000, 181)
+    tone = np.random.default_rng(182).random(9000)[index]
+    stone = step(0.6, 2.4, second - near)
+    patch, broad = spectrum(183, 2, 16, 0.8), spectrum(184, 1, 4)
+    # Hairline cracks follow the edges of large cells.
+    far, next_, _ = cells(14, 185)
+    wander = 5 * (spectrum(186, 6, 60, 0.8) - 0.5)
+    crack = 1 - step(0.3, 1.6, np.abs(next_ - far + wander))
+    crack = crack * step(0.45, 0.7, spectrum(187, 1, 6))
+    v = (0.70 + 0.46 * tone * stone) * (0.82 + 0.22 * patch + 0.12 * broad) * (1 - 0.5 * crack)
+    return grey(v), 0.004 * stone - 0.006 * crack, 0.92 - 0.1 * patch, 1.0
 
 
 def bake(name):

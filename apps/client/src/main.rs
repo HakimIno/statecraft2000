@@ -4,6 +4,7 @@
 mod acceptance;
 mod camera;
 mod city;
+mod companies;
 mod format;
 mod governor;
 mod host;
@@ -26,7 +27,9 @@ mod scene;
 mod shadows;
 mod terrain;
 mod tools;
+mod traffic;
 mod ui;
+mod vehicles;
 mod warnings;
 mod woods;
 

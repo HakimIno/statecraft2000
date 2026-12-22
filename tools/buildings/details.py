@@ -11,6 +11,8 @@ SHUTTER = Finish("corrugated", 0xC3C7C5)
 GREY_TILE = Finish("tiles", 0x5D6468)
 OLD = Finish("concrete", 0xC9C4B6)
 PINE = Finish("leaves", 0x3E5F33)
+# Washing: mostly white and washed out, with a bright shirt here and there.
+CLOTHES = [Finish("smooth", c) for c in (0xF1EEE6, 0xE9ECEE, 0xD8DEE4, 0xF1EEE6, 0xA9BBD0, 0x5D7390, 0xC9B9A6, 0xE3C4C0, 0x8E9A8C, 0xB4483E, 0x2F4A6B)]
 TONES = [Finish("smooth", c) for c in (0xD93A2F, 0xF2B62C, 0x2F6FB5, 0x2F9A5E, 0xE8752B, 0xE46A9A, 0xF1EEE6, 0x6C4BA0)]
 
 
@@ -28,6 +30,10 @@ def swept_roof(m, x, y, w, d, z, rise, roof=GREY_TILE, trim=RED, over=1.0, lift=
     out = lambda t: (max(a0 - b0 * t, top), b0 * (1 - t))
     high = lambda s, t: z + rise * (0.52 * t + 0.48 * t * t) + lift * abs(s) ** 4 * (1 - t) ** 2
     levels = [end * k / 3 for k in range(3)] + [end + (1 - end) * k / 3 for k in range(4)]
+    # Tiles run on over the bends: `down` is the way up the slope so far.
+    scale, down = METRES[roof.material.split(".")[0]], {0: 0.0}
+    for t, q in zip(levels, levels[1:]):
+        down[q] = down[t] + math.hypot(b0 * (q - t), high(0, q) - high(0, t))
     marks = [-1, -0.82, -0.55, 0, 0.55, 0.82, 1]
     for quarter in range(4):
         f = Frame((x, y, 0), turn + 90 * quarter)
@@ -39,7 +45,7 @@ def swept_roof(m, x, y, w, d, z, rise, roof=GREY_TILE, trim=RED, over=1.0, lift=
             for s, r in zip(marks, marks[1:]):
                 (ua, na), (ub, nb) = size(t), size(q)
                 corners = [f.at(s * ua, high(s, t) + thick, na), f.at(r * ua, high(r, t) + thick, na), f.at(r * ub, high(r, q) + thick, nb), f.at(s * ub, high(s, q) + thick, nb)]
-                m.face(corners, roof)
+                m.face(corners, roof, uv=[(u / scale, down[c] / scale) for u, c in ((s * ua, t), (r * ua, t), (r * ub, q), (s * ub, q))])
         # Fascia and soffit.
         ua, na = size(0)
         wall = (w / 2, d / 2) if flat else (d / 2, w / 2)
@@ -82,7 +88,9 @@ def skirt_roof(m, footprint, z, out, rise, roof=GREY_TILE, trim=RED, lift=0.35):
         curl = lambda k: UP * (lift * abs(2 * k - 1) ** 5)
         for k, j in zip(marks, marks[1:]):
             p, q = a.lerp(b, k) + curl(k), a.lerp(b, j) + curl(j)
-            m.face([p + UP * 0.14, q + UP * 0.14, e.lerp(c, j) + UP * 0.14, e.lerp(c, k) + UP * 0.14], roof)
+            top = [p + UP * 0.14, q + UP * 0.14, e.lerp(c, j) + UP * 0.14, e.lerp(c, k) + UP * 0.14]
+            scale = METRES[roof.material.split(".")[0]]
+            m.face(top, roof, uv=[(point.dot(f.u) / scale, h * math.hypot(out, rise) / scale) for point, h in zip(top, (0, 0, 1, 1))])
             m.face([p, q, q + UP * 0.14, p + UP * 0.14], trim)
             m.face([q, p, e.lerp(c, k) - UP * rise, e.lerp(c, j) - UP * rise], trim)
         m.tube([a + curl(0) + UP * 0.2, e + UP * 0.2], 0.09, roof, 5)
@@ -171,7 +179,7 @@ def laundry(m, f, u0, u1, v, n):
     x = u0 + 0.1
     while x < u1 - 0.35:
         w, drop = m.random.uniform(0.28, 0.5), m.random.uniform(0.45, 0.8)
-        m.bar(f, x, x + w, v - drop, v, n + 0.01, n + 0.04, m.random.choice(TONES), back=True)
+        m.bar(f, x, x + w, v - drop, v, n + 0.01, n + 0.04, m.random.choice(CLOTHES), back=True)
         x += w + 0.08
 
 
@@ -276,3 +284,17 @@ def zigzag(m, f, u, n, low, floors, floor, finish=STEEL, w=2.6, d=1.3):
         for q in (n + 0.05, n + d - 0.05):
             p = f.at(x, 0, q)
             m.post(p.x, p.y, 0, low + floors * floor + 0.9, 0.09, finish)
+
+
+def cycles(m, x, y, count, step=0.72):
+    """A row of parked bicycles."""
+    for k in range(count):
+        a = x + k * step
+        for b in (y, y + 0.8):
+            m.tube([(a, b + 0.3 * math.cos(t * math.pi / 3), 0.36 + 0.3 * math.sin(t * math.pi / 3)) for t in range(7)], 0.025, BLACK, 4)
+        m.tube([(a, y, 0.36), (a, y + 0.25, 0.8), (a, y + 0.8, 0.36)], 0.03, TONES[k % 5], 4)
+
+
+def downpipe(m, f, u, floor, finish=INOX):
+    m.tube([f.at(u, 0, 0.09), f.at(u, floor, 0.09)], 0.045, finish, 5)
+    m.bar(f, u - 0.08, u + 0.08, floor * 0.5, floor * 0.5 + 0.05, 0, 0.14, finish, ends=False)

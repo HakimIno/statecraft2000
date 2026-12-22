@@ -210,14 +210,22 @@ follow the scale at each fragment.
 
 ## Ambient life
 
-At near detail every road cell holds slots for two cars and two walkers, one
+At near detail every road cell holds slots for two vehicles and two walkers, one
 each way ([city](../../apps/client/src/city.rs)). Streams of traffic are traced
 along the roads over the whole map and follow the same curves. A slot carries how
-its stream crosses the cell, its place in the stream and the gap to the next
-mover, so one cell hands each car on to the next. The gap narrows with the
-number of structures in the chunk. The shader paints each mover from its place in the
-stream, drapes it on the terrain and casts its shadow. Where a stream ends, movers
-shrink out of sight. Trees sway and the river flows. A presentation clock
+its stream crosses the cell and its place in the stream, so one cell hands each
+mover on to the next. Streets get busier with the number of structures in the
+chunk. Where a stream ends, movers shrink out of sight.
+
+There are 36 [vehicle models](../../assets/README.md#vehicles)
+([ADR 0032](../adr/0032-traffic-of-own-vehicles.md)). The owner of the land decides
+what drives there: each country has its own mix, colours, taxis and buses, and Japan
+and Singapore keep to the left. [Traffic](../../apps/client/src/traffic.rs) picks a
+vehicle from its stream and place, and the
+[renderer](../../apps/client/src/render/traffic.rs) puts those in view on the road for
+each frame. The shader does the same for walkers, which are still plain blocks.
+
+Trees sway and the river flows. A presentation clock
 drives the motion. It runs on the start screen and in unpaused play, stops on
 pause and is zero in captures. None of this is simulated.
 
@@ -290,27 +298,31 @@ chunks near a change of land use.
 
 ## Building models
 
-The [catalog](../../apps/client/src/models.rs) reads our 32
+The [catalog](../../apps/client/src/models.rs) reads our 53
 [models](../../assets/README.md#buildings) once at startup
-([ADR 0031](../adr/0031-own-building-models.md)). They share 16 textures. The
-shader picks the colour of walls, roofs and awnings by location, and shows a
-room, a curtain or a blind behind each pane. Brick, stone, clinics and hospitals
-keep one colour everywhere. Moving the camera or restoring a snapshot
-preserves the choice.
+([ADR 0031](../adr/0031-own-building-models.md)). They share 19 textures with the
+roads, lawns and trees. Taller buildings are piled up from a ground
+floor, versions of a typical floor and a roof
+([ADR 0033](../adr/0033-stacked-buildings-and-companies.md)).
 
-| Structure | Designs |
-| --- | --- |
-| Homes for one household | Cottage, bungalow, modern house, raised teak house |
-| 2 | Pair of houses, duplex |
-| 3 to 7 | Terrace as wide as its lot, so that rows join up, gabled town houses, shophouses |
-| 8 to 14 | Walk-up, mansard block, stepped garden terraces, villas |
-| 15 to 29 | Art deco block, rounded balconies, two staggered wings, lofts, timber frame |
-| 30 or more | Tower, stacked boxes |
-| Workplaces of up to 20 jobs | Corner shop, café |
-| Larger opening workplaces, by height | Arcade, market hall, exchange, two kinds of office, spire |
-| New commercial workplaces | Arcade, market hall |
-| New industrial workplaces | Brick works with a chimney, steel-clad hall with tanks |
-| Clinics and hospitals | Two-storey clinic, or a ward tower with a helipad |
+[Companies](../../apps/client/src/companies.rs) decide what stands on a lot. Each
+has its own designs, heights and colours, and builds up a neighbourhood of 4 by 4
+cells. The choice follows from the cell, the owner's country and the size of the
+structure, so moving the camera or restoring a snapshot preserves it. It never
+changes a slot, a job or a price. A room, a curtain or a blind shows behind each
+pane, and no two panes have quite the same tone.
+
+| Structure | China | Japan | South Korea | Singapore |
+| --- | --- | --- | --- | --- |
+| 1 or 2 households | Courtyard house, white Huizhou house, village villa | Tiled house, maker's house | Hanok, brick house, white modern house | Black-and-white bungalow, pair of houses, modern house with a pool |
+| 3 to 7 | Lane row | Town houses | Brick villas | Shophouses |
+| 8 to 14 | Work-unit flats, tiled slab | Public housing slab, mansion, bare concrete flats | Flats on columns, flats over shops | Public housing, 1930s walk-up, condominium |
+| 15 to 29 | Estate tower | Brown tiled tower, mansion, tower with decks | Estate slab, flats over shops | Public housing, condominium, garden tower |
+| 30 or more | Stepped highrise | Tower with a helipad, tiled towers | Glass highrise | Garden tower |
+
+Every country also gets the round, twin and tall flats of Horizon Residences,
+two kinds of office, the works, the clinic and the hospital. Shops, halls and the
+few landmark offices are each country's own.
 
 Several styles of one size mix along a street by cell. The front faces a road
 beside the lot: south first, then east, north and west. A plinth levels the centred mesh over sloping
@@ -355,6 +367,40 @@ covers 200 ticks in seven views. Two show the drawn town of `term_2000.toml`. It
 sessions), scene rebuild and render with the interface, waiting for the GPU each
 frame. It measures the small policy fixture, not the loaded
 [headless benchmark](../PHASE_6_5.md).
+
+### Vehicles
+
+On 22 December 2026 two runs with vehicles and two without, in turn, on the
+machine and settings below but with 270 frames. The runs of each kind agree within
+0.3 ms at p50.
+
+| View | Draws without / with | Without p50 / p95 (ms) | With p50 / p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Close-up, no vehicles in it | 45 / 45 | 35.03 / 38.75 | 34.97 / 38.73 |
+| Term centre, 256 vehicles | 79 / 129 | 44.48 / 51.31 | 44.66 / 51.23 |
+
+Vehicles cost about 0.2 ms, which is within the noise. Their models take about 4 MiB of GPU memory.
+
+### Storeys and textures
+
+On 22 December 2026 one run before the [stacked buildings and new
+textures](../adr/0033-stacked-buildings-and-companies.md) and one after, on the
+machine and settings below, without the vehicle models that were in progress. A
+browser was open during the second run.
+
+| View | Draws before / after | Before p50 / p95 (ms) | After p50 / p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Close-up | 25 / 45 | 35.02 / 38.93 | 35.04 / 38.73 |
+| District | 25 / 45 | 20.70 / 28.21 | 22.25 / 29.98 |
+| Border | 15 / 15 | 9.25 / 16.53 | 10.84 / 16.59 |
+| Whole map | 12 / 12 | 17.67 / 20.32 | 19.90 / 24.56 |
+| Town | 25 / 45 | 34.80 / 40.88 | 37.42 / 42.66 |
+| Term centre | 39 / 79 | 37.70 / 44.82 | 44.54 / 51.67 |
+| Term town | 15 / 15 | 9.93 / 18.55 | 11.88 / 19.95 |
+
+The term centre costs 7 ms more, with twice the draws. The machine was slower that
+day than in the runs below, before the change as well. GPU memory rose from about
+130 to 141 MiB. The near views miss 60 frames per second.
 
 ### Our own models
 
@@ -525,7 +571,9 @@ scene builds a factory, a clinic and a hospital through governor commands and
 checks their models up close and their blocks from afar.
 For step 21 the [road tests](../../apps/client/src/roads.rs) check that
 neighbouring cells agree on how a road crosses between them and that every
-stream hands its cars on to the next cell.
+stream hands its cars on to the next cell. The
+[traffic tests](../../apps/client/src/traffic.rs) follow every vehicle on the roads of
+`term_2000.toml` from one frame to the next.
 For step 15B the [menu tests](../../apps/client/src/menu.rs) list the nations,
 towns and empty slots, keep the menu usable after a bad slot, and play a whole
 term through the start screen: nation 3 at 2×, a save, a load and 4× to the

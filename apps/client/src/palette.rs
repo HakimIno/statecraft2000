@@ -16,7 +16,7 @@ pub const VALUE_RAMP: [u32; crate::land::VALUE_BANDS as usize] = [
 /// Loud magenta so a missing key is obvious in review captures.
 pub const FALLBACK: Rgba = [0.8, 0.0, 0.8, 1.0];
 
-fn srgb(hex: u32, alpha: f32) -> Rgba {
+pub fn srgb(hex: u32, alpha: f32) -> Rgba {
     let c = |shift: u32| ((((hex >> shift) & 0xff) as f32) / 255.0).powf(2.2);
     [c(16), c(8), c(0), alpha]
 }
@@ -62,17 +62,25 @@ impl Palette {
                 map.insert(VisualKey::Brace { up, east }, srgb(0xbe762e, 1.0));
             }
         }
-        for model in crate::models::Model::ALL {
-            for turn in 0..4 {
-                let facing = crate::models::Facing(turn);
-                // Models carry their own colours. The entry only marks them present.
-                map.insert(VisualKey::Building { model, facing }, [1.0; 4]);
-            }
+        // Buildings carry their own colours. The entries only mark them present.
+        let (model, facing) = (crate::models::Model::ALL[0], crate::models::Facing::SOUTH);
+        let building = VisualKey::Building {
+            model,
+            piece: 0,
+            floor: 0,
+            facing,
+            paint: Default::default(),
+        };
+        let distant = VisualKey::Distant {
+            face: crate::scene::Face::Plain,
+            colour: 0,
+        };
+        for key in [building, distant] {
+            map.insert(key.material(), [1.0; 4]);
         }
         map.insert(VisualKey::Crane, srgb(0xe49f42, 1.0));
         map.insert(VisualKey::Paving, srgb(0xc7c5bb, 1.0));
         map.insert(VisualKey::Lawn, srgb(0x6f8f4e, 1.0));
-        map.insert(VisualKey::Roof, srgb(0xa9553a, 1.0));
         map.insert(VisualKey::Limestone, srgb(0xe4e2dc, 1.0));
         map.insert(VisualKey::Steel, srgb(0x485059, 1.0));
         map.insert(VisualKey::Balcony, srgb(0x566775, 1.0));
@@ -98,10 +106,10 @@ impl Palette {
         }
         map.insert(VisualKey::Factory, srgb(0x8f6b5a, 1.0));
         map.insert(VisualKey::Preview, srgb(0xffffff, 0.4));
-        // Base colours. The shader varies paint and clothing per mover.
+        // Vehicles carry their own colours. The entry only marks them present.
+        map.insert(VisualKey::Vehicle, srgb(0xd8d6d0, 1.0));
+        // Base colours. The shader varies clothing per walker.
         let (hop, spacing) = (Hop::EASTWARD, 0);
-        map.insert(VisualKey::Car { hop, spacing }, srgb(0xd8d6d0, 1.0));
-        map.insert(VisualKey::CarCabin { hop, spacing }, srgb(0x26323b, 1.0));
         map.insert(VisualKey::Walker { hop, spacing }, srgb(0x8c8070, 1.0));
         map.insert(VisualKey::WalkerHead { hop, spacing }, srgb(0xb08a6a, 1.0));
         Self(map)
@@ -142,8 +150,7 @@ mod tests {
         assert_ne!(full.resolve(VisualKey::Road(shape)), FALLBACK);
         for (hop, spacing) in Hop::pair(3).into_iter().zip([90, 20]) {
             for key in [
-                VisualKey::Car { hop, spacing },
-                VisualKey::CarCabin { hop, spacing },
+                VisualKey::Vehicle,
                 VisualKey::Walker { hop, spacing },
                 VisualKey::WalkerHead { hop, spacing },
             ] {

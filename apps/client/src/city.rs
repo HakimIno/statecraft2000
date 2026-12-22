@@ -1,8 +1,9 @@
 //! Street-scale details. Only the underlying structure has a parcel identity.
 use crate::{
+    models::Country,
     roads::{Hop, Streams},
-    scene::{Instance, Layer, VisualKey as K, boxed},
-    terrain,
+    scene::{Instance, Layer, Scene, VisualKey as K, boxed},
+    terrain, traffic,
 };
 use game_core::grid::Cell;
 
@@ -211,65 +212,65 @@ pub fn street_light(out: &mut Vec<Instance>, x: f32, z: f32, along_x: bool) {
     );
 }
 
-/// Gaps between cars and between walkers in a stream, in metres. Busier
-/// chunks are denser. A gap never drops below one cell, so a road cell
-/// draws at most one car and one walker per stream.
-pub fn spacing(activity: usize) -> (u8, u8) {
-    let cars = 250usize.saturating_sub(activity).max(64);
-    let walkers = 120usize.saturating_sub(activity).max(16);
-    (cars as u8, walkers as u8)
+/// The gap between walkers in a stream, in metres. Busier chunks are denser.
+/// A gap never drops below one cell, so a road cell draws at most one walker
+/// per stream.
+pub fn spacing(activity: usize) -> u8 {
+    120usize.saturating_sub(activity).max(16) as u8
 }
 
 /// Where the sidewalk's outer half lies, for lights and street trees.
 const KERB: f32 = 4.9;
 const ROAD_TOP: f32 = 0.06;
 
-/// One car and one walker slot of a stream through a road cell. Sizes are
-/// along and across the way of travel, and heights above the ground: the
-/// shader moves each slot along its road and drapes it on the terrain.
-pub fn movers(
-    out: &mut Vec<Instance>,
-    [cx, cz]: [f32; 2],
-    hop: Hop,
-    walk: bool,
-    (cars, walkers): (u8, u8),
-) {
+/// One walker slot of a stream through a road cell. Sizes are along and
+/// across the way of travel, and heights above the ground: the shader moves
+/// each slot along its road and drapes it on the terrain.
+fn walker(out: &mut Vec<Instance>, [cx, cz]: [f32; 2], hop: Hop, spacing: u8) {
     let at = |y: f32| [cx, ROAD_TOP + y, cz];
-    let spacing = cars;
-    block(out, at(0.72), [2.1, 0.5, 0.86], K::Car { hop, spacing });
     block(
         out,
-        at(1.58),
-        [1.15, 0.36, 0.76],
-        K::CarCabin { hop, spacing },
+        at(0.74),
+        [0.17, 0.74, 0.24],
+        K::Walker { hop, spacing },
     );
-    if walk {
-        let spacing = walkers;
-        block(
-            out,
-            at(0.74),
-            [0.17, 0.74, 0.24],
-            K::Walker { hop, spacing },
-        );
-        block(
-            out,
-            at(1.62),
-            [0.11, 0.13, 0.11],
-            K::WalkerHead { hop, spacing },
-        );
-    }
+    block(
+        out,
+        at(1.62),
+        [0.11, 0.13, 0.11],
+        K::WalkerHead { hop, spacing },
+    );
 }
 
 /// Traffic, lights and street trees along a chunk's road cells. `activity`
-/// sets how busy the streets look.
-pub fn streets(out: &mut Vec<Instance>, plan: &[Instance], streams: &Streams, activity: usize) {
-    let gaps = spacing(activity);
+/// sets how busy the streets look, and `country` tells what drives there.
+pub fn streets(
+    scene: &mut Scene,
+    plan: &[Instance],
+    streams: &Streams,
+    activity: usize,
+    country: impl Fn(Cell) -> Country,
+) {
+    let out = &mut scene.instances;
+    let gap = spacing(activity);
+    let busy = traffic::busy(activity);
     for road in plan {
         let K::Road(shape) = road.key else { continue };
         let [cx, _, cz] = road.center;
         let cell = crate::scene::cell_at(cx, cz).expect("roads lie on the map");
         for &hop in streams.at(cell) {
-            movers(out, [cx, cz], hop, !shape.country, gaps);
+            let [before, after] = streams.around(cell, hop);
+            scene.traffic.push(traffic::Slot {
+                center: [cx, cz],
+                hop,
+                before,
+                after,
+                country: country(cell),
+                busy,
+            });
+            if !shape.country {
+                walker(out, [cx, cz], hop, gap);
+            }
         }
         let Some(along_x) = shape.straight().filter(|_| !shape.country) else {
             continue;

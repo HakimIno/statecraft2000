@@ -2,11 +2,12 @@
 //! draws each one once, from the models and light the map uses.
 use crate::{
     camera::{Camera, Vec3, add, normalize, scale},
-    city,
-    models::{Catalog, Facing, Model},
+    city, companies,
+    models::{Catalog, Country, Facing, Model},
     roads::{Hop, Shape},
-    scene::{self, Aabb, Instance, Layer, Scene, VisualKey, boxed},
+    scene::{self, Aabb, Layer, Scene, VisualKey, boxed},
     terrain,
+    traffic::Slot,
 };
 
 /// What a picture shows.
@@ -20,6 +21,8 @@ pub enum Picture {
 
 /// Pixels along each side of a picture.
 pub const SIDE: u32 = 256;
+/// A stretch of road with a bus and a taxi in the middle of the picture.
+const STRETCH: i32 = 978;
 /// Where pictures are taken. Roads lie on the ground there.
 const PLACE: [f32; 2] = [1112.0, 1400.0];
 /// A straight street from west to east.
@@ -53,18 +56,16 @@ impl Picture {
         let [x, z] = PLACE;
         let ground = terrain::height(x, z);
         let mut instances = Vec::new();
+        let mut traffic = Vec::new();
         match self {
             Self::Building(model) => {
-                let half = catalog.mesh(model).half;
-                instances.push(Instance {
-                    center: [x, ground + half[1], z],
-                    half,
-                    key: VisualKey::Building {
-                        model,
-                        facing: Facing::SOUTH,
-                    },
-                    layer: Layer::Opaque,
-                });
+                let look = companies::typical(model);
+                scene::building(&mut instances, catalog, look, Facing::SOUTH, [x, z], true);
+                // The plinth would show as a line under the building.
+                instances.retain(|i| i.key != VisualKey::Foundation);
+                for i in &mut instances {
+                    i.center[1] += ground;
+                }
             }
             Self::Road => {
                 for i in -1..=1 {
@@ -75,9 +76,14 @@ impl Picture {
                         VisualKey::Road(ROAD),
                         Layer::Opaque,
                     ));
-                    for hop in Hop::pair(i) {
-                        city::movers(&mut instances, [cx, z], hop, false, (18, 16));
-                    }
+                    traffic.extend(Hop::pair(STRETCH + i).map(|hop| Slot {
+                        center: [cx, z],
+                        hop,
+                        before: None,
+                        after: None,
+                        country: Country::Korea,
+                        busy: 256,
+                    }));
                     city::street_light(&mut instances, cx, z - 4.9, true);
                 }
             }
@@ -92,8 +98,8 @@ impl Picture {
             .iter()
             .map(|i| {
                 let mut b = Aabb::of(i);
-                // Roads and cars are placed above the ground, not above the sea.
-                if matches!(i.key, VisualKey::Road(_)) || i.key.motion().is_some() {
+                // Roads are placed above the ground, not above the sea.
+                if matches!(i.key, VisualKey::Road(_)) {
                     b.min[1] += ground;
                     b.max[1] += ground;
                 }
@@ -104,6 +110,7 @@ impl Picture {
         let scene = Scene {
             tick: game_core::Tick::ZERO,
             instances,
+            traffic,
             pickables: Vec::new(),
         };
         (scene, framed(bounds))
@@ -148,6 +155,7 @@ fn framed(b: Aabb) -> Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::Instance;
 
     #[test]
     fn every_picture_has_its_own_layer_and_fills_its_frame() {
@@ -156,8 +164,7 @@ mod tests {
             assert_eq!(p.layer(), i as u32);
             let (scene, camera) = p.compose(&catalog);
             let mut reach = 0.0_f32;
-            let placed =
-                |i: &&Instance| !matches!(i.key, VisualKey::Road(_)) && i.key.motion().is_none();
+            let placed = |i: &&Instance| !matches!(i.key, VisualKey::Road(_));
             for i in scene.instances.iter().filter(placed) {
                 let (x, y) = camera.project(i.center);
                 for v in [x, y] {

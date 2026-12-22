@@ -81,7 +81,7 @@ fn first_playable_scenario_through_the_client() {
     let drawn: BTreeSet<_> = map
         .instances
         .iter()
-        .filter(|i| matches!(i.key, VisualKey::Apartment | VisualKey::Workplace))
+        .filter(|i| matches!(i.key, VisualKey::Distant { .. }))
         .filter_map(|i| scene::cell_at(i.center[0], i.center[2]))
         .map(Cell::coordinates)
         .collect();
@@ -106,10 +106,11 @@ fn first_playable_scenario_through_the_client() {
         &ViewParams::from_camera(&street),
         None,
     );
-    // Aim at the middle of the building. The offices in front hide its door.
+    // Aim high on the building. The offices in front hide the rest.
     let shown = local.pickables.iter().find(|p| p.cell == workplace.cell);
     let bounds = shown.unwrap().bounds;
-    let middle = [0, 1, 2].map(|a| (bounds.min[a] + bounds.max[a]) * 0.5);
+    let mut middle = [0, 1, 2].map(|a| (bounds.min[a] + bounds.max[a]) * 0.5);
+    middle[1] = bounds.min[1] + (bounds.max[1] - bounds.min[1]) * 0.8;
     let (px, py) = street.project(middle);
     let picked = scene::pick(&local, &street.ray(px, py), street.ground_point(px, py));
     assert_eq!(picked, Some(workplace.cell));
@@ -262,7 +263,8 @@ fn debug_overlay_counts_shadow_passes_at_street_scale() {
         batches.draw_calls(camera)
     };
     // The sky and six colour batches, plus three box casters. The isolated
-    // parcel has no models. The town has all opening styles and their casters.
+    // parcel has no models. In the town every mesh in view, a whole building or
+    // one storey of it, is drawn once and casts its shadow once.
     assert_eq!(draws(&camera), 10);
     let snapshot = Simulation::from_toml(simulation::TERM_SCENARIO, None)
         .unwrap()
@@ -271,8 +273,16 @@ fn debug_overlay_counts_shadow_passes_at_street_scale() {
     let mut draws = |camera: &Camera| {
         let params = ViewParams::from_camera(camera);
         let scene = scene::build(&snapshot, &mut land, &params, None);
+        let meshes: BTreeSet<_> = scene
+            .instances
+            .iter()
+            .filter_map(|i| match i.key {
+                VisualKey::Building { model, piece, .. } => Some((model, piece)),
+                _ => None,
+            })
+            .collect();
         let (_, batches) = render::gpu_instances(&scene, &Palette::placeholder());
-        batches.draw_calls(camera)
+        (batches.draw_calls(camera), meshes.len() as u32)
     };
     camera = Camera::new(
         crate::focus_point(Cell::new(88, 93).unwrap()),
@@ -280,13 +290,12 @@ fn debug_overlay_counts_shadow_passes_at_street_scale() {
         1600,
         900,
     );
-    assert_eq!(
-        draws(&camera),
-        10 + 2 * crate::models::Model::opening(crate::models::Country::China).count() as u32
-    );
+    let (calls, meshes) = draws(&camera);
+    assert!(meshes > 20, "{meshes}");
+    assert_eq!(calls, 10 + 2 * meshes);
     camera.overview();
     camera.settle();
-    assert_eq!(draws(&camera), 7);
+    assert_eq!(draws(&camera), (7, 0));
     let stats = ui::DebugStats::default();
     assert_eq!((stats.instances, stats.chunks), (0, 0));
 }

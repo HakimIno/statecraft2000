@@ -3,15 +3,16 @@
 ## Buildings
 
 Graphics owns the building models in [runtime/buildings](runtime/buildings/):
-32 GLBs and 16 [materials](runtime/buildings/textures/), all made by our own
-[scripts](../tools/buildings) ([ADR 0031](../docs/adr/0031-own-building-models.md)).
+53 GLBs and 19 [materials](runtime/buildings/textures/), all made by our own
+[scripts](../tools/buildings) ([ADR 0031](../docs/adr/0031-own-building-models.md),
+[ADR 0033](../docs/adr/0033-stacked-buildings-and-companies.md)).
 The client embeds them. Do not edit them by hand: the next build overwrites them.
 
 | File | Designs |
 | --- | --- |
-| [homes.py](../tools/buildings/homes.py) | cottage, bungalow, modern, teak, pair, duplex, terrace, town_houses, shophouses |
-| [blocks.py](../tools/buildings/blocks.py) | walkup, mansard, garden, villas, deco, crescent, twin, lofts, timber, tower, stacks |
-| [works.py](../tools/buildings/works.py) | shop, cafe, market, arcade, exchange, office, bureau, spire, factory, plant, clinic, hospital |
+| [china.py](../tools/buildings/china.py), [japan.py](../tools/buildings/japan.py), [korea.py](../tools/buildings/korea.py), [singapore.py](../tools/buildings/singapore.py) | Homes, shops, halls and landmarks of each country |
+| [blocks.py](../tools/buildings/blocks.py), [works.py](../tools/buildings/works.py) | Flats, offices, works, clinics and hospitals found everywhere |
+| [homes.py](../tools/buildings/homes.py) | Spare designs that the game does not use |
 
 Run from the repository root with [uv](https://docs.astral.sh/uv/). The
 environment takes about 800 MB and is only needed to change a building.
@@ -20,21 +21,54 @@ environment takes about 800 MB and is only needed to change a building.
 uv venv --python 3.11 tools/buildings/.venv
 uv pip install --python tools/buildings/.venv/bin/python -r tools/buildings/requirements.txt
 tools/buildings/.venv/bin/python tools/buildings/build.py
-tools/buildings/.venv/bin/python tools/buildings/build.py cottage cafe --preview previews
-tools/buildings/.venv/bin/python tools/buildings/build.py cottage --blend previews
+tools/buildings/.venv/bin/python tools/buildings/build.py japan_house japan_tower --preview previews --floors 9
+tools/buildings/.venv/bin/python tools/buildings/build.py japan_house --blend previews
 ```
 
 The first `build.py` line builds everything, the second two designs with a
 picture of each, and the third saves a `.blend` file to open in Blender. The
 build fails if a design leaves its 16 m lot or has more than 65,535 vertices.
 
-To add a design, write a function in one of the three files and add it to that
+To add a design, write a function in one of the files and add it to that
 file's `DESIGNS`. Metres are the unit and the front faces -Y. Give it at least one
-`core`, which also makes its shape from afar. Then add a line to `designs!` in
-[models.rs](../apps/client/src/models.rs) and name it in `home`, `workplace` or
-`firm`. A new texture is a function in [textures.py](../tools/buildings/textures.py)
+`core`, which also makes its shape from afar. A building of several heights goes in
+`STACKS` instead: call `heights`, then make a `base`, some `floors` and a `top`,
+each from height zero. Then add a line to `designs!` in
+[models.rs](../apps/client/src/models.rs) and an offer to a company in
+[companies.rs](../apps/client/src/companies.rs). A new texture is a function in [textures.py](../tools/buildings/textures.py)
 with a tile size in `METRES`, and a line in
 [material_maps.rs](../apps/client/src/material_maps.rs) in the same order.
+
+## Vehicles
+
+Graphics owns the 36 vehicles in [runtime/vehicles](runtime/vehicles/), made by our
+own [scripts](../tools/vehicles)
+([ADR 0032](../docs/adr/0032-traffic-of-own-vehicles.md)). The client embeds them. Do
+not edit them by hand: the next build overwrites them.
+
+| File | Designs |
+| --- | --- |
+| [cars.py](../tools/vehicles/cars.py) | Cars, vans, taxis, minibus, ambulance and police |
+| [trucks.py](../tools/vehicles/trucks.py) | Trucks, fire engine and buses |
+| [bikes.py](../tools/vehicles/bikes.py) | Two-wheelers and the cargo tricycle, with riders |
+| [shell.py](../tools/vehicles/shell.py) | The shared kit: bodies, wheels, windows and surfaces |
+
+They use the same environment as the buildings.
+
+```sh
+tools/buildings/.venv/bin/python tools/vehicles/build.py
+tools/buildings/.venv/bin/python tools/vehicles/build.py kei bus_japan --preview previews
+tools/buildings/.venv/bin/python tools/vehicles/build.py kei --far --preview previews
+```
+
+The first line builds everything, the second two designs with a picture of each,
+and the third shows the plain model for the distance. The build fails if a vehicle is
+wider than 2.95 m, longer than 12.5 m or has too many triangles.
+
+To add one, write a function and add it to its file's `DESIGNS`. Then add a line to
+`designs!` in [vehicles.rs](../apps/client/src/vehicles.rs), and in
+[traffic.rs](../apps/client/src/traffic.rs) its share in each country and its colours.
+A test fails if no country uses it.
 
 ## Downtown City assets
 

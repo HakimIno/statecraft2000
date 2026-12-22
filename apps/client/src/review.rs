@@ -389,8 +389,9 @@ mod tests {
         overview.settle();
         review.set_view(ViewParams::from_camera(&overview));
         assert_eq!(review.params().chunks.len(), 625);
-        // About one land box per chunk, one per road cell and up to two per
-        // structure: nothing per open cell.
+        // About one land box per chunk, one per road cell and on average fewer
+        // than three per structure, for its ground floor, the floors above and
+        // the roof: nothing per open cell.
         let snapshot = review.snapshot();
         let structures: usize = snapshot
             .nations()
@@ -403,7 +404,7 @@ mod tests {
             .map(|&n| snapshot.town(n).unwrap().streets().count())
             .sum();
         assert!(
-            review.scene().instances.len() < 1_300 + roads + 2 * structures,
+            review.scene().instances.len() < 1_300 + roads + 3 * structures,
             "{}",
             review.scene().instances.len()
         );

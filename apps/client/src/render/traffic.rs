@@ -1,0 +1,234 @@
+//! The vehicles in view, placed afresh for every frame. All designs share one
+//! vertex and one index buffer, and each one in view is one draw call.
+use crate::{
+    camera::Camera,
+    traffic::Slot,
+    vehicles::{FLEET, Fleet, Part, Vehicle, VehicleVertex},
+};
+use bytemuck::{Pod, Zeroable};
+use std::ops::Range;
+use wgpu::util::DeviceExt;
+
+/// Metres per pixel beyond which the plain model is enough.
+const FAR_SCALE: f32 = 0.075;
+/// Metres around a vehicle that its shadow may reach into view from.
+const MARGIN: f32 = 14.0;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(super) struct GpuVehicle {
+    position: [f32; 3],
+    size: f32,
+    forward: [f32; 3],
+    /// Two colours of 24 bits, which a float holds exactly. Below zero the
+    /// colours are missing.
+    paint: f32,
+    up: [f32; 3],
+    band: f32,
+}
+
+pub(super) struct Traffic {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    instances: wgpu::Buffer,
+    capacity: usize,
+    slots: Vec<Slot>,
+    painted: bool,
+    /// What the last frame drew: a mesh and its instances.
+    draws: Vec<(Part, Range<u32>)>,
+}
+
+impl Traffic {
+    pub(super) const VERTEX: [wgpu::VertexAttribute; 4] =
+        wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 7 => Unorm8x4, 9 => Uint8x4];
+    pub(super) const INSTANCE: [wgpu::VertexAttribute; 3] =
+        wgpu::vertex_attr_array![2 => Float32x4, 3 => Float32x4, 4 => Float32x4];
+
+    pub(super) fn new(device: &wgpu::Device) -> Self {
+        let buffer = |label, contents, usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        let capacity = 256;
+        Self {
+            vertices: buffer(
+                "vehicle vertices",
+                bytemuck::cast_slice(&FLEET.vertices),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: buffer(
+                "vehicle indices",
+                bytemuck::cast_slice(&FLEET.indices),
+                wgpu::BufferUsages::INDEX,
+            ),
+            instances: Self::buffer(device, capacity),
+            capacity,
+            slots: Vec::new(),
+            painted: true,
+            draws: Vec::new(),
+        }
+    }
+
+    fn buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vehicles"),
+            size: (capacity * size_of::<GpuVehicle>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    pub(super) fn upload(&mut self, slots: &[Slot], painted: bool) {
+        self.slots.clear();
+        self.slots.extend_from_slice(slots);
+        self.painted = painted;
+    }
+
+    /// Place everyone for one frame.
+    pub(super) fn drive(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        camera: &Camera,
+        clock: f32,
+    ) {
+        let (placed, draws) = place(&FLEET, &self.slots, camera, clock, self.painted);
+        self.draws = draws;
+        if placed.len() > self.capacity {
+            self.capacity = placed.len().next_power_of_two();
+            self.instances = Self::buffer(device, self.capacity);
+        }
+        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&placed));
+    }
+
+    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline) {
+        if self.draws.is_empty() {
+            return;
+        }
+        pass.set_pipeline(pipeline);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_vertex_buffer(1, self.instances.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
+        for (part, range) in &self.draws {
+            pass.draw_indexed(part.indices.clone(), part.base, range.clone());
+        }
+    }
+
+    pub(super) fn vehicles(&self) -> u32 {
+        self.draws.last().map_or(0, |(_, range)| range.end)
+    }
+
+    pub(super) fn draw_calls(&self, shadows: bool) -> u32 {
+        self.draws.len() as u32 * if shadows { 2 } else { 1 }
+    }
+
+    pub(super) fn bytes(&self) -> u64 {
+        self.vertices.size() + self.indices.size() + self.instances.size()
+    }
+
+    pub(super) const STRIDES: [u64; 2] = [
+        size_of::<VehicleVertex>() as u64,
+        size_of::<GpuVehicle>() as u64,
+    ];
+}
+
+/// Everyone in view, grouped by mesh.
+fn place(
+    fleet: &Fleet,
+    slots: &[Slot],
+    camera: &Camera,
+    clock: f32,
+    painted: bool,
+) -> (Vec<GpuVehicle>, Vec<(Part, Range<u32>)>) {
+    let frustum = camera.frustum();
+    let mut seen: Vec<(Vehicle, bool, GpuVehicle)> = slots
+        .iter()
+        .filter_map(|slot| {
+            // The cell and everything that a vehicle in it can reach.
+            let [x, z] = slot.center;
+            let y = crate::terrain::height(x, z);
+            let reach = 8.0 + MARGIN;
+            let (min, max) = (
+                [x - reach, y - 8.0, z - reach],
+                [x + reach, y + 14.0, z + reach],
+            );
+            if !frustum.intersects(min, max) {
+                return None;
+            }
+            let d = slot.at(clock, |v| fleet.design(v).reach[2])?;
+            let away = crate::camera::sub(d.position, camera.eye());
+            let scale = crate::camera::dot(away, away).sqrt() * camera.pixel_angle();
+            let colour = |c: u32| if painted { c as f32 } else { -1.0 };
+            let gpu = GpuVehicle {
+                position: d.position,
+                size: d.size,
+                forward: d.forward,
+                paint: colour(d.livery.paint),
+                up: d.up,
+                band: colour(d.livery.band),
+            };
+            Some((d.vehicle, scale > FAR_SCALE, gpu))
+        })
+        .collect();
+    seen.sort_by_key(|&(vehicle, far, _)| (vehicle, far));
+    let mut draws: Vec<(Part, Range<u32>)> = Vec::new();
+    for group in seen.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+        let design = fleet.design(group[0].0);
+        let part = if group[0].1 {
+            &design.far
+        } else {
+            &design.near
+        };
+        let start = draws.last().map_or(0, |(_, range)| range.end);
+        draws.push((part.clone(), start..start + group.len() as u32));
+    }
+    (seen.into_iter().map(|(_, _, gpu)| gpu).collect(), draws)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{models::Country, roads::Hop, terrain};
+
+    #[test]
+    fn everyone_in_view_is_drawn_once_and_plainly_from_afar() {
+        let slots: Vec<Slot> = (0..60)
+            .map(|i| Slot {
+                center: [1000.0 + 16.0 * i as f32, 1400.0],
+                hop: Hop::pair(i)[0],
+                before: None,
+                after: None,
+                country: Country::Japan,
+                busy: 256,
+            })
+            .collect();
+        let look = |half_height: f32| {
+            let focus = terrain::point(1480.0, 1400.0);
+            let camera = Camera::new(focus, half_height, 1600, 900);
+            place(&FLEET, &slots, &camera, 5.0, true)
+        };
+        let near_parts = |draws: &[(Part, Range<u32>)]| {
+            let near = |p: &Part| Vehicle::ALL.iter().any(|&v| FLEET.design(v).near == *p);
+            draws.iter().filter(|(p, _)| near(p)).count()
+        };
+        let (wide, draws) = look(300.0);
+        assert!((20..=28).contains(&wide.len()), "{}", wide.len());
+        assert_eq!(near_parts(&draws), 0);
+        let mut next = 0;
+        for (_, range) in &draws {
+            assert!(range.start == next && range.end > range.start);
+            next = range.end;
+        }
+        assert_eq!(next as usize, wide.len());
+        let (close, draws) = look(14.0);
+        assert!(!close.is_empty() && close.len() < wide.len());
+        assert!(near_parts(&draws) > 0);
+        let camera = Camera::new(terrain::point(1480.0, 1400.0), 300.0, 1600, 900);
+        let (bare, _) = place(&FLEET, &slots, &camera, 5.0, false);
+        assert_eq!(bare.len(), wide.len(), "missing colours hide nothing");
+        assert!(bare.iter().all(|v| v.paint < 0.0 && v.band < 0.0));
+    }
+}

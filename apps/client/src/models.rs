@@ -1,6 +1,9 @@
 //! Building models made by our own [Blender scripts](../../../tools/buildings).
-//! Each GLB holds one detailed mesh, whose materials name a shared texture and
-//! a finish, and a few plain blocks that stand for the building from afar.
+//! Each GLB holds one design: a detailed mesh, whose materials name a shared
+//! texture and a finish, and a few plain blocks that stand for it from afar.
+//! A design made in pieces has a mesh for its ground floor, for several
+//! versions of the floor above and for its roof, and is as tall as its
+//! [company](crate::companies) wants.
 use crate::{
     camera::{Ray, Vec3, cross, dot, sub},
     material_maps::MATERIALS,
@@ -37,9 +40,15 @@ designs! {
     ChinaHouse "china_house",
     /// Three tiled storeys that a family built for itself.
     ChinaVilla "china_villa",
+    /// A white house with stepped fire walls and black tiles.
+    ChinaHui "china_hui",
     ChinaRow "china_row",
-    ChinaBlock "china_block",
+    /// Red brick flats that a work unit put up.
+    ChinaDanwei "china_danwei",
+    /// A slab of the 1990s in small tiles.
+    ChinaSlab "china_slab",
     ChinaTower "china_tower",
+    ChinaHighrise "china_highrise",
     ChinaShop "china_shop",
     ChinaHall "china_hall",
     ChinaSpire "china_spire",
@@ -48,8 +57,16 @@ designs! {
     /// A maker's house with panels on its one slope.
     JapanPrefab "japan_prefab",
     JapanRow "japan_row",
-    JapanBlock "japan_block",
+    /// A public housing slab, as wide as its lot.
+    JapanDanchi "japan_danchi",
+    /// Small tiles and a darker lift tower.
+    JapanMansion "japan_mansion",
+    /// An architect's flats of bare concrete.
+    JapanConcrete "japan_concrete",
+    /// Brown tiles, glass balconies and an outdoor stair.
     JapanTower "japan_tower",
+    /// A tower with cut corners and decks all round.
+    JapanHighrise "japan_highrise",
     JapanShop "japan_shop",
     JapanHall "japan_hall",
     JapanSpire "japan_spire",
@@ -57,9 +74,16 @@ designs! {
     KoreaHouse "korea_house",
     /// A brick house of the 1980s with a terrace.
     KoreaBrick "korea_brick",
+    /// A white house of plain boxes round a small garden.
+    KoreaModern "korea_modern",
     KoreaRow "korea_row",
-    KoreaBlock "korea_block",
-    KoreaTower "korea_tower",
+    /// Flats on columns, with the cars below.
+    KoreaPilotis "korea_pilotis",
+    /// Small flats over shops.
+    KoreaOfficetel "korea_officetel",
+    /// An estate slab with its number on the side.
+    KoreaEstate "korea_estate",
+    KoreaHighrise "korea_highrise",
     KoreaShop "korea_shop",
     KoreaHall "korea_hall",
     KoreaSpire "korea_spire",
@@ -67,9 +91,16 @@ designs! {
     SingaporeHouse "singapore_house",
     /// Two houses under one ridge, each with a car porch.
     SingaporeSemi "singapore_semi",
+    /// Flat roofs with deep eaves beside a pool.
+    SingaporeModern "singapore_modern",
     SingaporeRow "singapore_row",
-    SingaporeBlock "singapore_block",
-    SingaporeTower "singapore_tower",
+    /// White flats of the 1930s with round corners.
+    SingaporeWalkup "singapore_walkup",
+    SingaporeCondo "singapore_condo",
+    /// Public housing over an open ground floor.
+    SingaporeHdb "singapore_hdb",
+    /// A slim tower with gardens on its decks.
+    SingaporeHighrise "singapore_highrise",
     SingaporeShop "singapore_shop",
     SingaporeHall "singapore_hall",
     SingaporeSpire "singapore_spire",
@@ -97,7 +128,16 @@ pub enum Country {
     Singapore,
 }
 
-/// A country's own designs.
+/// What people do in a building, which shows in its windows from afar.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Use {
+    Homes,
+    Work,
+    /// Works, clinics and hospitals.
+    Service,
+}
+
+/// Designs that stand for a country in the interface.
 pub struct Style {
     pub houses: [Model; 2],
     pub row: Model,
@@ -105,8 +145,6 @@ pub struct Style {
     pub tower: Model,
     pub shop: Model,
     pub hall: Model,
-    /// The tallest offices, a landmark that names the country.
-    pub spire: Model,
 }
 
 impl Country {
@@ -119,34 +157,27 @@ impl Country {
 
     pub fn style(self) -> Style {
         use Model::*;
-        let (houses, [row, block, tower, shop, hall, spire]) = match self {
+        let (houses, [row, block, tower, shop, hall]) = match self {
             Self::China => (
                 [ChinaHouse, ChinaVilla],
-                [
-                    ChinaRow, ChinaBlock, ChinaTower, ChinaShop, ChinaHall, ChinaSpire,
-                ],
+                [ChinaRow, ChinaSlab, ChinaTower, ChinaShop, ChinaHall],
             ),
             Self::Japan => (
                 [JapanHouse, JapanPrefab],
-                [
-                    JapanRow, JapanBlock, JapanTower, JapanShop, JapanHall, JapanSpire,
-                ],
+                [JapanRow, JapanMansion, JapanTower, JapanShop, JapanHall],
             ),
             Self::Korea => (
                 [KoreaHouse, KoreaBrick],
-                [
-                    KoreaRow, KoreaBlock, KoreaTower, KoreaShop, KoreaHall, KoreaSpire,
-                ],
+                [KoreaRow, KoreaOfficetel, KoreaEstate, KoreaShop, KoreaHall],
             ),
             Self::Singapore => (
                 [SingaporeHouse, SingaporeSemi],
                 [
                     SingaporeRow,
-                    SingaporeBlock,
-                    SingaporeTower,
+                    SingaporeWalkup,
+                    SingaporeHdb,
                     SingaporeShop,
                     SingaporeHall,
-                    SingaporeSpire,
                 ],
             ),
         };
@@ -157,89 +188,20 @@ impl Country {
             tower,
             shop,
             hall,
-            spire,
         }
     }
-}
-
-/// A stable pick that mixes styles along a street.
-fn pick(styles: &[Model], cell: game_core::grid::Cell) -> Model {
-    let (x, z) = cell.coordinates();
-    let hash = x.wrapping_mul(0x9e3779b9) ^ z.wrapping_mul(0x85ebca6b);
-    // Fold the high bits down, so neighbours differ whatever the list's length.
-    let hash = (hash ^ (hash >> 15)).wrapping_mul(0x2c1b3c6d);
-    styles[(hash >> 12) as usize % styles.len()]
 }
 
 impl Model {
-    /// The building for this many households.
-    pub fn home(country: Country, slots: u32, cell: game_core::grid::Cell) -> Self {
-        let own = country.style();
-        match slots {
-            0..=2 => pick(&own.houses, cell),
-            3..=7 => own.row,
-            8..=14 => own.block,
-            // A country's own towers outnumber those found everywhere.
-            15..=29 => pick(
-                &[
-                    own.tower,
-                    own.tower,
-                    own.tower,
-                    Self::Crescent,
-                    Self::TwinTower,
-                ],
-                cell,
-            ),
-            _ => pick(&[own.tower, Self::Tower], cell),
+    pub fn use_(self) -> Use {
+        use Model::*;
+        match self {
+            Office | Bureau | ChinaShop | ChinaHall | ChinaSpire | JapanShop | JapanHall
+            | JapanSpire | KoreaShop | KoreaHall | KoreaSpire | SingaporeShop | SingaporeHall
+            | SingaporeSpire => Use::Work,
+            Factory | Plant | Clinic | Hospital => Use::Service,
+            _ => Use::Homes,
         }
-    }
-
-    /// The building for an opening workplace of this many floors. Those with
-    /// few jobs are shops, whatever their floors.
-    pub fn workplace(
-        country: Country,
-        jobs: u32,
-        floors: u64,
-        cell: game_core::grid::Cell,
-    ) -> Self {
-        let own = country.style();
-        match (jobs, floors) {
-            (0..=20, _) => own.shop,
-            (_, 0..=6) => own.hall,
-            (_, 7..=8) => pick(&[Self::Office, Self::Bureau], cell),
-            _ => own.spire,
-        }
-    }
-
-    pub fn firm(
-        country: Country,
-        sector: game_core::commands::Sector,
-        cell: game_core::grid::Cell,
-    ) -> Self {
-        let own = country.style();
-        match sector {
-            game_core::commands::Sector::Industry => pick(&[Self::Factory, Self::Plant], cell),
-            game_core::commands::Sector::Commerce => pick(&[own.shop, own.hall], cell),
-        }
-    }
-
-    /// Styles a nation's opening towns show. Works, clinics, hospitals and the
-    /// tallest homes come later.
-    #[cfg(test)]
-    pub fn opening(country: Country) -> impl Iterator<Item = Model> {
-        let own = country.style();
-        own.houses.into_iter().chain([
-            own.row,
-            own.block,
-            own.tower,
-            own.shop,
-            own.hall,
-            own.spire,
-            Self::Crescent,
-            Self::TwinTower,
-            Self::Office,
-            Self::Bureau,
-        ])
     }
 
     /// Buildings on a lawn. Everything else stands on paving.
@@ -248,8 +210,11 @@ impl Model {
             self,
             Self::SingaporeHouse
                 | Self::SingaporeSemi
-                | Self::SingaporeBlock
-                | Self::SingaporeTower
+                | Self::SingaporeModern
+                | Self::SingaporeWalkup
+                | Self::SingaporeCondo
+                | Self::SingaporeHdb
+                | Self::SingaporeHighrise
         )
     }
 }
@@ -307,20 +272,35 @@ pub struct ModelVertex {
     pub finish: [u8; 4],
 }
 
+/// What gives a distant block its colour.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Coat {
+    Wall,
+    Roof,
+    Accent,
+    /// The colour of the model itself, whoever builds it.
+    Own(u32),
+}
+
 /// One plain block of a distant building, in the model's space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Block {
     pub center: Vec3,
     pub half: Vec3,
     pub roof: bool,
+    pub coat: Coat,
 }
 
-/// Centred on its bounds, so an instance's box is also its placement.
+/// One mesh. It is centred on the bounds of its design across the ground, and
+/// on its own bounds in height, so an instance's box is also its placement.
 #[derive(Debug)]
 pub struct ModelMesh {
     pub vertices: Vec<ModelVertex>,
     pub indices: Vec<u16>,
     pub half: Vec3,
+    /// How far the middle of the box lies above the floor the mesh stands on.
+    pub rise: f32,
+    /// Measured from that floor.
     pub far: Vec<Block>,
 }
 
@@ -350,21 +330,113 @@ impl ModelMesh {
     }
 }
 
+/// Storeys of a design made in pieces, in metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stack {
+    pub ground: f32,
+    pub floor: f32,
+}
+
+/// A mesh of a design and where it stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placed {
+    /// Its place among the design's meshes.
+    pub piece: u8,
+    /// Floors below it.
+    pub floor: u8,
+    /// Metres from the ground to the floor it stands on.
+    pub height: f32,
+}
+
+#[derive(Debug)]
+pub struct Design {
+    /// The whole building, or its ground floor, the versions of the floor
+    /// above and its roof.
+    pub meshes: Vec<ModelMesh>,
+    pub stack: Option<Stack>,
+}
+
+impl Design {
+    /// Metres to the floor that the roof stands on.
+    fn eaves(&self, floors: u8) -> f32 {
+        self.stack
+            .map_or(0.0, |s| s.ground + s.floor * f32::from(floors))
+    }
+
+    /// Metres to the highest point of the building.
+    pub fn height(&self, floors: u8) -> f32 {
+        let last = self.meshes.last().expect("a design has a mesh");
+        self.eaves(floors) + last.rise + last.half[1]
+    }
+
+    /// The meshes of a building with this many floors above the ground floor.
+    /// No two floors on each other are alike. `first` is the version of the
+    /// lowest one, so two buildings side by side differ as well.
+    pub fn place(&self, floors: u8, first: u8) -> impl Iterator<Item = Placed> {
+        let versions = self.meshes.len().saturating_sub(2) as u8;
+        let floors = if self.stack.is_some() { floors } else { 0 };
+        let top = self.stack.map(|_| Placed {
+            piece: versions + 1,
+            floor: floors + 1,
+            height: self.eaves(floors),
+        });
+        let ground = Placed {
+            piece: 0,
+            floor: 0,
+            height: 0.0,
+        };
+        std::iter::once(ground)
+            .chain((0..floors).map(move |k| Placed {
+                piece: 1 + (first % versions + k % versions + k / versions) % versions,
+                floor: k + 1,
+                height: self.eaves(k),
+            }))
+            .chain(top)
+    }
+
+    /// The plain blocks of a building this tall, measured from the ground. One
+    /// block stands for all the floors.
+    pub fn far(&self, floors: u8) -> impl Iterator<Item = Block> {
+        let whole = |mesh: &ModelMesh, height: f32| {
+            let raise = move |b: Block| Block {
+                center: [b.center[0], b.center[1] + height, b.center[2]],
+                ..b
+            };
+            mesh.far.iter().copied().map(raise).collect::<Vec<_>>()
+        };
+        let mut out = whole(&self.meshes[0], 0.0);
+        if self.stack.is_some() {
+            let (low, high) = (self.eaves(0), self.eaves(floors));
+            out.extend(self.meshes[1].far.iter().map(|b| Block {
+                center: [b.center[0], (low + high) * 0.5, b.center[2]],
+                half: [b.half[0], (high - low) * 0.5, b.half[2]],
+                ..*b
+            }));
+            out.extend(whole(self.meshes.last().expect("a roof"), high));
+        }
+        out.into_iter()
+    }
+}
+
 pub struct Catalog {
-    meshes: Vec<ModelMesh>,
+    designs: Vec<Design>,
 }
 
 impl Catalog {
     pub fn load() -> Result<Self, String> {
-        let meshes = Model::ALL
+        let designs = Model::ALL
             .iter()
             .map(|m| read(m.file()).map_err(|e| format!("{m:?}: {e}")))
             .collect::<Result<_, _>>()?;
-        Ok(Self { meshes })
+        Ok(Self { designs })
     }
 
-    pub fn mesh(&self, model: Model) -> &ModelMesh {
-        &self.meshes[model as usize]
+    pub fn design(&self, model: Model) -> &Design {
+        &self.designs[model as usize]
+    }
+
+    pub fn mesh(&self, model: Model, piece: u8) -> &ModelMesh {
+        &self.design(model).meshes[usize::from(piece)]
     }
 }
 
@@ -394,175 +466,275 @@ fn finish(name: &str) -> Result<[u8; 4], String> {
     Ok([layer as u8, class, 0, 0])
 }
 
-fn read(bytes: &[u8]) -> Result<ModelMesh, String> {
+/// `far wall 0 wall`, or `far floor 1 wall 0 e9e6db` in a design made in
+/// pieces: whether it is a roof, and its colour.
+fn block_name(name: &str) -> Result<(bool, Coat), String> {
+    let mut words = name.rsplit(' ');
+    let coat = match words.next().unwrap_or_default() {
+        "wall" => Coat::Wall,
+        "roof" => Coat::Roof,
+        "accent" => Coat::Accent,
+        hex => Coat::Own(u32::from_str_radix(hex, 16).map_err(|_| format!("no colour: {name:?}"))?),
+    };
+    Ok((words.nth(1) == Some("roof"), coat))
+}
+
+/// The mesh a node belongs to: the ground floor or the whole building, a
+/// version of the floor above it, or the roof.
+fn piece_name(name: &str) -> Option<usize> {
+    let floor = name.strip_prefix("floor ").map(|n| {
+        let digits = n.split(' ').next().unwrap_or_default();
+        digits.parse::<usize>().ok().map(|n| n + 1)
+    });
+    match floor {
+        Some(floor) => floor,
+        None if name.starts_with("top") => Some(usize::MAX),
+        None => Some(0),
+    }
+}
+
+fn read(bytes: &[u8]) -> Result<Design, String> {
     let gltf = gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
     let blob = gltf.blob.as_deref().ok_or("no binary chunk")?;
-    let (mut vertices, mut indices, mut far) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    // A design in pieces names them. The file holds a small building, so where
+    // the pieces stand in it tells how high the storeys are.
+    let height = |wanted: &str| {
+        gltf.nodes()
+            .find(|n| n.name() == Some(wanted))
+            .map(|n| n.transform().decomposed().0[1])
+    };
+    let stack = match (height("floor 0"), height("floor 1")) {
+        (Some(ground), Some(next)) => Some(Stack {
+            ground,
+            floor: next - ground,
+        }),
+        _ => None,
+    };
+    let versions = (0..).take_while(|k| height(&format!("floor {k}")).is_some());
+    let count = stack.map_or(1, |_| versions.count() + 2);
+    let mut meshes: Vec<ModelMesh> = (0..count)
+        .map(|_| ModelMesh {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            half: [0.0; 3],
+            rise: 0.0,
+            far: Vec::new(),
+        })
+        .collect();
+    let mut bounds = vec![([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]); count];
     for node in gltf.nodes() {
         let Some(mesh) = node.mesh() else { continue };
         let name = node.name().unwrap_or_default();
+        let block = name.strip_prefix("far ");
+        let piece = piece_name(block.unwrap_or(name)).ok_or_else(|| format!("piece {name:?}"))?;
+        let piece = piece.min(count - 1);
         for primitive in mesh.primitives() {
-            let bounds = primitive.bounding_box();
-            if let Some(kind) = name.strip_prefix("far ") {
-                far.push(Block {
-                    center: [0, 1, 2].map(|a| (bounds.min[a] + bounds.max[a]) * 0.5),
-                    half: [0, 1, 2].map(|a| (bounds.max[a] - bounds.min[a]) * 0.5),
-                    roof: kind.starts_with("roof"),
+            let own = primitive.bounding_box();
+            if block.is_some() {
+                let (roof, coat) = block_name(name)?;
+                meshes[piece].far.push(Block {
+                    center: [0, 1, 2].map(|a| (own.min[a] + own.max[a]) * 0.5),
+                    half: [0, 1, 2].map(|a| (own.max[a] - own.min[a]) * 0.5),
+                    roof,
+                    coat,
                 });
                 continue;
             }
+            let (min, max) = &mut bounds[piece];
             for a in 0..3 {
-                min[a] = min[a].min(bounds.min[a]);
-                max[a] = max[a].max(bounds.max[a]);
+                min[a] = min[a].min(own.min[a]);
+                max[a] = max[a].max(own.max[a]);
             }
-            if primitive.mode() != gltf::mesh::Mode::Triangles {
-                return Err("non-triangle primitive".into());
-            }
-            let finish = finish(primitive.material().name().unwrap_or_default())?;
-            // Room numbers and sizes stay linear. Colours keep more dark steps.
-            let gamma = if finish[1] == GLASS { 1. } else { 1. / 2.2 };
-            let reader = primitive.reader(|buffer| match buffer.source() {
-                gltf::buffer::Source::Bin => Some(blob),
-                gltf::buffer::Source::Uri(_) => None,
-            });
-            let positions = reader.read_positions().ok_or("missing positions")?;
-            let normals = reader.read_normals().ok_or("missing normals")?;
-            let uvs = reader.read_tex_coords(0).ok_or("missing UVs")?.into_f32();
-            let colors = reader.read_colors(0).ok_or("missing colours")?;
-            let base = vertices.len();
-            for (((position, normal), uv), [r, g, b, open]) in
-                positions.zip(normals).zip(uvs).zip(colors.into_rgba_f32())
-            {
-                let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
-                let [r, g, b] = [r, g, b].map(|v| byte(v.powf(gamma)));
-                let [x, y, z] = normal.map(|v| (v * 127.).round() as i8);
-                vertices.push(ModelVertex {
-                    position,
-                    normal: [x, y, z, 0],
-                    color: [r, g, b, byte(open)],
-                    uv,
-                    finish,
-                });
-            }
-            for i in reader.read_indices().ok_or("missing indices")?.into_u32() {
-                let index = base + i as usize;
-                if index >= vertices.len() {
-                    return Err("index out of range".into());
-                }
-                indices.push(u16::try_from(index).map_err(|_| "over 65,536 vertices")?);
-            }
+            add_primitive(&mut meshes[piece], &primitive, blob)?;
         }
     }
-    if indices.is_empty() || far.is_empty() {
+    if meshes.iter().any(|m| m.indices.is_empty()) || meshes[0].far.is_empty() {
         return Err("no visible triangles or no distant blocks".into());
     }
-    let centre: Vec3 = [0, 1, 2].map(|a| (min[a] + max[a]) * 0.5);
-    for v in &mut vertices {
-        v.position = [0, 1, 2].map(|a| v.position[a] - centre[a]);
+    // All pieces share the middle of the whole, so they stand on each other
+    // and draw the same colours from the same place.
+    let (mut low, mut high) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    for (min, max) in &bounds {
+        for a in [0, 2] {
+            low[a] = low[a].min(min[a]);
+            high[a] = high[a].max(max[a]);
+        }
     }
-    for block in &mut far {
-        block.center = [0, 1, 2].map(|a| block.center[a] - centre[a]);
+    // The ground floor stands on its lowest point.
+    let sunk = bounds[0].0[1];
+    bounds[0].0[1] -= sunk;
+    bounds[0].1[1] -= sunk;
+    for (piece, (mesh, (min, max))) in meshes.iter_mut().zip(&bounds).enumerate() {
+        let sunk = if piece == 0 { sunk } else { 0.0 };
+        let rise = (min[1] + max[1]) * 0.5;
+        let middle = [(low[0] + high[0]) * 0.5, sunk, (low[2] + high[2]) * 0.5];
+        for v in &mut mesh.vertices {
+            v.position = sub(sub(v.position, middle), [0.0, rise, 0.0]);
+        }
+        for block in &mut mesh.far {
+            block.center = sub(block.center, middle);
+        }
+        mesh.half = [
+            (high[0] - low[0]) * 0.5,
+            (max[1] - min[1]) * 0.5,
+            (high[2] - low[2]) * 0.5,
+        ];
+        mesh.rise = rise;
     }
-    Ok(ModelMesh {
-        vertices,
-        indices,
-        half: [0, 1, 2].map(|a| (max[a] - min[a]) * 0.5),
-        far,
-    })
+    Ok(Design { meshes, stack })
+}
+
+fn add_primitive(
+    mesh: &mut ModelMesh,
+    primitive: &gltf::Primitive,
+    blob: &[u8],
+) -> Result<(), String> {
+    if primitive.mode() != gltf::mesh::Mode::Triangles {
+        return Err("non-triangle primitive".into());
+    }
+    let finish = finish(primitive.material().name().unwrap_or_default())?;
+    // Room numbers and sizes stay linear. Colours keep more dark steps.
+    let gamma = if finish[1] == GLASS { 1. } else { 1. / 2.2 };
+    let reader = primitive.reader(|buffer| match buffer.source() {
+        gltf::buffer::Source::Bin => Some(blob),
+        gltf::buffer::Source::Uri(_) => None,
+    });
+    let positions = reader.read_positions().ok_or("missing positions")?;
+    let normals = reader.read_normals().ok_or("missing normals")?;
+    let uvs = reader.read_tex_coords(0).ok_or("missing UVs")?.into_f32();
+    let colors = reader.read_colors(0).ok_or("missing colours")?;
+    let base = mesh.vertices.len();
+    for (((position, normal), uv), [r, g, b, open]) in
+        positions.zip(normals).zip(uvs).zip(colors.into_rgba_f32())
+    {
+        let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+        let [r, g, b] = [r, g, b].map(|v| byte(v.powf(gamma)));
+        let [x, y, z] = normal.map(|v| (v * 127.).round() as i8);
+        mesh.vertices.push(ModelVertex {
+            position,
+            normal: [x, y, z, 0],
+            color: [r, g, b, byte(open)],
+            uv,
+            finish,
+        });
+    }
+    for i in reader.read_indices().ok_or("missing indices")?.into_u32() {
+        let index = base + i as usize;
+        if index >= mesh.vertices.len() {
+            return Err("index out of range".into());
+        }
+        let index = u16::try_from(index).map_err(|_| "over 65,536 vertices")?;
+        mesh.indices.push(index);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_core::{NationId, commands::Sector, grid::Cell};
-    use std::collections::BTreeSet;
-
-    fn styles(of: impl Fn(Cell) -> Model) -> BTreeSet<Model> {
-        (75..83)
-            .flat_map(|x| (100..108).map(move |z| Cell::new(x, z).unwrap()))
-            .map(of)
-            .collect()
-    }
+    use game_core::NationId;
 
     #[test]
     fn every_model_loads_inside_a_lot_with_known_materials() {
         let catalog = Catalog::load().unwrap();
         for model in Model::ALL {
-            let mesh = catalog.mesh(model);
-            assert_eq!(mesh.indices.len() % 3, 0);
-            let triangles = mesh.indices.len() / 3;
-            assert!(
-                (1500..=26_000).contains(&triangles),
-                "{model:?} {triangles}"
-            );
-            let [x, y, z] = mesh.half;
-            assert!(x <= 8.001 && z <= 8.001, "{model:?} leaves its 16 m lot");
-            assert!(
-                (6.0..=65.0).contains(&(y * 2.)),
-                "{model:?} is {} m",
-                y * 2.
-            );
-            for v in &mesh.vertices {
-                assert!((0..3).all(|a| v.position[a].abs() <= mesh.half[a] + 1e-3));
-                assert!(v.normal != [0; 4], "{model:?} has a face without a normal");
+            let design = catalog.design(model);
+            for (piece, mesh) in design.meshes.iter().enumerate() {
+                assert_eq!(mesh.indices.len() % 3, 0);
+                let triangles = mesh.indices.len() / 3;
+                // A floor is drawn many times over, so it has to stay light.
+                let range = match design.stack {
+                    Some(_) => 100..=3_000,
+                    None => 1_500..=26_000,
+                };
+                assert!(range.contains(&triangles), "{model:?} {piece} {triangles}");
+                let [x, _, z] = mesh.half;
+                assert!(x <= 8.001 && z <= 8.001, "{model:?} leaves its 16 m lot");
+                for v in &mesh.vertices {
+                    assert!((0..3).all(|a| v.position[a].abs() <= mesh.half[a] + 1e-3));
+                    assert!(v.normal != [0; 4], "{model:?} has a face without a normal");
+                }
             }
             // The hanok has paper windows, the coffee shop shutters.
-            let glazed = mesh.vertices.iter().any(|v| v.finish[1] == GLASS);
+            let mut vertices = design.meshes.iter().flat_map(|m| &m.vertices);
+            let glazed = vertices.any(|v| v.finish[1] == GLASS);
             let bare = matches!(model, Model::KoreaHouse | Model::SingaporeShop);
             assert_eq!(glazed, !bare, "{model:?}");
             // The distant blocks stand on the ground, inside the building.
+            let floors = 8;
+            let height = design.height(floors);
+            assert!((6.0..=65.0).contains(&height), "{model:?} is {height} m");
             let low = |b: &Block| b.center[1] - b.half[1];
-            assert!(mesh.far.iter().any(|b| low(b) < 3. - y), "{model:?} floats");
-            for block in &mesh.far {
-                for a in 0..3 {
+            assert!(design.far(floors).any(|b| low(&b) < 3.), "{model:?} floats");
+            let half = design.meshes[0].half;
+            for block in design.far(floors) {
+                for a in [0, 2] {
                     let reach = block.center[a].abs() + block.half[a];
-                    assert!(reach <= mesh.half[a] + 0.05, "{model:?} {block:?}");
+                    assert!(reach <= half[a] + 0.05, "{model:?} {block:?}");
+                }
+                assert!(low(&block) >= -0.05, "{model:?} {block:?}");
+                let top = block.center[1] + block.half[1];
+                assert!(top <= height + 0.05, "{model:?} {block:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn pieces_stand_on_each_other_and_neighbours_differ() {
+        let catalog = Catalog::load().unwrap();
+        for model in Model::ALL {
+            let design = catalog.design(model);
+            let Some(stack) = design.stack else {
+                assert_eq!(design.meshes.len(), 1);
+                assert_eq!(design.place(9, 5).count(), 1, "{model:?} has one height");
+                continue;
+            };
+            assert!((2.5..=4.5).contains(&stack.floor), "{model:?} {stack:?}");
+            assert!((0.5..=8.0).contains(&stack.ground), "{model:?} {stack:?}");
+            let versions = design.meshes.len() as u8 - 2;
+            assert!(versions >= 3, "{model:?} repeats itself");
+            for (floors, first) in [(1, 0), (4, 1), (25, 7), (25, 255)] {
+                let placed: Vec<_> = design.place(floors, first).collect();
+                assert_eq!(placed.len(), usize::from(floors) + 2);
+                assert_eq!((placed[0].piece, placed[0].height), (0, 0.0));
+                assert_eq!(placed.last().unwrap().piece, versions + 1);
+                for (k, pair) in placed.windows(2).enumerate() {
+                    let storey = if k == 0 { stack.ground } else { stack.floor };
+                    let step = pair[1].height - pair[0].height;
+                    assert!((step - storey).abs() < 1e-3, "{model:?} gapes at {k}");
+                    assert_ne!(pair[0].piece, pair[1].piece, "{model:?} {k}");
+                    assert_eq!(usize::from(pair[1].floor), k + 1);
+                }
+                // Each piece reaches the one above it.
+                for (k, p) in placed.iter().take(placed.len() - 1).enumerate() {
+                    let mesh = catalog.mesh(model, p.piece);
+                    let top = p.height + mesh.rise + mesh.half[1];
+                    assert!(top >= placed[k + 1].height - 0.01, "{model:?} {k}");
                 }
             }
+            assert!(design.height(12) > design.height(11));
         }
     }
 
     #[test]
-    fn each_size_of_building_has_its_own_mix_of_styles() {
-        use Model::*;
-        for country in Country::ALL {
-            let own = country.style();
-            let homes = |slots| styles(|cell| Model::home(country, slots, cell));
-            for (slots, expected) in [
-                (1, own.houses.to_vec()),
-                (2, own.houses.to_vec()),
-                (4, vec![own.row]),
-                (10, vec![own.block]),
-                (20, vec![own.tower, Crescent, TwinTower]),
-                (40, vec![own.tower, Tower]),
-            ] {
-                assert_eq!(homes(slots), expected.into_iter().collect(), "{slots}");
-            }
-            let work = |jobs, floors| styles(|cell| Model::workplace(country, jobs, floors, cell));
-            assert_eq!(work(12, 9), BTreeSet::from([own.shop]));
-            assert_eq!(work(60, 3), BTreeSet::from([own.hall]));
-            assert_eq!(work(60, 7), BTreeSet::from([Office, Bureau]));
-            assert_eq!(work(60, 9), BTreeSet::from([own.spire]));
-            let firms = |sector| styles(|cell| Model::firm(country, sector, cell));
-            assert_eq!(firms(Sector::Industry), BTreeSet::from([Factory, Plant]));
-            assert_eq!(
-                firms(Sector::Commerce),
-                BTreeSet::from([own.shop, own.hall])
-            );
-        }
+    fn blocks_name_their_kind_and_colour() {
+        assert_eq!(block_name("far wall 0 wall").unwrap(), (false, Coat::Wall));
+        assert_eq!(block_name("far roof 2 roof").unwrap(), (true, Coat::Roof));
+        let floor = block_name("far floor 1 wall 0 e9e6db").unwrap();
+        assert_eq!(floor, (false, Coat::Own(0xe9e6db)));
+        assert!(block_name("far wall one").is_err());
+        assert_eq!(piece_name("base wall 0 ffffff"), Some(0));
+        assert_eq!(piece_name("floor 2 wall 0 ffffff"), Some(3));
+        assert_eq!(piece_name("top"), Some(usize::MAX));
+        assert_eq!(piece_name("japan_house"), Some(0));
+        assert_eq!(piece_name("floor x"), None);
     }
 
     #[test]
-    fn four_nations_build_in_four_countries_with_nothing_in_common_but_the_modern() {
+    fn nations_take_the_countries_in_turn() {
         let countries = [1, 2, 3, 4].map(|n| Country::of(NationId::new(n).unwrap()));
         assert_eq!(countries, Country::ALL);
         assert_eq!(Country::of(NationId::new(5).unwrap()), Country::China);
-        let own: BTreeSet<Model> = Country::ALL
-            .into_iter()
-            .flat_map(|c| Model::opening(c).take(8))
-            .collect();
-        assert_eq!(own.len(), 32);
     }
 
     #[test]
