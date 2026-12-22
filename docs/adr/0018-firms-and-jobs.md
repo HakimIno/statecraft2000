@@ -116,7 +116,8 @@ project's start fact. Views show each nation's posted price and stock cover.
 ### As implemented
 
 - **Prices hold without use.** A nation that bought nothing in a year keeps
-  its price.
+  its price. [ADR 0027](0027-goals-and-rivals.md) replaced this rule: the price
+  now falls.
 - **Cover stays private.** Stock is private, so views show only the posted
   price. The panel shows the governor's own cover.
 - **Prices are monthly.** They are posted in nation order after the budget.

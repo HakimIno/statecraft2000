@@ -11,12 +11,14 @@ describes current state at a completed tick.
 | Population | Employment or unmet housing changed | Nation or district, before and after counts |
 | World | Road built, zone changed | Nation, inclusive corners, cells changed, after `AdministrationPaid` |
 | Budget | Tax rate scheduled and activated, borrowed, repaid | Tax, old and new rate, effective tick; amount and resulting debt |
+| Migration | Relocation grant scheduled and activated | Old and new grant, effective tick |
 | Trade | Material imported | Selling nation, units and amount, after the project's start fact |
 | Firms | Workplace started, workplace completed | Cell and sector; fee, materials, wages held, crew and due tick; jobs and wages paid |
-| Public works | Works started, works completed | Road corners or clinic cell; materials, wages held, crew and due tick; wages paid |
+| Public works | Works started, works completed | Road corners or the clinic or hospital cell; materials, wages held, crew and due tick; wages paid |
 
 The monthly budget emits no facts, because facts carry a request ID. Its
-lines are in each nation's `budget.last_month`.
+lines are in each nation's `budget.last_month`. Moves between nations and
+milestones are monthly too: views carry them.
 
 The current [housing facts](../../crates/game-core/src/commands.rs) combine
 settlement and construction details in `HousingStarted` and `HousingCompleted`.
@@ -35,7 +37,8 @@ completed snapshot. Separate population and ledger events are future work.
 - A nation's governor alone sees its private section: its accounts, stock and
   developer decisions, last month's taxes and obligations, the debt ceiling,
   tax scheduling and whether public works are busy. Every view shows each
-  nation's [term score](../systems/game-frame.md), which is public by design. [AI governors](../systems/ai.md)
+  nation's [term score](../systems/game-frame.md), milestones, living standard and
+last year's movers, which are public by design. [AI governors](../systems/ai.md)
   decide from this view only.
 - A consumer that misses updates can request a new authorized baseline.
   [Remote views](../systems/network.md) carry deltas from a base tick to a

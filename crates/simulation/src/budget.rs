@@ -111,7 +111,7 @@ pub struct Month {
     pub interest_paid: u64,
     pub upkeep_due: u64,
     pub upkeep_paid: u64,
-    /// Clinic staff.
+    /// Clinic and hospital staff.
     #[serde(default)]
     pub staff_due: u64,
     #[serde(default)]
@@ -133,6 +133,9 @@ pub struct Month {
     pub imported: u64,
     #[serde(default)]
     pub exported: u64,
+    /// Relocation grants paid to households that moved in.
+    #[serde(default)]
+    pub grants: u64,
 }
 
 impl Month {
@@ -181,6 +184,8 @@ pub struct Budget {
     pub imported_this_month: u64,
     #[serde(default)]
     pub exported_this_month: u64,
+    #[serde(default)]
+    pub grants_this_month: u64,
     /// The nation's material price, present with trade.
     #[serde(default)]
     pub posted_price_minor: Option<u64>,
@@ -205,6 +210,7 @@ impl Budget {
             sales_this_month: 0,
             imported_this_month: 0,
             exported_this_month: 0,
+            grants_this_month: 0,
             posted_price_minor: None,
         }
     }
@@ -250,7 +256,7 @@ impl BudgetRules {
         n: &mut Nation,
         road_cells: u32,
         opening_slots: u32,
-        staff_minor: u64,
+        staff_due: u64,
         units_per_worker: u32,
     ) {
         let mut b = n.budget.expect("enabled with the rules");
@@ -327,7 +333,7 @@ impl BudgetRules {
         n.households_minor += m.upkeep_paid;
 
         // Unpaid staff is service not given. No money moves for it.
-        m.staff_due = (n.clinics.len() as u64).saturating_mul(staff_minor);
+        m.staff_due = staff_due;
         m.staff_paid = m.staff_due.min(n.treasury_minor);
         n.treasury_minor -= m.staff_paid;
         n.households_minor += m.staff_paid;
@@ -340,10 +346,12 @@ impl BudgetRules {
         m.material_sales = b.sales_this_month;
         m.imported = b.imported_this_month;
         m.exported = b.exported_this_month;
+        m.grants = b.grants_this_month;
         b.used_this_month = 0;
         b.sales_this_month = 0;
         b.imported_this_month = 0;
         b.exported_this_month = 0;
+        b.grants_this_month = 0;
         b.crisis_months = if m.shortfall() > 0 {
             b.crisis_months + 1
         } else {
@@ -364,11 +372,7 @@ impl Simulation {
         };
         let road_cells = self.road_cells;
         let towns = &self.scenario.towns;
-        let staff = self
-            .scenario
-            .public_works
-            .as_ref()
-            .map_or(0, |w| w.clinic.staff_minor);
+        let works = self.scenario.public_works.as_ref();
         let units = self
             .scenario
             .business
@@ -376,6 +380,7 @@ impl Simulation {
             .map_or(0, |b| b.units_per_worker);
         let nations = Arc::make_mut(&mut self.nations);
         for (i, n) in nations.iter_mut().enumerate() {
+            let staff = works.map_or(0, |w| w.staff_due(n));
             rules.month(n, road_cells[i], towns[i].slots() as u32, staff, units);
             let b = n.budget.as_mut().expect("enabled with the rules");
             if b.ended_at.is_none() && b.crisis_months >= rules.crisis_months {

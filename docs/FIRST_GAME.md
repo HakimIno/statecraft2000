@@ -43,7 +43,7 @@ every actor going through `Simulation::submit`.
 | 17 | Growth loop | [ADR 0024](adr/0024-growth-loop.md). 17A: developers run several projects at once and count work under way against demand; zoned land on a road fills within minutes while demand lasts. 17B: public demand per zone, bars and plain reasons in the panel, and red lots no road reaches. |
 | 18 | Growth engine | [ADR 0025](adr/0025-growth-engine.md). Commerce opens jobs ahead of workers within a vacancy allowance, and arrivals can fill vacant homes within a month. A nation that keeps zoning roughly doubles in a term; an idle one stays flat and asks for land. |
 | 19 | Location | [ADR 0026](adr/0026-land-value.md). Home lots are worth more near jobs and clinics and less beside industry. Value scales what developers expect, and they build on the best land first. The lot panel shows the value and why. |
-| 20 | Goals and rivals | Proposed. A score that separates good play, population milestones that unlock buildings or policies, and visible migration between nations. |
+| 20 | Goals and rivals | [ADR 0027](adr/0027-goals-and-rivals.md). A score scale that does not run out, population milestones that unlock a hospital and a relocation grant, and households that move to the nation that lives best. An ungoverned nation loses people and ranks last; the map and panel show the moves. |
 
 Step 16 can start in parallel after step 11, when buildings, roads and zones
 have stable visual keys. Steps 17 to 20 were added on 21 December 2026 after a
@@ -74,7 +74,7 @@ about 16 million by 2020. An industrial workplace makes far more material
 than a nation uses, and its account drains while stock piles up. Step 13B
 lets it sell abroad, but only to nations that run short, which rarely happens
 within a term. Exports do not count as use, so foreign demand never makes
-industry build. Opening stocks cover centuries of use, so every price sits at
+industry build. Opening stocks cover centuries of use, so prices tend to sit at
 the floor. The floor of 1,450 was chosen because housing clears at the
 opening permit fee below about 1,440, which would remove the permit fee
 lever. Income tax lowers immigration only
@@ -87,6 +87,13 @@ Step 15A's score separates nations by only a few points: the AIs end near
 jobs grow too. The jobs score falls in every run, because the workforce ages
 while opening jobs stay fixed. A better player should win by zoning shops and
 industry and by keeping taxes low.
+
+Step 20 widens the gap: nobody governing scores 44 to 46, the AIs 54 to 68. No
+AI nation scores above par on income, because homes fill faster than
+jobs open, so fewer people work per household. A scripted player who adds land beats the AI in three nations but
+not in nation 4. Nation 3 opens with the most residents, so tripling it takes the
+most land, and its AI ends lowest. Most treasuries still end far above their
+opening value, which earns nothing.
 
 Step 14's AI governors use fixed thresholds. They cut income tax steadily
 while the treasury is rich, so most nations dip to a few months of cover

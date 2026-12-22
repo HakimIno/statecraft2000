@@ -47,7 +47,8 @@ Use [shared contracts](../../crates/game-core/src/commands.rs) and the
 | Set tax rate | Governor of the target nation and `[budget]` rules. Rate within bounds, no pending change for that tax, cooldown met, treasury covers administration. | Pay administration and schedule the rate after the delay. |
 | Borrow | Governor, `[budget]` rules, no crisis, positive amount, debt within the ceiling, creditors can lend. | Creditors pay the treasury and debt rises. |
 | Repay | Governor, `[budget]` rules, amount clamped to the debt and positive, treasury covers it. | Treasury pays creditors and debt falls. |
-| Build service | Governor and `[public_works]` rules. Owned, buildable, vacant cell that a road reaches. No public project under way. Crew, materials and treasury cover the clinic. | Start a clinic project. It opens at its due tick. |
+| Build service | Governor and `[public_works]` rules. A clinic, or a hospital once its [milestone](../systems/goals.md) is reached. Owned, buildable, vacant cell that a road reaches. No public project under way. Crew, materials and treasury cover it. | Start the project. It opens at its due tick. |
+| Set relocation grant | Governor and `[migration]` rules, after the milestone that unlocks it. Amount within bounds, no pending change, cooldown met, treasury covers administration. | Pay administration and schedule the grant after the delay. |
 
 [Roads and zones](../systems/land-use.md) describes both map commands and
 [budget](../systems/budget.md) the fiscal ones.
@@ -55,7 +56,8 @@ Use [shared contracts](../../crates/game-core/src/commands.rs) and the
 and [firms](../systems/business.md) the workplace proposals. With
 `[trade]`, any purchase of material may import from other nations. Their
 stock is checked and taken in the same commit. After a nation's term ends,
-its governor's commands are refused as `TermEnded`.
+its governor's commands are refused as `TermEnded`. A hospital or grant before
+its milestone is refused as `Locked`.
 
 Only the internal developer may enqueue `ProposeHousing`. Even a host request
 that supplies its actor ID is rejected. The developer uses the evaluation

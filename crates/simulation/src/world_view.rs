@@ -2,7 +2,7 @@
 use crate::{Building, Land, Opening, OpeningId, Project, Snapshot, Use};
 use game_core::{
     NationId, Tick,
-    commands::RequestId,
+    commands::{RequestId, Service},
     grid::{Cell, CellUse},
 };
 
@@ -37,8 +37,9 @@ pub enum StructureState {
     Workplace {
         jobs: u32,
     },
-    /// A public clinic.
+    /// A public clinic or hospital.
     Clinic {
+        service: Service,
         completed_at: Tick,
         capacity: u32,
     },
@@ -96,6 +97,7 @@ impl Structure {
             cell: c.cell,
             id: StructureId::Request(c.id),
             state: StructureState::Clinic {
+                service: c.service,
                 completed_at: c.completed_at,
                 capacity: c.capacity,
             },

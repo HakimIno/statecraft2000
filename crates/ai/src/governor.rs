@@ -3,7 +3,7 @@
 use crate::{Static, cells};
 use game_core::{
     NationId,
-    commands::{Command, Rejection, Tax, Zone},
+    commands::{Command, Rejection, Service, Tax, Zone},
     grid::{Cell, CellUse},
     view::{DeveloperView, LandRow, View},
 };
@@ -21,6 +21,7 @@ const RICH_COVER_MONTHS: u64 = 24;
 /// Share of the debt ceiling the AI borrows up to.
 const CEILING_SHARE_PERCENT: u64 = 80;
 const CLINIC_TARGET_PPM: u64 = 500_000;
+const GRANT_STEP_MINOR: u64 = 1_000;
 
 /// Commands for `nation`'s governor from its view. Empty without the private
 /// section, which only that governor's view carries.
@@ -156,26 +157,65 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
         }
     }
 
-    // A clinic when coverage is low and the treasury can carry it.
-    if let (Some(c), Some(b), Some(pb)) = (rules.clinic, n.budget, p.budget)
+    // The relocation grant rises with a year of reserves and stops without them.
+    if let (Some((g, needed)), Some(m), Some(schedule), Some(pb)) =
+        (rules.grant, &n.migration, p.grant, p.budget)
+        && n.milestones.len() >= needed
+        && schedule.pending.is_none()
+        && next >= schedule.next_change_at
+        && cash >= g.administration_minor
+    {
+        let due = pb.obligations_due_minor;
+        let target = if cash < due.saturating_mul(LOW_COVER_MONTHS) {
+            g.min
+        } else if pb.taxes_minor >= due && cash > due.saturating_mul(KEEP_MONTHS) {
+            (m.grant_minor + GRANT_STEP_MINOR).min(g.max)
+        } else {
+            m.grant_minor
+        };
+        if target != m.grant_minor {
+            out.push(Command::SetRelocationGrant {
+                nation,
+                grant_minor: target,
+            });
+            cash -= g.administration_minor;
+        }
+    }
+
+    // A hospital, or a clinic, when coverage is low and the treasury can carry it.
+    if let (Some(b), Some(pb)) = (n.budget, p.budget)
         && b.crisis_months == 0
         && !p.public_works_busy
         && n.coverage_ppm < CLINIC_TARGET_PPM
         && n.residents > 0
     {
         let price = n.material_price_minor.unwrap_or(rules.price_minor);
-        let build = u64::from(c.material_units)
-            .saturating_mul(price)
-            .saturating_add(c.wage_minor);
-        let carry = (pb.obligations_due_minor + c.staff_minor).saturating_mul(KEEP_MONTHS);
-        if cash >= build.saturating_add(carry)
+        let hospital = rules
+            .hospital
+            .filter(|&(_, needed)| n.milestones.len() >= needed)
+            .map(|(terms, _)| (Service::Hospital, terms));
+        let affordable = hospital
+            .into_iter()
+            .chain(rules.clinic.map(|terms| (Service::Clinic, terms)))
+            .find(|(_, t)| {
+                let build = u64::from(t.material_units)
+                    .saturating_mul(price)
+                    .saturating_add(t.wage_minor);
+                let carry = (pb.obligations_due_minor + t.staff_minor).saturating_mul(KEEP_MONTHS);
+                cash >= build.saturating_add(carry)
+            });
+        if let Some((service, _)) = affordable
             && let Some(cell) = home
                 .blocks
                 .iter()
                 .filter(|b| !taken.contains(&b.0.coordinates()) && land.vacant(**b))
                 .find_map(|&(min, max)| cells(min, max).find(|&c| land.reachable(c)))
         {
-            out.push(Command::BuildService { nation, cell });
+            out.push(Command::BuildService {
+                nation,
+                service,
+                cell,
+            });
         }
     }
     out

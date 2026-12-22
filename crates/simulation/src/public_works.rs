@@ -1,10 +1,10 @@
-//! Roads and clinics built by the treasury through the construction
+//! Roads, clinics and hospitals built by the treasury through the construction
 //! lifecycle: funded and staffed at start, held in escrow, finished on a due
 //! tick. Runs only when the scenario has a `[public_works]` table.
 use crate::{Escrow, Nation, Simulation, land_use::MAX_ROAD_CELLS};
 use game_core::{
     NationId, Tick,
-    commands::{Fact, Rejection, RequestId, Work},
+    commands::{Fact, Rejection, RequestId, Service, Work},
     grid::{Area, Cell, CellUse},
 };
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,39 @@ pub struct PublicWorksRules {
     pub road_material_per_cell: u32,
     pub road_wage_per_cell_minor: u64,
     pub clinic: ClinicRules,
+    /// A larger clinic, cheaper per resident. Absent when the scenario has none.
+    pub hospital: Option<ServiceTerms>,
+}
+
+/// What one public health building costs, takes and serves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceTerms {
+    pub material_units: u32,
+    pub wage_minor: u64,
+    pub duration_ticks: u64,
+    /// Residents it serves.
+    pub capacity: u32,
+    /// Monthly staff cost, paid by the treasury to households.
+    pub staff_minor: u64,
+}
+
+impl ServiceTerms {
+    fn validate(&self, price: u64) -> Result<(), String> {
+        if self.material_units == 0
+            || self.wage_minor == 0
+            || self.duration_ticks == 0
+            || self.capacity == 0
+            || self.staff_minor == 0
+        {
+            return Err("public_works: quantities, wages and durations must be positive".into());
+        }
+        price
+            .checked_mul(u64::from(self.material_units))
+            .and_then(|m| m.checked_add(self.wage_minor))
+            .map(|_| ())
+            .ok_or_else(|| "public_works: cost or duration overflow".into())
+    }
 }
 
 #[derive(Debug, Eq, PartialEq, Deserialize)]
@@ -38,32 +71,51 @@ pub struct ClinicRules {
 }
 
 impl PublicWorksRules {
-    pub(crate) fn validate(&self, price: u64) -> Result<(), String> {
+    /// None when the scenario has no such building.
+    pub fn service(&self, service: Service) -> Option<ServiceTerms> {
         let c = &self.clinic;
+        match service {
+            Service::Clinic => Some(ServiceTerms {
+                material_units: c.material_units,
+                wage_minor: c.wage_minor,
+                duration_ticks: c.duration_ticks,
+                capacity: c.capacity,
+                staff_minor: c.staff_minor,
+            }),
+            Service::Hospital => self.hospital,
+        }
+    }
+
+    /// Monthly staff cost of every clinic and hospital a nation runs.
+    pub(crate) fn staff_due(&self, n: &Nation) -> u64 {
+        n.clinics
+            .iter()
+            .filter_map(|c| self.service(c.service))
+            .fold(0, |sum, t| sum.saturating_add(t.staff_minor))
+    }
+
+    pub(crate) fn validate(&self, price: u64) -> Result<(), String> {
         if self.workers == 0
             || self.road_ticks_per_cell == 0
             || self.road_material_per_cell == 0
             || self.road_wage_per_cell_minor == 0
-            || c.material_units == 0
-            || c.wage_minor == 0
-            || c.duration_ticks == 0
-            || c.capacity == 0
-            || c.staff_minor == 0
         {
             return Err("public_works: quantities, wages and durations must be positive".into());
         }
-        if c.death_reduction_ppm > PPM {
+        for service in [Service::Clinic, Service::Hospital] {
+            if let Some(terms) = self.service(service) {
+                terms.validate(price)?;
+            }
+        }
+        if self.clinic.death_reduction_ppm > PPM {
             return Err("public_works.clinic: death_reduction_ppm is at most 1000000".into());
         }
         let road = price
             .checked_mul(u64::from(self.road_material_per_cell))
             .and_then(|m| m.checked_add(self.road_wage_per_cell_minor))
             .and_then(|c| c.checked_mul(MAX_ROAD_CELLS));
-        let clinic = price
-            .checked_mul(u64::from(c.material_units))
-            .and_then(|m| m.checked_add(c.wage_minor));
         let ticks = self.road_ticks_per_cell.checked_mul(MAX_ROAD_CELLS);
-        if road.is_none() || clinic.is_none() || ticks.is_none() {
+        if road.is_none() || ticks.is_none() {
             return Err("public_works: cost or duration overflow".into());
         }
         Ok(())
@@ -83,10 +135,12 @@ pub struct PublicProject {
     pub escrow: Escrow,
 }
 
+/// A completed clinic or hospital.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Clinic {
     pub id: RequestId,
+    pub service: Service,
     pub cell: Cell,
     pub completed_at: Tick,
     pub capacity: u32,
@@ -107,10 +161,10 @@ impl Nation {
         self.clinics.iter().find(|c| c.cell == cell)
     }
 
-    /// The cell of a clinic under construction.
+    /// The cell of a clinic or hospital under construction.
     pub fn clinic_works(&self) -> Option<(PublicProject, Cell)> {
         self.public_project.and_then(|p| match p.work {
-            Work::Clinic { cell } => Some((p, cell)),
+            Work::Service { cell, .. } => Some((p, cell)),
             Work::Road { .. } => None,
         })
     }
@@ -245,10 +299,21 @@ impl Simulation {
         tick: Tick,
         id: RequestId,
         nation: NationId,
+        service: Service,
         cell: Cell,
     ) -> Result<(), Rejection> {
         let i = self.governor_slot(id.actor, nation)?;
-        let rules = self.works_rules()?;
+        let terms = self
+            .works_rules()?
+            .service(service)
+            .ok_or(Rejection::Unauthorized)?;
+        if service == Service::Hospital
+            && !self
+                .scenario
+                .unlocked(&self.nations[i], crate::Unlock::Hospital)
+        {
+            return Err(Rejection::Locked);
+        }
         let map = &self.scenario.map;
         let land = map.land(cell);
         if land.owner != nation || !land.buildable {
@@ -263,9 +328,14 @@ impl Simulation {
         if !self.land_use.reachable(map, cell) {
             return Err(Rejection::NotConnected);
         }
-        let c = &rules.clinic;
-        let plan = self.plan_works(i, tick, c.material_units, c.wage_minor, c.duration_ticks)?;
-        self.start_works(tick, i, id, Work::Clinic { cell }, plan);
+        let plan = self.plan_works(
+            i,
+            tick,
+            terms.material_units,
+            terms.wage_minor,
+            terms.duration_ticks,
+        )?;
+        self.start_works(tick, i, id, Work::Service { service, cell }, plan);
         self.refresh_candidate(cell);
         Ok(())
     }
@@ -288,15 +358,23 @@ impl Simulation {
             if p.finish_at != tick {
                 continue;
             }
-            let capacity = self.works_rules().expect("project exists").clinic.capacity;
+            let capacity = match p.work {
+                Work::Service { service, .. } => self
+                    .works_rules()
+                    .ok()
+                    .and_then(|r| r.service(service))
+                    .map_or(0, |t| t.capacity),
+                Work::Road { .. } => 0,
+            };
             let n = &mut Arc::make_mut(&mut self.nations)[i];
             n.public_project = None;
             p.escrow.settle(n);
             let nation = n.id;
             match p.work {
-                Work::Clinic { cell } => {
+                Work::Service { service, cell } => {
                     n.clinics.push(Clinic {
                         id: p.id,
+                        service,
                         cell,
                         completed_at: tick,
                         capacity,

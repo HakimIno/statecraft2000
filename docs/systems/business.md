@@ -70,7 +70,8 @@ price that opens at the scenario price. After each monthly budget:
 - the price rises by `price_step_ppm` while stock covers fewer than
   `target_cover_months` of use
 - it falls by the same step while stock covers more than twice that
-- it holds when there was no use in the last 12 months
+- stock with no use in the last 12 months counts as a glut, so its price falls
+  until building pays again ([ADR 0027](../adr/0027-goals-and-rivals.md))
 - it stays within `[min_price_minor, max_price_minor]`
 
 Every purchase, by housing, firms or public works, takes home stock first at
@@ -115,6 +116,6 @@ report's price column shows every nation's price falling from 1,500 to the
 - imports from the cheapest neighbour, recorded on both sides, with money
   conserved
 - refusal when the whole map lacks material
-- price rises, falls and floors
+- price rises, falls and floors, and an unused stock getting cheaper
 - checkpoint replay with tamper detection
 - invalid definitions

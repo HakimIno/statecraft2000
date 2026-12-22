@@ -29,6 +29,9 @@ struct Definition {
     business: Option<BusinessRules>,
     trade: Option<crate::trade::TradeRules>,
     land_value: Option<crate::LandValueRules>,
+    migration: Option<crate::MigrationRules>,
+    #[serde(default)]
+    milestones: Vec<crate::Milestone>,
     nations: [Nation; 4],
     regions: Vec<Region>,
 }
@@ -71,6 +74,12 @@ pub struct Nation {
     pub seniors: u32,
     #[serde(skip)]
     pub demography: Option<Demography>,
+    /// When the nation reached each milestone, in scenario order.
+    #[serde(skip)]
+    pub milestones: Vec<game_core::Tick>,
+    /// Scheduled like the permit fee. Present with `[migration]`.
+    #[serde(skip)]
+    pub relocation_grant: Option<PermitFee>,
     pub households: u32,
     pub workers: u32,
     pub jobs: u32,
@@ -120,7 +129,9 @@ pub(crate) struct Scenario {
     pub business: Option<BusinessRules>,
     pub trade: Option<crate::trade::TradeRules>,
     pub land_value: Option<crate::LandValueRules>,
-    /// Score baselines by nation slot, set once at load.
+    pub migration: Option<crate::MigrationRules>,
+    pub milestones: Vec<crate::Milestone>,
+    /// Score and milestone baselines by nation slot, set once at load.
     pub opening: [crate::score::Opening; 4],
 }
 
@@ -256,24 +267,33 @@ impl Scenario {
                 );
             }
         }
-        Ok((
-            Self {
-                map,
-                material: def.material,
-                permit_fee: def.permit_fee,
-                housing: def.housing,
-                towns,
-                population: def.population,
-                zoning: def.zoning,
-                budget: def.budget,
-                public_works: def.public_works,
-                business: def.business,
-                trade: def.trade,
-                land_value: def.land_value,
-                opening: Default::default(),
-            },
-            def.nations,
-            def.seed,
-        ))
+        if let Some(migration) = &def.migration {
+            if def.population.is_none() || def.budget.is_none() {
+                return Err("migration requires [population] and [budget]".into());
+            }
+            migration.validate()?;
+            for n in &mut def.nations {
+                n.relocation_grant = Some(PermitFee::initial(&migration.grant));
+            }
+        }
+        let scenario = Self {
+            map,
+            material: def.material,
+            permit_fee: def.permit_fee,
+            housing: def.housing,
+            towns,
+            population: def.population,
+            zoning: def.zoning,
+            budget: def.budget,
+            public_works: def.public_works,
+            business: def.business,
+            trade: def.trade,
+            land_value: def.land_value,
+            migration: def.migration,
+            milestones: def.milestones,
+            opening: Default::default(),
+        };
+        scenario.validate_milestones()?;
+        Ok((scenario, def.nations, def.seed))
     }
 }

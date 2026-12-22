@@ -684,6 +684,34 @@ mod tests {
     }
 
     #[test]
+    fn a_locked_hospital_and_grant_are_rejected_with_a_reason() {
+        use crate::tools::Tool;
+        use game_core::grid::Cell;
+        let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let mut live = Live::new(make, None).unwrap();
+        let nation = live.snapshot().nations()[0];
+        let cell = Cell::new(71, 120).unwrap();
+        let hospital = Tool::Hospital.command(nation, Tool::Hospital.area(cell, cell));
+        live.submit(hospital).unwrap();
+        live.submit(Command::SetRelocationGrant {
+            nation,
+            grant_minor: 1_000,
+        })
+        .unwrap();
+        run_to(&mut live, 2);
+        for r in live.requests() {
+            assert_eq!(r.status, Status::Rejected(Rejection::Locked));
+        }
+        assert!(
+            live.snapshot()
+                .nation(nation)
+                .unwrap()
+                .public_project
+                .is_none()
+        );
+    }
+
+    #[test]
     fn zone_tools_plan_shops_and_industry() {
         use crate::tools::Tool;
         use game_core::grid::{Cell, CellUse};

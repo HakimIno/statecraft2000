@@ -148,7 +148,8 @@ impl Simulation {
     }
 
     /// Monthly, after the budget: prices rise while stock is short and fall
-    /// while it covers more than twice the target. Without use they hold.
+    /// while it covers more than twice the target. Stock nobody has used for
+    /// a year is a glut too: a price held there would keep builders away for good.
     pub(super) fn post_prices(&mut self) {
         let (Some(rules), Some(business)) = (&self.scenario.trade, &self.scenario.business) else {
             return;
@@ -162,9 +163,6 @@ impl Simulation {
                 continue;
             };
             let used = u128::from(b.material_use.iter().sum::<u64>());
-            if used == 0 {
-                continue;
-            }
             let step = (u128::from(price) * u128::from(rules.price_step_ppm) / u128::from(PPM))
                 .max(1) as u64;
             let next = if stock < target * used {

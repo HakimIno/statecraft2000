@@ -1,7 +1,7 @@
 # Public works
 
 The [public works module](../../crates/simulation/src/public_works.rs) builds
-roads and clinics for the treasury through the construction lifecycle. See
+roads, clinics and hospitals for the treasury through the construction lifecycle. See
 [ADR 0017](../adr/0017-budget-and-public-works.md). It runs only when the
 scenario has a `[public_works]` table, which needs `[zoning]` and `[budget]`.
 
@@ -10,7 +10,7 @@ scenario has a `[public_works]` table, which needs `[zoning]` and `[budget]`.
 | Owner | Construction for the public project and clinics. World for road works cells. |
 | Reads | Territory, land use, opening lots, buildings, both projects, workers, material stock, treasury, crisis count. |
 | Writes | The public project, clinics, treasury, supplier, stock, households (wages at completion), land use, road cell counts, the developer's candidate index. |
-| Commands | `BuildRoad` becomes a project. `BuildService` builds a clinic. |
+| Commands | `BuildRoad` becomes a project. `BuildService` builds a clinic or a hospital. |
 | Facts | `WorksStarted`, then `WorksCompleted` at the due tick. |
 | Cadence | Start at command execution. Completion every tick after housing, in request ID order. |
 | Invariant | One public project per nation. Its cells and crew stay reserved until it finishes. The map's money total never changes. |
@@ -27,7 +27,7 @@ administration cost applies. At the due tick the wages go to households.
 | Work | Cost | Duration |
 | --- | --- | --- |
 | Road | Per new cell: `road_material_per_cell` units at the material price plus `road_wage_per_cell_minor` | `road_ticks_per_cell` per new cell |
-| Clinic | `material_units` at the material price plus `wage_minor` | `duration_ticks` |
+| Clinic or hospital | Its `material_units` at the material price plus its `wage_minor` | Its `duration_ticks` |
 
 `BuildRoad` keeps its step 11 checks, then reserves the new cells as
 `RoadWorks`. Works cells cannot be zoned, built on or used to reach a lot.
@@ -35,20 +35,24 @@ They become road at completion, which adds them to road upkeep and re-checks
 the lots beside them. Without `[public_works]`, roads are still built at
 once for `road_cell_minor` per cell.
 
-`BuildService { nation, cell }` needs an owned, buildable cell that a road
+`BuildService { nation, service, cell }` needs an owned, buildable cell that a road
 reaches. It may not be a road, road works, an opening lot, a building, the
-developer's project or another clinic. A clinic site may be zoned; the
+developer's project, a clinic or a hospital. The site may be zoned; the
 developer then skips it.
 
-Refusals are checked in this order: authority, site
+A hospital needs a `hospital` table. A [milestone](goals.md) may lock it.
+
+Refusals are checked in this order: authority, `Locked`, site
 (`NoEligibleSite`, `Occupied`, `NotConnected`), then `AlreadyPending`,
 `InsufficientWorkers`, `InsufficientMaterials` and `InsufficientFunds`.
 
-## Clinics
+## Clinics and hospitals
 
-Each clinic serves `capacity` residents. Coverage is served residents over all
+Each clinic or hospital serves its `capacity` of residents. In `term_2000.toml`
+a hospital serves as many as four clinics, for three quarters of their staff
+cost and on one lot. Coverage is served residents over all
 residents, at most one. The monthly [budget](budget.md) pays `staff_minor`
-per clinic from the treasury to households after road upkeep. Unpaid staff
+per building from the treasury to households after road upkeep. Unpaid staff
 counts as a crisis month. While the nation is in crisis, coverage is zero.
 
 [Population](population.md) scales every death rate by
@@ -77,5 +81,6 @@ million instead of 87 million.
 - checkpoint replay with tamper detection
 - invalid definitions
 
+[Goal tests](../../crates/simulation/tests/goals.rs) cover the hospital.
 [Zoning tests](../../crates/simulation/tests/zoning.rs) cover a road's start,
 reserved cells and completion.

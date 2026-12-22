@@ -83,6 +83,7 @@ fn a_clinic_adds_its_bonus_within_its_radius() {
     order(
         &mut sim,
         Command::BuildService {
+            service: game_core::commands::Service::Clinic,
             nation: home(),
             cell: cell(71, 120),
         },

@@ -442,8 +442,16 @@ fn capture_all(
             far_detail: review.params().detail == scene::Detail::Far,
             gpu_bytes: renderer.gpu_bytes(),
         };
-        let labels = nation_labels(review.snapshot(), &camera, &palette, data.home);
-        let input = data.input(&review, live.as_ref(), false, None, debug, None, &labels);
+        let overlay_data = map_overlay(review.snapshot(), &camera, &palette, data.home);
+        let input = data.input(
+            &review,
+            live.as_ref(),
+            false,
+            None,
+            debug,
+            None,
+            &overlay_data,
+        );
         let pixels = render::capture(&device, &queue, &mut renderer, &camera, |view| {
             if panel {
                 overlay.paint(
@@ -475,24 +483,30 @@ struct PanelData {
     report: Option<simulation::TermReport>,
 }
 
-/// Each nation's name, score and rank over its town, at national scale only.
-fn nation_labels(
+/// Fewer movers than this in a year draw no arrow.
+const FLOW_RESIDENTS: u32 = 10;
+
+/// Each nation's name, score and rank over its town, and who moved between
+/// them in the last year, at national scale only.
+fn map_overlay(
     snapshot: &Snapshot,
     camera: &Camera,
     palette: &Palette,
     player: Option<NationId>,
-) -> Vec<ui::MapLabel> {
+) -> ui::MapOverlay {
+    let mut overlay = ui::MapOverlay::default();
     if camera.metres_per_pixel() < LABEL_METRES_PER_PIXEL {
-        return Vec::new();
+        return overlay;
     }
     let scores = snapshot.scores();
     let (w, h) = camera.viewport();
     let to_srgb = |c: f32| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
-    snapshot
+    // Window position and tint of every town in view.
+    let towns: Vec<_> = snapshot
         .nations()
         .iter()
         .enumerate()
-        .filter_map(|(i, &id)| {
+        .map(|(i, &id)| {
             if snapshot.town(id).is_none_or(|t| t.is_empty()) {
                 return None;
             }
@@ -500,26 +514,46 @@ fn nation_labels(
             if x < camera.left_inset() || x > w as f32 || !(0.0..=h as f32).contains(&y) {
                 return None;
             }
-            let player = Some(id) == player;
-            let mut text = format!("Nation {}", id.get());
-            if player {
-                text += " (you)";
-            }
-            if let Some(s) = scores.map(|s| s[i]) {
-                text += &format!(" · {} · rank {}", simulation::points(s.index_ppm), s.rank);
-            }
             let [r, g, b, _] = palette.resolve(scene::VisualKey::Land {
                 palette: i as u8,
                 buildable: true,
             });
-            Some(ui::MapLabel {
-                at: [x, y],
-                text,
-                color: egui::Color32::from_rgb(to_srgb(r), to_srgb(g), to_srgb(b)),
-                player,
-            })
+            let color = egui::Color32::from_rgb(to_srgb(r), to_srgb(g), to_srgb(b));
+            Some(([x, y], color))
         })
-        .collect()
+        .collect();
+    for (i, &id) in snapshot.nations().iter().enumerate() {
+        let Some((at, color)) = towns[i] else {
+            continue;
+        };
+        let player = Some(id) == player;
+        let mut text = format!("Nation {}", id.get());
+        if player {
+            text += " (you)";
+        }
+        if let Some(s) = scores.map(|s| s[i]) {
+            text += &format!(" · {} · rank {}", simulation::points(s.index_ppm), s.rank);
+        }
+        overlay.labels.push(ui::MapLabel {
+            at,
+            text,
+            color,
+            player,
+        });
+        for (origin, residents) in snapshot.moved_in(id).into_iter().enumerate() {
+            if residents >= FLOW_RESIDENTS
+                && let Some((from, color)) = towns[origin]
+            {
+                overlay.flows.push(ui::MapFlow {
+                    from,
+                    to: at,
+                    residents,
+                    color,
+                });
+            }
+        }
+    }
+    overlay
 }
 
 /// The live player's nation, or the first nation in review mode.
@@ -556,7 +590,7 @@ impl PanelData {
         tool: Option<Tool>,
         debug: ui::DebugStats,
         menu: Option<&'a Menu>,
-        labels: &'a [ui::MapLabel],
+        overlay: &'a ui::MapOverlay,
     ) -> ui::PanelInput<'a> {
         ui::PanelInput {
             debug,
@@ -585,7 +619,7 @@ impl PanelData {
             report: self.report.as_ref(),
             slots: menu.map(Menu::slots),
             message: menu.and_then(Menu::message),
-            labels,
+            overlay,
         }
     }
 }
@@ -1047,7 +1081,7 @@ impl App {
         debug.chunks = review.params().chunks.len();
         debug.far_detail = review.params().detail == scene::Detail::Far;
         debug.gpu_bytes = gfx.renderer.gpu_bytes();
-        let labels = nation_labels(review.snapshot(), camera, palette, data.home);
+        let overlay_data = map_overlay(review.snapshot(), camera, palette, data.home);
         let input = data.input(
             review,
             live.as_ref(),
@@ -1055,7 +1089,7 @@ impl App {
             *tool,
             *debug,
             menu.as_ref(),
-            &labels,
+            &overlay_data,
         );
         let size = [gfx.config.width, gfx.config.height];
         let (state, window) = (&mut gfx.egui_state, &gfx.window);
@@ -1097,6 +1131,12 @@ impl App {
                         rate_ppm,
                     })
                 }
+                ui::Action::SubmitGrant(grant_minor) => self.submit_governor(|nation| {
+                    game_core::commands::Command::SetRelocationGrant {
+                        nation,
+                        grant_minor,
+                    }
+                }),
                 ui::Action::Borrow(amount_minor) => {
                     self.submit_governor(|nation| game_core::commands::Command::Borrow {
                         nation,

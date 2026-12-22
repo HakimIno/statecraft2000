@@ -46,12 +46,17 @@ has a `[population]` table:
    most vacant jobs, ties to the lower ID. Each nation takes no more than its
    room: vacant homes, limited by vacant jobs for the migrants' adults. The
    rest leave the map.
-5. **Arrivals.** Each nation draws a yearly share of its remaining room from
+5. **Moves by living standard.** With a `[migration]` table, households also
+   leave for the nation that lives best ([goals and migration](goals.md)).
+6. **Arrivals.** Each nation draws a yearly share of its remaining room from
    abroad. With a [budget](budget.md), the share falls in proportion to the
    income tax rate. The yearly share may reach twelve times the room, so all
    of it can arrive within a month ([ADR 0025](../adr/0025-growth-engine.md)).
+   With `[migration]`, fewer come to a nation far behind the best one.
+7. **Milestones.** Nations that have grown enough reach their next
+   [milestone](goals.md).
 
-With [public works](public-works.md), clinic coverage lowers every death rate
+With [public works](public-works.md), health coverage lowers every death rate
 by up to `death_reduction_ppm`.
 
 Migrants carry no cash. Each nation's `demography` records the remainders and

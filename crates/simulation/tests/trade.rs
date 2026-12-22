@@ -1,6 +1,6 @@
 use game_core::{
     NationId,
-    commands::{Fact, Rejection, Sector},
+    commands::{ActorId, Command, Fact, Rejection, Request, Sector},
 };
 use simulation::{BUDGET_INTERVAL, DeveloperDecision, Simulation, Snapshot, TERM_SCENARIO};
 
@@ -128,7 +128,7 @@ fn nothing_is_built_when_the_whole_map_lacks_material() {
 }
 
 #[test]
-fn prices_rise_when_short_fall_in_glut_and_hold_without_use() {
+fn prices_rise_when_short_and_fall_in_glut() {
     // Nation 1 runs out at once: far short of cover. Nation 2 holds ten
     // times its opening stock, far more than 120 months of use.
     let text = with_stock(50).replacen(
@@ -153,6 +153,44 @@ fn prices_rise_when_short_fall_in_glut_and_hold_without_use() {
     // Without trade there is no posted price.
     let plain = Simulation::new(42).snapshot();
     assert_eq!(plain.view_for(None).nations[0].material_price_minor, None);
+}
+
+/// A price that held while nothing was built kept projects below their
+/// margin, so nothing was ever built again.
+#[test]
+fn an_unused_stock_gets_cheaper_until_building_pays_again() {
+    // Nation 1 opens short of material with a prohibitive permit fee, so its
+    // price climbs on the first projects and then nobody buys.
+    let mut sim = Simulation::from_toml(&with_stock(150), None).unwrap();
+    let governor = ActorId(101.try_into().unwrap());
+    let request = Request {
+        sequence: 1,
+        execute_at: sim.snapshot().tick().next().unwrap(),
+        command: Command::SetPermitFee {
+            nation: nation(1),
+            fee_minor: 50_000,
+        },
+    };
+    sim.submit(governor, request).unwrap();
+    let used = |sim: &Simulation| -> u64 {
+        let b = sim.snapshot().nation(nation(1)).unwrap().budget.unwrap();
+        b.material_use.iter().sum()
+    };
+    run_to(&mut sim, 6 * BUDGET_INTERVAL.get());
+    while used(&sim) > 0 {
+        sim.step().unwrap();
+    }
+    let (idle_since, price) = (
+        sim.snapshot().tick().get(),
+        sim.snapshot().material_price(nation(1)),
+    );
+    let floor = sim.snapshot().trade_rules().unwrap().min_price_minor;
+    assert!(price > floor, "{price}");
+    assert!(units(&sim.snapshot(), 1) > 0);
+    run_to(&mut sim, idle_since + 12 * BUDGET_INTERVAL.get());
+    let later = sim.snapshot().material_price(nation(1));
+    assert_eq!(used(&sim), 0);
+    assert!(later < price, "{later} after {price}");
 }
 
 #[test]

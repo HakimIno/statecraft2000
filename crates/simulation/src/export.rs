@@ -4,8 +4,8 @@ use crate::{DeveloperDecision, Nation, Snapshot};
 use game_core::{
     commands::ActorId,
     view::{
-        BudgetView, BuiltState, BuiltView, DemandView, DeveloperView, NationView, PendingFeeView,
-        PrivateBudget, PrivateNation, RateView, ScoreView, View,
+        BudgetView, BuiltState, BuiltView, DemandView, DeveloperView, MigrationView, MovedIn,
+        NationView, PendingFeeView, PrivateBudget, PrivateNation, RateView, ScoreView, View,
     },
 };
 
@@ -47,6 +47,7 @@ impl Snapshot {
                     n,
                     scores.map(|s| s[i]),
                     self.demand(n.id),
+                    self.migration_view(n),
                     governs.then(|| Private {
                         developer: self.decisions[i],
                         business: self
@@ -87,6 +88,7 @@ impl Snapshot {
                     owner: n.id,
                     cell: c.cell,
                     state: BuiltState::Clinic {
+                        service: c.service,
                         completed_at: c.completed_at,
                         capacity: c.capacity,
                     },
@@ -140,6 +142,20 @@ impl Snapshot {
 }
 
 impl Snapshot {
+    fn migration_view(&self, n: &Nation) -> Option<MigrationView> {
+        Some(MigrationView {
+            living_standard_minor: self.living_standard(n.id)?,
+            grant_minor: n.relocation_grant.map_or(0, |g| g.active_minor),
+            moved_in: self
+                .nations()
+                .iter()
+                .zip(self.moved_in(n.id))
+                .filter(|&(_, residents)| residents > 0)
+                .map(|(&from, residents)| MovedIn { from, residents })
+                .collect(),
+        })
+    }
+
     /// What the nation's developers would build for now. Present when the
     /// scenario has private housing. Sectors read zero without firms.
     pub fn demand(&self, id: game_core::NationId) -> Option<DemandView> {
@@ -158,6 +174,7 @@ fn nation_view(
     n: &Nation,
     score: Option<ScoreView>,
     demand: Option<DemandView>,
+    migration: Option<MigrationView>,
     private: Option<Private>,
 ) -> NationView {
     let fee = n.permit_fee;
@@ -190,6 +207,8 @@ fn nation_view(
         }),
         score,
         demand,
+        milestones: n.milestones.clone(),
+        migration,
         private: private.map(|p| PrivateNation {
             treasury_minor: n.treasury_minor,
             administration_minor: n.administration_minor,
@@ -209,6 +228,7 @@ fn nation_view(
             }),
             business: p.business.map(|d| d.map(|d| d.map(developer_view))),
             public_works_busy: n.public_project.is_some(),
+            grant: n.relocation_grant.as_ref().map(rate_view),
         }),
     }
 }

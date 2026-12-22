@@ -20,7 +20,9 @@ submits a gameplay command or emits a gameplay event.
   and ticks above 1,728,000 (24 simulated hours at 20 Hz) to bound replay work.
   The limit applies to v1 checkpoints. No migration or cross-platform guarantee.
   Ruleset 2 stores lists of housing and workplace projects
-  ([ADR 0024](../adr/0024-growth-loop.md)); ruleset 1 saves are refused.
+  ([ADR 0024](../adr/0024-growth-loop.md)). Ruleset 3 adds milestones, the
+  relocation grant and a year of moves between nations
+  ([ADR 0027](../adr/0027-goals-and-rivals.md)). Older saves are refused.
 
 ## Restoring
 

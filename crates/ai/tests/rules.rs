@@ -2,7 +2,7 @@
 use ai::{Static, decide};
 use game_core::{
     NationId, Tick,
-    commands::{ActorId, Command, Rejection, Tax, Zone},
+    commands::{ActorId, Command, Rejection, Service, Tax, Zone},
     grid::Cell,
     view::{DeveloperView, View},
 };
@@ -246,6 +246,61 @@ fn a_clinic_needs_low_coverage_a_free_crew_and_a_year_of_reserves() {
             .iter()
             .any(|c| matches!(c, Command::BuildService { .. }))
     );
+}
+
+#[test]
+fn a_hospital_replaces_the_clinic_once_unlocked_and_affordable() {
+    let (rules, mut view) = setup();
+    let built = |view: &View| {
+        run(&rules, view).into_iter().find_map(|c| match c {
+            Command::BuildService { service, .. } => Some(service),
+            _ => None,
+        })
+    };
+    nation(&mut view).coverage_ppm = 0;
+    nation(&mut view).private.as_mut().unwrap().treasury_minor = 6_000_000;
+    assert_eq!(built(&view), Some(Service::Clinic), "before the milestone");
+    nation(&mut view).milestones = vec![Tick::ZERO];
+    assert_eq!(built(&view), Some(Service::Hospital));
+    // Enough for a clinic and a year of its staff, not for a hospital's.
+    nation(&mut view).private.as_mut().unwrap().treasury_minor = 2_350_000;
+    assert_eq!(built(&view), Some(Service::Clinic));
+}
+
+#[test]
+fn the_relocation_grant_rises_with_reserves_and_stops_without_them() {
+    let (rules, mut view) = setup();
+    let grants = |view: &View| -> Vec<u64> {
+        run(&rules, view)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::SetRelocationGrant { grant_minor, .. } => Some(grant_minor),
+                _ => None,
+            })
+            .collect()
+    };
+    nation(&mut view).private.as_mut().unwrap().treasury_minor = 1_300_000;
+    assert_eq!(grants(&view), [], "before the milestone");
+    nation(&mut view).milestones = vec![Tick::ZERO; 2];
+    assert_eq!(grants(&view), [1_000]);
+    let set = |view: &mut View, grant: u64, treasury: u64| {
+        let n = nation(view);
+        n.migration.as_mut().unwrap().grant_minor = grant;
+        n.private.as_mut().unwrap().treasury_minor = treasury;
+    };
+    set(&mut view, 3_000, 1_300_000);
+    assert_eq!(grants(&view), [], "at the largest grant");
+    set(&mut view, 2_000, 800_000);
+    assert_eq!(grants(&view), [], "eight months holds");
+    set(&mut view, 2_000, 0);
+    let p = nation(&mut view).private.as_mut().unwrap();
+    // Borrowing would refill the treasury first.
+    p.budget.as_mut().unwrap().debt_ceiling_minor = 0;
+    p.treasury_minor = 200_000;
+    assert_eq!(grants(&view), [0]);
+    let p = nation(&mut view).private.as_mut().unwrap();
+    p.grant.as_mut().unwrap().pending = Some((0, Tick::ZERO));
+    assert_eq!(grants(&view), [], "one change at a time");
 }
 
 #[test]

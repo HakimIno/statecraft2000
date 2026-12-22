@@ -87,6 +87,35 @@ fn zoning_nations_double_while_an_idle_one_waits_for_land() {
     );
 }
 
+/// Step 20: a nation nobody governs falls behind its rivals and loses people
+/// to them, but does not empty.
+#[test]
+fn an_idle_nation_loses_people_to_governed_rivals() {
+    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let home = sim.snapshot().nations()[0];
+    let opening = sim.snapshot().nation(home).unwrap().residents;
+    let mut driver = Driver::all(&sim);
+    let governor = sim.snapshot().nation(home).unwrap().governor.unwrap();
+    driver.release(ActorId(governor)).unwrap();
+    finish_term(&mut sim, &mut driver).unwrap();
+    let s = sim.snapshot();
+    let report = simulation::TermReport::new(&s).unwrap();
+    let (last, rivals) = report.nations.split_last().unwrap();
+    assert_eq!(last.id, home, "{report}");
+    assert!(last.score.index_ppm + 50_000 < rivals[2].score.index_ppm);
+    let [came, left] = last.moved;
+    assert!(left > came + u64::from(opening) / 4, "{came} {left}");
+    let residents = s.nation(home).unwrap().residents;
+    assert!(
+        residents > opening / 2 && residents < opening * 11 / 10,
+        "{residents}"
+    );
+    // Governed nations reach the milestones that unlock something.
+    for r in rivals {
+        assert!(s.nation(r.id).unwrap().milestones.len() >= 2, "{report}");
+    }
+}
+
 #[test]
 fn ai_terms_repeat_exactly_and_resume_from_a_checkpoint() {
     let (a, _) = run_term(TERM_SCENARIO, Some(7)).unwrap();

@@ -1,6 +1,6 @@
 use game_core::{
     NationId,
-    commands::{ActorId, Command, Fact, Rejection, Request, Work, Zone},
+    commands::{ActorId, Command, Fact, Rejection, Request, Service, Work, Zone},
     grid::{Cell, CellUse},
 };
 use simulation::{BUDGET_INTERVAL, Simulation, Snapshot, StructureState, TERM_SCENARIO};
@@ -42,6 +42,7 @@ fn run_to(sim: &mut Simulation, tick: u64) {
 fn clinic(x: u32, z: u32) -> Command {
     Command::BuildService {
         nation: home(),
+        service: Service::Clinic,
         cell: cell(x, z),
     }
 }
@@ -87,7 +88,8 @@ fn a_clinic_is_funded_built_staffed_and_serves_residents() {
     sim.step().unwrap();
     assert_eq!(outcome(&sim, c), Ok(()));
     let started = sim.snapshot().tick().get();
-    let work = Work::Clinic {
+    let work = Work::Service {
+        service: Service::Clinic,
         cell: cell(SITE.0, SITE.1),
     };
     let facts: Vec<_> = sim.events().iter().map(|e| e.fact).collect();

@@ -82,7 +82,8 @@ impl Simulation {
             | Command::SetTaxRate { nation, .. }
             | Command::Borrow { nation, .. }
             | Command::Repay { nation, .. }
-            | Command::BuildService { nation, .. } => self.governor_slot(actor, nation)?,
+            | Command::BuildService { nation, .. }
+            | Command::SetRelocationGrant { nation, .. } => self.governor_slot(actor, nation)?,
             Command::ProposeHousing { nation, .. } => self.developer_slot(actor, nation)?,
             Command::ProposeWorkplace { nation, .. } => self.business_slot(actor, nation)?,
         };
@@ -214,9 +215,15 @@ impl Simulation {
                     nation,
                     amount_minor,
                 } => self.repay(tick, id, nation, amount_minor),
-                Command::BuildService { nation, cell } => {
-                    self.build_service(tick, id, nation, cell)
-                }
+                Command::BuildService {
+                    nation,
+                    service,
+                    cell,
+                } => self.build_service(tick, id, nation, service, cell),
+                Command::SetRelocationGrant {
+                    nation,
+                    grant_minor,
+                } => self.set_relocation_grant(tick, id, nation, grant_minor),
             };
             self.commands
                 .records

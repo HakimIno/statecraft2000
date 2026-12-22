@@ -3,7 +3,7 @@
 //! structures come from the scenario document, not from views.
 use crate::{
     NationId, Tick,
-    commands::{Rejection, RequestId},
+    commands::{Rejection, RequestId, Service},
     grid::{Cell, CellUse},
 };
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,7 @@ pub struct NationView {
     pub workplaces: u32,
     /// The posted material price, present with trade.
     pub material_price_minor: Option<u64>,
+    /// Clinics and hospitals.
     pub clinics: u32,
     /// Residents a working clinic serves, over all residents, at most a million.
     pub coverage_ppm: u64,
@@ -68,7 +69,31 @@ pub struct NationView {
     pub score: Option<ScoreView>,
     /// Present when the scenario has private housing.
     pub demand: Option<DemandView>,
+    /// When the nation reached each of the scenario's milestones, in order.
+    pub milestones: Vec<Tick>,
+    /// Present when the scenario has migration between nations.
+    pub migration: Option<MigrationView>,
     pub private: Option<PrivateNation>,
+}
+
+/// How attractive a nation is to households elsewhere, and who came.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MigrationView {
+    /// Monthly pay after income tax per household, raised by public health
+    /// and the grant on offer. Households move toward a higher one.
+    pub living_standard_minor: u64,
+    pub grant_minor: u64,
+    /// Residents who moved in from each other nation over the last 12
+    /// months, by nation ID. Nations nobody came from are left out.
+    pub moved_in: Vec<MovedIn>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MovedIn {
+    pub from: NationId,
+    pub residents: u32,
 }
 
 /// What private developers would build for now, before land, labour and
@@ -86,9 +111,10 @@ pub struct DemandView {
 }
 
 /// The term score, public by design. Components are 500,000 at the nation's
-/// opening value and a million at twice it. Finances stop at 500,000: only a
-/// shortfall below the opening treasury moves them. The index is the mean,
-/// zero once the nation's term has ended.
+/// opening value. Homes and jobs reach a million at three times it, income
+/// per household 40% above it. Finances stop at 500,000: only a shortfall
+/// below the opening treasury moves them. The index is the mean, zero once
+/// the nation's term has ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScoreView {
@@ -153,8 +179,10 @@ pub struct PrivateNation {
     pub budget: Option<PrivateBudget>,
     /// The business developer's last decisions: industry, then commerce.
     pub business: Option<[Option<DeveloperView>; 2]>,
-    /// A road or clinic project is under way.
+    /// A road, clinic or hospital project is under way.
     pub public_works_busy: bool,
+    /// Relocation grant scheduling, with migration.
+    pub grant: Option<RateView>,
 }
 
 /// The governor's own ledger for the month just closed, and tax scheduling.
@@ -208,6 +236,7 @@ pub enum BuiltState {
         slots: u32,
     },
     Clinic {
+        service: Service,
         completed_at: Tick,
         capacity: u32,
     },

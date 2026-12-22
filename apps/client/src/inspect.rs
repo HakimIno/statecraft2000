@@ -3,7 +3,7 @@
 use crate::format::{date, days, grouped};
 use crate::governor::{Kind, zone_status};
 use game_core::{
-    commands::Sector,
+    commands::{Sector, Service},
     grid::{Cell, CellUse},
 };
 use simulation::{DeveloperDecision, LandValue, Snapshot, StructureId, StructureState};
@@ -91,10 +91,15 @@ pub fn summary(snapshot: &Snapshot, cell: Cell) -> String {
             date(completed_at)
         ),
         StructureState::Clinic {
+            service,
             completed_at,
             capacity,
         } => format!(
-            "Clinic serving {} residents · opened {}",
+            "{} serving {} residents · opened {}",
+            match service {
+                Service::Clinic => "Clinic",
+                Service::Hospital => "Hospital",
+            },
             grouped(u64::from(capacity)),
             date(completed_at)
         ),
@@ -184,10 +189,12 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
                     completed_at.get()
                 ),
                 StructureState::Clinic {
+                    service,
                     completed_at,
                     capacity,
                 } => format!(
-                    " | clinic opened at tick {} | serves {capacity} residents | {id}",
+                    " | {} opened at tick {} | serves {capacity} residents | {id}",
+                    crate::ui::service_name(service),
                     completed_at.get()
                 ),
             });

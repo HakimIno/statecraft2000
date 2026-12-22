@@ -6,7 +6,7 @@
 use game_core::{
     Tick,
     calendar::{Date, TERM_END},
-    commands::{ActorId, Command, Request, Tax, Zone},
+    commands::{ActorId, Command, Request, Service, Tax, Zone},
     grid::Cell,
 };
 use simulation::{Simulation, TERM_SCENARIO};
@@ -136,6 +136,7 @@ fn main() {
                 execute_at: s.tick().next().unwrap(),
                 command: Command::BuildService {
                     nation: home,
+                    service: Service::Clinic,
                     cell: game_core::grid::Cell::new(71 + ordered, 120).unwrap(),
                 },
             };

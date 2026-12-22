@@ -15,13 +15,14 @@ and source link when a system acquires implementation details worth documenting.
 | Accounts, resource flows, activity | [Economy](agents/ECONOMY.md) | [Accounting](contracts/STATE_OWNERSHIP.md) |
 | Taxes, monthly money cycle, debt, fiscal crisis | [Economy](agents/ECONOMY.md), [Policy](agents/POLICY.md) | [Budget](systems/budget.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
 | Firms, workplaces, commercial and industrial zones, material production | [Economy](agents/ECONOMY.md), [Construction](agents/CONSTRUCTION.md) | [Firms](systems/business.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
-| Road projects, clinics, health coverage | [Economy](agents/ECONOMY.md), [Policy](agents/POLICY.md) | [Public works](systems/public-works.md), [commands](contracts/COMMANDS.md) |
+| Road projects, clinics, hospitals, health coverage | [Economy](agents/ECONOMY.md), [Policy](agents/POLICY.md) | [Public works](systems/public-works.md), [commands](contracts/COMMANDS.md) |
 | Cohorts, employment, housing demand, calendar | [Population](agents/POPULATION.md) | [Population](systems/population.md), [owners](contracts/STATE_OWNERSHIP.md) |
 | Government permissions and policy timing | [Policy](agents/POLICY.md) | [Permit fee](systems/policy.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
 | Development rights, project lifecycle | [Construction](agents/CONSTRUCTION.md) | [Housing](systems/construction.md), [owners](contracts/STATE_OWNERSHIP.md), [events](contracts/EVENTS.md) |
 | Developer choices and future planners | [Game AI](agents/GAME_AI.md) | [Investment](systems/construction.md), [commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
 | Land value of home lots, site ranking by location | [Construction](agents/CONSTRUCTION.md), [Simulation](agents/SIMULATION.md) | [Land value](systems/land-value.md), [roads and zones](systems/land-use.md), [housing](systems/construction.md) |
 | Parallel projects, published demand, demand bars | [Construction](agents/CONSTRUCTION.md), [Graphics](agents/GRAPHICS.md) | [Growth loop](adr/0024-growth-loop.md), [growth engine](adr/0025-growth-engine.md), [housing](systems/construction.md), [firms](systems/business.md) |
+| Milestones, unlocks, living standard, migration between nations, relocation grant | [Population](agents/POPULATION.md), [Policy](agents/POLICY.md) | [Goals and migration](systems/goals.md), [population](systems/population.md), [commands](contracts/COMMANDS.md) |
 | Score, warnings, end-of-term report | [QA](agents/QA.md), [Graphics](agents/GRAPHICS.md) | [Game frame](systems/game-frame.md), [views](contracts/EVENTS.md) |
 | AI governors for nations without a player | [Game AI](agents/GAME_AI.md) | [AI governors](systems/ai.md), [commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
 | Future units and logistics | [Military](agents/MILITARY.md) | [Vision](VISION.md), [order](contracts/SIMULATION_ORDER.md) |
@@ -63,3 +64,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0024 • Growth loop: parallel projects and published demand](adr/0024-growth-loop.md)
 - [0025 • Growth engine: jobs ahead of workers, faster arrivals](adr/0025-growth-engine.md)
 - [0026 • Land value: homes are worth more near jobs and clinics](adr/0026-land-value.md)
+- [0027 • Goals and rivals: a wider score, milestones and migration by living standard](adr/0027-goals-and-rivals.md)

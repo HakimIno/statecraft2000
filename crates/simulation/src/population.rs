@@ -116,6 +116,8 @@ pub struct Carries {
     senior_deaths: u64,
     departures: u64,
     immigration: u64,
+    #[serde(default)]
+    relocation: u64,
 }
 
 /// Cumulative flows since tick zero. Residents always equal the opening
@@ -137,6 +139,17 @@ pub struct Vital {
 pub struct Demography {
     pub carries: Carries,
     pub vital: Vital,
+    /// Residents who moved in from each nation slot in each of the last 12
+    /// months, oldest first.
+    #[serde(default)]
+    pub moved_in: [[u32; 4]; MONTHS_PER_YEAR as usize],
+}
+
+impl Demography {
+    /// Residents who moved in from each nation, in nation order.
+    pub fn moved_in_last_year(&self) -> [u32; 4] {
+        std::array::from_fn(|from| self.moved_in.iter().map(|month| month[from]).sum())
+    }
 }
 
 /// One month's share of `base × ppm` per year, carrying the remainder.
@@ -241,7 +254,7 @@ impl PopulationRules {
     }
 
     /// Households a nation can take: vacant homes and vacant jobs for their adults.
-    fn room(&self, n: &Nation) -> u32 {
+    pub(crate) fn room(&self, n: &Nation) -> u32 {
         n.vacant_slots()
             .min(n.vacant_jobs() / self.migrant_household.adults)
     }
@@ -251,7 +264,7 @@ impl PopulationRules {
         (households * m.adults, households * m.children)
     }
 
-    fn remove(&self, i: usize, n: &mut Nation, households: u32) {
+    pub(crate) fn remove(&self, i: usize, n: &mut Nation, households: u32) {
         let (adults, children) = self.people(households);
         n.children -= children;
         n.residents -= adults + children;
@@ -263,6 +276,32 @@ impl PopulationRules {
         n.children += children;
         n.residents += adults + children;
         self.derive(i, n);
+    }
+
+    /// Households that leave `n` this month at a yearly rate.
+    pub(crate) fn relocating(&self, n: &mut Nation, yearly_ppm: u64) -> u32 {
+        let mut d = n.demography.expect("enabled with the rules");
+        let moving = take(&mut d.carries.relocation, n.households, yearly_ppm);
+        n.demography = Some(d);
+        self.leavers(n, moving)
+    }
+
+    /// Households already removed from `origin` join `dest`.
+    pub(crate) fn settle(
+        &self,
+        nations: &mut [Nation; 4],
+        origin: usize,
+        dest: usize,
+        households: u32,
+    ) {
+        self.add(dest, &mut nations[dest], households);
+        let (adults, children) = self.people(households);
+        let people = adults + children;
+        let left = nations[origin].demography.as_mut().expect("enabled");
+        left.vital.left_for_nations += u64::from(people);
+        let joined = nations[dest].demography.as_mut().expect("enabled");
+        joined.vital.arrived_from_nations += u64::from(people);
+        joined.moved_in[MONTHS_PER_YEAR as usize - 1][origin] += people;
     }
 
     /// Households that vacant jobs would bring if homes existed, beyond vacant homes.
@@ -280,16 +319,17 @@ impl PopulationRules {
 }
 
 impl Simulation {
-    /// Demography, then departures, transfers between nations and arrivals from abroad.
+    /// Demography, departures, transfers between nations, relocation by
+    /// living standard, arrivals from abroad, then milestones.
     pub(super) fn advance_population(&mut self, tick: Tick) {
         if !tick.is_due(POPULATION_INTERVAL) {
             return;
         }
-        let Some(rules) = &self.scenario.population else {
+        let scenario = Arc::clone(&self.scenario);
+        let Some(rules) = &scenario.population else {
             return;
         };
-        let reduction = self
-            .scenario
+        let reduction = scenario
             .public_works
             .as_ref()
             .map_or(0, |w| w.clinic.death_reduction_ppm);
@@ -297,6 +337,8 @@ impl Simulation {
         let mut leaving = [0_u32; 4];
         for (i, n) in nations.iter_mut().enumerate() {
             let mut d = n.demography.expect("enabled with the rules");
+            d.moved_in.rotate_left(1);
+            d.moved_in[MONTHS_PER_YEAR as usize - 1] = [0; 4];
             let survival = PPM - n.coverage_ppm() * reduction / PPM;
             rules.age(n, &mut d, survival);
             rules.derive(i, n);
@@ -320,23 +362,15 @@ impl Simulation {
                     .max_by_key(|&j| (nations[j].vacant_jobs(), std::cmp::Reverse(j)));
                 let Some(dest) = best else { break };
                 let moved = remaining.min(rules.room(&nations[dest]));
-                rules.add(dest, &mut nations[dest], moved);
-                let people = {
-                    let (a, c) = rules.people(moved);
-                    u64::from(a + c)
-                };
+                rules.settle(nations, origin, dest, moved);
+                let (adults, children) = rules.people(moved);
                 let d = nations[origin].demography.as_mut().unwrap();
-                d.vital.left_the_map -= people;
-                d.vital.left_for_nations += people;
-                nations[dest]
-                    .demography
-                    .as_mut()
-                    .unwrap()
-                    .vital
-                    .arrived_from_nations += people;
+                d.vital.left_the_map -= u64::from(adults + children);
                 remaining -= moved;
             }
         }
+        let drawn = self.relocate_households();
+        let nations = Arc::make_mut(&mut self.nations);
         for (i, n) in nations.iter_mut().enumerate() {
             let mut d = n.demography.unwrap();
             let room = rules.room(n);
@@ -344,13 +378,15 @@ impl Simulation {
             let kept = n
                 .budget
                 .map_or(PPM, |b| PPM - b.income_tax.active_minor.min(PPM));
-            let ppm = rules.immigration_ppm * kept / PPM;
+            // So does a rival that lives better.
+            let ppm = rules.immigration_ppm * kept / PPM * drawn[i] / PPM;
             let arriving = take(&mut d.carries.immigration, room, ppm).min(room);
             rules.add(i, n, arriving);
             let (a, c) = rules.people(arriving);
             d.vital.arrived_from_abroad += u64::from(a + c);
             n.demography = Some(d);
         }
+        self.reach_milestones(tick);
     }
 }
 

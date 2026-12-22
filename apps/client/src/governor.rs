@@ -1,9 +1,9 @@
 //! Read-only governor summaries derived from a snapshot. No gameplay rules live here.
 use game_core::{
     NationId, Tick,
-    commands::{Rejection, Tax},
+    commands::{Rejection, Service, Tax},
 };
-use simulation::{DeveloperDecision, Snapshot};
+use simulation::{DeveloperDecision, Snapshot, Unlock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectSummary {
@@ -83,11 +83,59 @@ pub struct EconomySummary {
     pub cover_months: Option<u64>,
 }
 
+/// Whether the player may use something a milestone can unlock.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum Access {
+    /// The scenario does not have it.
+    #[default]
+    Absent,
+    /// The milestone that unlocks it and the residents it takes.
+    Locked(String, u64),
+    Open,
+}
+
+/// One population milestone from the player's side.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GoalSummary {
+    pub name: String,
+    pub residents: u64,
+    pub unlocks: Option<&'static str>,
+    pub reached_at: Option<Tick>,
+}
+
+/// One row of the ranking.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RivalSummary {
+    pub id: NationId,
+    pub score: game_core::view::ScoreView,
+    pub residents: u32,
+    /// The last milestone reached.
+    pub milestone: Option<String>,
+    /// What households compare, with migration.
+    pub living_standard_minor: Option<u64>,
+    /// Residents who came from the other nations less those who left for
+    /// them, over the last 12 months.
+    pub net_moved: i64,
+}
+
+/// The relocation grant: active, pending with its tick, and the next change.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GrantSummary {
+    pub active_minor: u64,
+    pub pending: Option<(u64, Tick)>,
+    pub next_change_at: Tick,
+    pub min_minor: u64,
+    pub max_minor: u64,
+    pub administration_minor: u64,
+    pub paid_last_month: u64,
+}
+
 /// The treasury's current project and the clinics it runs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorksSummary {
     pub project: Option<(String, u64, u64)>,
     pub clinics: usize,
+    pub hospitals: usize,
     pub coverage_ppm: u64,
 }
 
@@ -149,8 +197,13 @@ pub struct NationSummary {
     pub budget: Option<BudgetSummary>,
     pub works: Option<WorksSummary>,
     pub economy: Option<EconomySummary>,
-    /// Every nation's score in nation order, with a budget.
-    pub scores: Vec<(NationId, game_core::view::ScoreView)>,
+    /// Every nation by rank, with a budget.
+    pub rivals: Vec<RivalSummary>,
+    /// Population milestones in order.
+    pub goals: Vec<GoalSummary>,
+    pub hospital: Access,
+    pub grant_access: Access,
+    pub grant: Option<GrantSummary>,
     pub warnings: Vec<crate::warnings::Warning>,
 }
 
@@ -200,17 +253,39 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
             })
             .collect(),
         budget: budget_summary(snapshot, nation),
-        scores: snapshot
-            .scores()
-            .map(|s| snapshot.nations().iter().copied().zip(s).collect())
-            .unwrap_or_default(),
+        rivals: rivals(snapshot),
+        goals: snapshot
+            .goals(nation)
+            .iter()
+            .map(|g| GoalSummary {
+                name: g.name.to_owned(),
+                residents: g.residents,
+                unlocks: g.unlocks.map(unlock_name),
+                reached_at: g.reached_at,
+            })
+            .collect(),
+        hospital: access(
+            snapshot,
+            nation,
+            Unlock::Hospital,
+            snapshot
+                .public_works_rules()
+                .is_some_and(|w| w.hospital.is_some()),
+        ),
+        grant_access: access(
+            snapshot,
+            nation,
+            Unlock::RelocationGrant,
+            snapshot.migration_rules().is_some(),
+        ),
+        grant: grant_summary(snapshot, nation),
         warnings: {
             let view = snapshot.view_for(n.governor.map(game_core::commands::ActorId));
             let limit = snapshot.budget_rules().map_or(0, |r| r.crisis_months);
             view.nations
                 .iter()
                 .find(|v| v.id == nation)
-                .map(|v| crate::warnings::warnings(v, tick, limit))
+                .map(|v| crate::warnings::warnings(v, &view.nations, tick, limit))
                 .unwrap_or_default()
         },
         economy: economy_summary(snapshot, nation),
@@ -221,9 +296,13 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
                         "Road, {} cells",
                         game_core::grid::Area::spanning(min, max).cells_len()
                     ),
-                    game_core::commands::Work::Clinic { cell } => {
+                    game_core::commands::Work::Service { service, cell } => {
                         let (x, z) = cell.coordinates();
-                        format!("Clinic at ({x}, {z})")
+                        let name = match service {
+                            Service::Clinic => "Clinic",
+                            Service::Hospital => "Hospital",
+                        };
+                        format!("{name} at ({x}, {z})")
                     }
                 };
                 (
@@ -232,9 +311,80 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
                     p.finish_at.get() - p.started_at.get(),
                 )
             }),
-            clinics: n.clinics.len(),
+            clinics: count(n, Service::Clinic),
+            hospitals: count(n, Service::Hospital),
             coverage_ppm: n.coverage_ppm(),
         }),
+    })
+}
+
+fn count(n: &simulation::Nation, service: Service) -> usize {
+    n.clinics.iter().filter(|c| c.service == service).count()
+}
+
+pub fn unlock_name(what: Unlock) -> &'static str {
+    match what {
+        Unlock::Hospital => "hospitals",
+        Unlock::RelocationGrant => "the relocation grant",
+    }
+}
+
+fn access(snapshot: &Snapshot, nation: NationId, what: Unlock, exists: bool) -> Access {
+    if !exists {
+        return Access::Absent;
+    }
+    if snapshot.unlocked(nation, what) {
+        return Access::Open;
+    }
+    snapshot
+        .goals(nation)
+        .into_iter()
+        .find(|g| g.unlocks == Some(what))
+        .map_or(Access::Open, |g| {
+            Access::Locked(g.name.to_owned(), g.residents)
+        })
+}
+
+fn rivals(snapshot: &Snapshot) -> Vec<RivalSummary> {
+    let Some(scores) = snapshot.scores() else {
+        return Vec::new();
+    };
+    let ids = snapshot.nations();
+    let moved: Vec<[u32; 4]> = ids.iter().map(|&id| snapshot.moved_in(id)).collect();
+    let mut out: Vec<_> = ids
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &id)| {
+            let n = snapshot.nation(id)?;
+            let came: i64 = moved[i].iter().map(|&r| i64::from(r)).sum();
+            let left: i64 = moved.iter().map(|m| i64::from(m[i])).sum();
+            let last = n.milestones.len().checked_sub(1);
+            Some(RivalSummary {
+                id,
+                score: scores[i],
+                residents: n.residents,
+                milestone: last.map(|k| snapshot.milestones()[k].name.clone()),
+                living_standard_minor: snapshot.living_standard(id),
+                net_moved: came - left,
+            })
+        })
+        .collect();
+    out.sort_by_key(|r| r.score.rank);
+    out
+}
+
+fn grant_summary(snapshot: &Snapshot, nation: NationId) -> Option<GrantSummary> {
+    let rules = &snapshot.migration_rules()?.grant;
+    let n = snapshot.nation(nation)?;
+    let g = n.relocation_grant?;
+    Some(GrantSummary {
+        active_minor: g.active_minor,
+        pending: g.pending.map(|p| (p.fee_minor, p.effective_at)),
+        next_change_at: g.next_change_at,
+        min_minor: rules.min_minor,
+        max_minor: rules.max_minor,
+        administration_minor: rules.administration_minor,
+        paid_last_month: n.budget.map_or(0, |b| b.last_month.grants),
     })
 }
 
@@ -439,6 +589,7 @@ pub fn rejection_text(reason: Rejection) -> &'static str {
         Rejection::DebtLimit => "debt would exceed the ceiling",
         Rejection::FiscalCrisis => "no borrowing during a fiscal crisis",
         Rejection::TermEnded => "the term ended in a fiscal crisis",
+        Rejection::Locked => "not unlocked yet: a population milestone opens it",
     }
 }
 
@@ -617,6 +768,45 @@ mod tests {
         // The review fixture has no firms: homes only.
         let plain = summarize(&Simulation::new(42).snapshot(), NationId::new(1).unwrap()).unwrap();
         assert_eq!(plain.demand.len(), 1);
+    }
+
+    #[test]
+    fn goals_lock_what_a_milestone_opens_and_rivals_come_by_rank() {
+        let home = NationId::new(1).unwrap();
+        let run = |text: &str, tick: u64| {
+            let mut sim = Simulation::from_toml(text, None).unwrap();
+            while sim.snapshot().tick().get() < tick {
+                sim.step().unwrap();
+            }
+            summarize(&sim.snapshot(), home).unwrap()
+        };
+        let s = run(simulation::TERM_SCENARIO, 300);
+        assert_eq!(s.goals.len(), 3);
+        assert_eq!(s.goals[0].unlocks, Some("hospitals"));
+        assert_eq!(s.hospital, Access::Locked("Town".into(), 14_400));
+        assert_eq!(s.grant_access, Access::Locked("City".into(), 18_000));
+        assert_eq!(s.grant.unwrap().active_minor, 0);
+        let ranks: Vec<_> = s.rivals.iter().map(|r| r.score.rank).collect();
+        assert_eq!(ranks, [1, 2, 3, 4]);
+        assert!(s.rivals.iter().all(|r| r.living_standard_minor > Some(0)));
+        // Every move out of one nation is a move into another.
+        assert_eq!(s.rivals.iter().map(|r| r.net_moved).sum::<i64>(), 0);
+
+        // A milestone 0.1% above the opening is reached in the first years.
+        let easy = simulation::TERM_SCENARIO.replacen("1200000", "1001000", 1);
+        let s = run(&easy, 12_000);
+        assert!(s.goals[0].reached_at.is_some());
+        assert_eq!(s.hospital, Access::Open);
+        let own = s.rivals.iter().find(|r| r.id == home).unwrap();
+        assert_eq!(own.milestone.as_deref(), Some("Town"));
+
+        // The review fixture has neither goals nor migration.
+        let plain = summarize(&Simulation::new(42).snapshot(), home).unwrap();
+        assert!(plain.goals.is_empty() && plain.rivals.is_empty());
+        assert_eq!(
+            (plain.hospital, plain.grant_access),
+            (Access::Absent, Access::Absent)
+        );
     }
 
     #[test]

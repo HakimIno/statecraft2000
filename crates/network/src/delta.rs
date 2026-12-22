@@ -152,6 +152,8 @@ mod tests {
             budget: None,
             score: None,
             demand: None,
+            milestones: Vec::new(),
+            migration: None,
             private: None,
         }
     }

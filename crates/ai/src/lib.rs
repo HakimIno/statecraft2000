@@ -9,10 +9,12 @@ pub use governor::decide;
 use game_core::{
     NationId, Tick,
     calendar::TERM_END,
-    commands::{ActorId, Command, Request},
+    commands::{ActorId, Command, Request, Service},
     grid::Cell,
 };
-use simulation::{BUDGET_INTERVAL, LandUse, Simulation, Snapshot};
+use simulation::{
+    BUDGET_INTERVAL, LandUse, ServiceTerms, Simulation, Snapshot, Unlock, milestones_needed,
+};
 
 /// What the scenario says, independent of the tick: opening land, the town
 /// blocks left empty at the start and the rule bounds the governors use.
@@ -21,7 +23,10 @@ pub struct Static {
     nations: Vec<NationStatic>,
     fee: Option<Bounds>,
     income_tax: Option<Bounds>,
-    clinic: Option<ClinicCost>,
+    clinic: Option<ServiceTerms>,
+    /// With the milestones a nation must have reached to use it.
+    hospital: Option<(ServiceTerms, usize)>,
+    grant: Option<(Bounds, usize)>,
     zone_minor: Option<u64>,
     /// Material price without trade.
     price_minor: u64,
@@ -40,13 +45,6 @@ struct Bounds {
     min: u64,
     max: u64,
     administration_minor: u64,
-}
-
-#[derive(Clone, Copy)]
-struct ClinicCost {
-    material_units: u32,
-    wage_minor: u64,
-    staff_minor: u64,
 }
 
 impl Static {
@@ -97,6 +95,8 @@ impl Static {
             max: r.max_minor,
             administration_minor: r.administration_minor,
         };
+        let needed = |what| milestones_needed(snapshot.milestones(), what);
+        let service = |s| snapshot.public_works_rules().and_then(|p| p.service(s));
         Self {
             opening,
             nations,
@@ -104,11 +104,11 @@ impl Static {
             income_tax: snapshot
                 .budget_rules()
                 .map(|b| bounds(&b.income_tax.schedule_rules())),
-            clinic: snapshot.public_works_rules().map(|p| ClinicCost {
-                material_units: p.clinic.material_units,
-                wage_minor: p.clinic.wage_minor,
-                staff_minor: p.clinic.staff_minor,
-            }),
+            clinic: service(Service::Clinic),
+            hospital: service(Service::Hospital).map(|t| (t, needed(Unlock::Hospital))),
+            grant: snapshot
+                .migration_rules()
+                .map(|m| (bounds(&m.grant), needed(Unlock::RelocationGrant))),
             zone_minor: snapshot.zoning_costs().map(|(_, zone)| zone),
             price_minor: snapshot.material().price_minor,
         }

@@ -12,6 +12,13 @@ pub enum Tax {
     Property,
 }
 
+/// Public health buildings. A nation unlocks hospitals by growing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Service {
+    Clinic,
+    Hospital,
+}
+
 /// Public works a treasury pays for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Work {
@@ -20,7 +27,8 @@ pub enum Work {
         min: Cell,
         max: Cell,
     },
-    Clinic {
+    Service {
+        service: Service,
         cell: Cell,
     },
 }
@@ -111,10 +119,16 @@ pub enum Command {
         nation: NationId,
         amount_minor: u64,
     },
-    /// A clinic on a vacant parcel that a road reaches.
+    /// A clinic or hospital on a vacant parcel that a road reaches.
     BuildService {
         nation: NationId,
+        service: Service,
         cell: Cell,
+    },
+    /// What the treasury pays each household that moves in from another nation.
+    SetRelocationGrant {
+        nation: NationId,
+        grant_minor: u64,
     },
 }
 
@@ -148,6 +162,8 @@ pub enum Rejection {
     FiscalCrisis,
     /// The nation's term ended in a fiscal crisis.
     TermEnded,
+    /// The nation has not reached the milestone that unlocks this.
+    Locked,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -234,6 +250,16 @@ pub enum Fact {
         tax: Tax,
         old_ppm: u64,
         new_ppm: u64,
+    },
+    /// Follows the `AdministrationPaid` that covered it.
+    RelocationGrantScheduled {
+        old_minor: u64,
+        new_minor: u64,
+        effective_at: Tick,
+    },
+    RelocationGrantActivated {
+        old_minor: u64,
+        new_minor: u64,
     },
     Borrowed {
         amount_minor: u64,

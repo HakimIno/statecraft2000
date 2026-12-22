@@ -184,6 +184,9 @@ road_ticks_per_cell = 20
 road_material_per_cell = 1
 road_wage_per_cell_minor = 4000
 clinic = { material_units = 60, wage_minor = 60000, duration_ticks = 1800, capacity = 3000, staff_minor = 80000, death_reduction_ppm = 300000 }
+# A hospital serves as many residents as four clinics on one lot, for a quarter
+# less staff. It takes a year to build and a milestone to unlock.
+hospital = { material_units = 200, wage_minor = 400000, duration_ticks = 3600, capacity = 12000, staff_minor = 240000 }
 
 # Firms build workplaces on the housing investment rule, paid from their own
 # accounts: commerce from employers, industry from the supplier. Only jobs that
@@ -242,6 +245,35 @@ departure_ppm = 250000
 unemployment_threshold_ppm = 60000
 immigration_ppm = 6000000
 migrant_household = { adults = 2, children = 1 }
+
+# Every month households compare nations by living standard: pay after income
+# tax per household, up to 10% more with full health coverage, plus a twelfth
+# of the relocation grant on offer. At a 10% lead, 2% of households a year move
+# to the nation that lives best, as far as it has homes and jobs for them.
+# People from abroad compare too: when the best nation leads by 25% half as many
+# come, and when it leads by 50% nobody does.
+[migration]
+relocation_ppm = 200000
+abroad_lead_ppm = 500000
+service_ppm = 100000
+grant_months = 12
+grant = { initial_minor = 0, min_minor = 0, max_minor = 3000, administration_minor = 5000, delay_ticks = 300, cooldown_ticks = 900 }
+
+# Goals, in multiples of a nation's opening residents. Once reached, a
+# milestone and what it unlocks are kept.
+[[milestones]]
+name = "Town"
+residents_ppm = 1200000
+unlocks = "hospital"
+
+[[milestones]]
+name = "City"
+residents_ppm = 1500000
+unlocks = "relocation_grant"
+
+[[milestones]]
+name = "Metropolis"
+residents_ppm = 2500000
 
 # Stocks are whole units. All cash values use minor currency units.
 [material]

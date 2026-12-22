@@ -2,7 +2,7 @@
 //! validates policy itself: the simulation decides and the receipts say why.
 use crate::{
     format::{date, days, grouped, until, words},
-    governor::{self, NationSummary},
+    governor::{self, Access, NationSummary},
     host::{PlayerRequest, Status},
     menu::NationCard,
     saves::Slot,
@@ -10,13 +10,14 @@ use crate::{
 };
 use game_core::{
     NationId,
-    commands::{Event, Fact, Tax},
+    commands::{Event, Fact, Service, Tax},
 };
 use simulation::PermitRules;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     SubmitFee(u64),
+    SubmitGrant(u64),
     /// `None` returns to selecting parcels.
     SetTool(Option<Tool>),
     SubmitTax(Tax, u64),
@@ -63,8 +64,8 @@ pub struct PanelInput<'a> {
     pub slots: Option<&'a [Slot]>,
     /// The last failed save.
     pub message: Option<&'a str>,
-    /// Nation labels over the map at national scale.
-    pub labels: &'a [MapLabel],
+    /// Nation labels and people moving, over the map at national scale.
+    pub overlay: &'a MapOverlay,
 }
 
 pub struct LiveState<'a> {
@@ -90,6 +91,7 @@ pub struct Panel {
     pub show_debug: bool,
     pub hide_panel: bool,
     draft_fee: Option<u64>,
+    draft_grant: Option<u64>,
     /// Drafts in tenths of a percent for income and property tax.
     draft_tax: [Option<u64>; 2],
     draft_loan: u64,
@@ -193,6 +195,18 @@ fn fact_text(fact: &Fact) -> String {
         Fact::TaxRateActivated { tax, new_ppm, .. } => {
             format!("{} tax {} active", tax_name(tax), percent(new_ppm))
         }
+        Fact::RelocationGrantScheduled {
+            new_minor,
+            effective_at,
+            ..
+        } => format!(
+            "relocation grant {} scheduled from {}",
+            grouped(new_minor),
+            date(effective_at)
+        ),
+        Fact::RelocationGrantActivated { new_minor, .. } => {
+            format!("relocation grant {} active", grouped(new_minor))
+        }
         Fact::Borrowed {
             amount_minor,
             debt_minor,
@@ -225,6 +239,13 @@ pub fn sector_name(sector: game_core::commands::Sector) -> &'static str {
     }
 }
 
+pub fn service_name(service: Service) -> &'static str {
+    match service {
+        Service::Clinic => "clinic",
+        Service::Hospital => "hospital",
+    }
+}
+
 pub fn tax_name(tax: Tax) -> &'static str {
     match tax {
         Tax::Income => "income",
@@ -246,9 +267,9 @@ fn work_name(work: game_core::commands::Work) -> String {
                 game_core::grid::Area::spanning(min, max).cells_len()
             ) + " cells"
         }
-        Work::Clinic { cell } => {
+        Work::Service { service, cell } => {
             let (x, z) = cell.coordinates();
-            format!("clinic at ({x}, {z})")
+            format!("{} at ({x}, {z})", service_name(service))
         }
     }
 }
@@ -325,6 +346,7 @@ fn term_report(
                     title += &format!(", term ended {}", game_core::calendar::Date::of(at));
                 }
                 ui.strong(title);
+                ui.label(r.people());
                 egui::Grid::new(("report", r.id.get()))
                     .num_columns(5)
                     .show(ui, |ui| {
@@ -610,12 +632,13 @@ impl Panel {
     fn score(&self, ui: &mut egui::Ui, s: &NationSummary) {
         use simulation::points;
         const PAR: i128 = 500_000;
-        let Some(&(_, own)) = s.scores.iter().find(|(id, _)| *id == s.nation) else {
+        let Some(own) = s.rivals.iter().find(|r| r.id == s.nation) else {
             return;
         };
+        let own = own.score;
         ui.horizontal(|ui| {
             ui.strong(format!("Score {}", points(own.index_ppm)));
-            ui.label(format!("· rank {} of {}", own.rank, s.scores.len()));
+            ui.label(format!("· rank {} of {}", own.rank, s.rivals.len()));
         });
         egui::Grid::new("score").num_columns(3).show(ui, |ui| {
             for (label, ppm) in [
@@ -633,29 +656,131 @@ impl Panel {
                 ui.end_row();
             }
         });
-        let mut ranked: Vec<_> = s.scores.iter().collect();
-        ranked.sort_by_key(|(id, v)| (v.rank, *id));
+        let compared = s.rivals.iter().any(|r| r.living_standard_minor.is_some());
         egui::Grid::new("ranking")
-            .num_columns(2)
+            .num_columns(5)
             .striped(true)
             .show(ui, |ui| {
-                for (id, v) in ranked {
-                    let name = if *id == s.nation {
-                        format!("{}. Nation {} (you)", v.rank, id.get())
-                    } else {
-                        format!("{}. Nation {}", v.rank, id.get())
+                let columns = ["", "Points", "Residents", "Living", "Moved"];
+                let shown = if compared { 5 } else { 3 };
+                let hints = [
+                    "",
+                    "The term score",
+                    "Residents now",
+                    "Monthly pay after tax per household, raised by health care and the grant. \
+                     Households move to the nation where it is highest.",
+                    "Came from other nations less left for them, over 12 months",
+                ];
+                for (name, hint) in columns.into_iter().zip(hints).take(shown) {
+                    let header = ui.weak(name);
+                    if !hint.is_empty() {
+                        header.on_hover_text(hint);
+                    }
+                }
+                ui.end_row();
+                for r in &s.rivals {
+                    let you = r.id == s.nation;
+                    let cell = |ui: &mut egui::Ui, text: String| {
+                        if you {
+                            ui.strong(text)
+                        } else {
+                            ui.label(text)
+                        };
                     };
-                    if *id == s.nation {
-                        ui.strong(name);
-                        ui.strong(points(v.index_ppm));
-                    } else {
-                        ui.label(name);
-                        ui.label(points(v.index_ppm));
+                    let mut name = format!("{}. Nation {}", r.score.rank, r.id.get());
+                    if let Some(m) = &r.milestone {
+                        name += &format!(", {m}");
+                    }
+                    cell(ui, name);
+                    cell(ui, points(r.score.index_ppm));
+                    cell(ui, grouped(u64::from(r.residents)));
+                    if compared {
+                        let living = r.living_standard_minor.map_or("–".into(), grouped);
+                        cell(ui, living);
+                        let moved = i128::from(r.net_moved);
+                        ui.colored_label(trend_color(moved), crate::format::signed(moved));
                     }
                     ui.end_row();
                 }
             });
         ui.separator();
+    }
+
+    /// The next milestone's progress, what it unlocks, and those reached.
+    fn goals(&self, ui: &mut egui::Ui, s: &NationSummary) {
+        if s.goals.is_empty() {
+            return;
+        }
+        ui.strong("Goals");
+        for g in &s.goals {
+            let unlocks = g.unlocks.map(|u| format!(" · unlocks {u}"));
+            let unlocks = unlocks.unwrap_or_default();
+            match g.reached_at {
+                Some(at) => {
+                    ui.colored_label(
+                        trend_color(1),
+                        format!("{} reached {}{unlocks}", g.name, date(at)),
+                    );
+                }
+                None => {
+                    ui.label(format!("{}{unlocks}", g.name));
+                    let have = u64::from(s.residents);
+                    ui.add(
+                        egui::ProgressBar::new((have as f32 / g.residents as f32).min(1.0))
+                            .desired_width(340.0)
+                            .text(format!(
+                                "{} of {} residents",
+                                grouped(have),
+                                grouped(g.residents)
+                            )),
+                    );
+                    // Later goals follow this one.
+                    break;
+                }
+            }
+        }
+        ui.separator();
+    }
+
+    /// Set what the treasury pays each household that moves in.
+    fn grant(&mut self, ui: &mut egui::Ui, s: &NationSummary, live: bool, out: &mut Vec<Action>) {
+        let Some(g) = s.grant else { return };
+        ui.weak("Paid to each household that moves here from another nation.");
+        if let Access::Locked(name, residents) = &s.grant_access {
+            ui.label(locked_text(name, *residents));
+            return;
+        }
+        egui::Grid::new("grant").num_columns(2).show(ui, |ui| {
+            row(ui, "Active", grouped(g.active_minor));
+            let pending = g.pending.map_or("none".into(), |(v, at)| {
+                format!("{} from {}", grouped(v), date(at))
+            });
+            row(ui, "Pending", pending);
+            row(ui, "Paid last month", grouped(g.paid_last_month));
+            row(ui, "Cost per change", grouped(g.administration_minor));
+        });
+        if !live {
+            return;
+        }
+        let draft = self.draft_grant.get_or_insert(g.active_minor);
+        ui.horizontal(|ui| {
+            ui.label("New grant");
+            ui.add(
+                egui::DragValue::new(draft)
+                    .range(g.min_minor..=g.max_minor)
+                    .custom_formatter(|v, _| grouped(v as u64))
+                    .speed(50.0),
+            );
+            let ready = g.pending.is_none() && g.next_change_at <= s.tick;
+            let button = ui.add_enabled(ready, egui::Button::new("Set grant"));
+            let button = button.on_disabled_hover_text(match g.pending {
+                Some(_) => "A change is already pending.".into(),
+                None => format!("Next change allowed {}.", date(g.next_change_at)),
+            });
+            if button.clicked() {
+                out.push(Action::SubmitGrant(*draft));
+            }
+        });
     }
 
     fn budget(
@@ -764,7 +889,7 @@ impl Panel {
     /// Returns intents and the panel width in points.
     pub fn show(&mut self, ui: &mut egui::Ui, input: &PanelInput) -> (Vec<Action>, f32) {
         let mut actions = Vec::new();
-        map_labels(ui.ctx(), input.labels);
+        map_overlay(ui.ctx(), input.overlay);
         let width = if self.hide_panel {
             0.0
         } else {
@@ -855,6 +980,7 @@ impl Panel {
         ui.separator();
         self.warnings(ui, s);
         self.demand(ui, s);
+        self.goals(ui, s);
         self.score(ui, s);
 
         if let Some(text) = &input.selection {
@@ -871,10 +997,20 @@ impl Panel {
                         actions.push(Action::SetTool(None));
                     }
                     for tool in Tool::ALL {
-                        if ui
-                            .selectable_label(live.tool == Some(tool), tool.label())
-                            .clicked()
-                        {
+                        let access = match tool {
+                            Tool::Hospital => &s.hospital,
+                            _ => &Access::Open,
+                        };
+                        if *access == Access::Absent {
+                            continue;
+                        }
+                        let button =
+                            egui::Button::selectable(live.tool == Some(tool), tool.label());
+                        let mut button = ui.add_enabled(*access == Access::Open, button);
+                        if let Access::Locked(name, residents) = access {
+                            button = button.on_disabled_hover_text(locked_text(name, *residents));
+                        }
+                        if button.clicked() {
                             actions.push(Action::SetTool(Some(tool)));
                         }
                     }
@@ -895,7 +1031,6 @@ impl Panel {
                     .num_columns(2)
                     .show(ui, |ui| match live.works {
                         Some((w, price)) => {
-                            let c = &w.clinic;
                             let road = price * u64::from(w.road_material_per_cell)
                                 + w.road_wage_per_cell_minor;
                             row(
@@ -907,17 +1042,28 @@ impl Panel {
                                     days(w.road_ticks_per_cell)
                                 ),
                             );
-                            let clinic = price * u64::from(c.material_units) + c.wage_minor;
-                            row(
-                                ui,
-                                "Clinic",
-                                format!("{}, {}", grouped(clinic), days(c.duration_ticks)),
-                            );
-                            row(
-                                ui,
-                                "Clinic staff",
-                                format!("{} a month", grouped(c.staff_minor)),
-                            );
+                            let clinic = w.service(Service::Clinic);
+                            let hospital = w
+                                .service(Service::Hospital)
+                                .filter(|_| s.hospital == Access::Open);
+                            for (name, c) in [("Clinic", clinic), ("Hospital", hospital)] {
+                                let Some(c) = c else { continue };
+                                let build = price * u64::from(c.material_units) + c.wage_minor;
+                                row(
+                                    ui,
+                                    name,
+                                    format!("{}, {}", grouped(build), days(c.duration_ticks)),
+                                );
+                                row(
+                                    ui,
+                                    &format!("{name} staff"),
+                                    format!(
+                                        "{} a month for {} residents",
+                                        grouped(c.staff_minor),
+                                        grouped(u64::from(c.capacity))
+                                    ),
+                                );
+                            }
                             row(ui, "Zoning", format!("{} a change", grouped(zone)));
                         }
                         None => {
@@ -999,6 +1145,12 @@ impl Panel {
             }
         });
 
+        if s.grant.is_some() {
+            section(ui, "Relocation grant", true, |ui| {
+                self.grant(ui, s, input.live.is_some(), actions);
+            });
+        }
+
         section(ui, "People, housing and jobs", true, |ui| {
             egui::Grid::new("housing").num_columns(2).show(ui, |ui| {
                 let n = |v: u32| grouped(u64::from(v));
@@ -1015,14 +1167,16 @@ impl Panel {
                         "Births · deaths",
                         format!("{} · {}", grouped(v.births), grouped(v.deaths)),
                     );
+                    let pair = |a, b| format!("{} · {}", grouped(a), grouped(b));
                     row(
                         ui,
-                        "Arrived · left",
-                        format!(
-                            "{} · {}",
-                            grouped(v.arrived_from_nations + v.arrived_from_abroad),
-                            grouped(v.left_for_nations + v.left_the_map)
-                        ),
+                        "From · to other nations",
+                        pair(v.arrived_from_nations, v.left_for_nations),
+                    );
+                    row(
+                        ui,
+                        "From · to abroad",
+                        pair(v.arrived_from_abroad, v.left_the_map),
                     );
                 }
                 row(ui, "Households", n(s.households));
@@ -1156,6 +1310,9 @@ impl Panel {
                         None => row(ui, "Building", "nothing"),
                     }
                     row(ui, "Clinics", w.clinics);
+                    if s.hospital != Access::Absent {
+                        row(ui, "Hospitals", w.hospitals);
+                    }
                     row(ui, "Residents covered", percent(w.coverage_ppm));
                 });
             });
@@ -1213,6 +1370,10 @@ impl Panel {
     }
 }
 
+fn locked_text(name: &str, residents: u64) -> String {
+    format!("Locked until {name}: {} residents.", grouped(residents))
+}
+
 /// A nation's name and score over its town at national scale.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapLabel {
@@ -1222,6 +1383,94 @@ pub struct MapLabel {
     /// The nation's territory tint.
     pub color: egui::Color32,
     pub player: bool,
+}
+
+/// Residents who moved from one nation's town to another's in 12 months.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MapFlow {
+    /// Window positions in physical pixels.
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+    pub residents: u32,
+    /// The tint of the nation they left.
+    pub color: egui::Color32,
+}
+
+/// What national scale draws over the map.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MapOverlay {
+    pub labels: Vec<MapLabel>,
+    pub flows: Vec<MapFlow>,
+}
+
+/// Flows below the labels, so an arrow never hides a nation's name.
+fn map_overlay(ctx: &egui::Context, overlay: &MapOverlay) {
+    for f in &overlay.flows {
+        map_flow(ctx, f);
+    }
+    map_labels(ctx, &overlay.labels);
+}
+
+/// Points kept clear around a town for its label.
+const FLOW_MARGIN: f32 = 46.0;
+
+/// An arrow that bends to its right, so opposite flows stay apart.
+fn map_flow(ctx: &egui::Context, f: &MapFlow) {
+    let scale = ctx.pixels_per_point();
+    let at = |p: [f32; 2]| egui::pos2(p[0] / scale, p[1] / scale);
+    let (from, to) = (at(f.from), at(f.to));
+    let length = (to - from).length();
+    if length < 3.0 * FLOW_MARGIN {
+        return;
+    }
+    let along = (to - from) / length;
+    let side = egui::vec2(-along.y, along.x);
+    let bend = side * (length * 0.12);
+    let (from, to) = (
+        from + along * FLOW_MARGIN + bend * 0.4,
+        to - along * FLOW_MARGIN + bend * 0.4,
+    );
+    let control = from + (to - from) * 0.5 + bend;
+    // Tens of people draw a hair line, a thousand a broad one.
+    let width = (f.residents as f32).sqrt().mul_add(0.18, 1.0).min(8.0);
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    let heading = (to - control).normalized();
+    let head = 5.0 + 1.6 * width;
+    let base = to - heading * head;
+    let curve = |stroke| {
+        egui::epaint::QuadraticBezierShape::from_points_stroke(
+            [from, control, base],
+            false,
+            egui::Color32::TRANSPARENT,
+            stroke,
+        )
+    };
+    let shade = egui::Color32::from_black_alpha(130);
+    // The tints are the terrain's own: lighten them to stand out on it.
+    let color = f.color.lerp_to_gamma(egui::Color32::WHITE, 0.6);
+    painter.add(curve(egui::Stroke::new(width + 2.5, shade)));
+    painter.add(curve(egui::Stroke::new(width, color)));
+    let wing = egui::vec2(-heading.y, heading.x) * (head * 0.6);
+    painter.add(egui::Shape::convex_polygon(
+        vec![to, base + wing, base - wing],
+        color,
+        egui::Stroke::new(1.0, shade),
+    ));
+    let middle = from.lerp(control, 0.5).lerp(control.lerp(base, 0.5), 0.5);
+    let text = painter.layout_no_wrap(
+        grouped(u64::from(f.residents)),
+        egui::FontId::proportional(12.0),
+        egui::Color32::WHITE,
+    );
+    let rect = egui::Align2::CENTER_CENTER
+        .anchor_size(middle, text.size())
+        .expand2(egui::vec2(4.0, 1.0));
+    painter.rect_filled(rect, 3.0, egui::Color32::from_black_alpha(170));
+    painter.galley(
+        rect.center() - text.size() / 2.0,
+        text,
+        egui::Color32::WHITE,
+    );
 }
 
 fn map_labels(ctx: &egui::Context, labels: &[MapLabel]) {

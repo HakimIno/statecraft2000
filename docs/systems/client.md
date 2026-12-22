@@ -24,8 +24,8 @@ cargo run -p client -- --permit-fee 1 2000 --live --hold 30,100,141 --capture go
 ```
 
 Without a development flag the client opens the [start screen](#start-screen-and-saves).
-The panel shows warnings, then the [score](game-frame.md) with every rival's
-index. A live session stops at the end of the term and opens the term report.
+The panel shows warnings, demand and [goals](#goals-and-rivals), then the
+[score](game-frame.md) and a comparison of every nation. A live session stops at the end of the term and opens the term report.
 A hold past the end captures that report.
 
 With `--live`, nations 2–4 have [AI governors](ai.md) in the played session
@@ -190,15 +190,28 @@ and industrial ones use low brown sheds.
 
 With `[public_works]` the panel shows the treasury's current project with its
 progress, the number of clinics and the share of residents covered. The map
-tools add **Clinic**: a click submits `BuildService` for that cell. The hint
-lists road and clinic costs, durations and monthly staff. Road works draw as
-brown slabs and clinics as low white blocks.
+tools add **Clinic** and, once unlocked, **Hospital**: a click submits
+`BuildService` for that cell. The hint lists costs, durations and monthly staff.
+Road works draw as brown slabs, clinics as low white blocks and hospitals as tall
+ones.
+
+## Goals and rivals
+
+With `[[milestones]]` the panel shows a progress bar to the next
+[milestone](goals.md), what it unlocks, and the dates of those reached. A locked
+tool is greyed out and says which milestone opens it.
+
+The ranking lists each nation's milestone, points, residents, living standard
+and net moves over 12 months. At national scale an arrow joins two towns when at
+least 10 people moved between them in a year. Its width and number give how many,
+and its colour is a lighter tint of the nation they left. Arrows need both towns
+in view. The **Relocation grant** section sets the grant once it is unlocked.
 
 ## Map tools
 
 In a live session with a `[zoning]` scenario, the panel's Map tools section
 offers Select, Road, Zone homes, Zone shops, Zone industry, Unzone and,
-with public works, Clinic. With a tool active, a left drag
+with public works, Clinic and Hospital. With a tool active, a left drag
 previews a rectangle and its release submits one governor command; arrows
 still pan and Esc returns to Select. Roads follow the longer side of the drag,
 one cell wide. The request list shows each command and its receipt, such as

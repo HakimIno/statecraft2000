@@ -9,12 +9,19 @@ use game_core::{
 use std::fmt;
 
 const PPM: u64 = 1_000_000;
-/// A ratio component at the opening value.
+/// A component at the opening value.
 const PAR_PPM: u64 = 500_000;
+/// Homes and jobs reach a million at this multiple of the opening value. A
+/// very good term about triples a nation, so the scale does not run out.
+const FULL_GROWTH: u64 = 3;
+/// Income per household scores a million this far above its opening value and
+/// zero this far below: it moves by percents while homes and jobs multiply.
+const FULL_INCOME_PPM: u64 = 400_000;
 
 /// Each nation's values at tick zero, fixed at load.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Opening {
+    pub residents: u64,
     housed: u64,
     employed: u64,
     /// Monthly wages after income tax.
@@ -30,6 +37,7 @@ impl Opening {
             (u128::from(wages) * u128::from(r.income_tax.initial_ppm) / u128::from(PPM)) as u64
         });
         Self {
+            residents: n.residents.into(),
             housed: housed(n),
             employed: u64::from(n.employment().employed()),
             income: wages - tax,
@@ -43,18 +51,35 @@ fn housed(n: &Nation) -> u64 {
     u64::from(n.households.min(n.housing_slots))
 }
 
-/// `PAR_PPM` at `start`, a million at twice it. Fractions compare as
-/// `now_num / now_den` against `start_num / start_den`.
-fn ratio(now_num: u64, now_den: u64, start_num: u64, start_den: u64) -> u64 {
-    if start_num == 0 || start_den == 0 {
+/// `PAR_PPM` at `start`, falling to zero with it and rising to a million at
+/// `FULL_GROWTH` times it.
+fn growth(now: u64, start: u64) -> u64 {
+    if start == 0 {
         return PAR_PPM;
     }
-    if now_den == 0 {
+    let (now, start, par) = (u128::from(now), u128::from(start), u128::from(PAR_PPM));
+    let score = if now <= start {
+        par * now / start
+    } else {
+        par + par * (now - start) / (start * u128::from(FULL_GROWTH - 1))
+    };
+    score.min(u128::from(PPM)) as u64
+}
+
+/// `PAR_PPM` at the opening income per household, moving with its change.
+/// The incomes compare as `now / households` against `start / opened`.
+fn standard(now: u64, households: u64, start: u64, opened: u64) -> u64 {
+    if start == 0 || opened == 0 {
+        return PAR_PPM;
+    }
+    if households == 0 {
         return 0;
     }
-    let num = u128::from(PAR_PPM) * u128::from(now_num) * u128::from(start_den);
-    let den = u128::from(now_den) * u128::from(start_num);
-    (num / den).min(u128::from(PPM)) as u64
+    let ratio = u128::from(PPM) * u128::from(now) * u128::from(opened)
+        / (u128::from(households) * u128::from(start));
+    let floor = u128::from(PPM - FULL_INCOME_PPM);
+    (ratio.saturating_sub(floor) * u128::from(PAR_PPM) / u128::from(FULL_INCOME_PPM))
+        .min(u128::from(PPM)) as u64
 }
 
 /// Last month's wages after tax, or the opening estimate before the first
@@ -85,11 +110,11 @@ fn components(n: &Nation, o: &Opening, tick: Tick) -> [u64; 4] {
     let income = income(n, o, tick);
     let [homes, jobs, _, finances] = values(n, o, tick);
     [
-        ratio(homes, 1, o.housed, 1),
-        ratio(jobs, 1, o.employed, 1),
-        ratio(income, u64::from(n.households), o.income, o.households),
+        growth(homes, o.housed),
+        growth(jobs, o.employed),
+        standard(income, n.households.into(), o.income, o.households),
         // Saving beyond the opening treasury earns nothing; a shortfall costs.
-        ratio(finances, 1, o.finances, 1).min(PAR_PPM),
+        growth(finances, o.finances).min(PAR_PPM),
     ]
 }
 
@@ -146,16 +171,35 @@ pub struct ComponentResult {
     pub rank: u32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NationResult {
     pub id: NationId,
     pub score: ScoreView,
     pub ended_at: Option<Tick>,
+    /// At the opening and at the end.
+    pub residents: [u32; 2],
+    /// The last milestone reached.
+    pub milestone: Option<String>,
+    /// Residents who came from and left for the other nations over the term.
+    pub moved: [u64; 2],
     pub components: [ComponentResult; 4],
     /// The component furthest ahead of the best rival, and by how much.
     pub lead: Option<(Component, u64)>,
     /// The component furthest behind the best rival, and by how much.
     pub gap: Option<(Component, u64)>,
+}
+
+impl NationResult {
+    /// One line on who lives there now, for reports.
+    pub fn people(&self) -> String {
+        let [start, end] = self.residents;
+        let [came, left] = self.moved;
+        let mut text = format!("Residents {start} -> {end}");
+        if let Some(m) = &self.milestone {
+            text += &format!(" ({m})");
+        }
+        text + &format!(". {came} came from other nations, {left} left for them")
+    }
 }
 
 /// The end-of-term result, in rank order. The same for headless runs and the client.
@@ -203,6 +247,15 @@ impl TermReport {
                     id: n.id,
                     score: scores[i],
                     ended_at: n.budget.and_then(|b| b.ended_at),
+                    residents: [o.residents as u32, n.residents],
+                    milestone: n
+                        .milestones
+                        .len()
+                        .checked_sub(1)
+                        .map(|k| s.milestones()[k].name.clone()),
+                    moved: n.demography.map_or([0; 2], |d| {
+                        [d.vital.arrived_from_nations, d.vital.left_for_nations]
+                    }),
                     components,
                     lead: best
                         .filter(|&c| diff[c] > 0)
@@ -249,6 +302,7 @@ impl fmt::Display for TermReport {
                 write!(f, "  (term ended {})", game_core::calendar::Date::of(at))?;
             }
             writeln!(f)?;
+            writeln!(f, "   {}", r.people())?;
             for c in &r.components {
                 writeln!(
                     f,

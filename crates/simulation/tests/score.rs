@@ -76,6 +76,27 @@ fn the_first_month_matches_the_opening_estimate_and_scores_move_with_inputs() {
     assert!(after.income_ppm > before.income_ppm + 20_000, "{after:?}");
 }
 
+/// Homes and jobs reach full marks at three times the opening value.
+#[test]
+fn growth_earns_points_up_to_three_times_the_opening() {
+    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    run_to(&mut sim, 24 * BUDGET_INTERVAL.get());
+    let s = sim.snapshot();
+    let report = TermReport::new(&s).unwrap();
+    for r in &report.nations {
+        for c in &r.components[..2] {
+            assert!(c.end > c.start, "{c:?}");
+            let expected = 500_000 + 250_000 * (c.end - c.start) / c.start;
+            assert!(c.ppm.abs_diff(expected) <= 1, "{c:?} {expected}");
+        }
+        let income = &r.components[2];
+        // 40% more or less income per household spans the whole scale. The
+        // report rounds to whole units per household.
+        let change = 1_250_000.0 * (income.end as f64 / income.start as f64 - 1.0);
+        assert!((income.ppm as f64 - 500_000.0 - change).abs() < 2_000.0);
+    }
+}
+
 #[test]
 fn an_ended_term_ranks_last_with_no_index() {
     let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();

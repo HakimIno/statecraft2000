@@ -3,7 +3,7 @@
 pub use game_core::grid::Area;
 use game_core::{
     NationId,
-    commands::{Command, Zone},
+    commands::{Command, Service, Zone},
     grid::Cell,
 };
 
@@ -16,16 +16,19 @@ pub enum Tool {
     ZoneIndustry,
     /// One cell: the treasury builds a clinic there.
     Clinic,
+    /// One cell, like a clinic, once a milestone unlocks it.
+    Hospital,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [
+    pub const ALL: [Tool; 7] = [
         Tool::Road,
         Tool::Zone,
         Tool::ZoneShops,
         Tool::ZoneIndustry,
         Tool::Unzone,
         Tool::Clinic,
+        Tool::Hospital,
     ];
 
     pub fn label(self) -> &'static str {
@@ -36,6 +39,7 @@ impl Tool {
             Tool::ZoneIndustry => "Zone industry",
             Tool::Unzone => "Unzone",
             Tool::Clinic => "Clinic",
+            Tool::Hospital => "Hospital",
         }
     }
 
@@ -48,7 +52,7 @@ impl Tool {
             Tool::Road if sx.abs_diff(ex) >= sz.abs_diff(ez) => Cell::new(ex, sz),
             Tool::Road => Cell::new(sx, ez),
             Tool::Zone | Tool::ZoneShops | Tool::ZoneIndustry | Tool::Unzone => Some(end),
-            Tool::Clinic => Some(start),
+            Tool::Clinic | Tool::Hospital => Some(start),
         };
         Area::spanning(start, end.expect("coordinates come from map cells"))
     }
@@ -81,7 +85,16 @@ impl Tool {
                 max,
                 zone: Zone::Unzoned,
             },
-            Tool::Clinic => Command::BuildService { nation, cell: min },
+            Tool::Clinic => Command::BuildService {
+                nation,
+                service: Service::Clinic,
+                cell: min,
+            },
+            Tool::Hospital => Command::BuildService {
+                nation,
+                service: Service::Hospital,
+                cell: min,
+            },
         }
     }
 }
@@ -111,9 +124,12 @@ pub fn command_text(command: &Command) -> String {
             let (x, z) = cell.coordinates();
             format!("{} workplace at ({x}, {z})", crate::ui::sector_name(sector))
         }
-        Command::BuildService { cell, .. } => {
+        Command::BuildService { service, cell, .. } => {
             let (x, z) = cell.coordinates();
-            format!("clinic at ({x}, {z})")
+            format!("{} at ({x}, {z})", crate::ui::service_name(service))
+        }
+        Command::SetRelocationGrant { grant_minor, .. } => {
+            format!("relocation grant {grant_minor}")
         }
         Command::SetZone { min, max, zone, .. } => match zone {
             Zone::Residential => format!("zone homes {}", span(min, max)),

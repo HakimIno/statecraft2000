@@ -544,8 +544,12 @@ fn structures(
                 ));
                 h
             }
-            StructureState::Clinic { .. } => {
-                let (w, h) = (WORKPLACE_HALF, 2.0 * FLOOR_HEIGHT);
+            StructureState::Clinic { service, .. } => {
+                let floors = match service {
+                    game_core::commands::Service::Clinic => 2.0,
+                    game_core::commands::Service::Hospital => 6.0,
+                };
+                let (w, h) = (WORKPLACE_HALF, floors * FLOOR_HEIGHT);
                 instances.push(boxed(
                     [cx - w, 0.0, cz - w],
                     [cx + w, h, cz + w],

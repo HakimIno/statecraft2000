@@ -62,9 +62,21 @@ gives:
   `capacity`, monthly `staff_minor` and `death_reduction_ppm` at most
   1,000,000
 
+- optional `hospital` with the clinic's keys except `death_reduction_ppm`
+
 All quantities are positive. The largest road's cost and duration, and a
-clinic's cost, must not overflow at the material price. See
+clinic's or hospital's cost, must not overflow at the material price. See
 [public works](../systems/public-works.md).
+
+The optional `[migration]` table needs `[population]` and `[budget]`. It gives
+`relocation_ppm` and `service_ppm` at most 1,000,000, a positive
+`abroad_lead_ppm` and `grant_months`, and `grant` with `initial_minor`,
+`min_minor`, `max_minor`, `administration_minor`, `delay_ticks` and
+`cooldown_ticks` under the permit fee rules. The optional `[[milestones]]` list
+needs `[population]`. Each of at most eight has a `name`, a `residents_ppm`
+above 1,000,000 that rises along the list, and optionally `unlocks` with
+`hospital` or `relocation_grant`. Each unlock appears once and its rules must
+exist. See [goals and migration](../systems/goals.md).
 
 The optional `[business]` table needs `[zoning]`, `[budget]` and
 `[permit_fee]`. It gives positive `units_per_worker`, `target_cover_months`

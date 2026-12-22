@@ -288,6 +288,17 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Fact::TaxRateActivated { tax, new_ppm, .. } => {
                     format!("{tax:?} tax active: {new_ppm} ppm")
                 }
+                Fact::RelocationGrantScheduled {
+                    old_minor,
+                    new_minor,
+                    effective_at,
+                } => format!(
+                    "Relocation grant remains {old_minor} until tick {}, then {new_minor}",
+                    effective_at.get()
+                ),
+                Fact::RelocationGrantActivated { new_minor, .. } => {
+                    format!("Relocation grant active: {new_minor}")
+                }
                 Fact::Borrowed {
                     amount_minor,
                     debt_minor,

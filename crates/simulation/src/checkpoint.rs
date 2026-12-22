@@ -7,7 +7,8 @@ use game_core::{NationId, Tick, commands::Command, view::LandRow};
 use serde::{Deserialize, Serialize};
 
 /// 2: nations hold lists of housing and workplace projects.
-const RULESET: u32 = 2;
+/// 3: milestones, migration between nations and hospitals.
+const RULESET: u32 = 3;
 /// Bound work induced by a file's tick counter in the replay-validated v1 format.
 pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 
@@ -61,6 +62,10 @@ struct SavedNation {
     business_projects: Vec<WorkplaceProject>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     workplaces: Vec<Workplace>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    milestones: Vec<Tick>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relocation_grant: Option<PermitFee>,
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -101,6 +106,8 @@ impl From<&Nation> for SavedNation {
             clinics: n.clinics.clone(),
             business_projects: n.business_projects.clone(),
             workplaces: n.workplaces.to_vec(),
+            milestones: n.milestones.clone(),
+            relocation_grant: n.relocation_grant,
         }
     }
 }

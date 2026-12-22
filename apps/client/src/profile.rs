@@ -157,6 +157,7 @@ pub fn run(
         let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, samples);
         let mut overlay = Overlay::new(&device, render::CAPTURE_FORMAT);
         let mut panel = ui::Panel::default();
+        let map_overlay = ui::MapOverlay::default();
         renderer.upload(&device, &queue, review.scene(), &palette);
         let (mut sim, mut scene, mut draw, mut frame) = (vec![], vec![], vec![], vec![]);
         let (mut draws, mut max_items) = (0, 0);
@@ -178,7 +179,7 @@ pub fn run(
                 None,
                 ui::DebugStats::default(),
                 None,
-                &[],
+                &map_overlay,
             );
             let painted = overlay.paint(
                 &device,

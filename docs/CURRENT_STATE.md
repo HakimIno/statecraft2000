@@ -69,6 +69,13 @@ and arrivals fill homes faster, so AI nations roughly double in a term.
 **Step 19 (location) is awaiting review.** Home lots have a
 [land value](adr/0026-land-value.md) from jobs, clinics and industry nearby;
 developers build on the best land first. V shows a land value map.
+**Step 20 (goals and rivals) is awaiting review.** Population
+[milestones](systems/goals.md) unlock a hospital and a relocation grant.
+Households move to the nation that lives best, so a neglected nation loses
+people to its rivals. The panel shows goals and compares every nation, and the
+map draws who moved where. Views are at protocol 12 and saves at ruleset 3.
+All 13 steps of the first complete game have now been built or started; step 16
+(art and feel) is still open.
 
 ## Working assumptions
 

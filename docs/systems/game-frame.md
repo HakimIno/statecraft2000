@@ -19,9 +19,9 @@ The components are in parts per million:
 
 | Component | Measure | Scale |
 | --- | --- | --- |
-| Homes | Housed households | 500,000 at the opening value, a million at twice it |
-| Jobs | Employed workers | 500,000 at the opening value, a million at twice it |
-| Income | Last month's wages after income tax, per household | 500,000 at the opening value, a million at twice it |
+| Homes | Housed households | 500,000 at the opening value, a million at three times it |
+| Jobs | Employed workers | 500,000 at the opening value, a million at three times it |
+| Income | Last month's wages after income tax, per household | 500,000 at the opening value, a million 40% above it, zero 40% below |
 | Finances | Treasury minus debt | 500,000 at or above the opening treasury, falling to zero with it |
 
 The index is the mean of the four and is shown as points out of 100. Every
@@ -32,7 +32,8 @@ ended has an index of zero and ranks below every nation that finished.
 
 The live host stops stepping at `TERM_END` (1 January 2021).
 `TermReport::new` lists the nations in rank order. For each component it
-gives the start and end values, the points and the rank. It also names the
+gives the start and end values, the points and the rank. Each nation's residents,
+last [milestone](goals.md) and moves to and from the others follow. It also names the
 component with the largest lead over the best rival and the one with the
 largest gap. The client shows the report in a window. `term_report` and
 `ai_term` print it.
@@ -46,7 +47,9 @@ The client derives warnings from the governor's own view, most urgent first:
 3. Unmet households, with the housing developer's reason, unless a project
    is under way
 4. Firms with demand but no land
-5. Fewer than 365 days left in the term
+5. A net loss of at least 1% of residents to other nations in a year, with the
+   nation that lives best and by how much
+6. Fewer than 365 days left in the term
 
 Fiscal warnings are red and the rest amber. Another nation's view has no
 private section, so it yields no warnings.
@@ -68,6 +71,7 @@ release a seat when a client claims it.
 - [Score tests](../../crates/simulation/tests/score.rs):
   - tick zero at par, with ties by ID
   - the first month within 1% of par
+  - the scale of homes, jobs and income as nations grow
   - income rising when income tax is cut
   - an ended term ranking last
   - report lead and gap against every rival
