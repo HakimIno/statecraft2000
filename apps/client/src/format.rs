@@ -33,6 +33,26 @@ pub fn date(tick: Tick) -> String {
     Date::of(tick).to_string()
 }
 
+/// The same date spelled out: `30 April 2000`.
+pub fn long_date(tick: Tick) -> String {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let d = Date::of(tick);
+    format!("{} {} {}", d.day, MONTHS[usize::from(d.month) - 1], d.year)
+}
+
 /// A length of time in days, with one decimal only when it is not whole.
 pub fn days(ticks: u64) -> String {
     let (whole, tenths) = (ticks / TICKS_PER_DAY, ticks % TICKS_PER_DAY);
@@ -90,6 +110,7 @@ mod tests {
     fn ticks_read_as_dates_and_days() {
         assert_eq!(date(tick(0)), "2000-01-01");
         assert_eq!(date(tick(36_500)), "2009-12-29");
+        assert_eq!(long_date(tick(36_500)), "29 December 2009");
         assert_eq!(days(10), "1 day");
         assert_eq!(days(20), "2 days");
         assert_eq!(days(5), "0.5 days");

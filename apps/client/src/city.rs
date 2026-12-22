@@ -218,7 +218,14 @@ const ROAD_TOP: f32 = 0.06;
 
 /// Car and walker slots of one road cell. Heights are above the ground: the
 /// shader moves each slot along its lane and drapes it on the terrain.
-fn movers(out: &mut Vec<Instance>, cx: f32, cz: f32, along_x: bool, walk: bool, gaps: (u8, u8)) {
+pub fn movers(
+    out: &mut Vec<Instance>,
+    cx: f32,
+    cz: f32,
+    along_x: bool,
+    walk: bool,
+    gaps: (u8, u8),
+) {
     let lanes = if along_x {
         [(Lane::East, 1.0), (Lane::West, -1.0)]
     } else {

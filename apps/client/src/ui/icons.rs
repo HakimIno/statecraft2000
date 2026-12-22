@@ -1,0 +1,187 @@
+//! Pictograms as SVG path data on a 24 × 24 grid, filled even-odd. The text
+//! atlas rasterises them at the size they are drawn, so they stay sharp.
+use super::pages::Page;
+use crate::{governor::Kind, tools::Tool};
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Icon {
+    Select,
+    Road,
+    Homes,
+    Shops,
+    Industry,
+    Unzone,
+    Clinic,
+    Hospital,
+    LandValue,
+    Coins,
+    People,
+    Pause,
+    Play,
+    Menu,
+    Close,
+    Warning,
+    Lock,
+    Economy,
+    Works,
+    Rivals,
+    Records,
+    Work,
+    Material,
+    Check,
+}
+
+impl Icon {
+    #[cfg(test)]
+    pub const ALL: [Icon; 24] = [
+        Icon::Select,
+        Icon::Road,
+        Icon::Homes,
+        Icon::Shops,
+        Icon::Industry,
+        Icon::Unzone,
+        Icon::Clinic,
+        Icon::Hospital,
+        Icon::LandValue,
+        Icon::Coins,
+        Icon::People,
+        Icon::Pause,
+        Icon::Play,
+        Icon::Menu,
+        Icon::Close,
+        Icon::Warning,
+        Icon::Lock,
+        Icon::Economy,
+        Icon::Works,
+        Icon::Rivals,
+        Icon::Records,
+        Icon::Work,
+        Icon::Material,
+        Icon::Check,
+    ];
+
+    pub fn path(self) -> &'static str {
+        match self {
+            Icon::Select => "M6 2.5 L19.5 12 L13.2 13.2 L16.8 20 L13.9 21.5 L10.3 14.7 L6 18.8 Z",
+            Icon::Road => {
+                "M9 3 H15 L20.5 21 H3.5 Z M11.5 5 H12.5 L12.7 8 H11.3 Z \
+                 M11.1 10.5 H12.9 L13.2 14 H10.8 Z M10.6 16.5 H13.4 L13.7 20 H10.3 Z"
+            }
+            Icon::Homes => "M12 3 L22 11.5 H19 V21 H14 V14.5 H10 V21 H5 V11.5 H2 Z",
+            Icon::Shops => {
+                "M4 3.5 H20 L22 9.8 A2.5 2.5 0 0 1 17 9.8 A2.5 2.5 0 0 1 12 9.8 \
+                 A2.5 2.5 0 0 1 7 9.8 A2.5 2.5 0 0 1 2 9.8 Z M4 13.8 H20 V21 H4 Z \
+                 M6 15.6 V19 H11.5 V15.6 Z M14 15.6 V21 H17.8 V15.6 Z"
+            }
+            Icon::Industry => {
+                "M3 21 V10.5 L8.5 14 V10.5 L14 14 L15 3 H18.6 L20 14 L21 21 Z \
+                 M5.8 16.2 V18.7 H8.3 V16.2 Z M10.6 16.2 V18.7 H13.1 V16.2 Z \
+                 M15.4 16.2 V18.7 H17.9 V16.2 Z"
+            }
+            Icon::Unzone => {
+                "M3 3 H8 V5 H5 V8 H3 Z M16 3 H21 V8 H19 V5 H16 Z M3 16 H5 V19 H8 V21 H3 Z \
+                 M19 16 H21 V21 H16 V19 H19 Z M8.2 6.8 L12 10.6 L15.8 6.8 L17.2 8.2 L13.4 12 \
+                 L17.2 15.8 L15.8 17.2 L12 13.4 L8.2 17.2 L6.8 15.8 L10.6 12 L6.8 8.2 Z"
+            }
+            Icon::Clinic => "M9 3 H15 V9 H21 V15 H15 V21 H9 V15 H3 V9 H9 Z",
+            Icon::Hospital => {
+                "M5 21.5 V5.5 H9 V2.5 H15 V5.5 H19 V21.5 H13.6 V17 H10.4 V21.5 Z \
+                 M11 7 V9 H9 V11 H11 V13 H13 V11 H15 V9 H13 V7 Z"
+            }
+            Icon::LandValue => {
+                "M12 2.5 L22 8 L12 13.5 L2 8 Z M4.3 10.9 L12 15.1 L19.7 10.9 L22 12.2 \
+                 L12 17.7 L2 12.2 Z M4.3 15 L12 19.2 L19.7 15 L22 16.3 L12 21.8 L2 16.3 Z"
+            }
+            Icon::Coins => {
+                "M12 3 C17 3 21 4.6 21 6.6 C21 8.6 17 10.2 12 10.2 C7 10.2 3 8.6 3 6.6 \
+                 C3 4.6 7 3 12 3 Z M3 9.6 C5 11.5 8.5 12.2 12 12.2 C15.5 12.2 19 11.5 21 9.6 \
+                 V12 C21 14 17 15.6 12 15.6 C7 15.6 3 14 3 12 Z M3 15 C5 16.9 8.5 17.6 12 17.6 \
+                 C15.5 17.6 19 16.9 21 15 V17.4 C21 19.4 17 21 12 21 C7 21 3 19.4 3 17.4 Z"
+            }
+            Icon::People => {
+                "M12 3 A3.8 3.8 0 1 0 12 10.6 A3.8 3.8 0 1 0 12 3 Z \
+                 M5 21 C5 15.4 7.8 12.2 12 12.2 C16.2 12.2 19 15.4 19 21 Z \
+                 M4.6 6 A2.5 2.5 0 1 0 4.6 11 A2.5 2.5 0 1 0 4.6 6 Z \
+                 M19.4 6 A2.5 2.5 0 1 0 19.4 11 A2.5 2.5 0 1 0 19.4 6 Z \
+                 M0.8 19 C0.8 14.8 2.3 12.6 5.4 12.4 C4 14.2 3.3 16.4 3.2 19 Z \
+                 M23.2 19 C23.2 14.8 21.7 12.6 18.6 12.4 C20 14.2 20.7 16.4 20.8 19 Z"
+            }
+            Icon::Pause => "M6 4 H10 V20 H6 Z M14 4 H18 V20 H14 Z",
+            Icon::Play => "M7 3.5 L20.5 12 L7 20.5 Z",
+            Icon::Menu => "M3 5 H21 V7.2 H3 Z M3 10.9 H21 V13.1 H3 Z M3 16.8 H21 V19 H3 Z",
+            Icon::Close => {
+                "M5.4 4 L12 10.6 L18.6 4 L20 5.4 L13.4 12 L20 18.6 L18.6 20 L12 13.4 L5.4 20 \
+                 L4 18.6 L10.6 12 L4 5.4 Z"
+            }
+            Icon::Warning => {
+                "M12 2.5 L22.5 21 H1.5 Z M10.9 9 L11.3 15 H12.7 L13.1 9 Z \
+                 M11 16.6 H13 V18.6 H11 Z"
+            }
+            Icon::Lock => {
+                "M6 10 V7.8 A6 6 0 0 1 18 7.8 V10 H20 V21 H4 V10 Z \
+                 M8.4 10 H15.6 V7.8 A3.6 3.6 0 0 0 8.4 7.8 Z"
+            }
+            Icon::Economy => {
+                "M3 20 H21 V22 H3 Z M4.5 12.5 H8 V18.5 H4.5 Z M10.2 8 H13.8 V18.5 H10.2 Z \
+                 M16 3 H19.5 V18.5 H16 Z"
+            }
+            Icon::Works => {
+                "M12.6 2.6 L21.4 8.4 L19 11.8 L16.4 10.2 L7 21.6 L3 18.4 L12.4 7 L10.4 5.4 Z"
+            }
+            Icon::Rivals => {
+                "M9 9 H15 V21 H9 Z M2.5 13 H8 V21 H2.5 Z M16 15.5 H21.5 V21 H16 Z \
+                 M12 1.6 L13.5 4.1 L16.3 4.7 L14.4 6.9 L14.6 7.8 H9.4 L9.6 6.9 L7.7 4.7 L10.5 4.1 Z"
+            }
+            Icon::Records => {
+                "M4.5 2.5 H14.5 L19.5 7.5 V21.5 H4.5 Z M13.5 4.6 V8.5 H17.4 Z \
+                 M7.5 11 H16.5 V12.6 H7.5 Z M7.5 14.2 H16.5 V15.8 H7.5 Z M7.5 17.4 H13 V19 H7.5 Z"
+            }
+            Icon::Work => {
+                "M8.5 3.8 H15.5 V7 H21.5 V12 H2.5 V7 H8.5 Z M10.4 5.6 V7 H13.6 V5.6 Z \
+                 M2.5 13.6 H10.2 V15.6 H13.8 V13.6 H21.5 V20.5 H2.5 Z"
+            }
+            Icon::Material => {
+                "M2.5 13.5 H11.2 V19.8 H2.5 Z M12.8 13.5 H21.5 V19.8 H12.8 Z M7.6 5.6 H16.4 V11.9 H7.6 Z"
+            }
+            Icon::Check => "M4.2 12.6 L6.8 10 L10.2 13.4 L17.4 6.2 L20 8.8 L10.2 18.6 Z",
+        }
+    }
+}
+
+impl From<Tool> for Icon {
+    fn from(tool: Tool) -> Self {
+        match tool {
+            Tool::Road => Icon::Road,
+            Tool::Zone => Icon::Homes,
+            Tool::ZoneShops => Icon::Shops,
+            Tool::ZoneIndustry => Icon::Industry,
+            Tool::Unzone => Icon::Unzone,
+            Tool::Clinic => Icon::Clinic,
+            Tool::Hospital => Icon::Hospital,
+        }
+    }
+}
+
+impl From<Kind> for Icon {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Homes => Icon::Homes,
+            Kind::Shops => Icon::Shops,
+            Kind::Industry => Icon::Industry,
+        }
+    }
+}
+
+impl From<Page> for Icon {
+    fn from(page: Page) -> Self {
+        match page {
+            Page::Treasury => Icon::Coins,
+            Page::Housing => Icon::Homes,
+            Page::Economy => Icon::Economy,
+            Page::People => Icon::People,
+            Page::Works => Icon::Works,
+            Page::Rivals => Icon::Rivals,
+            Page::Records => Icon::Records,
+        }
+    }
+}

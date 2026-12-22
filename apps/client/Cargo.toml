@@ -13,10 +13,8 @@ serde.workspace = true
 winit = "0.30"
 wgpu = "30"
 pollster = "1"
+swash = "0.2"
 bytemuck = { version = "1", features = ["derive"] }
-egui = { version = "0.38", features = ["default_fonts"] }
-egui-wgpu = { version = "0.38", default-features = false }
-egui-winit = { version = "0.38", default-features = false }
 gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
 
 [dev-dependencies]

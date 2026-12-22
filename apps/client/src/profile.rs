@@ -4,12 +4,11 @@ use crate::{
     PanelData,
     camera::Camera,
     host::{FeeChange, Live},
-    overlay::{self, Overlay},
     palette, render,
     render::Renderer,
     review::Review,
     scene::{Detail, ViewParams},
-    ui,
+    ui::{self, Painter, Ui},
 };
 use game_core::grid::Cell;
 use simulation::Simulation;
@@ -89,7 +88,7 @@ pub fn run(
     let (adapter, device, queue) = render::headless_device()?;
     let info = adapter.get_info();
     let samples = render::sample_count(&adapter, render::CAPTURE_FORMAT);
-    let target = device.create_texture(&wgpu::TextureDescriptor {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("profile target"),
         size: wgpu::Extent3d {
             width,
@@ -100,10 +99,10 @@ pub fn run(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: render::CAPTURE_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[ui::view_format(render::CAPTURE_FORMAT)],
     });
-    let target = target.create_view(&Default::default());
+    let target = texture.create_view(&Default::default());
     let palette = palette(no_assets);
     println!(
         "Client profile | {} ({:?}) | {width}x{height}, {samples}x MSAA | {} build | {FRAMES} frames at 60 Hz, first {WARM_UP} skipped",
@@ -125,7 +124,7 @@ pub fn run(
         "GPU MiB",
         "sim",
         "scene",
-        "render+panel",
+        "render+UI",
         "frame"
     );
     for view in VIEWS {
@@ -144,7 +143,6 @@ pub fn run(
             width,
             height,
         );
-        camera.set_left_inset(ui::PANEL_WIDTH * PIXELS_PER_POINT);
         if view.half_height == 0.0 {
             camera.overview();
             camera.settle();
@@ -155,8 +153,13 @@ pub fn run(
             Some(cell),
         );
         let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, samples);
-        let mut overlay = Overlay::new(&device, render::CAPTURE_FORMAT);
-        let mut panel = ui::Panel::default();
+        let portraits = renderer.portraits(&device, &queue);
+        let (mut ui, mut painter) = (
+            Ui::default(),
+            Painter::new(&device, render::CAPTURE_FORMAT, &portraits),
+        );
+        // The longest page is part of the cost.
+        let mut panel = ui::Panel::on(Some(ui::Page::Records));
         let map_overlay = ui::MapOverlay::default();
         renderer.upload(&device, &queue, review.scene(), &palette);
         let (mut sim, mut scene, mut draw, mut frame) = (vec![], vec![], vec![], vec![]);
@@ -181,15 +184,10 @@ pub fn run(
                 None,
                 &map_overlay,
             );
-            let painted = overlay.paint(
-                &device,
-                &queue,
-                &target,
-                [width, height],
-                || overlay::headless_input([width, height], PIXELS_PER_POINT),
-                1,
-                |ui| panel.show(ui, &input),
-            );
+            ui.begin([width, height], PIXELS_PER_POINT, FRAME_STEP.as_secs_f32());
+            panel.show(&mut ui, &input);
+            ui.end();
+            let painted = painter.paint(&device, &queue, &texture, &mut ui);
             device
                 .poll(wgpu::PollType::wait_indefinitely())
                 .map_err(|e| format!("GPU poll failed: {e}"))?;
@@ -200,7 +198,7 @@ pub fn run(
                 scene.push(ms(t1, t2));
                 draw.push(ms(t2, t3));
                 frame.push(ms(t0, t3));
-                draws = draws.max(renderer.draw_calls(&camera) + painted.draw_calls);
+                draws = draws.max(renderer.draw_calls(&camera) + painted);
                 max_items = max_items.max(renderer.instances());
             }
         }

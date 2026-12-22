@@ -1,6 +1,8 @@
 # 0012 • Governor panel with egui
 
 Accepted in Task 007 (Phase 7D). Amends [0011](0011-client-dependencies.md).
+**Superseded by [0028](0028-own-interface.md)**, which removes egui and keeps
+the boundary below: summaries in, intents out.
 
 The governor needs text, numbers, a fee control, receipts and a side-by-side
 comparison. Drawing text and widgets by hand would mean a font, layout and

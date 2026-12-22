@@ -5,8 +5,8 @@ follows one parcel through construction. 7B adds navigation of the whole map.
 7C runs the session live at 20 ticks per second. 7D adds the governor panel.
 7E repeats the playable scenario through the client and profiles it.
 Dependencies are recorded in [ADR 0011](../adr/0011-client-dependencies.md),
-[ADR 0012](../adr/0012-governor-panel-ui.md) and
-[ADR 0022](../adr/0022-building-models.md). The view is a
+[ADR 0022](../adr/0022-building-models.md) and
+[ADR 0028](../adr/0028-own-interface.md). The view is a
 [perspective orbit camera](../adr/0023-perspective-camera.md) with sky, haze
 and ambient traffic. Finished homes and selected workplaces use
 [building models](#building-models) up close. The other structures use
@@ -24,8 +24,7 @@ cargo run -p client -- --permit-fee 1 2000 --live --hold 30,100,141 --capture go
 ```
 
 Without a development flag the client opens the [start screen](#start-screen-and-saves).
-The panel shows warnings, demand and [goals](#goals-and-rivals), then the
-[score](game-frame.md) and a comparison of every nation. A live session stops at the end of the term and opens the term report.
+The [interface](#interface) lies over the map. A live session stops at the end of the term and opens the term report.
 A hold past the end captures that report.
 
 With `--live`, nations 2–4 have [AI governors](ai.md) in the played session
@@ -35,29 +34,30 @@ and in its baseline. `--spectate` seats all four and `--no-ai` seats none.
 sets half the view height at the focus in metres (28 by default for review,
 220 in live mode, about 13,000 for the whole map at 16:9). `--turn DEG` rotates
 the opening view and `--tilt DEG` lowers it toward the horizon when negative. `--size WxH` sets the capture size (default 1600x900). With `--live`, captures pace the session in
-50 ms frames to each held tick. `--panel` draws the governor panel into them. Captures are written as `tick-NNNN.png`, one
+50 ms frames to each held tick. `--panel` draws the interface into them,
+and `--page NAME` opens one of its pages. Captures are written as `tick-NNNN.png`, one
 for each held tick, with the same camera, selection and lighting.
 
 | Concern | Rule |
 | --- | --- |
 | Ownership | The client owns its window, GPU resources, camera, selection and visual keys. It never writes simulation state. |
 | Reads | `Snapshot::world_view()` for `structures_in_chunk` and `parcel`, plus nation summaries and developer decisions for inspection. |
-| Commands | `SetPermitFee` as the player's governor through `Simulation::submit`, from `--permit-fee` before tick 1 or from the panel for the next tick. A refused or rejected command-line request stops the run. Panel requests report their receipt instead. |
+| Commands | `SetPermitFee` as the player's governor through `Simulation::submit`, from `--permit-fee` before tick 1 or from the interface for the next tick. A refused or rejected command-line request stops the run. Panel requests report their receipt instead. |
 | Events | Live mode collects each step's facts and prints them as cues. The scene never reads them: it is rebuilt from each snapshot, so restored or skipped history draws the same result. |
 | Cadence | Review mode steps as fast as possible to the last held tick, then stops. Live mode paces 20 ticks per second from host wall time. |
 | Failure | No GPU adapter or window reports an error and exits non-zero. Surface loss reconfigures. Missing palette entries draw magenta. |
 
 
-The panel opens with **Demand**: a bar per zone in its map colour, filled at
+**Demand** shows in the zone tools: a level in the zone's map colour, full at
 five buildings' worth, the projects under way and the developer's state in
-plain words ([ADR 0024](../adr/0024-growth-loop.md)). Waits the player can fix,
-missing land or margin, show in amber. Zoned lots that no road reaches are
+plain words on the tool's card ([ADR 0024](../adr/0024-growth-loop.md)). Waits
+the player can fix, missing land or margin, put an amber mark on the tile. Zoned lots that no road reaches are
 tinted red, and the selected lot is described without ticks or request IDs;
 captures and logs keep the technical record. A vacant or home-zoned lot also
 shows its [land value](land-value.md), jobs within reach, and any clinic or
 industry nearby.
 
-**Land value map.** V, or the toggle under Map tools, tints buildable land by
+**Land value map.** V, or the layers button beside the map tools, tints buildable land by
 home value in eight steps from red to green, with a legend at the rules'
 lowest and highest values. It replaces zone tints; roads, buildings and trees
 stay. The colours are opaque and softened toward the ground, and neighbouring
@@ -75,7 +75,8 @@ a frame. The [host](../../apps/client/src/host.rs) steps through the same
 `Simulation::step` as the sandbox. Each frame runs at most 8 steps. A longer
 hitch, including a hidden window that stops redrawing, slows the session
 instead of bursting. Space pauses and drops partial progress, and resuming
-measures from the next frame. The panel and keys 1, 2 and 3 set 1×, 2× and
+measures from the next frame. Building and policy stay open while paused.
+The clock and keys 1, 2 and 3 set 1×, 2× and
 4×, which also resumes. Speed multiplies wall time only. F follows the
 selected parcel, or selects and follows the home nation's active project.
 Panning stops following. Keys are read by physical position, so they work
@@ -88,26 +89,53 @@ under any keyboard layout.
 It lists each governed nation with its opening residents, treasury and town,
 and the three slots. Highlighting a nation moves the camera to its town. The
 chosen nation's governor is the player. The other three have AI seats in the
-played session and its baseline. Every panel command goes out as the
+played session and its baseline. Every command goes out as the
 player's governor.
 
 [Slots](../../apps/client/src/saves.rs) are `saves/slot-N.json`, or under
-`--saves DIR`. The panel saves while playing. Pausing opens a menu that
-saves, returns to the start screen or quits, and the term report offers
+`--saves DIR`. Esc or the menu button pauses and opens the game menu, which
+saves, returns to the start screen or quits. The term report offers
 the last two. Loading validates the checkpoint against the scenario,
 seats the AI again and rebuilds the baseline. A refused slot shows why.
 
-## Governor panel
+## Interface
 
-[The panel](../../apps/client/src/ui.rs) shows the home nation from
-[read-only summaries](../../apps/client/src/governor.rs): households, slots
-and unmet demand, workers by assignment, treasury and administration spent,
-the active fee, any pending fee and its tick, when the next change is allowed,
-the fee rules, the developer's decision in plain words and project progress.
-In live mode it adds a fee control, request receipts, recent facts and a
-comparison with an unchanged-policy baseline at the same tick. The panel does
-not check policy rules itself. The simulation decides and the receipt says
-why. The camera keeps its focus centred in the area the panel leaves visible.
+[The interface](../../apps/client/src/ui.rs) is our own
+([ADR 0028](../adr/0028-own-interface.md)). It reads the home nation's
+[summaries](../../apps/client/src/governor.rs) and returns `Action` intents. It
+does not check policy rules itself. The simulation decides and the receipt
+says why.
+
+| Place | Shows |
+| --- | --- |
+| Top left | The nation, its points and rank |
+| Top centre | Figures in groups: treasury with last month's result; residents, households without a home and workers without a job; material in stock; health coverage. A click on a group opens its page. |
+| Top right | Menu button, and below it warnings. A click on one opens the page that deals with it. |
+| Left | Tabs for the pages Treasury, Housing, Economy, People, Works, Rivals and Records, and the open page beside them. Works and Rivals need their scenario tables and Records a live session. |
+| Bottom left | Pause, speed, and the date over the progress through the term. The milestones lie above while no page is open. |
+| Bottom centre | Map tools and the land value map. A level in each zone tile shows demand. A card above gives the cost, terms and demand of the tool in hand or under the pointer. |
+| Bottom right | The selected lot. It and a page can be open together. |
+
+Answers to orders appear for a few seconds below the bar. Every figure and
+pictogram explains itself under a resting pointer.
+
+Esc closes one thing at a time: the menu, the open page, the tool and selection.
+With nothing open it opens the game menu. H hides the interface and F3 shows
+measurements. Tab moves between controls and Enter presses them. A figure
+beside a slider can be typed.
+
+| Module | Holds |
+| --- | --- |
+| [kit](../../apps/client/src/ui/kit.rs) | Drawing calls, pointer layers, focus, easing, buttons, sliders, fields, scrolling |
+| [gpu](../../apps/client/src/ui/gpu.rs), [ui.wgsl](../../apps/client/src/ui/ui.wgsl), [blur](../../apps/client/src/ui/blur.rs) | The single instanced draw and its shapes, and the blurred scene behind panels |
+| [portraits](../../apps/client/src/portraits.rs) | Pictures of buildings, a road and a building site, rendered once at startup |
+| [text](../../apps/client/src/ui/text.rs), [icons](../../apps/client/src/ui/icons.rs) | Shaping, glyph atlas, pictograms |
+| [theme](../../apps/client/src/ui/theme.rs), [words](../../apps/client/src/ui/words.rs) | Colours and type styles, wording of facts and requests |
+| [hud](../../apps/client/src/ui/hud.rs), [pages](../../apps/client/src/ui/pages.rs), [screens](../../apps/client/src/ui/screens.rs), [sheet](../../apps/client/src/ui/sheet.rs) | What lies on the map, the pages, start screen with menu and report, and their shared panel and column layout |
+
+The layout is drawn for 1280 × 720 points. It shrinks to fit smaller windows
+and grows slightly in larger ones. The interface asks for another frame only
+while something moves.
 
 ## Scene
 
@@ -163,14 +191,15 @@ finished block. Every structure stays inside its 16 × 16 m lot.
 ## Scenarios
 
 `--scenario FILE` loads another scenario for review, live play, the baseline
-and captures. Without it the client uses the policy fixture. The panel header
-shows the calendar date. Its People section shows residents and cohorts, and,
+and captures. Without it the client uses the policy fixture. The clock
+shows the calendar date. The People page shows residents and cohorts, and,
 when population changes, births, deaths, arrivals and departures.
 
 ## Budget
 
-With a `[budget]` scenario the panel shows last month's taxes, upkeep,
-interest, monthly result, wages and rent, and debt against its ceiling. A
+With a `[budget]` scenario the Treasury page shows last month's taxes, road
+upkeep, clinic and hospital staff, interest, relocation grants and the result
+of all of them, and debt against its ceiling. A
 crisis shows a warning with its month count, and an ended term a red notice.
 In live play each tax has a rate control in tenths of a percent, enabled when
 no change is pending and the cooldown has passed, and a loan amount can be
@@ -178,7 +207,7 @@ borrowed or repaid. The comparison table adds debt.
 
 ## Economy
 
-With `[business]` the panel shows last month's sales, wages and balance for
+With `[business]` the Economy page shows last month's sales, wages and balance for
 commerce and industry, workplaces built by each, both developers' decisions,
 material made and used, and how many months the stock covers. With trade it
 adds units imported and exported and the other nations' posted prices. The
@@ -188,7 +217,7 @@ and industrial ones a gabled hall with silos and a striped chimney.
 
 ## Public works
 
-With `[public_works]` the panel shows the treasury's current project with its
+With `[public_works]` the Works page shows the treasury's current project with its
 progress, the number of clinics and the share of residents covered. The map
 tools add **Clinic** and, once unlocked, **Hospital**: a click submits
 `BuildService` for that cell. The hint lists costs, durations and monthly staff.
@@ -197,19 +226,20 @@ white towers with a rooftop helipad, both under a white cross on teal.
 
 ## Goals and rivals
 
-With `[[milestones]]` the panel shows a progress bar to the next
-[milestone](goals.md), what it unlocks, and the dates of those reached. A locked
+With `[[milestones]]` the goals above the clock show progress to the next
+[milestone](goals.md). The Rivals page says what each unlocks and when it was
+reached. A locked
 tool is greyed out and says which milestone opens it.
 
-The ranking lists each nation's milestone, points, residents, living standard
+Its standings list each nation's points, residents, living standard
 and net moves over 12 months. At national scale an arrow joins two towns when at
 least 10 people moved between them in a year. Its width and number give how many,
-and its colour is a lighter tint of the nation they left. Arrows need both towns
-in view. The **Relocation grant** section sets the grant once it is unlocked.
+and its colour is that of the nation they left. Arrows need both towns
+in view. The People page sets the relocation grant once it is unlocked.
 
 ## Map tools
 
-In a live session with a `[zoning]` scenario, the panel's Map tools section
+In a live session with a `[zoning]` scenario, the bar at the bottom
 offers Select, Road, Zone homes, Zone shops, Zone industry, Unzone and,
 with public works, Clinic and Hospital. With a tool active, a left drag
 previews a rectangle and its release submits one governor command; arrows
@@ -263,7 +293,7 @@ or jobs. Models never change these values.
 
 [The acceptance test](../../apps/client/src/acceptance.rs) repeats the
 [first playable scenario](../ROADMAP.md) through the client's own paths. It
-uses the live host and the panel summaries, the whole-map scene, camera pan,
+uses the live host and the governor summaries, the whole-map scene, camera pan,
 zoom and picking, inspection text, and the placeholder and empty palettes.
 Save and resume is covered by the review tests on restored snapshots.
 
@@ -276,11 +306,31 @@ with the fallback colour and runs the same scenario.
 cargo run --release -p client -- --permit-fee 1 2000 --profile [--no-assets] [--size WxH]
 ```
 
-The profile renders offscreen with the panel at 60 frames per second, so it
+The profile renders offscreen with the interface and its longest page at 60 frames per second, so it
 covers 200 ticks in four views. It times the host step (played and baseline
-sessions), scene rebuild and render with the panel, waiting for the GPU each
+sessions), scene rebuild and render with the interface, waiting for the GPU each
 frame. It measures the small policy fixture, not the loaded
 [headless benchmark](../PHASE_6_5.md).
+
+### Interface
+
+On 22 December 2026 the profile compared the interface with the last egui
+build, one run each, at 1600 × 900 on the machine below.
+
+| View | Draws, egui | Draws, ours | egui frame p50 / p95 (ms) | Ours p50 / p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Close-up | 38 | 37 | 21.65 / 24.68 | 21.92 / 25.14 |
+| District | 38 | 37 | 13.08 / 19.53 | 13.17 / 18.54 |
+| Border | 16 | 15 | 7.17 / 11.39 | 6.20 / 13.05 |
+| Whole map | 13 | 12 | 4.46 / 5.86 | 4.84 / 6.30 |
+| Town | 42 | 37 | 23.20 / 26.86 | 23.69 / 27.51 |
+
+Our draws include the four blur passes. With them the median frame takes up to
+0.5 ms longer than with egui, except in the border view. The close-up and town
+views still miss 60 frames per second, as before. The longest single frame was
+96 ms with egui and 105 ms with ours, both in the district view and mostly
+spent rebuilding the scene. Let the machine cool before each run: a run
+straight after another met a lowered processor speed and was up to 11 ms slower.
 
 ### Building models
 
@@ -349,7 +399,7 @@ north-west. Zooming in lowers the view toward the horizon. WASD or the arrows
 move, Q and E rotate, Page Up and Page Down tilt, + and - or the wheel zoom
 around the cursor, and R resets. A left drag pans with the ground under the
 pointer, and a middle or right drag rotates and tilts. The pointer at a
-window edge outside the panel scrolls. Moves ease toward a goal, and the
+window edge outside the interface scrolls. Moves ease toward a goal, and the
 focus follows the ground. The eye keeps clear of the ground and of buildings.
 Resizing keeps focus and vertical scale. Depth is reversed with an infinite
 far plane.
@@ -393,5 +443,10 @@ checks their models up close and their blocks from afar.
 For step 15B the [menu tests](../../apps/client/src/menu.rs) list the nations,
 towns and empty slots, keep the menu usable after a bad slot, and play a whole
 term through the start screen: nation 3 at 2×, a save, a load and 4× to the
-report. Host tests cover the chosen nation, speed and saves. GPU output
-and window input are checked manually.
+report. Host tests cover the chosen nation, speed and saves. The
+[interface tests](../../apps/client/src/ui/tests.rs) aim, press and release as a
+player would and read the intents: every tab, tool, speed, menu and start screen
+button, a tax change from stepper to receipt, a locked hospital, a warning that opens
+its page, and panels that stay apart at five window sizes. Toolkit tests cover sliders, typed figures,
+scrolling, focus and pointer layers, that every printed character has a
+glyph, that text keeps its contrast, and that each picture fills its frame. GPU output and window events are checked manually.

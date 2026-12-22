@@ -188,7 +188,7 @@ fn first_playable_scenario_through_the_client() {
 
     // 7. Pan and zoom over nation colours, pick the site and inspect it.
     let mut camera = Camera::new(crate::focus_point(site()), 400.0, 1600, 900);
-    camera.set_left_inset(ui::PANEL_WIDTH * 1.25);
+    camera.set_left_inset(475.0);
     camera.pan((900.0, 450.0), (1000.0, 400.0));
     let (px, py) = camera.project(crate::focus_point(site()));
     camera.zoom_at(px, py, 28.0 / 400.0);

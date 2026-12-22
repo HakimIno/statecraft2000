@@ -12,10 +12,10 @@ mod land;
 mod material_maps;
 mod menu;
 mod models;
-mod overlay;
 mod pacer;
 mod palette;
 mod png;
+mod portraits;
 mod profile;
 mod render;
 mod review;
@@ -32,7 +32,6 @@ use camera::Camera;
 use game_core::{NationId, grid::Cell};
 use host::{AiSeats, FeeChange, Live};
 use menu::Menu;
-use overlay::Overlay;
 use palette::Palette;
 use render::Renderer;
 use review::Review;
@@ -47,6 +46,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tools::Tool;
+use ui::{Painter, Ui};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
@@ -58,7 +58,7 @@ use winit::{
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--panel]] [--land-value] [--size WxH] [--no-assets] [--profile]\n\
+[--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile]\n\
 Without a development flag the client opens the start screen.";
 const HOME_HALF_HEIGHT: f32 = 28.0;
 /// The dense riverside town, for review and the client profile.
@@ -115,6 +115,8 @@ struct Options {
     tilt: f32,
     capture: Option<PathBuf>,
     panel: bool,
+    /// The page open in captures with the interface.
+    page: Option<ui::Page>,
     /// Open with the land value map shown.
     land_value: bool,
     no_assets: bool,
@@ -138,6 +140,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         tilt: 0.0,
         capture: None,
         panel: false,
+        page: None,
         land_value: false,
         no_assets: false,
         profile: false,
@@ -209,6 +212,11 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             "--turn" => options.turn = next("rotation in degrees")?.parse()?,
             "--tilt" => options.tilt = next("tilt in degrees")?.parse()?,
             "--panel" => options.panel = true,
+            "--page" => {
+                let name = next("page name")?;
+                let page = ui::Page::named(&name).ok_or_else(|| format!("no page {name}"))?;
+                options.page = Some(page);
+            }
             "--land-value" => options.land_value = true,
             "--no-assets" => options.no_assets = true,
             "--profile" => options.profile = true,
@@ -307,7 +315,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             &options.holds,
             camera,
             &dir,
-            options.panel,
+            options.panel.then(|| ui::Panel::on(options.page)),
             options.no_assets,
         ),
         None => {
@@ -353,30 +361,31 @@ fn menu_input(menu: &Menu) -> ui::MenuInput<'_> {
 
 /// One offscreen frame of the start screen, written to `start.png`.
 fn capture_start(
-    review: Review,
+    mut review: Review,
     menu: &Menu,
-    camera: Camera,
+    mut camera: Camera,
     dir: &std::path::Path,
     no_assets: bool,
 ) -> Result<(), Box<dyn Error>> {
     let (adapter, device, queue) = render::headless_device()?;
     let samples = render::sample_count(&adapter, render::CAPTURE_FORMAT);
     let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, samples);
-    let mut overlay = Overlay::new(&device, render::CAPTURE_FORMAT);
+    let portraits = renderer.portraits(&device, &queue);
+    let (mut ui, mut painter) = (
+        Ui::default(),
+        Painter::new(&device, render::CAPTURE_FORMAT, &portraits),
+    );
     std::fs::create_dir_all(dir)?;
     let (w, h) = camera.viewport();
+    camera.set_left_inset(ui::start_cover([w, h], CAPTURE_PIXELS_PER_POINT));
+    review.set_view(ViewParams::from_camera(&camera));
     renderer.upload(&device, &queue, review.scene(), &palette(no_assets));
     let input = menu_input(menu);
-    let pixels = render::capture(&device, &queue, &mut renderer, &camera, |view| {
-        overlay.paint(
-            &device,
-            &queue,
-            view,
-            [w, h],
-            || overlay::headless_input([w, h], CAPTURE_PIXELS_PER_POINT),
-            2,
-            |ui| (ui::start_screen(ui, &input), 0.0),
-        );
+    let pixels = render::capture(&device, &queue, &mut renderer, &camera, |target| {
+        ui.still([w, h], CAPTURE_PIXELS_PER_POINT, |ui| {
+            ui::start_screen(ui, &input)
+        });
+        painter.paint(&device, &queue, target, &mut ui);
     })?;
     let path = dir.join("start.png");
     std::fs::write(&path, png::encode_rgba(w, h, &pixels))?;
@@ -385,19 +394,17 @@ fn capture_start(
 }
 
 /// Same camera, selection, lighting and scale for every capture.
-/// A live session is paced in 50 ms frames to each held tick.
+/// A live session is paced in 50 ms frames to each held tick. With a panel
+/// the interface is drawn too.
 fn capture_all(
     mut review: Review,
     mut live: Option<Live>,
     holds: &[u64],
     mut camera: Camera,
     dir: &std::path::Path,
-    panel: bool,
+    mut panel: Option<ui::Panel>,
     no_assets: bool,
 ) -> Result<(), Box<dyn Error>> {
-    if panel {
-        camera.set_left_inset(ui::PANEL_WIDTH * CAPTURE_PIXELS_PER_POINT);
-    }
     // Captures never ease: they draw where the camera is heading.
     camera.settle();
     review.set_view(ViewParams::from_camera(&camera));
@@ -407,8 +414,11 @@ fn capture_all(
     let (adapter, device, queue) = render::headless_device()?;
     let samples = render::sample_count(&adapter, render::CAPTURE_FORMAT);
     let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, samples);
-    let mut overlay = Overlay::new(&device, render::CAPTURE_FORMAT);
-    let mut governor_panel = ui::Panel::default();
+    let portraits = renderer.portraits(&device, &queue);
+    let (mut ui, mut painter) = (
+        Ui::default(),
+        Painter::new(&device, render::CAPTURE_FORMAT, &portraits),
+    );
     let palette = palette(no_assets);
     std::fs::create_dir_all(dir)?;
     let (w, h) = camera.viewport();
@@ -435,14 +445,14 @@ fn capture_all(
         let data = PanelData::new(review.snapshot(), live.as_ref());
         let debug = ui::DebugStats {
             frame_ms: 0.0,
-            // The panel's own draws are known only after painting.
+            // The interface's own draw is known only after painting.
             draw_calls: renderer.draw_calls(&camera),
             instances: renderer.instances(),
             chunks: review.params().chunks.len(),
             far_detail: review.params().detail == scene::Detail::Far,
             gpu_bytes: renderer.gpu_bytes(),
         };
-        let overlay_data = map_overlay(review.snapshot(), &camera, &palette, data.home);
+        let overlay_data = map_overlay(review.snapshot(), &camera, data.home);
         let input = data.input(
             &review,
             live.as_ref(),
@@ -452,17 +462,12 @@ fn capture_all(
             None,
             &overlay_data,
         );
-        let pixels = render::capture(&device, &queue, &mut renderer, &camera, |view| {
-            if panel {
-                overlay.paint(
-                    &device,
-                    &queue,
-                    view,
-                    [w, h],
-                    || overlay::headless_input([w, h], CAPTURE_PIXELS_PER_POINT),
-                    2,
-                    |ui| governor_panel.show(ui, &input),
-                );
+        let pixels = render::capture(&device, &queue, &mut renderer, &camera, |target| {
+            if let Some(panel) = &mut panel {
+                ui.still([w, h], CAPTURE_PIXELS_PER_POINT, |ui| {
+                    panel.show(ui, &input)
+                });
+                painter.paint(&device, &queue, target, &mut ui);
             }
         })?;
         let path = dir.join(format!("tick-{:04}.png", review.snapshot().tick().get()));
@@ -488,25 +493,18 @@ const FLOW_RESIDENTS: u32 = 10;
 
 /// Each nation's name, score and rank over its town, and who moved between
 /// them in the last year, at national scale only.
-fn map_overlay(
-    snapshot: &Snapshot,
-    camera: &Camera,
-    palette: &Palette,
-    player: Option<NationId>,
-) -> ui::MapOverlay {
+fn map_overlay(snapshot: &Snapshot, camera: &Camera, player: Option<NationId>) -> ui::MapOverlay {
     let mut overlay = ui::MapOverlay::default();
     if camera.metres_per_pixel() < LABEL_METRES_PER_PIXEL {
         return overlay;
     }
     let scores = snapshot.scores();
     let (w, h) = camera.viewport();
-    let to_srgb = |c: f32| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
-    // Window position and tint of every town in view.
+    // Window position of every town in view.
     let towns: Vec<_> = snapshot
         .nations()
         .iter()
-        .enumerate()
-        .map(|(i, &id)| {
+        .map(|&id| {
             if snapshot.town(id).is_none_or(|t| t.is_empty()) {
                 return None;
             }
@@ -514,41 +512,29 @@ fn map_overlay(
             if x < camera.left_inset() || x > w as f32 || !(0.0..=h as f32).contains(&y) {
                 return None;
             }
-            let [r, g, b, _] = palette.resolve(scene::VisualKey::Land {
-                palette: i as u8,
-                buildable: true,
-            });
-            let color = egui::Color32::from_rgb(to_srgb(r), to_srgb(g), to_srgb(b));
-            Some(([x, y], color))
+            Some([x, y])
         })
         .collect();
     for (i, &id) in snapshot.nations().iter().enumerate() {
-        let Some((at, color)) = towns[i] else {
+        let Some(at) = towns[i] else {
             continue;
         };
         let player = Some(id) == player;
-        let mut text = format!("Nation {}", id.get());
-        if player {
-            text += " (you)";
-        }
-        if let Some(s) = scores.map(|s| s[i]) {
-            text += &format!(" · {} · rank {}", simulation::points(s.index_ppm), s.rank);
-        }
         overlay.labels.push(ui::MapLabel {
             at,
-            text,
-            color,
+            nation: id,
+            score: scores.map(|s| (simulation::points(s[i].index_ppm), s[i].rank)),
             player,
         });
         for (origin, residents) in snapshot.moved_in(id).into_iter().enumerate() {
             if residents >= FLOW_RESIDENTS
-                && let Some((from, color)) = towns[origin]
+                && let Some(from) = towns[origin]
             {
                 overlay.flows.push(ui::MapFlow {
                     from,
                     to: at,
                     residents,
-                    color,
+                    origin: snapshot.nations()[origin],
                 });
             }
         }
@@ -616,6 +602,7 @@ impl PanelData {
             summary: self.summary.as_ref(),
             rules: review.snapshot().permit_rules(),
             selection: review.summary(),
+            picture: review.picture(),
             report: self.report.as_ref(),
             slots: menu.map(Menu::slots),
             message: menu.and_then(Menu::message),
@@ -631,8 +618,8 @@ struct Gfx {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
-    egui_state: egui_winit::State,
-    overlay: Overlay,
+    ui: Ui,
+    painter: Painter,
 }
 
 impl Gfx {
@@ -656,18 +643,14 @@ impl Gfx {
         if let Some(format) = caps.formats.iter().copied().find(|f| f.is_srgb()) {
             config.format = format;
         }
+        // The interface blurs a copy of the scene where the surface allows one.
+        config.usage |= caps.usages & wgpu::TextureUsages::COPY_SRC;
+        config.view_formats = vec![ui::view_format(config.format)];
         surface.configure(&device, &config);
         let samples = render::sample_count(&adapter, config.format);
-        let renderer = Renderer::new(&device, &queue, config.format, samples);
-        let overlay = Overlay::new(&device, config.format);
-        let egui_state = egui_winit::State::new(
-            overlay.ctx.clone(),
-            egui::ViewportId::ROOT,
-            &window,
-            Some(window.scale_factor() as f32),
-            None,
-            Some(device.limits().max_texture_dimension_2d as usize),
-        );
+        let mut renderer = Renderer::new(&device, &queue, config.format, samples);
+        let portraits = renderer.portraits(&device, &queue);
+        let painter = Painter::new(&device, config.format, &portraits);
         Ok(Self {
             window,
             surface,
@@ -675,8 +658,8 @@ impl Gfx {
             queue,
             config,
             renderer,
-            egui_state,
-            overlay,
+            ui: Ui::default(),
+            painter,
         })
     }
 
@@ -797,7 +780,7 @@ impl App {
         f32::from(u8::from(keys.iter().any(|k| self.held.contains(k))))
     }
 
-    /// Edge scrolling as forward and right, outside the panel.
+    /// Edge scrolling as forward and right, outside the interface.
     fn edge(&self) -> (f32, f32) {
         let (w, h) = self.camera.viewport();
         let (x, y) = self.cursor;
@@ -807,6 +790,7 @@ impl App {
             || self.press.is_some()
             || self.orbit.is_some()
             || x < inset
+            || self.gfx.as_ref().is_some_and(|g| g.ui.covers_pointer())
         {
             return (0.0, 0.0);
         }
@@ -939,6 +923,7 @@ impl App {
         let Some(live) = &mut self.live else { return };
         let paused = !live.paused();
         live.set_paused(paused);
+        self.panel.menu &= paused;
         // A resumed session measures from the next frame, not from the pause.
         self.last_frame = None;
         println!("{}", if paused { "Paused" } else { "Resumed" });
@@ -949,11 +934,28 @@ impl App {
     fn set_speed(&mut self, speed: u32) {
         let Some(live) = &mut self.live else { return };
         live.set_speed(speed);
+        self.panel.menu = false;
         if live.paused() {
             live.set_paused(false);
             self.last_frame = None;
         }
         println!("Speed {}×", live.speed());
+        self.changed(false);
+    }
+
+    /// Pause and open the game menu, in a game from the start screen.
+    fn open_menu(&mut self) {
+        let Some(live) = self.live.as_ref().filter(|_| self.menu.is_some()) else {
+            return;
+        };
+        // The term report offers the same choices.
+        if live.finished() {
+            return;
+        }
+        if !live.paused() {
+            self.toggle_pause();
+        }
+        self.panel.menu = true;
         self.changed(false);
     }
 
@@ -972,6 +974,7 @@ impl App {
         self.review.select(None);
         self.review.set_plan(None);
         self.live = Some(live);
+        self.panel.restart();
         self.last_frame = None;
         self.follow = false;
         self.tool = None;
@@ -988,6 +991,7 @@ impl App {
         self.review.select(None);
         self.review.set_plan(None);
         self.live = None;
+        self.panel.restart();
         self.follow = false;
         self.tool = None;
         self.changed(true);
@@ -1030,7 +1034,7 @@ impl App {
         self.changed(true);
     }
 
-    /// Draw the scene, then the governor panel on top. Returns panel intents.
+    /// Draw the scene, then the interface on top. Returns the player's intents.
     fn draw(&mut self) -> Vec<ui::Action> {
         let Self {
             gfx,
@@ -1043,7 +1047,6 @@ impl App {
             last_draw,
             tool,
             menu,
-            palette,
             ..
         } = self;
         let Some(gfx) = gfx else { return Vec::new() };
@@ -1069,8 +1072,10 @@ impl App {
         let data = PanelData::new(review.snapshot(), live.as_ref());
         let start = menu.as_ref().filter(|_| live.is_none()).map(menu_input);
         let now = Instant::now();
+        let mut seconds = 0.0;
         if let Some(previous) = last_draw.replace(now) {
-            let ms = (now - previous).as_secs_f32() * 1000.0;
+            seconds = (now - previous).as_secs_f32();
+            let ms = seconds * 1000.0;
             debug.frame_ms = if debug.frame_ms == 0.0 {
                 ms
             } else {
@@ -1081,7 +1086,7 @@ impl App {
         debug.chunks = review.params().chunks.len();
         debug.far_detail = review.params().detail == scene::Detail::Far;
         debug.gpu_bytes = gfx.renderer.gpu_bytes();
-        let overlay_data = map_overlay(review.snapshot(), camera, palette, data.home);
+        let overlay_data = map_overlay(review.snapshot(), camera, data.home);
         let input = data.input(
             review,
             live.as_ref(),
@@ -1092,32 +1097,30 @@ impl App {
             &overlay_data,
         );
         let size = [gfx.config.width, gfx.config.height];
-        let (state, window) = (&mut gfx.egui_state, &gfx.window);
-        let painted = gfx.overlay.paint(
-            &gfx.device,
-            &gfx.queue,
-            &view,
-            size,
-            || state.take_egui_input(window),
-            1,
-            |ui| match &start {
-                Some(start) => (ui::start_screen(ui, start), 0.0),
-                None => panel.show(ui, &input),
-            },
-        );
-        gfx.egui_state
-            .handle_platform_output(&gfx.window, painted.platform);
+        let scale = gfx.window.scale_factor() as f32;
+        gfx.ui.begin(size, scale, seconds);
+        let actions = match &start {
+            Some(start) => ui::start_screen(&mut gfx.ui, start),
+            None => panel.show(&mut gfx.ui, &input),
+        };
+        let moving = gfx.ui.end();
+        let draws = gfx
+            .painter
+            .paint(&gfx.device, &gfx.queue, &frame.texture, &mut gfx.ui);
         gfx.window.pre_present_notify();
         gfx.queue.present(frame);
-        debug.draw_calls = gfx.renderer.draw_calls(camera) + painted.draw_calls;
-        if painted.repaint {
+        debug.draw_calls = gfx.renderer.draw_calls(camera) + draws;
+        // The start screen covers the left of the map. The town stays centred
+        // in the rest.
+        let cover = start.map_or(0.0, |_| ui::start_cover(size, scale));
+        let shifted = (cover - camera.left_inset()).abs() > 0.5;
+        if shifted {
+            camera.set_left_inset(cover);
+        }
+        if moving || shifted {
             gfx.window.request_redraw();
         }
-        if (painted.panel_pixels - camera.left_inset()).abs() > 0.5 {
-            camera.set_left_inset(painted.panel_pixels);
-            gfx.window.request_redraw();
-        }
-        painted.actions
+        actions
     }
 
     fn apply(&mut self, actions: Vec<ui::Action>) {
@@ -1180,6 +1183,12 @@ impl App {
                         }
                     }
                 }
+                ui::Action::Deselect => {
+                    self.follow = false;
+                    self.review.select(None);
+                    self.changed(true);
+                }
+                ui::Action::OpenMenu => self.open_menu(),
                 ui::Action::MainMenu => self.main_menu(),
                 ui::Action::Quit => self.quit = true,
                 ui::Action::SubmitFee(fee_minor) => {
@@ -1267,7 +1276,7 @@ impl App {
                 self.changed(false);
             }
             KeyCode::KeyH => {
-                self.panel.hide_panel = !self.panel.hide_panel;
+                self.panel.hidden = !self.panel.hidden;
                 self.tool = None;
                 self.review.set_plan(None);
                 self.changed(true);
@@ -1279,6 +1288,15 @@ impl App {
                 self.follow = false;
                 self.camera.overview();
                 self.changed(false);
+            }
+            KeyCode::Escape if self.panel.menu => self.toggle_pause(),
+            KeyCode::Escape if self.panel.page.take().is_some() => self.changed(false),
+            KeyCode::Escape
+                if self.menu.is_some()
+                    && self.tool.is_none()
+                    && self.review.selected().is_none() =>
+            {
+                self.open_menu();
             }
             KeyCode::Escape => {
                 self.follow = false;
@@ -1303,18 +1321,18 @@ impl ApplicationHandler for App {
                 self.camera.resize(size.width, size.height);
                 self.gfx = Some(gfx);
                 let mode = if self.menu.is_some() {
-                    "Start screen picks a nation | in play Space pauses and opens the game menu, \
+                    "Start screen picks a nation | in play Space pauses, Esc opens the game menu, \
                      1 2 3 set 1× 2× 4× | F follows the site"
                         .to_string()
                 } else if self.live.is_some() {
-                    "Space pauses | 1 2 3 set 1× 2× 4× | F follows the site | Map tools in the panel"
+                    "Space pauses | 1 2 3 set 1× 2× 4× | F follows the site | Tools along the bottom"
                         .to_string()
                 } else {
                     format!("1-{} or [ ] switch snapshot", self.review.len())
                 };
                 println!(
                     "Controls: {CONTROLS} | {mode} | R resets | M shows the map | \
-                     H toggles panel | F3 stats | Esc clears selection"
+                     H hides the interface | F3 stats | Esc clears selection"
                 );
                 self.changed(true);
             }
@@ -1336,7 +1354,7 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        // Releases always count, so a key never sticks behind the panel.
+        // Releases always count, so a key never sticks behind the interface.
         if let WindowEvent::KeyboardInput {
             event:
                 KeyEvent {
@@ -1350,17 +1368,19 @@ impl ApplicationHandler for App {
             self.held.remove(&code);
         }
         if let Some(gfx) = &mut self.gfx {
-            let response = gfx.egui_state.on_window_event(&gfx.window, &event);
-            if response.repaint {
-                gfx.window.request_redraw();
-            }
-            let input = matches!(
+            let taken = gfx.ui.event(&event);
+            if matches!(
                 event,
-                WindowEvent::MouseInput { .. }
+                WindowEvent::CursorMoved { .. }
+                    | WindowEvent::CursorLeft { .. }
+                    | WindowEvent::MouseInput { .. }
                     | WindowEvent::MouseWheel { .. }
                     | WindowEvent::KeyboardInput { .. }
-            );
-            if response.consumed && input {
+            ) {
+                gfx.window.request_redraw();
+            }
+            // The pointer position is always followed, for zooming and edges.
+            if taken && !matches!(event, WindowEvent::CursorMoved { .. }) {
                 return;
             }
         }

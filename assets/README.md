@@ -58,6 +58,19 @@ finished homes and reads their geometry only, without textures
 ([ADR 0022](../docs/adr/0022-building-models.md)). It does not use the
 author's custom engine shaders.
 
+## Interface font
+
+The client embeds Google Sans from [runtime/fonts](runtime/fonts/), copied
+unchanged from the [Google Fonts
+repository](https://github.com/google/fonts/tree/main/ofl/googlesans). One
+variable file holds weights from 400 to 700, a text and a display cut, and
+Latin and Thai glyphs.
+
+It is under the [SIL Open Font License 1.1](runtime/fonts/OFL.txt).
+Keep that file beside the font. "Google Sans" is a trademark of Google: the
+[notice](runtime/fonts/TRADEMARKS.md) lets us name the font, but not use the
+name in a product name or suggest a link with Google.
+
 ## Valley terrain
 
 Graphics owns the [runtime height grid](runtime/terrain/valley.r16).

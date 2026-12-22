@@ -29,7 +29,7 @@ apps/server ───► crates/simulation
 | network | Versioned envelope, JSON codec, view deltas and remote client state for the [loopback proof](systems/network.md) | game-core |
 | ai | [Rule-based governors](systems/ai.md): static scenario data and a governor's view in, ordinary commands out ([ADR 0019](adr/0019-ai-governors.md)) | simulation, game-core |
 | server | Loopback host: credentials, connections, receipts routing, view delivery and AI seats until a client claims them | simulation, network, ai, game-core |
-| client | Phase 7 [client](systems/client.md): in-process host and pacing, winit window, wgpu boxes, egui governor panel and start screen, camera, picking and captures, AI seats in live play, save slots | simulation, ai, persistence, game-core |
+| client | Phase 7 [client](systems/client.md): in-process host and pacing, winit window, wgpu boxes, [our own interface](adr/0028-own-interface.md) and start screen, camera, picking and captures, AI seats in live play, save slots | simulation, ai, persistence, game-core |
 
 The sandbox can run a fixed number of ticks as fast as possible. A real-time host
 will pace the same steps. Hosts have no direct write access to simulation state. See

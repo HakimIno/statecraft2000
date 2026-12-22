@@ -11,7 +11,7 @@ use game_core::{
     Tick,
     grid::{Area, CELL_METRES, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse, WorldPosition},
 };
-use simulation::{LandUse, Snapshot, StructureId, StructureState, WorldView};
+use simulation::{LandUse, Snapshot, Structure, StructureId, StructureState, WorldView};
 
 /// Asset key. Independent of entity, nation and definition IDs.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -145,14 +145,14 @@ pub struct Aabb {
 }
 
 impl Aabb {
-    fn of(i: &Instance) -> Self {
+    pub fn of(i: &Instance) -> Self {
         Self {
             min: [0, 1, 2].map(|a| i.center[a] - i.half[a]),
             max: [0, 1, 2].map(|a| i.center[a] + i.half[a]),
         }
     }
 
-    fn union(self, o: Self) -> Self {
+    pub fn union(self, o: Self) -> Self {
         Self {
             min: [0, 1, 2].map(|a| self.min[a].min(o.min[a])),
             max: [0, 1, 2].map(|a| self.max[a].max(o.max[a])),
@@ -331,7 +331,7 @@ pub fn floors_built(tick: Tick, started_at: Tick, finish_at: Tick) -> u64 {
 
 /// Exposed floor slabs, columns and a stair core, with scaffold on the south
 /// and east faces. Returns the top height.
-fn construction(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u64) -> f32 {
+pub(crate) fn construction(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u64) -> f32 {
     let f = FOOTPRINT_HALF;
     let frame = |out: &mut Vec<Instance>, min: Vec3, max: Vec3, key| {
         out.push(boxed(
@@ -465,6 +465,37 @@ fn facing(plan: &LandUse, cell: Cell) -> Facing {
     }
 }
 
+/// The building model a finished structure shows. None while it is being built
+/// and for sizes that have no model.
+pub fn style(s: &Structure) -> Option<Model> {
+    match s.state {
+        StructureState::UnderConstruction { .. } => None,
+        StructureState::Firm { sector, .. } => Some(match sector {
+            game_core::commands::Sector::Industry => Model::Factory,
+            game_core::commands::Sector::Commerce => Model::Arcade,
+        }),
+        StructureState::Clinic { service, .. } => Some(match service {
+            game_core::commands::Service::Clinic => Model::Clinic,
+            game_core::commands::Service::Hospital => Model::Hospital,
+        }),
+        StructureState::Completed { .. } => Some(Model::home(home_floors(s), s.cell)),
+        StructureState::Workplace { .. } => match opening_floors(s.cell) - 1 {
+            2 | 3 => Some(Model::Arcade),
+            4 | 5 => Some(Model::Exchange),
+            6 | 7 => Some(Model::Office),
+            // Keep the original individually sized office blocks too.
+            _ => None,
+        },
+    }
+}
+
+fn home_floors(s: &Structure) -> u64 {
+    match s.id {
+        StructureId::Opening(_) => opening_floors(s.cell),
+        StructureId::Request(_) => FLOORS,
+    }
+}
+
 fn structures(
     view: &WorldView,
     plan: &LandUse,
@@ -482,9 +513,9 @@ fn structures(
         let start = instances.len();
         let (cx, cz) = (x + LOT / 2.0, z + LOT / 2.0);
         let f = FOOTPRINT_HALF;
-        let mut finished = |style: Option<Model>, key, floors: u64| {
+        let mut finished = |key, floors: u64| {
             let near = detail == Detail::Near;
-            let Some((model, catalog)) = style.zip(catalog) else {
+            let Some((model, catalog)) = style(&s).zip(catalog) else {
                 let h = floors as f32 * FLOOR_HEIGHT;
                 let shell = boxed(
                     [cx - f, 0., cz - f],
@@ -536,40 +567,22 @@ fn structures(
             StructureState::Firm {
                 sector: game_core::commands::Sector::Industry,
                 ..
-            } => finished(Some(Model::Factory), VisualKey::Factory, 2),
-            StructureState::Clinic { service, .. } => {
-                let (style, floors) = match service {
-                    game_core::commands::Service::Clinic => (Model::Clinic, 2),
-                    game_core::commands::Service::Hospital => (Model::Hospital, 6),
-                };
-                finished(Some(style), VisualKey::Clinic, floors)
-            }
-            StructureState::Completed { .. } => {
-                let floors = match s.id {
-                    StructureId::Opening(_) => opening_floors(s.cell),
-                    StructureId::Request(_) => FLOORS,
-                };
-                finished(
-                    Some(Model::home(floors, s.cell)),
-                    VisualKey::Apartment,
-                    floors,
-                )
-            }
-            StructureState::Workplace { .. } => {
-                let floors = opening_floors(s.cell) - 1;
-                let style = match floors {
-                    2 | 3 => Some(Model::Arcade),
-                    4 | 5 => Some(Model::Exchange),
-                    6 | 7 => Some(Model::Office),
-                    // Keep the original individually sized office blocks too.
-                    _ => None,
-                };
-                finished(style, VisualKey::Workplace, floors)
-            }
+            } => finished(VisualKey::Factory, 2),
             StructureState::Firm {
                 sector: game_core::commands::Sector::Commerce,
                 ..
-            } => finished(Some(Model::Arcade), VisualKey::Workplace, WORKPLACE_FLOORS),
+            } => finished(VisualKey::Workplace, WORKPLACE_FLOORS),
+            StructureState::Clinic { service, .. } => {
+                let floors = match service {
+                    game_core::commands::Service::Clinic => 2,
+                    game_core::commands::Service::Hospital => 6,
+                };
+                finished(VisualKey::Clinic, floors)
+            }
+            StructureState::Completed { .. } => finished(VisualKey::Apartment, home_floors(&s)),
+            StructureState::Workplace { .. } => {
+                finished(VisualKey::Workplace, opening_floors(s.cell) - 1)
+            }
         };
         let (low, high) = terrain::pad(cx, cz);
         for part in &mut instances[start..] {

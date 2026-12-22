@@ -1,0 +1,342 @@
+//! The interface driven as a player would: aim, press, release, read the intents.
+use super::{
+    kit::{Id, Rect, id},
+    *,
+};
+use crate::{
+    PanelData,
+    host::{AiSeats, Live},
+    menu::Menu,
+    review::Review,
+    scene::ViewParams,
+    tools::Tool,
+};
+use simulation::Simulation;
+use std::time::Duration;
+
+const SIZE: [u32; 2] = [1280, 720];
+
+/// A played term with the interface over it.
+struct Game {
+    ui: Ui,
+    panel: Panel,
+    live: Live,
+    review: Review,
+    menu: Menu,
+    size: [u32; 2],
+    tool: Option<Tool>,
+}
+
+impl Game {
+    fn new() -> Self {
+        let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let live = Live::with_ai(make, None, AiSeats::Rivals).unwrap();
+        let camera = crate::Camera::new([1100.0, 0.0, 1400.0], 135.0, SIZE[0], SIZE[1]);
+        let params = ViewParams::from_camera(&camera);
+        let mut game = Self {
+            ui: Ui::default(),
+            panel: Panel::default(),
+            review: Review::new(vec![live.snapshot()], params, None),
+            live,
+            menu: Menu::new(simulation::TERM_SCENARIO, "no-such-directory".into()).unwrap(),
+            size: SIZE,
+            tool: None,
+        };
+        game.settle();
+        game
+    }
+
+    fn run_to(&mut self, tick: u64) {
+        while self.live.snapshot().tick().get() < tick {
+            self.live.frame(Duration::from_millis(50)).unwrap();
+        }
+        self.review.replace_current(self.live.snapshot());
+    }
+
+    fn frame(&mut self) -> Vec<Action> {
+        let data = PanelData::new(self.review.snapshot(), Some(&self.live));
+        let overlay = MapOverlay::default();
+        let input = data.input(
+            &self.review,
+            Some(&self.live),
+            false,
+            self.tool,
+            DebugStats::default(),
+            Some(&self.menu),
+            &overlay,
+        );
+        self.ui.begin(self.size, 1.0, 0.05);
+        let actions = self.panel.show(&mut self.ui, &input);
+        self.ui.end();
+        actions
+    }
+
+    /// Let sheets finish sliding.
+    fn settle(&mut self) {
+        for _ in 0..40 {
+            assert_eq!(self.frame(), []);
+        }
+    }
+
+    fn click(&mut self, control: Id) -> Vec<Action> {
+        let r = self.ui.find(control).expect("the control shows");
+        self.ui.aim([r.cx(), r.cy()]);
+        assert!(self.ui.covers_pointer(), "a click stays off the map");
+        self.ui.press();
+        self.ui.release();
+        let actions = self.frame();
+        assert!(self.frame().is_empty(), "one click, one intent");
+        actions
+    }
+}
+
+#[test]
+fn tabs_open_pages_and_close_them_again() {
+    let mut g = Game::new();
+    for page in Page::ALL {
+        assert_eq!(g.click(id(page)), []);
+        assert_eq!(g.panel.page, Some(page));
+        g.settle();
+    }
+    g.click(id(Page::Records));
+    assert_eq!(g.panel.page, None);
+    g.settle();
+    assert!(g.panel.shown.is_none(), "the sheet has slid away");
+    g.click(id(Page::Housing));
+    g.settle();
+    g.click(id("close page"));
+    assert_eq!(g.panel.page, None);
+}
+
+#[test]
+fn a_tax_rate_is_set_with_the_stepper_and_its_button() {
+    let mut g = Game::new();
+    g.click(id(Page::Treasury));
+    g.settle();
+    let slider = id(("Income tax", "slider"));
+    assert_eq!(g.click(id((slider, 1))), []);
+    assert_eq!(g.click(id((slider, 1))), []);
+    let submit = id(("Income tax", "submit"));
+    assert_eq!(
+        g.click(submit),
+        [Action::SubmitTax(Tax::Income, 102_000)],
+        "two steps of a tenth above 10%"
+    );
+    // The simulation holds the change, so the button waits.
+    let nation = g.live.player();
+    let command = game_core::commands::Command::SetTaxRate {
+        nation,
+        tax: Tax::Income,
+        rate_ppm: 102_000,
+    };
+    g.live.submit(command).unwrap();
+    g.run_to(5);
+    g.frame();
+    assert_eq!(g.ui.find(submit), None, "blocked while pending");
+    assert_eq!(g.panel.notices.len(), 1);
+    assert!(g.panel.notices[0].text.contains("accepted"));
+    for _ in 0..200 {
+        g.frame();
+    }
+    assert!(g.panel.notices.is_empty(), "messages leave on their own");
+}
+
+#[test]
+fn the_toolbar_offers_every_unlocked_tool() {
+    let mut g = Game::new();
+    for tool in Tool::ALL {
+        let control = id(("tool", icons::Icon::from(tool)));
+        if tool == Tool::Hospital {
+            assert_eq!(g.ui.find(control), None, "locked until a milestone");
+        } else {
+            assert_eq!(g.click(control), [Action::SetTool(Some(tool))]);
+        }
+    }
+    g.tool = Some(Tool::Road);
+    g.settle();
+    let select = id(("tool", icons::Icon::Select));
+    assert_eq!(g.click(select), [Action::SetTool(None)]);
+    assert_eq!(g.click(id("land value")), [Action::ToggleLandValue]);
+}
+
+#[test]
+fn the_clock_sets_the_pace_and_opens_the_game_menu() {
+    let mut g = Game::new();
+    assert_eq!(g.click(id("pause")), [Action::TogglePause]);
+    for speed in crate::pacer::SPEEDS {
+        assert_eq!(g.click(id(("speed", speed))), [Action::SetSpeed(speed)]);
+    }
+    assert_eq!(g.click(id("menu")), [Action::OpenMenu]);
+    g.live.set_paused(true);
+    g.panel.menu = true;
+    g.settle();
+    assert_eq!(g.click(id(("Save", 2_usize))), [Action::Save(2)]);
+    assert_eq!(g.click(id("Main menu")), [Action::MainMenu]);
+    assert_eq!(g.click(id("Quit")), [Action::Quit]);
+    // The menu covers everything else.
+    let r = g.ui.find(id("pause")).unwrap();
+    g.ui.aim([r.cx(), r.cy()]);
+    g.ui.press();
+    g.ui.release();
+    assert_eq!(g.frame(), []);
+    assert_eq!(g.click(id("resume")), [Action::TogglePause]);
+    assert!(!g.panel.menu);
+}
+
+#[test]
+fn a_lot_and_a_page_stay_open_together_and_the_map_stays_reachable() {
+    let mut g = Game::new();
+    g.review.select(g.menu.cards().first().map(|c| c.town));
+    g.settle();
+    assert!(
+        g.panel
+            .shown_lot
+            .as_ref()
+            .is_some_and(|t| t.0.starts_with("Lot ("))
+    );
+    g.click(id(Page::People));
+    g.settle();
+    assert_eq!(g.click(id("follow")), [Action::ToggleFollow]);
+    assert_eq!(g.panel.shown, Some(Page::People));
+    assert_eq!(g.click(id("close lot")), [Action::Deselect]);
+    // The middle of the window is map.
+    g.ui.aim([640.0, 360.0]);
+    assert!(!g.ui.covers_pointer());
+}
+
+#[test]
+fn a_warning_opens_the_page_that_deals_with_it() {
+    let mut g = Game::new();
+    g.run_to(20);
+    g.settle();
+    assert_eq!(g.click(id(("warning", 0_usize))), []);
+    assert_eq!(g.panel.page, Some(Page::Housing), "households lack homes");
+}
+
+#[test]
+fn sheets_stay_apart_at_every_window_size() {
+    let mut g = Game::new();
+    g.run_to(20);
+    g.panel.page = Some(Page::Treasury);
+    g.review.select(g.menu.cards().first().map(|c| c.town));
+    for size in [
+        [1280, 720],
+        [900, 600],
+        [1600, 900],
+        [2560, 1080],
+        [1024, 1366],
+    ] {
+        g.size = size;
+        g.settle();
+        let window = g.ui.window();
+        let sheets = g.ui.sheets();
+        assert_eq!(
+            sheets.len(),
+            9,
+            "page, tabs, nation, figures, menu, clock, lot, warning, tools"
+        );
+        for (i, a) in sheets.iter().enumerate() {
+            let inside = a.meet(window);
+            assert!(
+                a.w - inside.w < 0.5 && a.h - inside.h < 0.5,
+                "{size:?} {a:?} leaves the window"
+            );
+            for b in &sheets[..i] {
+                let shared: Rect = a.meet(*b);
+                assert!(shared.w * shared.h < 1.0, "{size:?}: {a:?} covers {b:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_tools_card_keeps_off_an_open_page() {
+    let mut g = Game::new();
+    g.run_to(20);
+    g.panel.page = Some(Page::Treasury);
+    g.review.select(g.menu.cards().first().map(|c| c.town));
+    // A hospital is still locked and has no card.
+    for tool in Tool::ALL.into_iter().filter(|t| *t != Tool::Hospital) {
+        g.tool = Some(tool);
+        g.settle();
+        let sheets = g.ui.sheets();
+        assert_eq!(sheets.len(), 10, "the card joins the rest");
+        for (i, a) in sheets.iter().enumerate() {
+            for b in &sheets[..i] {
+                let shared = a.meet(*b);
+                assert!(shared.w * shared.h < 1.0, "{tool:?}: {a:?} covers {b:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_tiny_window_still_draws() {
+    let mut g = Game::new();
+    g.run_to(20);
+    g.review.select(g.menu.cards().first().map(|c| c.town));
+    g.tool = Some(Tool::Zone);
+    for size in [[1, 1], [160, 90], [300, 150]] {
+        g.size = size;
+        for page in Page::ALL {
+            g.panel.page = Some(page);
+            g.settle();
+        }
+        g.panel.menu = true;
+        g.settle();
+        g.panel.menu = false;
+    }
+}
+
+#[test]
+fn the_start_screen_picks_a_nation_and_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut menu = Menu::new(simulation::TERM_SCENARIO, dir.path().to_path_buf()).unwrap();
+    let mut ui = Ui::default();
+    let show = |ui: &mut Ui, menu: &Menu| {
+        let input = MenuInput {
+            cards: menu.cards(),
+            chosen: menu.chosen(),
+            slots: menu.slots(),
+            message: menu.message(),
+        };
+        ui.begin(SIZE, 1.0, 0.05);
+        let actions = start_screen(ui, &input);
+        ui.end();
+        actions
+    };
+    let click = |ui: &mut Ui, menu: &Menu, control: Id| {
+        show(ui, menu);
+        show(ui, menu);
+        let r = ui.find(control).expect("the control shows");
+        ui.aim([r.cx(), r.cy()]);
+        ui.press();
+        ui.release();
+        show(ui, menu)
+    };
+    let third = menu.cards()[2].id;
+    let pick = click(&mut ui, &menu, id(("nation", third.get())));
+    assert_eq!(pick, [Action::Choose(third)]);
+    menu.choose(third);
+    assert_eq!(click(&mut ui, &menu, id("start")), [Action::NewGame]);
+    assert_eq!(ui.find(id(("Load", 1_usize))), None, "nothing to load");
+    let live = menu.new_game();
+    menu.save(&live, 1).unwrap();
+    let load = click(&mut ui, &menu, id(("Load", 1_usize)));
+    assert_eq!(load, [Action::Load(1)]);
+    assert_eq!(click(&mut ui, &menu, id("quit")), [Action::Quit]);
+}
+
+#[test]
+fn the_report_explains_any_nation() {
+    let mut g = Game::new();
+    g.live.set_speed(4);
+    while !g.live.finished() {
+        g.live.frame(Duration::from_secs(1)).unwrap();
+    }
+    g.review.replace_current(g.live.snapshot());
+    g.settle();
+    assert_eq!(g.click(id(("result", 3_u32))), []);
+    assert_eq!(g.panel.explained, NationId::new(3));
+    assert_eq!(g.click(id("Main menu")), [Action::MainMenu]);
+}

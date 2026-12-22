@@ -21,6 +21,7 @@ pub enum Tool {
 }
 
 impl Tool {
+    #[cfg(test)]
     pub const ALL: [Tool; 7] = [
         Tool::Road,
         Tool::Zone,

@@ -5,6 +5,7 @@ use crate::{
     camera::Camera,
     models::{CATALOG, Model, ModelVertex},
     palette::Palette,
+    portraits::{self, Picture},
     scene::{Layer, SUN, Scene, VisualKey},
     shadows::{self, Shadows},
     terrain,
@@ -626,12 +627,61 @@ impl Renderer {
         self.targets.as_ref().expect("targets created")
     }
 
+    /// A picture of each subject, in the layers of one texture. What a picture
+    /// does not cover stays transparent. Call it before the first upload: it
+    /// uses the same buffers. Without building models the pictures stay empty.
+    pub fn portraits(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("portraits"),
+            size: wgpu::Extent3d {
+                width: portraits::SIDE,
+                height: portraits::SIDE,
+                depth_or_array_layers: Picture::COUNT,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let Some(catalog) = CATALOG.as_ref() else {
+            return texture;
+        };
+        for picture in Picture::all() {
+            let (scene, camera) = picture.compose(catalog);
+            self.upload(device, queue, &scene, &Palette::placeholder());
+            let view = texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: picture.layer(),
+                array_layer_count: Some(1),
+                ..Default::default()
+            });
+            self.draw(device, queue, &view, &camera, false);
+        }
+        self.batches = Batches::default();
+        self.total = 0;
+        texture
+    }
+
     pub fn render(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target: &wgpu::TextureView,
         camera: &Camera,
+    ) {
+        self.draw(device, queue, target, camera, true);
+    }
+
+    /// Without a sky, uncovered pixels stay transparent.
+    fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: &wgpu::TextureView,
+        camera: &Camera,
+        sky: bool,
     ) {
         let sun = crate::camera::normalize(SUN);
         let view = camera.shader_view();
@@ -718,7 +768,11 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: resolve,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(CLEAR),
+                        load: wgpu::LoadOp::Clear(if sky {
+                            CLEAR
+                        } else {
+                            wgpu::Color::TRANSPARENT
+                        }),
                         store: if resolve.is_some() {
                             wgpu::StoreOp::Discard
                         } else {
@@ -787,8 +841,10 @@ impl Renderer {
                 b.palms..b.terrain,
                 self.grid.count,
             );
-            pass.set_pipeline(&self.sky_pipeline);
-            pass.draw(0..3, 0..1);
+            if sky {
+                pass.set_pipeline(&self.sky_pipeline);
+                pass.draw(0..3, 0..1);
+            }
             draw(
                 &mut pass,
                 &self.grid,
@@ -819,13 +875,14 @@ pub fn headless_device() -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), S
 
 pub const CAPTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
-/// Render one frame offscreen and return tightly packed RGBA rows.
+/// Render one frame offscreen and return tightly packed RGBA rows. `overlay`
+/// may draw over the scene, also through a view without sRGB conversion.
 pub fn capture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     renderer: &mut Renderer,
     camera: &Camera,
-    overlay: impl FnOnce(&wgpu::TextureView),
+    overlay: impl FnOnce(&wgpu::Texture),
 ) -> Result<Vec<u8>, String> {
     let (width, height) = camera.viewport();
     let extent = wgpu::Extent3d {
@@ -841,11 +898,11 @@ pub fn capture(
         dimension: wgpu::TextureDimension::D2,
         format: CAPTURE_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
+        view_formats: &[CAPTURE_FORMAT.remove_srgb_suffix()],
     });
     let view = texture.create_view(&Default::default());
     renderer.render(device, queue, &view, camera);
-    overlay(&view);
+    overlay(&texture);
     let row = width * 4;
     let padded =
         row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;

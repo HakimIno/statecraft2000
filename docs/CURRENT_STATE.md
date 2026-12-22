@@ -60,7 +60,9 @@ loopback host can seat AI governors until clients claim their nations, at
 protocol 10. **Step 16 (art and feel) has started.** A [perspective orbit
 camera](adr/0023-perspective-camera.md) with sky, haze and ambient traffic is
 awaiting review, and factories, clinics and hospitals have their own
-[models](adr/0022-building-models.md). **Step 17 (growth loop) is awaiting
+[models](adr/0022-building-models.md). The client draws its own
+[interface](systems/client.md#interface) and no longer uses egui, also
+awaiting review. **Step 17 (growth loop) is awaiting
 review.** Developers run several [projects at once](adr/0024-growth-loop.md),
 and in `term_2000.toml` zoned land on a road fills within minutes while demand lasts. The panel shows
 demand per zone with plain reasons, and red lots that no road reaches. Views

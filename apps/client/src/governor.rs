@@ -1,4 +1,5 @@
 //! Read-only governor summaries derived from a snapshot. No gameplay rules live here.
+use crate::format::grouped;
 use game_core::{
     NationId, Tick,
     commands::{Rejection, Service, Tax},
@@ -624,45 +625,24 @@ pub fn compare(
     played: &NationSummary,
     baseline: &NationSummary,
 ) -> Vec<(&'static str, String, String)> {
-    let fee = |s: &NationSummary| s.active_fee_minor.map_or("none".into(), |f| f.to_string());
+    let fee = |s: &NationSummary| s.active_fee_minor.map_or("none".into(), grouped);
+    let row = |label, value: fn(&NationSummary) -> u64| {
+        (label, grouped(value(played)), grouped(value(baseline)))
+    };
     vec![
         ("Active fee", fee(played), fee(baseline)),
-        (
-            "Unmet households",
-            played.unmet_households.to_string(),
-            baseline.unmet_households.to_string(),
-        ),
-        (
-            "Housing slots",
-            played.housing_slots.to_string(),
-            baseline.housing_slots.to_string(),
-        ),
-        (
-            "Buildings completed",
-            played.buildings.to_string(),
-            baseline.buildings.to_string(),
-        ),
-        (
-            "Construction workers",
-            played.construction_jobs.to_string(),
-            baseline.construction_jobs.to_string(),
-        ),
-        (
-            "Treasury",
-            played.treasury_minor.to_string(),
-            baseline.treasury_minor.to_string(),
-        ),
-        (
-            "Administration spent",
-            played.administration_minor.to_string(),
-            baseline.administration_minor.to_string(),
-        ),
+        row("Unmet households", |s| s.unmet_households.into()),
+        row("Housing slots", |s| s.housing_slots.into()),
+        row("Buildings completed", |s| s.buildings as u64),
+        row("Construction workers", |s| s.construction_jobs.into()),
+        row("Treasury", |s| s.treasury_minor),
+        row("Administration spent", |s| s.administration_minor),
         ("Debt", debt(played), debt(baseline)),
     ]
 }
 
 fn debt(s: &NationSummary) -> String {
-    s.budget.map_or("–".into(), |b| b.debt_minor.to_string())
+    s.budget.map_or("–".into(), |b| grouped(b.debt_minor))
 }
 
 #[cfg(test)]
@@ -730,7 +710,7 @@ mod tests {
         let row = |label| rows.iter().find(|r| r.0 == label).unwrap();
         assert_eq!(row("Unmet households").1, "190");
         assert_eq!(row("Unmet households").2, "200");
-        assert_eq!(row("Active fee").2, "10000");
+        assert_eq!(row("Active fee").2, "10,000");
         assert!(
             rows.iter().all(|r| r.0 != "Developer"),
             "long text stays out of the grid"

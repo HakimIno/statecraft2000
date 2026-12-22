@@ -2,6 +2,7 @@
 use crate::{
     inspect,
     land::LandCache,
+    portraits::Picture,
     scene::{self, Scene, ViewParams},
 };
 use game_core::grid::{Area, Cell};
@@ -127,6 +128,11 @@ impl Review {
     pub fn describe(&self) -> Option<String> {
         self.selected
             .map(|cell| inspect::describe(self.snapshot(), cell))
+    }
+
+    /// What stands on the selected lot, for its picture.
+    pub fn picture(&self) -> Option<Picture> {
+        inspect::picture(self.snapshot(), self.selected?)
     }
 
     /// The selection in a player's words.

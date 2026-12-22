@@ -2,13 +2,29 @@
 //! always reports current state.
 use crate::format::{date, days, grouped};
 use crate::governor::{Kind, zone_status};
+use crate::portraits::Picture;
 use game_core::{
     commands::{Sector, Service},
     grid::{Cell, CellUse},
 };
 use simulation::{DeveloperDecision, LandValue, Snapshot, StructureId, StructureState};
 
-/// The parcel in a player's words, for the panel. `describe` keeps the
+/// What stands on a parcel. None where nothing does, and for the few old
+/// offices that have no building model.
+pub fn picture(snapshot: &Snapshot, cell: Cell) -> Option<Picture> {
+    let parcel = snapshot.world_view().parcel(cell);
+    match (parcel.occupant, parcel.planned) {
+        (Some(s), _) if matches!(s.state, StructureState::UnderConstruction { .. }) => {
+            Some(Picture::Site)
+        }
+        (Some(s), _) => crate::scene::style(&s).map(Picture::Building),
+        (None, CellUse::Road | CellUse::RoadWorks) => Some(Picture::Road),
+        (None, _) => None,
+    }
+}
+
+/// The parcel in a player's words, for the panel: its name, what stands there,
+/// then its zone and value. `describe` keeps the
 /// technical record for logs and captures.
 pub fn summary(snapshot: &Snapshot, cell: Cell) -> String {
     let view = snapshot.world_view();
@@ -43,7 +59,9 @@ pub fn summary(snapshot: &Snapshot, cell: Cell) -> String {
         lines.push(land_value(&v));
     }
     let Some(s) = parcel.occupant else {
-        lines.push("Vacant".into());
+        if !matches!(parcel.planned, CellUse::Road | CellUse::RoadWorks) {
+            lines.insert(1, "Vacant".into());
+        }
         if let Some(kind) = kind
             && parcel.reachable
         {
@@ -57,7 +75,7 @@ pub fn summary(snapshot: &Snapshot, cell: Cell) -> String {
         return lines.join("\n");
     };
     let opening = matches!(s.id, StructureId::Opening(_));
-    lines.push(match s.state {
+    let state = match s.state {
         StructureState::UnderConstruction {
             started_at,
             finish_at,
@@ -103,7 +121,8 @@ pub fn summary(snapshot: &Snapshot, cell: Cell) -> String {
             grouped(u64::from(capacity)),
             date(completed_at)
         ),
-    });
+    };
+    lines.insert(1, state);
     lines.join("\n")
 }
 

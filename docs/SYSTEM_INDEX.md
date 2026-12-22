@@ -28,6 +28,7 @@ and source link when a system acquires implementation details worth documenting.
 | Future units and logistics | [Military](agents/MILITARY.md) | [Vision](VISION.md), [order](contracts/SIMULATION_ORDER.md) |
 | Downtown models and shared textures | [Graphics](agents/GRAPHICS.md) | [Asset pack and validation](../assets/README.md) |
 | Client, UI, visuals, terrain and picking | [Graphics](agents/GRAPHICS.md) | [Phase 7 brief](PHASE_7.md), [review client](systems/client.md), [views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
+| Interface toolkit, screens, fonts and pictograms | [Graphics](agents/GRAPHICS.md) | [Interface](systems/client.md#interface), [decision](adr/0028-own-interface.md) |
 | Server, replication, session identity | [Network](agents/NETWORK.md) | [Network proof](systems/network.md), [commands](contracts/COMMANDS.md), [data](contracts/DATA_SCHEMA.md) |
 | Benchmarks and profiling | [Performance](agents/PERFORMANCE.md) | [Measurements](TESTING.md), [Phase 6.5 audit](PHASE_6_5.md) |
 | Invariants, regression and acceptance | [QA](agents/QA.md) | [Tests](TESTING.md), [roadmap](ROADMAP.md) |
@@ -49,7 +50,7 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0009 • Indexed housing and local world queries](adr/0009-indexed-housing.md)
 - [0010 • Isometric view of a 3D city](adr/0010-isometric-3d.md)
 - [0011 • Review client and its graphics dependencies](adr/0011-client-dependencies.md)
-- [0012 • Governor panel with egui](adr/0012-governor-panel-ui.md)
+- [0012 • Governor panel with egui](adr/0012-governor-panel-ui.md) (superseded by 0028)
 - [0013 • Opening city as immutable scenario layout](adr/0013-opening-city.md)
 - [0014 • Loopback networking proof](adr/0014-loopback-networking.md)
 - [0015 • Calendar and cohort population](adr/0015-calendar-and-population.md)
@@ -65,3 +66,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0025 • Growth engine: jobs ahead of workers, faster arrivals](adr/0025-growth-engine.md)
 - [0026 • Land value: homes are worth more near jobs and clinics](adr/0026-land-value.md)
 - [0027 • Goals and rivals: a wider score, milestones and migration by living standard](adr/0027-goals-and-rivals.md)
+- [0028 • Our own interface toolkit instead of egui](adr/0028-own-interface.md)

@@ -76,9 +76,9 @@ cargo run -p client -- --permit-fee 1 2000 --live
 
 Keys 1–3 switch snapshots. Drag pans, the wheel zooms, M shows the whole
 map and a click inspects a parcel. With `--live` the city runs at 20 ticks
-per second: Space pauses and F follows the construction site. The governor
-panel on the left changes the permit fee and compares the result with an
-unchanged policy. `--profile` measures client frame times offscreen. See the [client notes](docs/systems/client.md).
+per second: Space pauses and F follows the construction site. The
+Housing page changes the permit fee, and the Records page compares the result
+with an unchanged policy. `--profile` measures client frame times offscreen. See the [client notes](docs/systems/client.md).
 
 See the [implementation](docs/systems/simulation.md), [roadmap](docs/ROADMAP.md)
 and [testing strategy](docs/TESTING.md).
@@ -100,8 +100,8 @@ cargo run --release -p client
 ```
 
 The start screen lists the four nations. Pick one and play from 1 January
-2000 to 1 January 2021 while AI governors run the other three. Space pauses
-and opens the game menu, and keys 1, 2 and 3 set 1×, 2× and 4×. V shows the
+2000 to 1 January 2021 while AI governors run the other three. Space pauses,
+Esc opens the game menu, and keys 1, 2 and 3 set 1×, 2× and 4×. V shows the
 land value map: where homes would be worth the most. Three save
 slots live in `saves/`. See [game frame](docs/systems/game-frame.md).
 
@@ -114,7 +114,7 @@ cargo run -p client -- --scenario content/scenarios/term_2000.toml --permit-fee 
 
 `term_2000.toml` runs from 1 January 2000 to 1 January 2021 with births,
 ageing, deaths and migration every month. The report compares years; the
-client shows the date and population in the governor panel. See
+client shows the population at the top and the date at the bottom left. See
 [population](docs/systems/population.md).
 
 Nations 2–4 have rule-based AI governors in live play. They read the same
@@ -123,16 +123,16 @@ all four, and `cargo run --release -p ai --example ai_term` reports a term
 played entirely by AIs. See [AI governors](docs/systems/ai.md).
 
 Every nation scores homes, jobs, household income and finances, starting at
-50 points. The panel shows the score and warnings, and the term ends on
+50 points. The top left corner shows the score, and the term ends on
 1 January 2021 with a ranked report. See [game frame](docs/systems/game-frame.md).
 
 Developers build only on residential zones that touch a road. In the live
-client, pick Road or Zone homes under Map tools and drag on the map. `ZONE=1`
+client, pick Road or Zone homes in the bar at the bottom and drag on the map. `ZONE=1`
 makes the report zone more land for nation 1. See
 [roads and zones](docs/systems/land-use.md).
 
 Each month wages, rent, taxes, road upkeep and interest move between accounts.
-The panel's Budget section sets tax rates, borrows and repays. A year of unpaid
+The Treasury page sets tax rates, borrows and repays. A year of unpaid
 obligations ends a nation's term. `TAX=0` in the report shows that happen. See
 [budget](docs/systems/budget.md).
 
@@ -144,5 +144,5 @@ tool builds a clinic that lowers death rates for a monthly staff cost.
 Commerce and industry build workplaces on shop and industry zones when
 idle workers and demand allow, and industry makes construction material.
 Each nation posts a material price, and a nation that runs short buys from
-the cheapest neighbour. The panel's Economy section shows both sectors and
+the cheapest neighbour. The Economy page shows both sectors and
 trade. See [firms](docs/systems/business.md).
