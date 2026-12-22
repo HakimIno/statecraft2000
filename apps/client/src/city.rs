@@ -2,7 +2,7 @@
 use crate::{
     models::Country,
     roads::{Hop, Streams},
-    scene::{Instance, Layer, Scene, VisualKey as K, boxed},
+    scene::{Instance, Layer, VisualKey as K, boxed},
     terrain, traffic,
 };
 use game_core::grid::Cell;
@@ -113,9 +113,13 @@ pub fn lot(out: &mut Vec<Instance>, cx: f32, cz: f32, roads: [bool; 4], lawn: bo
 
 /// Trussed tower crane. The mast stands at the back corner of the project.
 /// The jib is overhead scenery and never enlarges the selectable envelope.
-pub fn crane(out: &mut Vec<Instance>, cx: f32, base: f32, cz: f32, top: f32) {
+/// `top` is what stands so far, and `planned` the height of the finished frame:
+/// the mast clears it from the first day.
+pub fn crane(out: &mut Vec<Instance>, [cx, base, cz]: [f32; 3], top: f32, planned: f32) {
     let (x, z) = (cx - 6.97, cz - 6.97);
-    let h = 24.;
+    const SECTION: f32 = 1.6;
+    let sections = ((planned.max(top) + 6.8) / SECTION).ceil().max(15.) as u32;
+    let h = sections as f32 * SECTION;
     let y = base + h;
     block(out, [x, base + 0.4, z], [0.96, 0.4, 0.96], K::Foundation);
     for a in [-0.72, 0.72] {
@@ -127,8 +131,8 @@ pub fn crane(out: &mut Vec<Instance>, cx: f32, base: f32, cz: f32, top: f32) {
                 K::Crane,
             );
         }
-        for i in 0..15 {
-            let k = base + i as f32 * 1.6;
+        for i in 0..sections {
+            let k = base + i as f32 * SECTION;
             let up = i % 2 == 0;
             block(
                 out,
@@ -221,37 +225,31 @@ pub fn spacing(activity: usize) -> u8 {
 
 /// Where the sidewalk's outer half lies, for lights and street trees.
 const KERB: f32 = 4.9;
+/// The far edge of the sidewalk, where trees leave room to walk.
+const VERGE: f32 = 5.4;
 const ROAD_TOP: f32 = 0.06;
 
-/// One walker slot of a stream through a road cell. Sizes are along and
-/// across the way of travel, and heights above the ground: the shader moves
-/// each slot along its road and drapes it on the terrain.
+/// One walker slot of a stream through a road cell. The shader moves whoever is
+/// in it along the road and drapes them on the terrain.
 fn walker(out: &mut Vec<Instance>, [cx, cz]: [f32; 2], hop: Hop, spacing: u8) {
-    let at = |y: f32| [cx, ROAD_TOP + y, cz];
     block(
         out,
-        at(0.74),
-        [0.17, 0.74, 0.24],
+        [cx, ROAD_TOP + 0.9, cz],
+        [0.3, 0.9, 0.3],
         K::Walker { hop, spacing },
-    );
-    block(
-        out,
-        at(1.62),
-        [0.11, 0.13, 0.11],
-        K::WalkerHead { hop, spacing },
     );
 }
 
 /// Traffic, lights and street trees along a chunk's road cells. `activity`
 /// sets how busy the streets look, and `country` tells what drives there.
 pub fn streets(
-    scene: &mut Scene,
+    out: &mut Vec<Instance>,
+    vehicles: &mut Vec<traffic::Slot>,
     plan: &[Instance],
     streams: &Streams,
     activity: usize,
     country: impl Fn(Cell) -> Country,
 ) {
-    let out = &mut scene.instances;
     let gap = spacing(activity);
     let busy = traffic::busy(activity);
     for road in plan {
@@ -260,7 +258,7 @@ pub fn streets(
         let cell = crate::scene::cell_at(cx, cz).expect("roads lie on the map");
         for &hop in streams.at(cell) {
             let [before, after] = streams.around(cell, hop);
-            scene.traffic.push(traffic::Slot {
+            vehicles.push(traffic::Slot {
                 center: [cx, cz],
                 hop,
                 before,
@@ -279,12 +277,25 @@ pub fn streets(
         if (x + z).is_multiple_of(2) {
             let (dx, dz) = if along_x { (0., -KERB) } else { (-KERB, 0.) };
             street_light(out, cx + dx, cz + dz, along_x);
-        } else if (x ^ z) % 3 == 0 {
-            let (dx, dz) = if along_x { (3., KERB) } else { (KERB, 3.) };
-            let h = 3.4 + ((x * 7 + z * 3) % 5) as f32 * 0.3;
+        }
+        // An avenue on both sides, with a gap here and there.
+        for k in 0..4_u32 {
+            let own = x.wrapping_mul(0x9e37_79b9) ^ z.wrapping_mul(0x85eb_ca6b) ^ (k * 0x2c1b);
+            let own = (own ^ (own >> 13)).wrapping_mul(0x2c1b_3c6d) >> 12;
+            if own % 6 == 0 {
+                continue;
+            }
+            let along = if k & 1 == 0 { -4.0 } else { 4.0 };
+            let across = if k & 2 == 0 { -VERGE } else { VERGE };
+            let (dx, dz) = if along_x {
+                (along, across)
+            } else {
+                (across, along)
+            };
+            let h = 4.6 + (own % 7) as f32 * 0.25;
             out.push(Instance {
                 center: terrain::point(cx + dx, cz + dz),
-                half: [h * 0.32, h, h * 0.32],
+                half: [h * 0.29, h, h * 0.29],
                 key: K::Tree,
                 layer: Layer::Opaque,
             });

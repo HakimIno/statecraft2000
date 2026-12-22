@@ -2,6 +2,7 @@
 use crate::{
     inspect,
     land::LandCache,
+    models::CATALOG,
     portraits::Picture,
     scene::{self, Scene, ViewParams},
 };
@@ -19,15 +20,18 @@ pub struct Review {
     /// The rectangle a map tool is being dragged over.
     plan: Option<Area>,
     scene: Scene,
+    /// What the scene was joined for, and how often it was.
+    drawn: Option<(ViewParams, Option<Cell>, Option<Area>)>,
+    revision: u64,
 }
 
 impl Review {
     pub fn new(snapshots: Vec<Snapshot>, params: ViewParams, selected: Option<Cell>) -> Self {
         assert!(!snapshots.is_empty(), "at least one held snapshot");
         let index = snapshots.len() - 1;
-        let mut land = LandCache::default();
-        let scene = scene::build(&snapshots[index], &mut land, &params, selected);
-        Self {
+        let land = LandCache::default();
+        let scene = scene::join(snapshots[index].tick(), &land, &params, None);
+        let mut review = Self {
             snapshots,
             index,
             land,
@@ -35,16 +39,36 @@ impl Review {
             selected,
             plan: None,
             scene,
-        }
+            drawn: None,
+            revision: 0,
+        };
+        review.rebuild();
+        review
+    }
+
+    /// Changes with the scene, and only then.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     fn rebuild(&mut self) {
-        self.scene = scene::build(
-            &self.snapshots[self.index],
+        let snapshot = &self.snapshots[self.index];
+        let catalog = CATALOG.as_ref();
+        let changed = scene::gather(
+            snapshot,
             &mut self.land,
             &self.params,
             self.selected,
+            catalog,
         );
+        let wanted = (self.params.clone(), self.selected, self.plan);
+        if !changed && self.drawn.as_ref() == Some(&wanted) {
+            self.scene.tick = snapshot.tick();
+            return;
+        }
+        self.drawn = Some(wanted);
+        self.revision += 1;
+        self.scene = scene::join(snapshot.tick(), &self.land, &self.params, self.selected);
         if let Some(area) = self.plan {
             scene::preview(&mut self.scene, area);
         }
@@ -196,10 +220,7 @@ mod tests {
             .filter(|k| {
                 !matches!(
                     k,
-                    VisualKey::Land { .. }
-                        | VisualKey::Selection
-                        | VisualKey::Tree
-                        | VisualKey::TreeShadow
+                    VisualKey::Land { .. } | VisualKey::Selection | VisualKey::Tree
                 )
             })
             .collect()

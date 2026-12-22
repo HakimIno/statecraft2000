@@ -38,6 +38,7 @@ METRES = {
     "cast": 3.0,
     "grass": 5.0,
     "asphalt": 5.0,
+    "sprigs": 1.0,
 }
 
 Y, X = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
@@ -364,6 +365,58 @@ def asphalt():
     crack = crack * step(0.45, 0.7, spectrum(187, 1, 6))
     v = (0.70 + 0.46 * tone * stone) * (0.82 + 0.22 * patch + 0.12 * broad) * (1 - 0.5 * crack)
     return grey(v), 0.004 * stone - 0.006 * crack, 0.92 - 0.1 * patch, 1.0
+
+
+def sprigs():
+    """Four pictures of twigs to cut out by the mask: two of broad leaves, one
+    of needles and one of a palm frond that grows to the right."""
+    half = SIDE // 2
+    rng = np.random.default_rng(191)
+    value, height = np.full((SIDE, SIDE), 0.8), np.zeros((SIDE, SIDE))
+    warm, mask = np.zeros((SIDE, SIDE)), np.zeros((SIDE, SIDE))
+    v, u = np.mgrid[0:half, 0:half].astype(float)
+
+    def blade(corner, x, y, angle, length, width, tone, tint, fold=0.25):
+        """One leaf from its stalk at x, y."""
+        ox, oy = corner
+        a = ((u - x) * np.cos(angle) + (v - y) * np.sin(angle)) / length
+        b = (-(u - x) * np.sin(angle) + (v - y) * np.cos(angle)) / width
+        inside = (a > 0) & (a < 1) & (np.abs(b) < np.sin(np.pi * np.clip(a, 0, 1) ** 0.8))
+        shade = tone * (1 - fold * (b > 0)) * (0.82 + 0.3 * a) * (1 - 0.3 * np.exp(-((b * 7) ** 2)))
+        rim = np.minimum(np.minimum(u, v), half - 1 - np.maximum(u, v)) > 5
+        inside &= rim
+        view = np.s_[oy : oy + half, ox : ox + half]
+        for target, amount in ((value, shade), (warm, tint), (mask, 1.0), (height, 0.004 * tone)):
+            target[view] = np.where(inside, amount, target[view])
+
+    middle = half / 2
+    for corner, leaves, size in (((0, 0), 150, 36), ((half, 0), 260, 25)):
+        # From the back to the front, and brighter toward the front.
+        for i in range(leaves):
+            level = i / leaves
+            r, a = middle * 0.80 * np.sqrt(rng.random()), rng.random() * 2 * np.pi
+            x, y = middle + r * np.cos(a), middle + r * np.sin(a)
+            blade(corner, x, y, a + rng.normal() * 0.8, size * rng.uniform(0.8, 1.25), size * 0.27,
+                  (0.42 + 0.75 * level) * rng.uniform(0.85, 1.15), 0.2 * (rng.random() - 0.4))
+    # Needles along drooping twigs.
+    for i in range(1500):
+        level = i / 1500
+        twig = rng.integers(11)
+        a = 2 * np.pi * twig / 11 + 0.2
+        r = middle * 0.86 * rng.random() ** 0.7
+        x, y = middle + r * np.cos(a), middle + r * np.sin(a)
+        side = rng.choice([-1, 1]) * rng.uniform(0.35, 0.95)
+        blade((0, half), x, y, a + side, rng.uniform(17, 28), 2.1,
+              (0.40 + 0.8 * level) * rng.uniform(0.85, 1.15), 0.05 * rng.random(), 0)
+    # Leaflets of a frond on both sides of its rib.
+    for i in range(96):
+        t = (i // 2) / 48
+        side = 1 if i % 2 else -1
+        length = middle * 0.93 * np.sin(np.pi * min(0.12 + 0.86 * t, 1)) ** 0.6
+        blade((half, half), 8 + (half - 40) * t, middle, side * (1.25 - 0.75 * t), length, 5.0,
+              rng.uniform(0.75, 1.15), 0.12 * rng.random(), 0.1)
+    blade((half, half), 4, middle, 0, half - 10, 3.0, 0.7, 0.3, 0)
+    return hue(value, warm), height, 0.6, mask
 
 
 def bake(name):

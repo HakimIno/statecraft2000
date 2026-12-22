@@ -4,7 +4,7 @@
 use crate::{
     camera::{Camera, Ray, Vec3},
     companies::{self, Look, Paint},
-    land::LandCache,
+    land::{self, LandCache, Neighbourhood},
     models::{CATALOG, Catalog, Country, Facing, Model, Use},
     roads::{Hop, Shape},
     terrain,
@@ -14,7 +14,7 @@ use game_core::{
     Tick,
     grid::{Area, CELL_METRES, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse, WorldPosition},
 };
-use simulation::{LandUse, Snapshot, StructureState, WorldView};
+use simulation::{LandUse, Snapshot, Structure, StructureState};
 use std::ops::Range;
 
 /// Asset key. Independent of entity, nation and definition IDs.
@@ -59,7 +59,6 @@ pub enum VisualKey {
     Workplace,
     Tree,
     Palm,
-    TreeShadow,
     ContactShadow,
     Selection,
     Road(Shape),
@@ -87,11 +86,6 @@ pub enum VisualKey {
         hop: Hop,
         spacing: u8,
     },
-    /// The head riding on a walker.
-    WalkerHead {
-        hop: Hop,
-        spacing: u8,
-    },
 }
 
 /// What the shader draws on a distant block.
@@ -113,7 +107,6 @@ impl VisualKey {
         let (hop, spacing) = (Hop::EASTWARD, 0);
         match self {
             Self::Walker { .. } => Self::Walker { hop, spacing },
-            Self::WalkerHead { .. } => Self::WalkerHead { hop, spacing },
             Self::Road(_) => Self::Road(Shape::default()),
             Self::RoadWorks(_) => Self::RoadWorks(Shape::default()),
             Self::Building { .. } => Self::Building {
@@ -134,9 +127,7 @@ impl VisualKey {
     /// Stream and gap of a moving key.
     pub fn motion(self) -> Option<(Hop, u8)> {
         match self {
-            Self::Walker { hop, spacing } | Self::WalkerHead { hop, spacing } => {
-                Some((hop, spacing))
-            }
+            Self::Walker { hop, spacing } => Some((hop, spacing)),
             _ => None,
         }
     }
@@ -263,6 +254,8 @@ pub enum Detail {
 
 /// Thin scaffold members stay above about one pixel at near detail.
 const NEAR_METRES_PER_PIXEL: f32 = 0.40;
+/// Beyond this scale one tree stands for a few.
+const WOODS_METRES_PER_PIXEL: f32 = 0.9;
 /// Beyond this scale terrain shading alone represents the forest.
 const TREE_METRES_PER_PIXEL: f32 = 2.5;
 /// Structures can rise above the ground of their chunk and still be visible.
@@ -276,7 +269,16 @@ const OUTLINE_STEP: f32 = 1.25;
 pub struct ChunkView {
     pub index: usize,
     pub detail: Detail,
-    pub trees: bool,
+    pub trees: Trees,
+}
+
+/// How many trees to draw in a chunk.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Trees {
+    None,
+    /// One for the few on a lot.
+    Few,
+    All,
 }
 
 /// Presentation inputs derived from the camera. Rebuild when they change.
@@ -329,7 +331,11 @@ impl ViewParams {
                     } else {
                         Detail::Far
                     },
-                    trees: scale < TREE_METRES_PER_PIXEL,
+                    trees: match scale {
+                        ..WOODS_METRES_PER_PIXEL => Trees::All,
+                        ..TREE_METRES_PER_PIXEL => Trees::Few,
+                        _ => Trees::None,
+                    },
                 })
             })
             .collect();
@@ -356,7 +362,8 @@ const WORKPLACE_FLOORS: u64 = 2;
 const SCAFFOLD_DEPTH: f32 = 0.8;
 const OUTLINE: f32 = 0.35;
 /// Direction toward the sun, shared with the shader.
-pub const SUN: Vec3 = [-0.55, 0.88, 0.68];
+/// It lights both sides of a building that the opening view shows.
+pub const SUN: Vec3 = [0.27, 0.80, 0.66];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -603,24 +610,21 @@ pub fn building(
 }
 
 fn structures(
-    view: &WorldView,
+    tick: Tick,
+    standing: impl Iterator<Item = Structure>,
     plan: &LandUse,
     catalog: Option<&Catalog>,
-    ChunkView {
-        index: chunk,
-        detail,
-        trees,
-    }: ChunkView,
-    scene: &mut Scene,
+    ChunkView { detail, trees, .. }: ChunkView,
+    scene: &mut Piece,
 ) {
     let instances = &mut scene.instances;
-    for s in view.structures_in_chunk(chunk) {
+    for s in standing {
         let (x, z) = cell_origin(s.cell);
         let roads = frontage(plan, s.cell);
         let facing = facing(roads, s.cell);
         let (cx, cz) = (x + LOT / 2.0, z + LOT / 2.0);
         // Too small to see from where the woods merge into the land.
-        if trees {
+        if trees != Trees::None {
             let lawn = companies::look(&s).is_some_and(|l| l.model.has_lawn());
             crate::city::lot(instances, cx, cz, roads, lawn);
         }
@@ -649,7 +653,7 @@ fn structures(
                 workers,
             } => {
                 let planned = floors_planned(workers);
-                let floors = floors_built(view.tick(), started_at, finish_at, planned);
+                let floors = floors_built(tick, started_at, finish_at, planned);
                 match detail {
                     Detail::Near => construction(instances, cx, cz, floors),
                     Detail::Far => construction_far(instances, cx, cz, floors),
@@ -701,7 +705,8 @@ fn structures(
             if let StructureState::UnderConstruction { workers, .. } = s.state
                 && floors_planned(workers) > 2
             {
-                crate::city::crane(instances, cx, high, cz, top);
+                let planned = floors_planned(workers) as f32 * FLOOR_HEIGHT + 1.2;
+                crate::city::crane(instances, [cx, high, cz], top, planned);
             }
             // The sun pass supplies the cast shadow. Only soften the joint
             // between the building footprint and the pavement here.
@@ -715,69 +720,186 @@ fn structures(
     }
 }
 
-/// Visible chunks only. Land comes from the cache; structures are rebuilt from
-/// the snapshot, so a restored or skipped history draws the same result.
-pub fn build(
-    snapshot: &Snapshot,
-    land: &mut LandCache,
-    params: &ViewParams,
-    selected: Option<Cell>,
-) -> Scene {
-    build_with(snapshot, land, params, selected, CATALOG.as_ref())
+/// Everything drawn in one chunk, and what it was made from.
+pub struct Piece {
+    made_from: Inputs,
+    pub instances: Vec<Instance>,
+    pub traffic: Vec<Slot>,
+    pub pickables: Vec<Pickable>,
 }
 
-/// `catalog` is `None` when the building models failed to load: completed
-/// buildings then fall back to detailed boxes.
-pub fn build_with(
+/// All that a piece depends on. Land and the opening towns never change.
+struct Inputs {
+    view: ChunkView,
+    models: bool,
+    zones: bool,
+    /// The land value tint, while it is shown.
+    value: Option<Vec<Instance>>,
+    /// Roads and zones, here and around.
+    roads: Neighbourhood,
+    /// Which tracing of the roads its traffic follows. Zero without traffic.
+    traced: u32,
+    selected: Option<Cell>,
+    /// What stands here, and how many floors a building site shows.
+    standing: Vec<(Structure, u64)>,
+}
+
+impl Inputs {
+    fn same(&self, other: &Self) -> bool {
+        self.view == other.view
+            && self.models == other.models
+            && self.zones == other.zones
+            && self.traced == other.traced
+            && self.selected == other.selected
+            && self.standing == other.standing
+            && self.value == other.value
+            && land::same(&self.roads, &other.roads)
+    }
+}
+
+/// Floors that a building site shows now. Zero for all else.
+fn floors_shown(tick: Tick, s: &Structure) -> u64 {
+    match s.state {
+        StructureState::UnderConstruction {
+            started_at,
+            finish_at,
+            workers,
+        } => floors_built(tick, started_at, finish_at, floors_planned(workers)),
+        _ => 0,
+    }
+}
+
+fn piece(
+    snapshot: &Snapshot,
+    land: &mut LandCache,
+    made_from: Inputs,
+    catalog: Option<&Catalog>,
+) -> Piece {
+    let ChunkView {
+        index: chunk,
+        detail,
+        trees,
+    } = made_from.view;
+    let mut out = Piece {
+        instances: land
+            .chunk(snapshot.map(), snapshot.nations(), chunk)
+            .to_vec(),
+        traffic: Vec::new(),
+        pickables: Vec::new(),
+        made_from,
+    };
+    let zones = out.made_from.zones;
+    let plan = land.plan(snapshot, chunk);
+    let shown = plan.iter().filter(|i| zones || i.layer == Layer::Opaque);
+    out.instances.extend(shown);
+    out.instances.extend(out.made_from.value.iter().flatten());
+    if detail == Detail::Near {
+        // Busier blocks draw more traffic. Presentation only.
+        let activity = out.made_from.standing.len();
+        let roads = land.plan(snapshot, chunk).to_vec();
+        let country = |cell| Country::of(snapshot.map().land(cell).owner);
+        crate::city::streets(
+            &mut out.instances,
+            &mut out.traffic,
+            &roads,
+            &land.streams,
+            activity,
+            country,
+        );
+    }
+    let standing: Vec<_> = out.made_from.standing.iter().map(|(s, _)| *s).collect();
+    let (view, selected) = (out.made_from.view, out.made_from.selected);
+    structures(
+        snapshot.tick(),
+        standing.into_iter(),
+        snapshot.land_use(),
+        catalog,
+        view,
+        &mut out,
+    );
+    if trees != Trees::None {
+        crate::woods::populate(
+            snapshot,
+            chunk,
+            trees == Trees::All,
+            &out.pickables,
+            selected,
+            &mut out.instances,
+        );
+    }
+    out
+}
+
+/// Make the pieces in view that are missing or out of date. Returns whether
+/// there were any.
+pub fn gather(
     snapshot: &Snapshot,
     land: &mut LandCache,
     params: &ViewParams,
     selected: Option<Cell>,
     catalog: Option<&Catalog>,
-) -> Scene {
-    let view = snapshot.world_view();
+) -> bool {
+    let world = snapshot.world_view();
+    let tick = world.tick();
+    if params.detail == Detail::Near {
+        land.streams.refresh(snapshot.land_use());
+    }
+    let mut changed = false;
+    for &view in &params.chunks {
+        let chunk = view.index;
+        let inputs = Inputs {
+            view,
+            models: catalog.is_some(),
+            // The value map replaces zone tints; roads stay.
+            zones: land.zones && !land.land_value,
+            value: land
+                .land_value
+                .then(|| land.value(snapshot, chunk).to_vec()),
+            roads: land::neighbourhood(snapshot.land_use(), chunk),
+            traced: match view.detail {
+                Detail::Near => land.streams.traced(),
+                Detail::Far => 0,
+            },
+            selected: selected.filter(|c| c.chunk_address().0 == chunk),
+            standing: world
+                .structures_in_chunk(chunk)
+                .map(|s| (s, floors_shown(tick, &s)))
+                .collect(),
+        };
+        let held = land.pieces.get(&chunk);
+        if held.is_none_or(|p| !p.made_from.same(&inputs)) {
+            let piece = piece(snapshot, land, inputs, catalog);
+            land.pieces.insert(chunk, piece);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// The pieces in view as one scene. Call `gather` first.
+pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<Cell>) -> Scene {
+    let pieces = || {
+        params
+            .chunks
+            .iter()
+            .filter_map(|v| land.pieces.get(&v.index))
+    };
     let mut scene = Scene {
-        tick: view.tick(),
-        instances: Vec::new(),
+        tick,
+        instances: Vec::with_capacity(pieces().map(|p| p.instances.len()).sum::<usize>() + 4),
         traffic: Vec::new(),
         pickables: Vec::new(),
     };
-    for &visible in &params.chunks {
-        let ChunkView {
-            index: chunk,
-            detail,
-            trees,
-        } = visible;
-        let tiles = land.chunk(snapshot.map(), snapshot.nations(), chunk);
-        scene.instances.extend_from_slice(tiles);
-        // The value map replaces zone tints; roads stay.
-        let tints = land.zones && !land.land_value;
-        let plan = land.plan(snapshot, chunk);
-        let shown = plan.iter().filter(|i| tints || i.layer == Layer::Opaque);
-        scene.instances.extend(shown);
-        if land.land_value {
-            let value = land.value(snapshot, chunk);
-            scene.instances.extend_from_slice(value);
-        }
-        if detail == Detail::Near {
-            // Busier blocks draw more traffic. Presentation only.
-            let activity = view.structures_in_chunk(chunk).count();
-            land.streams.refresh(snapshot.land_use());
-            let roads = land.plan(snapshot, chunk).to_vec();
-            let country = |cell| Country::of(snapshot.map().land(cell).owner);
-            crate::city::streets(&mut scene, &roads, &land.streams, activity, country);
-        }
-        let first = scene.pickables.len();
-        structures(&view, snapshot.land_use(), catalog, visible, &mut scene);
-        if trees {
-            crate::woods::populate(
-                snapshot,
-                chunk,
-                &scene.pickables[first..],
-                selected,
-                &mut scene.instances,
-            );
-        }
+    for p in pieces() {
+        let start = scene.instances.len();
+        scene.instances.extend_from_slice(&p.instances);
+        scene.traffic.extend_from_slice(&p.traffic);
+        scene
+            .pickables
+            .extend(p.pickables.iter().map(|own| Pickable {
+                parts: own.parts.start + start..own.parts.end + start,
+                ..own.clone()
+            }));
     }
     if let Some(cell) = selected {
         // The ring grows outward so it never covers the parcel it marks.
@@ -797,6 +919,32 @@ pub fn build_with(
         }
     }
     scene
+}
+
+/// Visible chunks only. What has not changed since the last call with the same
+/// cache is reused, so a restored or skipped history draws the same result.
+#[cfg(test)]
+pub fn build(
+    snapshot: &Snapshot,
+    land: &mut LandCache,
+    params: &ViewParams,
+    selected: Option<Cell>,
+) -> Scene {
+    build_with(snapshot, land, params, selected, CATALOG.as_ref())
+}
+
+/// `catalog` is `None` when the building models failed to load: completed
+/// buildings then fall back to detailed boxes.
+#[cfg(test)]
+pub fn build_with(
+    snapshot: &Snapshot,
+    land: &mut LandCache,
+    params: &ViewParams,
+    selected: Option<Cell>,
+    catalog: Option<&Catalog>,
+) -> Scene {
+    gather(snapshot, land, params, selected, catalog);
+    join(snapshot.tick(), land, params, selected)
 }
 
 /// Outline and tint the cells a map tool is about to change.
@@ -1365,7 +1513,7 @@ mod tests {
         let near = ViewParams::from_camera(&home);
         assert_eq!(near.detail, Detail::Near);
         let focus = near.chunks.iter().find(|c| c.index == 52).unwrap();
-        assert_eq!((focus.detail, focus.trees), (Detail::Near, true));
+        assert_eq!((focus.detail, focus.trees), (Detail::Near, Trees::All));
         assert!(near.chunks.len() <= 12, "{:?}", near.chunks);
         let mut whole = Camera::new([8000.0, 0.0, 8000.0], 7000.0, 1600, 900);
         whole.overview();
@@ -1373,7 +1521,7 @@ mod tests {
         let far = ViewParams::from_camera(&whole);
         assert_eq!(far.detail, Detail::Far);
         assert_eq!(far.chunks.len(), 625);
-        assert!(far.chunks.iter().all(|c| !c.trees));
+        assert!(far.chunks.iter().all(|c| c.trees == Trees::None));
         assert!(far.outline > 16.0, "selection stays visible from afar");
     }
 
@@ -1392,7 +1540,7 @@ mod tests {
             assert!(d < reach + 640.0, "{chunk:?} beyond the haze");
             if d > 4_000.0 {
                 assert!(
-                    !chunk.trees && chunk.detail == Detail::Far,
+                    chunk.trees == Trees::None && chunk.detail == Detail::Far,
                     "{chunk:?} at {d}"
                 );
             }

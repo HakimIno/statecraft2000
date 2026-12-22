@@ -4,14 +4,14 @@
 //! snapshot shares the same land-use chunk.
 use crate::{
     roads::{Shape, Streams},
-    scene::{Instance, Layer, VisualKey, boxed},
+    scene::{Instance, Layer, Piece, VisualKey, boxed},
 };
 use game_core::{
     NationId,
     grid::{Area, CELL_METRES, CHUNK_COUNT, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse},
 };
 use simulation::{LandChunk, LandUse, LandValueRules, Snapshot, WorldMap};
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 const ROAD_TOP: f32 = 0.06;
 const ZONE_TINT: (f32, f32) = (0.004, 0.02);
@@ -302,10 +302,10 @@ fn reached(snapshot: &Snapshot, held: &Sources, now: &Sources, chunk: usize) -> 
 
 /// A chunk and those around it, whose roads decide which lots are reached and
 /// how the roads at the edge bend.
-type Neighbourhood = [Option<Arc<LandChunk>>; 9];
+pub type Neighbourhood = [Option<Arc<LandChunk>>; 9];
 type PlanEntry = (Neighbourhood, Arc<[Instance]>);
 
-fn neighbourhood(land: &LandUse, chunk: usize) -> Neighbourhood {
+pub fn neighbourhood(land: &LandUse, chunk: usize) -> Neighbourhood {
     let side = CHUNKS_PER_SIDE as usize;
     std::array::from_fn(|i| {
         let x = (chunk % side + i % 3).checked_sub(1)?;
@@ -314,7 +314,7 @@ fn neighbourhood(land: &LandUse, chunk: usize) -> Neighbourhood {
     })
 }
 
-fn same(a: &Neighbourhood, b: &Neighbourhood) -> bool {
+pub fn same(a: &Neighbourhood, b: &Neighbourhood) -> bool {
     a.iter().zip(b).all(|pair| match pair {
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
         (None, None) => true,
@@ -333,6 +333,8 @@ pub struct LandCache {
     /// Tint zoned land, while the player plans.
     pub zones: bool,
     pub streams: Streams,
+    /// What stands and lies in each chunk seen so far.
+    pub pieces: HashMap<usize, Piece>,
 }
 
 impl Default for LandCache {
@@ -344,6 +346,7 @@ impl Default for LandCache {
             land_value: false,
             zones: false,
             streams: Streams::default(),
+            pieces: HashMap::new(),
         }
     }
 }

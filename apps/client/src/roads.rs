@@ -201,9 +201,15 @@ impl Hop {
 pub struct Streams {
     hops: HashMap<Cell, Vec<Hop>>,
     held: Vec<Option<Arc<LandChunk>>>,
+    /// How often the roads were traced.
+    traced: u32,
 }
 
 impl Streams {
+    pub fn traced(&self) -> u32 {
+        self.traced
+    }
+
     pub fn at(&self, cell: Cell) -> &[Hop] {
         self.hops.get(&cell).map_or(&[], Vec::as_slice)
     }
@@ -232,6 +238,7 @@ impl Streams {
         }
         self.held = (0..CHUNK_COUNT).map(|i| land.chunk(i).cloned()).collect();
         self.hops = trace(land);
+        self.traced += 1;
     }
 }
 

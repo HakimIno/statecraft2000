@@ -329,7 +329,7 @@ fn a_tiny_window_still_draws() {
 #[test]
 fn the_start_screen_picks_a_nation_and_starts() {
     let dir = tempfile::tempdir().unwrap();
-    let mut menu = Menu::new(simulation::TERM_SCENARIO, dir.path().to_path_buf()).unwrap();
+    let mut menu = Menu::whole(simulation::TERM_SCENARIO, dir.path().to_path_buf()).unwrap();
     let mut ui = Ui::default();
     let show = |ui: &mut Ui, menu: &Menu| {
         let input = MenuInput {

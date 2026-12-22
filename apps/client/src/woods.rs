@@ -13,9 +13,38 @@ fn hash(x: u32, z: u32) -> u32 {
     b ^ (b >> 15)
 }
 
+/// Smooth noise from 0 to 1 that changes over `step` cells.
+fn waves(x: u32, z: u32, step: u32) -> f32 {
+    let (i, j) = (x / step, z / step);
+    let ease = |n: u32| {
+        let t = (n % step) as f32 / step as f32;
+        t * t * (3.0 - 2.0 * t)
+    };
+    let (u, v) = (ease(x), ease(z));
+    let at = |i: u32, j: u32| (hash(i + 977 * step, j) >> 8) as f32 / 16_777_216.0;
+    let near = at(i, j) * (1.0 - u) + at(i + 1, j) * u;
+    let far = at(i, j + 1) * (1.0 - u) + at(i + 1, j + 1) * u;
+    near * (1.0 - v) + far * v
+}
+
+/// What grows on an empty lot.
+#[derive(Clone, Copy, PartialEq)]
+enum Cover {
+    Bank,
+    /// Closed forest.
+    Forest,
+    /// Single trees and thicket at the edge of a forest.
+    Edge,
+    /// Open ground between buildings.
+    Green,
+    Meadow,
+}
+
+/// `all` draws every tree. Otherwise a larger one stands for those of a lot.
 pub fn populate(
     snapshot: &Snapshot,
     chunk: usize,
+    all: bool,
     structures: &[Pickable],
     selected: Option<Cell>,
     out: &mut Vec<Instance>,
@@ -26,7 +55,13 @@ pub fn populate(
     }
     let (ox, oz) = chunk_origin(chunk);
     let plan = snapshot.land_use().chunk(chunk);
-    for (i, taken) in occupied.into_iter().enumerate() {
+    // A lot next to a building belongs to the town.
+    let in_town = |i: usize| {
+        let (x, z) = (i as u32 % CHUNK_SIDE, i as u32 / CHUNK_SIDE);
+        let near = |a: u32| a.saturating_sub(1)..=(a + 1).min(CHUNK_SIDE - 1);
+        near(z).any(|z| near(x).any(|x| occupied[(z * CHUNK_SIDE + x) as usize]))
+    };
+    for (i, &taken) in occupied.iter().enumerate() {
         if taken || plan.is_some_and(|p| p.at(i) != CellUse::Unzoned) {
             continue;
         }
@@ -37,30 +72,36 @@ pub fn populate(
         if Some(cell) == selected {
             continue;
         }
-        // Coarse patches break up the canopy, with more cover on the high ground.
+        // Forests follow broad waves and grow denser on the high ground.
         let unit = CELL_METRES as f32;
         let level = terrain::height(x as f32 * unit, z as f32 * unit);
-        let patch = (hash(x / 6, z / 6) & 63) + (hash(x / 3, z / 3) & 63);
-        let bank = !snapshot.map().land(cell).buildable && z % 500 >= 490;
-        let density = if bank {
-            100
+        let wood = 0.50 * waves(x, z, 26)
+            + 0.32 * waves(x, z, 11)
+            + 0.18 * waves(x, z, 4)
+            + (level * 0.0011).clamp(0.0, 0.2);
+        let cover = if !snapshot.map().land(cell).buildable && z % 500 >= 490 {
+            Cover::Bank
+        } else if in_town(i) {
+            Cover::Green
+        } else if wood > 0.575 {
+            Cover::Forest
+        } else if wood > 0.525 {
+            Cover::Edge
         } else {
-            (patch + (level * 0.06) as u32).saturating_sub(53)
+            Cover::Meadow
         };
-        if seed % 100 >= density {
+        if cover != Cover::Bank {
+            grow(out, [x, z], cover, seed, all);
             continue;
         }
         let offset = |n: u32| 4.0 + ((seed >> n) & 255) as f32 / 32.0;
         let (cx, cz) = (x as f32 * unit + offset(8), z as f32 * unit + offset(16));
         // Leave room for the rippled edge of the channel in boxes.wgsl.
-        if bank {
-            let bend =
-                20.0 * (cx * 0.008).sin() + 8.0 * (cx * 0.021).sin() + 4.0 * (cx * 0.031).sin();
-            if (cz % 8000.0 - 7920.0 - bend).abs() < 49.0 {
-                continue;
-            }
+        let bend = 20.0 * (cx * 0.008).sin() + 8.0 * (cx * 0.021).sin() + 4.0 * (cx * 0.031).sin();
+        if (cz % 8000.0 - 7920.0 - bend).abs() < 49.0 {
+            continue;
         }
-        let palm = bank && seed % 5 < 3;
+        let palm = seed % 5 < 3;
         let h = if palm { 10.5 } else { 6. } + (seed >> 24) as f32 / 32.0;
         let r = (h * 0.38).min(4.0);
         out.push(Instance {
@@ -73,25 +114,68 @@ pub fn populate(
             },
             layer: Layer::Opaque,
         });
-        if bank {
-            // Keep the smaller understorey in the same unoccupied parcel.
-            for j in 0..3 {
-                let theta = (seed % 100) as f32 + j as f32 * 2.4;
-                let (s, c) = theta.sin_cos();
-                let radius = 1.0 + 0.6 * c.abs();
-                out.push(Instance {
-                    center: terrain::point(cx + s * 2.2, cz + c * 2.2),
-                    half: [radius, radius * (1.45 + 0.55 * s), radius],
-                    key: VisualKey::Tree,
-                    layer: Layer::Opaque,
-                });
-            }
+        // Keep the smaller understorey in the same unoccupied parcel.
+        for j in 0..3 {
+            let theta = (seed % 100) as f32 + j as f32 * 2.4;
+            let (s, c) = theta.sin_cos();
+            let radius = 1.0 + 0.6 * c.abs();
+            out.push(Instance {
+                center: terrain::point(cx + s * 2.2, cz + c * 2.2),
+                half: [radius, radius * (1.45 + 0.55 * s), radius],
+                key: VisualKey::Tree,
+                layer: Layer::Opaque,
+            });
         }
+    }
+}
+
+/// The trees and bushes of one lot away from the water.
+fn grow(out: &mut Vec<Instance>, [x, z]: [u32; 2], cover: Cover, seed: u32, all: bool) {
+    let chance = seed % 100;
+    let (trees, bushes) = match cover {
+        Cover::Forest => (3, u32::from(chance < 30)),
+        Cover::Edge => (u32::from(chance < 62), 1 + chance % 3),
+        Cover::Green => (u32::from(chance < 46) + u32::from(chance < 14), chance % 4),
+        _ => (u32::from(chance < 3), u32::from(chance % 25 == 7)),
+    };
+    let unit = CELL_METRES as f32;
+    let mut stand = |k: u32, bush: bool| {
+        let own = hash(x.wrapping_mul(31) + k, z.wrapping_mul(17) + 7 * k);
+        let part = |n: u32| ((own >> n) & 255) as f32 / 255.0;
+        // Trees of one lot keep apart: each has its own third of it.
+        let turn = k as f32 * 2.1 + (seed & 7) as f32;
+        let out_by = if trees > 1 && all { 5.0 } else { 0.0 };
+        let (s, c) = turn.sin_cos();
+        let at = |a: u32, middle: f32, way: f32, n: u32| {
+            (a as f32 + 0.5) * unit + way * middle + (part(n) - 0.5) * 6.0
+        };
+        let (cx, cz) = (at(x, out_by, c, 0), at(z, out_by, s, 8));
+        let (h, r) = if bush {
+            let r = 0.8 + 0.9 * part(16);
+            (r * 1.15, r)
+        } else {
+            let tall = match cover {
+                Cover::Forest => 7.0 + 5.5 * part(16),
+                Cover::Green => 4.6 + 3.0 * part(16),
+                _ => 6.0 + 5.0 * part(16),
+            };
+            (tall, (tall * (0.33 + 0.08 * part(4))).min(4.4))
+        };
+        // One for all covers the ground of three.
+        let wide = if all || bush || trees < 2 { 1.0 } else { 1.7 };
         out.push(Instance {
-            center: [cx + h * 0.25, 0.045, cz - h * 0.15],
-            half: [r * 1.6, 0.0, r * 1.3],
-            key: VisualKey::TreeShadow,
-            layer: Layer::Overlay,
+            center: terrain::point(cx, cz),
+            half: [r * wide, h, r * wide],
+            key: VisualKey::Tree,
+            layer: Layer::Opaque,
         });
+    };
+    for k in 0..if all { trees } else { trees.min(1) } {
+        stand(k, false);
+    }
+    if all {
+        for k in 0..bushes {
+            stand(k + 3, true);
+        }
     }
 }

@@ -91,7 +91,6 @@ impl Palette {
         map.insert(VisualKey::Workplace, srgb(0x9aa7b4, 1.0));
         map.insert(VisualKey::Palm, srgb(0x5a7837, 1.0));
         map.insert(VisualKey::Tree, srgb(0x50753a, 1.0));
-        map.insert(VisualKey::TreeShadow, [0.008, 0.019, 0.022, 0.24]);
         map.insert(VisualKey::ContactShadow, [0.01, 0.018, 0.025, 0.34]);
         map.insert(VisualKey::Selection, srgb(0xf2f2ee, 1.0));
         map.insert(VisualKey::Road(Shape::default()), srgb(0x5d5f61, 1.0));
@@ -111,7 +110,6 @@ impl Palette {
         // Base colours. The shader varies clothing per walker.
         let (hop, spacing) = (Hop::EASTWARD, 0);
         map.insert(VisualKey::Walker { hop, spacing }, srgb(0x8c8070, 1.0));
-        map.insert(VisualKey::WalkerHead { hop, spacing }, srgb(0xb08a6a, 1.0));
         Self(map)
     }
 
@@ -149,11 +147,7 @@ mod tests {
         };
         assert_ne!(full.resolve(VisualKey::Road(shape)), FALLBACK);
         for (hop, spacing) in Hop::pair(3).into_iter().zip([90, 20]) {
-            for key in [
-                VisualKey::Vehicle,
-                VisualKey::Walker { hop, spacing },
-                VisualKey::WalkerHead { hop, spacing },
-            ] {
+            for key in [VisualKey::Vehicle, VisualKey::Walker { hop, spacing }] {
                 assert_ne!(full.resolve(key), FALLBACK, "{key:?}");
                 assert_eq!(empty.resolve(key), FALLBACK);
             }

@@ -1,28 +1,29 @@
 //! Instanced terrain patches, trees, structures and overlays. Owns no gameplay state.
+mod cull;
 mod foliage;
+mod frame;
 mod materials;
+pub mod timing;
 mod traffic;
 use crate::{
     camera::Camera,
-    models::{CATALOG, Model, ModelMesh, ModelVertex},
-    palette::{FALLBACK, Palette, srgb},
+    models::{CATALOG, Model, ModelMesh, ModelVertex, PART_SIZES},
+    palette::{FALLBACK, Palette, Rgba, srgb},
     portraits::{self, Picture},
     scene::{Face, Layer, SUN, Scene, VisualKey},
-    shadows::{self, Shadows},
+    shadows::{self, CASCADES, Cascade, Shadows},
     terrain,
 };
 use bytemuck::{Pod, Zeroable};
+pub use cull::Kind;
+use cull::{Draw, Shown, Solids};
+pub use frame::Quality;
+use frame::{Frame, LIGHT, SAMPLES};
+use timing::Timing;
 use traffic::Traffic;
 use wgpu::util::DeviceExt;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// Behind the sky, which covers every pixel.
-const CLEAR: wgpu::Color = wgpu::Color {
-    r: 0.5,
-    g: 0.6,
-    b: 0.72,
-    a: 1.0,
-};
 /// Reversed depth: zero is infinitely far.
 const FAR_DEPTH: f32 = 0.0;
 
@@ -59,6 +60,7 @@ struct Globals {
     right: [f32; 4],
     up: [f32; 4],
     forward: [f32; 4],
+    cascades: [Cascade; CASCADES],
 }
 
 // Boundaries between the fixed batches. Material numbers are shared with WGSL.
@@ -70,6 +72,7 @@ pub struct Batches {
     solid: u32,
     trees: u32,
     palms: u32,
+    people: u32,
     terrain: u32,
     overlays: u32,
 }
@@ -88,21 +91,19 @@ impl Batches {
     fn boxes(&self) -> u32 {
         self.models.last().map_or(0, |m| m.2)
     }
-
-    /// The sky, six colour batches and one per building mesh, plus three
-    /// box caster batches and one per mesh at district scale.
-    pub fn draw_calls(&self, camera: &Camera) -> u32 {
-        let models = self.models.len() as u32;
-        if Renderer::casts_shadows(camera) {
-            10 + 2 * models
-        } else {
-            7 + models
-        }
-    }
 }
 
 pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches) {
-    let convert = |i: &crate::scene::Instance| GpuBox {
+    // Neighbours mostly share a material, and looking one up is slow.
+    let mut last: Option<(VisualKey, Rgba)> = None;
+    let mut resolve = |key: VisualKey| {
+        let key = key.material();
+        match last {
+            Some((held, colour)) if held == key => colour,
+            _ => last.insert((key, palette.resolve(key))).1,
+        }
+    };
+    let mut convert = |i: &crate::scene::Instance| GpuBox {
         center: i.center,
         contact: match i.key {
             // Movers carry their gap here instead of a contact flag, and
@@ -115,7 +116,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             key => key.motion().map_or(0.0, |(_, spacing)| f32::from(spacing)),
         },
         half: i.half,
-        color: match (palette.resolve(i.key), i.key) {
+        color: match (resolve(i.key), i.key) {
             (FALLBACK, _) => FALLBACK,
             // Three colours of 24 bits, which a float holds exactly.
             (_, VisualKey::Building { paint, .. }) => [
@@ -129,7 +130,6 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         },
         kind: match i.key {
             VisualKey::Walker { hop, .. } => 41 | hop.bits() << 8,
-            VisualKey::WalkerHead { hop, .. } => 43 | hop.bits() << 8,
             VisualKey::Land {
                 buildable: true, ..
             } => 1,
@@ -142,7 +142,6 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Brace { up, east } => 8 + u32::from(up) + 2 * u32::from(east),
             VisualKey::Road(shape) => 64 + shape.bits(),
             VisualKey::RoadWorks(shape) => 192 + (shape.bits() & 63),
-            VisualKey::TreeShadow => 4,
             VisualKey::ContactShadow => 13,
             VisualKey::Apartment => 5,
             VisualKey::Workplace => 6,
@@ -161,24 +160,27 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         VisualKey::Building { .. } => MODELS,
         VisualKey::Tree => 1,
         VisualKey::Palm => 5,
+        VisualKey::Walker { .. } => 7,
         VisualKey::Land { .. } | VisualKey::Selection => 2,
         VisualKey::Lawn => 4,
         VisualKey::Paving => 6,
         VisualKey::Road(_) | VisualKey::RoadWorks(_) => 8,
-        VisualKey::ContactShadow | VisualKey::TreeShadow | VisualKey::Preview => 9,
+        VisualKey::ContactShadow | VisualKey::Preview => 9,
         _ if i.layer == Layer::Overlay => 3,
         _ => 0,
     };
     const MODELS: u8 = 20;
-    let groups: Vec<u8> = scene.instances.iter().map(group).collect();
-    let mut out = Vec::with_capacity(scene.instances.len());
     // Every mesh is a batch of its own.
     let mut meshes = std::collections::BTreeMap::<(Model, u8), Vec<GpuBox>>::new();
+    let mut groups: [Vec<GpuBox>; 10] = Default::default();
     for i in &scene.instances {
-        if let VisualKey::Building { model, piece, .. } = i.key {
-            meshes.entry((model, piece)).or_default().push(convert(i));
-        }
+        let own = match i.key {
+            VisualKey::Building { model, piece, .. } => meshes.entry((model, piece)).or_default(),
+            _ => &mut groups[usize::from(group(i))],
+        };
+        own.push(convert(i));
     }
+    let mut out = Vec::with_capacity(scene.instances.len());
     let models = meshes
         .into_iter()
         .map(|((model, piece), own)| {
@@ -186,13 +188,8 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             (model, piece, out.len() as u32)
         })
         .collect();
-    let mut batch = |id| {
-        let own = scene
-            .instances
-            .iter()
-            .zip(&groups)
-            .filter(|(_, g)| **g == id);
-        out.extend(own.map(|(i, _)| convert(i)));
+    let mut batch = |id: usize| {
+        out.append(&mut groups[id]);
         out.len() as u32
     };
     let ends = Batches {
@@ -200,15 +197,26 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         solid: batch(0),
         trees: batch(1),
         palms: batch(5),
+        people: batch(7),
         terrain: batch(2),
         overlays: batch(3),
     };
     // Patches of a few cells, laid over each other in this order: they blend
     // at their edges and write no depth.
-    for layer in [4, 6, 7, 8, 9] {
+    for layer in [4, 6, 8, 9] {
         batch(layer);
     }
     (out, ends)
+}
+
+/// What each view of a frame would draw, without a device.
+#[cfg(test)]
+pub fn shown(scene: &Scene, camera: &Camera) -> Shown {
+    let (boxes, batches) = gpu_instances(scene, &Palette::placeholder());
+    let mut shown = Shown::default();
+    let cascades = shadows::fit(camera, 2048);
+    shown.find(&Solids::new(&boxes, &batches), camera, &cascades);
+    shown
 }
 
 fn cube() -> (Vec<Vertex>, Vec<u16>) {
@@ -296,28 +304,98 @@ impl Mesh {
     fn bytes(&self) -> u64 {
         self.vertices.size() + self.indices.size()
     }
-}
 
-pub fn sample_count(adapter: &wgpu::Adapter, format: wgpu::TextureFormat) -> u32 {
-    let flags = adapter.get_texture_format_features(format).flags;
-    let depth = adapter.get_texture_format_features(DEPTH_FORMAT).flags;
-    if flags.sample_count_supported(4) && depth.sample_count_supported(4) {
-        4
-    } else {
-        1
+    fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipeline: &wgpu::RenderPipeline,
+        instances: std::ops::Range<u32>,
+    ) {
+        pass.set_pipeline(pipeline);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
+        pass.draw_indexed(0..self.count, 0, instances);
     }
 }
 
-struct Targets {
-    size: (u32, u32),
-    msaa: Option<wgpu::TextureView>,
-    depth: wgpu::TextureView,
+/// Where a mesh lies in the shared buffers.
+struct Part {
+    first: u32,
+    base: i32,
+    /// Indices to draw at each level: all of them, then fewer.
+    counts: [u32; PART_SIZES.len() + 1],
+}
+
+/// The meshes of all designs in one pair of buffers.
+struct Models {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    /// By design in `Model::ALL` order, then by piece. Empty if they failed to
+    /// load.
+    parts: Vec<Vec<Part>>,
+}
+
+impl Models {
+    fn new(device: &wgpu::Device) -> Self {
+        let (mut vertices, mut indices) = (Vec::<ModelVertex>::new(), Vec::<u16>::new());
+        let mut add = |mesh: &ModelMesh| {
+            let mut counts = [mesh.indices.len() as u32; PART_SIZES.len() + 1];
+            counts[1..].copy_from_slice(&mesh.parts);
+            let part = Part {
+                first: indices.len() as u32,
+                base: vertices.len() as i32,
+                counts,
+            };
+            vertices.extend_from_slice(&mesh.vertices);
+            indices.extend_from_slice(&mesh.indices);
+            part
+        };
+        let parts = CATALOG.as_ref().map_or_else(Vec::new, |catalog| {
+            let design = |&m| catalog.design(m).meshes.iter().map(&mut add).collect();
+            Model::ALL.iter().map(design).collect()
+        });
+        // A copy into a buffer needs a multiple of four bytes, and a binding
+        // at least one element.
+        indices.resize(indices.len().next_multiple_of(2).max(2), 0);
+        vertices.resize(vertices.len().max(1), ModelVertex::zeroed());
+        let buffer = |label, contents, usage| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage,
+            })
+        };
+        Self {
+            vertices: buffer(
+                "building vertices",
+                bytemuck::cast_slice(&vertices),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: buffer(
+                "building indices",
+                bytemuck::cast_slice(&indices),
+                wgpu::BufferUsages::INDEX,
+            ),
+            parts,
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        self.vertices.size() + self.indices.size()
+    }
 }
 
 pub struct Renderer {
     format: wgpu::TextureFormat,
-    samples: u32,
+    frame: Frame,
+    pub timing: Timing,
     shadows: Shadows,
+    /// Draw depth alone, before any colour.
+    depth_box: wgpu::RenderPipeline,
+    depth_tree: wgpu::RenderPipeline,
+    depth_terrain: wgpu::RenderPipeline,
+    depth_model: wgpu::RenderPipeline,
+    depth_vehicle: wgpu::RenderPipeline,
     materials: wgpu::BindGroup,
     shadow_solid: wgpu::RenderPipeline,
     shadow_tree: wgpu::RenderPipeline,
@@ -326,26 +404,34 @@ pub struct Renderer {
     overlay_pipeline: wgpu::RenderPipeline,
     terrain_pipeline: wgpu::RenderPipeline,
     tree_pipeline: wgpu::RenderPipeline,
+    person_pipeline: wgpu::RenderPipeline,
+    shadow_person: wgpu::RenderPipeline,
+    depth_person: wgpu::RenderPipeline,
     model_pipeline: wgpu::RenderPipeline,
     shadow_model: wgpu::RenderPipeline,
     vehicle_pipeline: wgpu::RenderPipeline,
     shadow_vehicle: wgpu::RenderPipeline,
     traffic: Traffic,
-    /// The meshes of each design, in `Model::ALL` order. Empty if they failed
-    /// to load.
-    models: Vec<Vec<Mesh>>,
+    models: Models,
     cube: Mesh,
     grid: Mesh,
-    tree: Mesh,
-    canopy: Mesh,
+    /// By how much there is to see of them, and by species.
+    trees: [[Mesh; foliage::SPECIES]; 3],
     palm: Mesh,
+    person: Mesh,
     globals: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    /// The whole scene. Land and overlays are drawn from it.
     instances: wgpu::Buffer,
     capacity: usize,
     batches: Batches,
     total: u32,
-    targets: Option<Targets>,
+    /// Everything solid, and what the views of the last frame showed of it.
+    solids: Solids,
+    shown: Shown,
+    /// The instances in `shown`.
+    visible: wgpu::Buffer,
+    room: usize,
     /// Seconds of presentation time for ambient animation. Never gameplay.
     clock: f32,
 }
@@ -355,11 +441,18 @@ impl Renderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
-        samples: u32,
+        quality: Quality,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("boxes"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("boxes.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                concat!(
+                    include_str!("render/globals.wgsl"),
+                    include_str!("render/light.wgsl"),
+                    include_str!("boxes.wgsl")
+                )
+                .into(),
+            ),
         });
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
@@ -411,28 +504,46 @@ impl Renderer {
                 },
             ],
         });
-        let shadows = Shadows::new(device);
+        let shadows = Shadows::new(device, quality.shadow_size());
+        let frame = Frame::new(device, &layout, format, quality);
         let (surface_layout, materials) = materials::upload(device, queue);
         let depth_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("caster"),
-            bind_group_layouts: &[Some(&layout)],
+            bind_group_layouts: &[
+                Some(&layout),
+                Some(&shadows.caster_layout),
+                Some(&surface_layout),
+            ],
             immediate_size: 0,
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("lit scene"),
-            bind_group_layouts: &[Some(&layout), Some(&shadows.layout), Some(&surface_layout)],
+            bind_group_layouts: &[
+                Some(&layout),
+                Some(&frame.scene_layout),
+                Some(&surface_layout),
+            ],
             immediate_size: 0,
         });
         let vertex_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
         let model_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 7 => Unorm8x4, 8 => Float32x2, 9 => Uint8x4];
         let instance_attrs = wgpu::vertex_attr_array![2 => Float32x3, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Uint32];
+        // Without a fragment shader a pipeline draws depth: the sun's with a
+        // caster, and otherwise the eye's.
         let pipeline = |vs: &str, fs: Option<&str>, overlay: bool| {
+            let sun = vs.contains("caster") || vs == "vs_canopy";
+            // Some fragment shaders only cut a mesh to shape.
+            let cut = ["fs_cut", "fs_cut_tree", "fs_canopy"];
+            let colour = fs.is_some_and(|fs| !cut.contains(&fs));
             let boxes = size_of::<GpuBox>() as u64;
             // Bytes and attributes of a vertex and of an instance.
             let ([vertex, instance], [own, each]): (_, [&[_]; 2]) = if vs.starts_with("vs_vehicle")
             {
                 (Traffic::STRIDES, [&Traffic::VERTEX, &Traffic::INSTANCE])
-            } else if vs.starts_with("vs_model") {
+            } else if ["vs_model", "vs_tree", "vs_canopy", "vs_person"]
+                .iter()
+                .any(|start| vs.starts_with(start))
+            {
                 let vertex = size_of::<ModelVertex>() as u64;
                 ([vertex, boxes], [&model_attrs, &instance_attrs])
             } else {
@@ -452,7 +563,7 @@ impl Renderer {
                 }),
             ];
             let targets = &[Some(wgpu::ColorTargetState {
-                format,
+                format: LIGHT,
                 blend: Some(if overlay {
                     wgpu::BlendState::ALPHA_BLENDING
                 } else {
@@ -462,11 +573,7 @@ impl Renderer {
             })];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(if overlay { "overlay" } else { "opaque" }),
-                layout: Some(if fs.is_none() {
-                    &depth_layout
-                } else {
-                    &pipeline_layout
-                }),
+                layout: Some(if sun { &depth_layout } else { &pipeline_layout }),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some(vs),
@@ -476,26 +583,29 @@ impl Renderer {
                 primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(!overlay),
+                    // Colour finds the depth of its own surface in place.
+                    depth_write_enabled: Some(!colour),
                     // The sun's depth pass keeps ordinary depth. The view
                     // uses reversed depth, so nearer is greater.
-                    depth_compare: Some(match (fs.is_none(), overlay) {
+                    depth_compare: Some(match (sun, colour) {
                         (true, _) => wgpu::CompareFunction::Less,
-                        (false, true) => wgpu::CompareFunction::GreaterEqual,
-                        (false, false) => wgpu::CompareFunction::Greater,
+                        (_, false) => wgpu::CompareFunction::Greater,
+                        // Between leaves the depth is that of what lies behind.
+                        (_, true) if vs == "vs_tree" => wgpu::CompareFunction::Equal,
+                        (_, true) => wgpu::CompareFunction::GreaterEqual,
                     }),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
                 multisample: wgpu::MultisampleState {
-                    count: if fs.is_none() { 1 } else { samples },
+                    count: if sun { 1 } else { SAMPLES },
                     ..Default::default()
                 },
                 fragment: fs.map(|fs| wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
-                    targets,
+                    targets: if colour { targets } else { &[] },
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -520,7 +630,7 @@ impl Renderer {
                 bias: Default::default(),
             }),
             multisample: wgpu::MultisampleState {
-                count: samples,
+                count: SAMPLES,
                 ..Default::default()
             },
             fragment: Some(wgpu::FragmentState {
@@ -528,7 +638,7 @@ impl Renderer {
                 entry_point: Some("fs_sky"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format,
+                    format: LIGHT,
                     blend: Some(wgpu::BlendState::REPLACE),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -539,44 +649,50 @@ impl Renderer {
         let capacity = 1024;
         Self {
             format,
-            samples,
+            frame,
+            timing: Timing::new(device, queue),
+            depth_box: pipeline("vs_main", None, false),
+            depth_tree: pipeline("vs_tree", Some("fs_cut_tree"), false),
+            depth_person: pipeline("vs_person", None, false),
+            person_pipeline: pipeline("vs_person", Some("fs_person"), false),
+            shadow_person: pipeline("vs_person_caster", None, false),
+            depth_terrain: pipeline("vs_ground", Some("fs_cut"), false),
+            depth_model: pipeline("vs_model", None, false),
+            depth_vehicle: pipeline("vs_vehicle", None, false),
             sky_pipeline,
             opaque_pipeline: pipeline("vs_main", Some("fs_main"), false),
             overlay_pipeline: pipeline("vs_ground", Some("fs_ground"), true),
             terrain_pipeline: pipeline("vs_ground", Some("fs_ground"), false),
             tree_pipeline: pipeline("vs_tree", Some("fs_tree"), false),
             shadow_solid: pipeline("vs_caster", None, false),
-            shadow_tree: pipeline("vs_canopy", None, false),
+            shadow_tree: pipeline("vs_canopy", Some("fs_canopy"), false),
             model_pipeline: pipeline("vs_model", Some("fs_model"), false),
             shadow_model: pipeline("vs_model_caster", None, false),
             vehicle_pipeline: pipeline("vs_vehicle", Some("fs_vehicle"), false),
             shadow_vehicle: pipeline("vs_vehicle_caster", None, false),
             traffic: Traffic::new(device),
-            models: CATALOG.as_ref().map_or_else(Vec::new, |catalog| {
-                Model::ALL
-                    .iter()
-                    .map(|&m| {
-                        let load = |mesh: &ModelMesh| {
-                            Mesh::new(device, (mesh.vertices.clone(), mesh.indices.clone()))
-                        };
-                        catalog.design(m).meshes.iter().map(load).collect()
-                    })
-                    .collect()
-            }),
+            models: Models::new(device),
             shadows,
             materials,
             cube: Mesh::new(device, cube()),
             grid: Mesh::new(device, grid()),
-            tree: Mesh::new(device, foliage::tree(false)),
-            canopy: Mesh::new(device, foliage::tree(true)),
+            trees: [foliage::tree, foliage::plain_tree, foliage::speck]
+                .map(|shape| std::array::from_fn(|i| Mesh::new(device, shape(i)))),
             palm: Mesh::new(device, foliage::palm()),
+            person: Mesh::new(device, foliage::person()),
             globals,
             bind_group,
             instances: Self::instance_buffer(device, capacity),
             capacity,
             batches: Batches::default(),
             total: 0,
-            targets: None,
+            solids: Solids::default(),
+            shown: Shown {
+                plain_trees: quality == Quality::Light,
+                ..Shown::default()
+            },
+            visible: Self::instance_buffer(device, capacity),
+            room: capacity,
             clock: 0.0,
         }
     }
@@ -586,12 +702,15 @@ impl Renderer {
         self.clock = seconds;
     }
 
-    fn casts_shadows(camera: &Camera) -> bool {
-        camera.half_height() < 620.0
-    }
-
+    /// Of the last frame.
     pub fn draw_calls(&self, camera: &Camera) -> u32 {
-        self.batches.draw_calls(camera) + self.traffic.draw_calls(Self::casts_shadows(camera))
+        let squares = if camera.half_height() < shadows::MAX_HALF_HEIGHT {
+            CASCADES as u32
+        } else {
+            0
+        };
+        // Depth and colour of the land, the sky and two batches of overlays.
+        self.shown.draw_calls() + 5 + self.traffic.draw_calls() * (2 + squares)
     }
 
     pub fn instances(&self) -> u32 {
@@ -600,21 +719,16 @@ impl Renderer {
 
     /// Estimated GPU memory owned by the scene renderer, in bytes.
     pub fn gpu_bytes(&self) -> u64 {
-        let instances = (self.capacity * size_of::<GpuBox>()) as u64;
+        let instances = ((self.capacity + self.room) * size_of::<GpuBox>()) as u64;
         let mesh = self.cube.bytes()
             + self.grid.bytes()
             + self.palm.bytes()
-            + self.canopy.bytes()
-            + self.tree.bytes()
-            + self.models.iter().flatten().map(Mesh::bytes).sum::<u64>()
+            + self.person.bytes()
+            + self.trees.iter().flatten().map(Mesh::bytes).sum::<u64>()
+            + self.models.bytes()
             + self.traffic.bytes()
             + (size_of::<Globals>() + terrain::GRID.len() * size_of::<f32>()) as u64;
-        let targets = self.targets.as_ref().map_or(0, |t| {
-            let pixels = u64::from(t.size.0) * u64::from(t.size.1) * u64::from(self.samples);
-            // Depth32Float plus an optional multisampled colour target, 4 bytes each.
-            pixels * 4 * if t.msaa.is_some() { 2 } else { 1 }
-        });
-        instances + mesh + targets + shadows::BYTES + materials::BYTES
+        instances + mesh + self.frame.bytes() + self.shadows.bytes() + materials::BYTES
     }
 
     fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
@@ -640,39 +754,11 @@ impl Renderer {
             self.instances = Self::instance_buffer(device, self.capacity);
         }
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&boxes));
+        self.solids = Solids::new(&boxes, &batches);
         self.batches = batches;
         self.total = boxes.len() as u32;
         let painted = palette.resolve(VisualKey::Vehicle) != FALLBACK;
         self.traffic.upload(&scene.traffic, painted);
-    }
-
-    fn targets(&mut self, device: &wgpu::Device, size: (u32, u32)) -> &Targets {
-        if self.targets.as_ref().is_none_or(|t| t.size != size) {
-            let texture = |format, label| {
-                device
-                    .create_texture(&wgpu::TextureDescriptor {
-                        label: Some(label),
-                        size: wgpu::Extent3d {
-                            width: size.0,
-                            height: size.1,
-                            depth_or_array_layers: 1,
-                        },
-                        mip_level_count: 1,
-                        sample_count: self.samples,
-                        dimension: wgpu::TextureDimension::D2,
-                        format,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                        view_formats: &[],
-                    })
-                    .create_view(&Default::default())
-            };
-            self.targets = Some(Targets {
-                size,
-                msaa: (self.samples > 1).then(|| texture(self.format, "msaa colour")),
-                depth: texture(DEPTH_FORMAT, "depth"),
-            });
-        }
-        self.targets.as_ref().expect("targets created")
     }
 
     /// A picture of each subject, in the layers of one texture. What a picture
@@ -708,6 +794,7 @@ impl Renderer {
             self.draw(device, queue, &view, &camera, false);
         }
         self.batches = Batches::default();
+        self.solids = Solids::default();
         self.total = 0;
         self.traffic.upload(&[], true);
         texture
@@ -723,6 +810,67 @@ impl Renderer {
         self.draw(device, queue, target, camera, true);
     }
 
+    /// What one view shows, with a pipeline for each kind of mesh.
+    fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>, by: &Solid<'_>, view: usize) {
+        self.traffic.draw(pass, by.vehicle);
+        pass.set_vertex_buffer(1, self.visible.slice(..));
+        let mut last = None;
+        for Draw { kind, level, range } in &self.shown.views[view] {
+            let (mesh, pipeline) = match *kind {
+                Kind::Model(model, piece) => {
+                    if last != Some(by.model) {
+                        pass.set_pipeline(by.model);
+                        pass.set_vertex_buffer(0, self.models.vertices.slice(..));
+                        pass.set_index_buffer(
+                            self.models.indices.slice(..),
+                            wgpu::IndexFormat::Uint16,
+                        );
+                        last = Some(by.model);
+                    }
+                    let part = &self.models.parts[model as usize][usize::from(piece)];
+                    let end = part.first + part.counts[*level];
+                    pass.draw_indexed(part.first..end, part.base, range.clone());
+                    continue;
+                }
+                Kind::Cube => (&self.cube, by.cube),
+                Kind::Tree => (&self.trees.as_flattened()[*level], by.tree),
+                Kind::Palm => (&self.palm, by.tree),
+                Kind::Person => (&self.person, by.person),
+            };
+            mesh.draw(pass, pipeline, range.clone());
+            last = None;
+        }
+        if let Some(terrain) = by.terrain {
+            pass.set_vertex_buffer(1, self.instances.slice(..));
+            let land = self.batches.people..self.batches.terrain;
+            self.grid.draw(pass, terrain, land);
+        }
+    }
+
+    fn depth_pass<'a>(
+        encoder: &'a mut wgpu::CommandEncoder,
+        label: &'static str,
+        view: &wgpu::TextureView,
+        clear: f32,
+        timing: &Timing,
+    ) -> wgpu::RenderPass<'a> {
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(label),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(clear),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: timing.stamp(label),
+            occlusion_query_set: None,
+            multiview_mask: None,
+        })
+    }
+
     /// Without a sky, uncovered pixels stay transparent.
     fn draw(
         &mut self,
@@ -735,11 +883,12 @@ impl Renderer {
         let sun = crate::camera::normalize(SUN);
         let view = camera.shader_view();
         let focus = camera.focus();
+        let cascades = shadows::fit(camera, self.shadows.size);
         let globals = Globals {
             view_proj: camera.view_proj(),
-            sun: [sun[0], sun[1], sun[2], 1.08],
-            sky: [0.47, 0.51, 0.57, camera.pixel_angle()],
-            ground: [0.34, 0.32, 0.28, shadows::SIZE as f32],
+            sun: [sun[0], sun[1], sun[2], 2.15],
+            sky: [0.52, 0.62, 0.78, camera.pixel_angle()],
+            ground: [0.40, 0.365, 0.31, 0.0],
             focus: [focus[0], focus[1], focus[2], camera.half_height()],
             eye: [
                 view.eye[0],
@@ -755,172 +904,137 @@ impl Renderer {
                 view.forward[2],
                 self.clock,
             ],
+            cascades,
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
+        self.shadows.write(queue, &cascades);
         self.traffic.drive(device, queue, camera, self.clock);
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let detailed = camera.half_height() < 160.0;
-        if Self::casts_shadows(camera) {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("sun depth"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.shadows.view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_vertex_buffer(1, self.instances.slice(..));
-            for (model, piece, range) in self.batches.model_ranges() {
-                let mesh = &self.models[model as usize][usize::from(piece)];
-                pass.set_pipeline(&self.shadow_model);
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
-                pass.draw_indexed(0..mesh.count, 0, range);
-            }
-            let boxes = self.batches.boxes();
-            for (mesh, pipeline, range) in [
-                (&self.cube, &self.shadow_solid, boxes..self.batches.solid),
-                (
-                    if detailed { &self.canopy } else { &self.tree },
-                    &self.shadow_tree,
-                    self.batches.solid..self.batches.trees,
-                ),
-                (
-                    &self.palm,
-                    &self.shadow_tree,
-                    self.batches.trees..self.batches.palms,
-                ),
-            ] {
-                pass.set_pipeline(pipeline);
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
-                pass.draw_indexed(0..mesh.count, 0, range);
-            }
-            self.traffic.draw(&mut pass, &self.shadow_vehicle);
+        self.frame.fit(device, camera.viewport(), &self.shadows);
+        self.timing.begin();
+        self.shown.find(&self.solids, camera, &cascades);
+        if self.shown.boxes.len() > self.room {
+            self.room = self.shown.boxes.len().next_power_of_two();
+            self.visible = Self::instance_buffer(device, self.room);
         }
-        let targets = self.targets(device, camera.viewport());
-        let (view, resolve) = match &targets.msaa {
-            Some(msaa) => (msaa, Some(target)),
-            None => (target, None),
-        };
+        queue.write_buffer(&self.visible, 0, bytemuck::cast_slice(&self.shown.boxes));
+        let mut encoder = device.create_command_encoder(&Default::default());
+        for (i, _) in cascades.iter().enumerate().filter(|(_, c)| c.radius > 0.0) {
+            let layer = &self.shadows.layers[i];
+            let mut pass = Self::depth_pass(&mut encoder, "shadows", layer, 1.0, &self.timing);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_bind_group(1, self.shadows.square(i), &[]);
+            pass.set_bind_group(2, &self.materials, &[]);
+            let casters = Solid {
+                vehicle: &self.shadow_vehicle,
+                model: &self.shadow_model,
+                cube: &self.shadow_solid,
+                tree: &self.shadow_tree,
+                person: &self.shadow_person,
+                terrain: None,
+            };
+            self.draw_solid(&mut pass, &casters, 1 + i);
+        }
+        {
+            let depth = self.frame.depth();
+            let mut pass = Self::depth_pass(&mut encoder, "depth", depth, FAR_DEPTH, &self.timing);
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_bind_group(1, self.frame.surroundings(), &[]);
+            pass.set_bind_group(2, &self.materials, &[]);
+            let solid = Solid {
+                vehicle: &self.depth_vehicle,
+                model: &self.depth_model,
+                cube: &self.depth_box,
+                tree: &self.depth_tree,
+                person: &self.depth_person,
+                terrain: Some(&self.depth_terrain),
+            };
+            self.draw_solid(&mut pass, &solid, 0);
+        }
+        self.frame
+            .find_openness(&mut encoder, &self.bind_group, &self.timing);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
+                    view: self.frame.samples(),
                     depth_slice: None,
-                    resolve_target: resolve,
+                    resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(if sky {
-                            CLEAR
-                        } else {
-                            wgpu::Color::TRANSPARENT
-                        }),
-                        store: if resolve.is_some() {
-                            wgpu::StoreOp::Discard
-                        } else {
-                            wgpu::StoreOp::Store
-                        },
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &targets.depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(FAR_DEPTH),
-                        store: wgpu::StoreOp::Discard,
-                    }),
+                    view: self.frame.depth(),
+                    // Read only.
+                    depth_ops: None,
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes: self.timing.stamp("scene"),
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.set_bind_group(1, &self.shadows.textures, &[]);
+            pass.set_bind_group(1, self.frame.surroundings(), &[]);
             pass.set_bind_group(2, &self.materials, &[]);
-            self.traffic.draw(&mut pass, &self.vehicle_pipeline);
-            pass.set_vertex_buffer(1, self.instances.slice(..));
-            let b = &self.batches;
-            let draw = |pass: &mut wgpu::RenderPass<'_>,
-                        mesh: &Mesh,
-                        pipeline: &wgpu::RenderPipeline,
-                        range,
-                        count| {
-                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
-                pass.set_pipeline(pipeline);
-                pass.draw_indexed(0..count, 0, range);
+            let solid = Solid {
+                vehicle: &self.vehicle_pipeline,
+                model: &self.model_pipeline,
+                cube: &self.opaque_pipeline,
+                tree: &self.tree_pipeline,
+                person: &self.person_pipeline,
+                terrain: Some(&self.terrain_pipeline),
             };
-            for (model, piece, range) in b.model_ranges() {
-                let mesh = &self.models[model as usize][usize::from(piece)];
-                draw(&mut pass, mesh, &self.model_pipeline, range, mesh.count);
-            }
-            let boxes = b.boxes();
-            draw(
-                &mut pass,
-                &self.cube,
-                &self.opaque_pipeline,
-                boxes..b.solid,
-                self.cube.count,
-            );
-            let canopy = if detailed { &self.canopy } else { &self.tree };
-            draw(
-                &mut pass,
-                canopy,
-                &self.tree_pipeline,
-                b.solid..b.trees,
-                canopy.count,
-            );
-            draw(
-                &mut pass,
-                &self.palm,
-                &self.tree_pipeline,
-                b.trees..b.palms,
-                self.palm.count,
-            );
-            draw(
-                &mut pass,
-                &self.grid,
-                &self.terrain_pipeline,
-                b.palms..b.terrain,
-                self.grid.count,
-            );
+            self.draw_solid(&mut pass, &solid, 0);
             if sky {
                 pass.set_pipeline(&self.sky_pipeline);
                 pass.draw(0..3, 0..1);
             }
-            draw(
-                &mut pass,
-                &self.grid,
-                &self.overlay_pipeline,
-                b.terrain..b.overlays,
-                self.grid.count,
-            );
-            draw(
-                &mut pass,
-                &self.grid,
-                &self.overlay_pipeline,
-                b.overlays..self.total,
-                3 * 3 * 6,
-            );
+            let b = &self.batches;
+            pass.set_pipeline(&self.overlay_pipeline);
+            pass.set_vertex_buffer(0, self.grid.vertices.slice(..));
+            pass.set_vertex_buffer(1, self.instances.slice(..));
+            pass.set_index_buffer(self.grid.indices.slice(..), wgpu::IndexFormat::Uint16);
+            pass.draw_indexed(0..self.grid.count, 0, b.terrain..b.overlays);
+            pass.draw_indexed(0..3 * 3 * 6, 0, b.overlays..self.total);
         }
+        self.frame.finish(&mut encoder, target, !sky, &self.timing);
+        self.timing.finish(&mut encoder);
         queue.submit([encoder.finish()]);
     }
 }
 
+/// A pipeline for each kind of mesh, in one pass.
+struct Solid<'a> {
+    vehicle: &'a wgpu::RenderPipeline,
+    model: &'a wgpu::RenderPipeline,
+    cube: &'a wgpu::RenderPipeline,
+    tree: &'a wgpu::RenderPipeline,
+    person: &'a wgpu::RenderPipeline,
+    /// Land casts no shadow of its own.
+    terrain: Option<&'a wgpu::RenderPipeline>,
+}
+
+/// The fast graphics card where a machine has two. Without asking, wgpu takes
+/// the one that saves power. `WGPU_POWER_PREF=low` still chooses that one.
+pub fn power() -> wgpu::PowerPreference {
+    wgpu::PowerPreference::from_env().unwrap_or(wgpu::PowerPreference::HighPerformance)
+}
+
 pub fn headless_device() -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
+    let options = wgpu::RequestAdapterOptions {
+        power_preference: power(),
+        ..Default::default()
+    };
+    let adapter = pollster::block_on(instance.request_adapter(&options))
         .map_err(|e| format!("no GPU adapter: {e}"))?;
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
+    let descriptor = wgpu::DeviceDescriptor {
+        // For the profile, where the card can tell.
+        required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+        ..Default::default()
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&descriptor))
         .map_err(|e| format!("no GPU device: {e}"))?;
     Ok((adapter, device, queue))
 }

@@ -272,6 +272,11 @@ pub struct ModelVertex {
     pub finish: [u8; 4],
 }
 
+/// Sizes in metres below which a view may leave parts of a mesh out. The size
+/// of a part is its second longest side: a rail is as small as it is thick, and
+/// a wall panel as large as it is high.
+pub const PART_SIZES: [f32; 7] = [0.03, 0.06, 0.12, 0.22, 0.4, 0.8, 1.6];
+
 /// What gives a distant block its colour.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Coat {
@@ -296,7 +301,10 @@ pub struct Block {
 #[derive(Debug)]
 pub struct ModelMesh {
     pub vertices: Vec<ModelVertex>,
+    /// Triangles, those of the largest parts first.
     pub indices: Vec<u16>,
+    /// How many indices hold the parts of at least each of `PART_SIZES`.
+    pub parts: [u32; PART_SIZES.len()],
     pub half: Vec3,
     /// How far the middle of the box lies above the floor the mesh stands on.
     pub rise: f32,
@@ -516,6 +524,7 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
         .map(|_| ModelMesh {
             vertices: Vec::new(),
             indices: Vec::new(),
+            parts: [0; PART_SIZES.len()],
             half: [0.0; 3],
             rise: 0.0,
             far: Vec::new(),
@@ -551,6 +560,9 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
     if meshes.iter().any(|m| m.indices.is_empty()) || meshes[0].far.is_empty() {
         return Err("no visible triangles or no distant blocks".into());
     }
+    for mesh in &mut meshes {
+        order_parts(mesh);
+    }
     // All pieces share the middle of the whole, so they stand on each other
     // and draw the same colours from the same place.
     let (mut low, mut high) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
@@ -582,6 +594,54 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
         mesh.rise = rise;
     }
     Ok(Design { meshes, stack })
+}
+
+/// Put the triangles of large parts first, so that the beginning of the list
+/// draws the mesh without what is too small to see. Corners at one place join
+/// their triangles into a part.
+fn order_parts(mesh: &mut ModelMesh) {
+    fn root(parent: &mut [u32], mut i: u32) -> u32 {
+        while parent[i as usize] != i {
+            parent[i as usize] = parent[parent[i as usize] as usize];
+            i = parent[i as usize];
+        }
+        i
+    }
+    let mut parent: Vec<u32> = (0..mesh.vertices.len() as u32).collect();
+    let mut places = std::collections::HashMap::new();
+    for (i, v) in mesh.vertices.iter().enumerate() {
+        let place = v.position.map(|p| (p * 1000.0).round() as i32);
+        parent[i] = *places.entry(place).or_insert(i as u32);
+    }
+    let triangles = mesh.indices.as_chunks::<3>().0;
+    for t in triangles {
+        let a = root(&mut parent, u32::from(t[0]));
+        for &corner in &t[1..] {
+            let b = root(&mut parent, u32::from(corner));
+            parent[b as usize] = a;
+        }
+    }
+    let mut boxes = vec![([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]); mesh.vertices.len()];
+    for i in 0..mesh.vertices.len() {
+        let (min, max) = &mut boxes[root(&mut parent, i as u32) as usize];
+        for a in 0..3 {
+            min[a] = min[a].min(mesh.vertices[i].position[a]);
+            max[a] = max[a].max(mesh.vertices[i].position[a]);
+        }
+    }
+    let mut sized: Vec<(f32, u32, [u16; 3])> = triangles
+        .iter()
+        .map(|&t| {
+            let part = root(&mut parent, u32::from(t[0]));
+            let (min, max) = boxes[part as usize];
+            let mut sides = [0, 1, 2].map(|a| max[a] - min[a]);
+            sides.sort_by(f32::total_cmp);
+            (sides[1], part, t)
+        })
+        .collect();
+    sized.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    mesh.parts = PART_SIZES.map(|least| 3 * sized.partition_point(|s| s.0 >= least) as u32);
+    mesh.indices = sized.into_iter().flat_map(|(_, _, t)| t).collect();
 }
 
 fn add_primitive(
@@ -648,6 +708,11 @@ mod tests {
                     None => 1_500..=26_000,
                 };
                 assert!(range.contains(&triangles), "{model:?} {piece} {triangles}");
+                // Every mesh keeps its walls from afar, and most of them lose
+                // their finest parts.
+                assert!(mesh.parts.is_sorted_by(|a, b| a >= b));
+                assert!(mesh.parts[4] > 0, "{model:?} {piece} vanishes");
+                assert!(mesh.parts[0] as usize <= mesh.indices.len());
                 let [x, _, z] = mesh.half;
                 assert!(x <= 8.001 && z <= 8.001, "{model:?} leaves its 16 m lot");
                 for v in &mesh.vertices {

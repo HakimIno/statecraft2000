@@ -90,8 +90,9 @@ under any keyboard layout.
 
 [The menu](../../apps/client/src/menu.rs) builds games for `term_2000.toml`
 ([ADR 0020](../adr/0020-game-frame.md#15b--start-screen-speed-saves-and-server-seats)).
-It lists each governed nation with its opening residents, treasury and town,
-and the three slots. Highlighting a nation moves the camera to its town. The
+It lists the cities on offer with their opening residents, treasury and town,
+and the three slots. For now that is nation 1 alone
+([ADR 0034](../adr/0034-frame-and-culling.md)); saved games of the others still load. The
 chosen nation's governor is the player. The other three have AI seats in the
 played session and its baseline. Every command goes out as the
 player's governor.
@@ -180,12 +181,14 @@ channels only on unbuildable ground in the two southern reserve strips.
 Rock, water, vegetation and elevation have no authority over land use or cost.
 Only the snapshot decides whether the player can build.
 
-The renderer batches structures, trees, draped terrain and roads, translucent
+The renderer batches structures, trees, people, draped terrain and roads, translucent
 zones and previews, and contact shadows. Building bases extend
 down from the highest parcel corner to the lowest. Above 0.4 m per pixel,
 construction collapses to a block with a scaffold band and loses its contact
-shadow. [Trees](../../apps/client/src/woods.rs) follow stable coordinate
-hashes and clear occupied, planned or selected parcels. At 2.5 m per pixel
+shadow. [Trees](../../apps/client/src/woods.rs) grow in forests that follow
+broad waves over the land, thin out at the edges and stand singly in meadows and between
+buildings. They clear occupied, planned or selected parcels. From 0.9 m per
+pixel one tree stands for those of a lot, and at 2.5 m per pixel
 and beyond only the terrain shading represents forest. The selection ring
 grows outward with zoom.
 
@@ -203,10 +206,30 @@ of sidewalks. The simulation knows only which cells are road.
 a path to its street and often trees behind it. Other buildings stand on paving. Zone tints show only
 while a map tool is in hand.
 
-After opaque geometry a full-screen pass fills the uncovered pixels with sky,
+After solid geometry a full-screen pass fills the uncovered pixels with sky,
 and with muted country below the horizon around the map. Colour fades into the horizon with distance from
 the eye, completely before the view distance. Facade, water and grass detail
 follow the scale at each fragment.
+
+### Drawing a frame
+
+[The renderer](../../apps/client/src/render.rs) draws in passes
+([ADR 0034](../adr/0034-frame-and-culling.md)):
+
+| Pass | What it makes | Where |
+| --- | --- | --- |
+| Shadows | Three squares around the view, each coarser and wider | [shadows.rs](../../apps/client/src/shadows.rs) |
+| Depth | What lies in front, at 4× MSAA, with leaves cut out | [frame.rs](../../apps/client/src/render/frame.rs) |
+| Openness | How much sky each point sees among its neighbours | [occlusion.wgsl](../../apps/client/src/render/occlusion.wgsl) |
+| Scene | Light and colour in high range | [boxes.wgsl](../../apps/client/src/boxes.wgsl), [light.wgsl](../../apps/client/src/render/light.wgsl) |
+| Picture | Edges resolved, glow, exposure, film curve, sharpening | [post.wgsl](../../apps/client/src/render/post.wgsl) |
+
+[Culling](../../apps/client/src/render/cull.rs) picks instances for the eye and for each shadow
+square, and for each how many of its parts to draw.
+[Scene](../../apps/client/src/scene.rs) keeps one piece per chunk and gives each joined scene a
+revision, and the client sends it to the card only when that changes.
+[Foliage](../../apps/client/src/render/foliage.rs) holds the shapes of trees and people. A card of its own
+draws at `High`, others at `Light`. The client prints both at start.
 
 ## Ambient life
 
@@ -223,7 +246,7 @@ what drives there: each country has its own mix, colours, taxis and buses, and J
 and Singapore keep to the left. [Traffic](../../apps/client/src/traffic.rs) picks a
 vehicle from its stream and place, and the
 [renderer](../../apps/client/src/render/traffic.rs) puts those in view on the road for
-each frame. The shader does the same for walkers, which are still plain blocks.
+each frame. The shader does the same for walkers and swings their arms and legs.
 
 Trees sway and the river flows. A presentation clock
 drives the motion. It runs on the start screen and in unpaused play, stops on
@@ -367,6 +390,25 @@ covers 200 ticks in seven views. Two show the drawn town of `term_2000.toml`. It
 sessions), scene rebuild and render with the interface, waiting for the GPU each
 frame. It measures the small policy fixture, not the loaded
 [headless benchmark](../PHASE_6_5.md).
+
+### The frame
+
+On 22 December 2026, one run of 300 frames per card at 1600 × 900 in a release build,
+with the renderer of [ADR 0034](../adr/0034-frame-and-culling.md). Times are ms at p50 / p95
+with the interface. The passes are p50 on the graphics card.
+
+| View | RTX 5060 Laptop, `High` | Its passes together | Intel RPL-P, `Light` |
+| --- | ---: | ---: | ---: |
+| Close-up | 8.9 / 9.9 | 6.5 | 33.7 / 34.8 |
+| District | 9.7 / 12.8 | 5.2 | 47.6 / 49.7 |
+| Border | 5.2 / 7.1 | 2.7 | 28.2 / 30.2 |
+| Whole map | 3.6 / 4.6 | 2.3 | 32.5 / 33.8 |
+| Town | 11.6 / 13.3 | 7.3 | 56.4 / 58.3 |
+| Term centre | 10.1 / 12.0 | 6.3 | 44.9 / 46.8 |
+| Term town | 6.1 / 8.1 | 3.0 | 31.0 / 33.3 |
+
+The whole map draws no shadows. When a chunk changes, sending the scene takes about 3 ms
+at `High` and 6 to 8 ms at `Light`.
 
 ### Vehicles
 
@@ -574,8 +616,8 @@ neighbouring cells agree on how a road crosses between them and that every
 stream hands its cars on to the next cell. The
 [traffic tests](../../apps/client/src/traffic.rs) follow every vehicle on the roads of
 `term_2000.toml` from one frame to the next.
-For step 15B the [menu tests](../../apps/client/src/menu.rs) list the nations,
-towns and empty slots, keep the menu usable after a bad slot, and play a whole
+For step 15B the [menu tests](../../apps/client/src/menu.rs) check the one city on
+offer and, with every city, list the nations, towns and empty slots, keep the menu usable after a bad slot, and play a whole
 term through the start screen: nation 3 at 2×, a save, a load and 4× to the
 report. Host tests cover the chosen nation, speed and saves. The
 [interface tests](../../apps/client/src/ui/tests.rs) aim, press and release as a

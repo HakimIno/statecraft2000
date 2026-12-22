@@ -1,21 +1,6 @@
-// All passes share one perspective view and world-space lighting.
-// Depth is reversed: one at the near plane, zero at infinity.
-struct Globals {
-    view_proj: mat4x4<f32>,
-    sun: vec4<f32>,     // xyz toward the sun, w intensity
-    sky: vec4<f32>,     // w metres per pixel per metre from the eye
-    ground: vec4<f32>,
-    focus: vec4<f32>,   // xyz camera focus, w half height
-    eye: vec4<f32>,     // xyz eye, w haze distance
-    right: vec4<f32>,   // xyz right * tan, w clip-space x of the focus
-    up: vec4<f32>,      // xyz up * tan, w view distance
-    forward: vec4<f32>, // xyz forward, w seconds for ambient motion
-};
-@group(0) @binding(0) var<uniform> g: Globals;
+// Everything that stands or lies in the scene. The globals and the light come
+// from `render/globals.wgsl` and `render/light.wgsl`, joined in front of this.
 @group(0) @binding(1) var<storage, read> heights: array<f32>;
-
-@group(1) @binding(0) var sun_depth: texture_depth_2d;
-@group(1) @binding(1) var sun_filter: sampler_comparison;
 @group(2) @binding(0) var albedo_ao: texture_2d_array<f32>;
 @group(2) @binding(1) var normal_rm: texture_2d_array<f32>;
 @group(2) @binding(2) var material_filter: sampler;
@@ -30,8 +15,9 @@ struct VertexIn {
     @location(6) kind: u32,
 };
 
+// Positions are invariant: depth is drawn before colour and must match.
 struct VertexOut {
-    @builtin(position) clip: vec4<f32>,
+    @builtin(position) @invariant clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) color: vec4<f32>,
     @location(2) world: vec3<f32>,
@@ -46,26 +32,13 @@ fn vertex(v: VertexIn, pos: vec3<f32>, n: vec3<f32>) -> VertexOut {
                      v.kind, v.half_size, v.contact);
 }
 
-fn hash(p: vec2<f32>) -> f32 {
-    var q = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
-    q += dot(q, q.yzx + 33.33);
-    return fract((q.x + q.y) * q.z);
-}
-
-fn noise(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let u = f*f*(3.-2.*f);
-    return mix(mix(hash(i), hash(i+vec2(1.,0.)), u.x),
-               mix(hash(i+vec2(0.,1.)), hash(i+vec2(1.)), u.x), u.y);
-}
-
 // Layers of the shared materials, in the order of `material_maps.rs`.
 const GRAVEL: u32 = 10u;
 const PAVING: u32 = 11u;
 const LEAVES: u32 = 12u;
 const GRASS: u32 = 17u;
 const ASPHALT: u32 = 18u;
+const SPRIGS: u32 = 19u;
 
 // How a world point moves from pixel to pixel. Set first in a fragment
 // shader, so a texture can be read inside a branch.
@@ -79,113 +52,17 @@ fn laid(p: vec2<f32>, layer: u32, metres: f32) -> vec3<f32> {
     return t.rgb*2.*t.a;
 }
 
-// Project along the sun onto a horizontal plane. Snap the origin to
-// the shadow texel grid to keep still objects stable while panning.
-fn sun_radius() -> f32 { return max(55., g.focus.w * 2.5); }
-
-fn sun_clip(world: vec3<f32>) -> vec4<f32> {
-    let radius = sun_radius();
-    let step = 2.*radius / g.ground.w;
-    let slant = g.sun.xz / g.sun.y;
-    let origin = round((g.focus.xz-g.focus.y*slant) / step)*step;
-    let uv = (world.xz - world.y*slant - origin) / radius;
-    return vec4(uv.x,-uv.y,0.5 - (world.y-g.focus.y)/4096.,1.);
-}
-
-fn visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
-    if g.focus.w >= 620. { return 1.; }
-    // Step off the surface, or it shades itself in a fine pattern. A wall
-    // that the sun grazes must clear the whole filter, two texels wide.
-    let texel = 2. * sun_radius() / g.ground.w;
-    let clip = sun_clip(world + n * (0.024 + texel * mix(2.2, 0.7, abs(n.y))));
-    let uv = clip.xy*vec2(0.5,-0.5)+0.5;
-    let fade = max(smoothstep(0.83,1.,max(abs(clip.x),abs(clip.y))),smoothstep(400.,620.,g.focus.w));
-    var total = 0.;
-    let offset = 0.68 / f32(textureDimensions(sun_depth).x);
-    for (var j=0u; j<4u; j++) {
-        let pos = uv + (vec2<f32>(f32(j & 1u), f32(j >> 1u))*2.-1.)*offset;
-        total += textureSampleCompareLevel(sun_depth, sun_filter, pos, clip.z-0.000009);
-    }
-    return mix(total * 0.25,1.,fade);
-}
-
-fn diffuse(n: vec3<f32>, vis: f32) -> vec3<f32> {
-    let direct = max(dot(n, g.sun.xyz),0.) * g.sun.w * vis;
-    let ambient = mix(g.ground.rgb, g.sky.rgb, n.y*0.5+0.5);
-    return ambient * mix(vec3(0.83,0.87,0.94),vec3(0.96),vis) + direct*vec3(1.30,1.16,0.98);
-}
-
-// The last step for every colour: a little more colour, and a soft shoulder so
-// that white walls in the sun keep their detail.
-fn grade(c: vec3<f32>) -> vec3<f32> {
-    let rich = max(mix(vec3(dot(c, vec3(0.2126,0.7152,0.0722))), c, 1.09), vec3(0.));
-    let over = max(rich - 0.62, vec3(0.));
-    return min(rich, vec3(0.62)) + 0.38*(1. - exp(-over/0.38));
-}
-
-fn light(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
-    return diffuse(n, visibility(world, n));
-}
-
-// Metres covered by one pixel at a world point.
-fn scale_at(p: vec3<f32>) -> f32 {
-    return distance(p, g.eye.xyz) * g.sky.w;
-}
-
-// Sky at the horizon in the direction of `dir`, warmer toward the sun.
-fn horizon(dir: vec3<f32>) -> vec3<f32> {
-    let flat = normalize(vec3(dir.x, 0., dir.z) + vec3(0., 1e-4, 0.));
-    let sun = normalize(vec3(g.sun.x, 0., g.sun.z));
-    let glow = pow(max(dot(flat, sun), 0.), 3.);
-    return mix(vec3(0.50,0.60,0.72), vec3(0.80,0.70,0.56), glow*0.55);
-}
-
-fn sky(dir: vec3<f32>) -> vec3<f32> {
-    let h = horizon(dir);
-    let above = mix(h, vec3(0.10,0.23,0.50), pow(clamp(dir.y,0.,1.),0.6));
-    // Below the horizon the haze stands in for land beyond the map.
-    let below = mix(h, h*vec3(0.80,0.86,0.88), smoothstep(0.,0.06,-dir.y));
-    let sun = pow(max(dot(dir, normalize(g.sun.xyz)),0.),24.)*vec3(0.5,0.42,0.3);
-    return select(below, above, dir.y >= 0.) + sun;
-}
-
-// Aerial perspective. Distant land fades into the horizon, and nothing is
-// drawn past the view distance, so the haze is complete before it.
-fn air(c: vec3<f32>, pos: vec3<f32>) -> vec3<f32> {
-    let to = pos - g.eye.xyz;
-    let d = length(to);
-    let haze = 1. - exp(-d / g.eye.w);
-    let edge = smoothstep(0.7*g.up.w, g.up.w, d);
-    return grade(mix(c, horizon(to / max(d, 1e-3)), max(0.01 + 0.9*haze, edge)));
-}
-
-struct SkyOut {
-    @builtin(position) clip: vec4<f32>,
-    @location(0) ndc: vec2<f32>,
-};
-
-// One triangle covering the screen at infinite depth.
-@vertex
-fn vs_sky(@builtin(vertex_index) i: u32) -> SkyOut {
-    let p = vec2(f32((i << 1u) & 2u), f32(i & 2u)) * 2. - 1.;
-    return SkyOut(vec4(p, 0., 1.), p);
-}
-
-// Muted country around the map, so the valley never floats in the sky.
-const OUTSIDE_HEIGHT: f32 = -30.;
-
-@fragment
-fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
-    let dir = normalize(g.forward.xyz + g.right.xyz*(i.ndc.x - g.right.w) + g.up.xyz*i.ndc.y);
-    var c = grade(sky(dir));
-    if dir.y < 0. && g.eye.y > OUTSIDE_HEIGHT {
-        let p = g.eye.xyz + dir * ((OUTSIDE_HEIGHT - g.eye.y) / dir.y);
-        let land = vec3(0.085,0.115,0.07) * (0.8 + 0.4*noise(p.xz*0.0011));
-        c = air(land, p);
-    }
-    // Dither away banding in the smooth gradients.
-    c += (hash(i.clip.xy) - 0.5) / 255.;
-    return vec4(c, 1.);
+// Grass without a visible repeat: two sizes at two angles, in patches.
+fn turf_at(p: vec2<f32>) -> vec3<f32> {
+    let turn = mat2x2<f32>(0.788, 0.616, -0.616, 0.788);
+    let q = turn*p;
+    let part = smoothstep(0.35, 0.65, noise(q*0.23));
+    let a = textureSampleGrad(albedo_ao, material_filter, p/5., GRASS,
+                              step_x.xz*0.15, step_y.xz*0.15);
+    let b = textureSampleGrad(albedo_ao, material_filter, q/7.3 + 0.37, GRASS,
+                              turn*step_x.xz*0.103, turn*step_y.xz*0.103);
+    let t = mix(a, b, part);
+    return t.rgb*2.*t.a;
 }
 
 fn missing(c: vec4<f32>) -> bool {
@@ -232,27 +109,34 @@ fn course(a: vec2<f32>, b: vec2<f32>, slant_a: bool, slant_b: bool, t: f32) -> C
                   normalize(s*s*(p1-p0) + 2.*s*t*(p2-p1) + t*t*(p3-p2)));
 }
 
-// Walkers use kinds 41 and 43 in the low byte: bodies and heads. The high bits
-// are a `roads::Hop`. The client places vehicles itself.
-fn is_mover(kind: u32) -> bool { return (kind & 255u) == 41u || (kind & 255u) == 43u; }
-
-struct Mover {
-    t: f32,       // the way through the cell, 0 to 1
-    id: f32,      // stable index of the walker in its stream
-    shown: bool,
+// The low byte of a walker's kind is 41, and the high bits are a `roads::Hop`.
+// The client places vehicles itself.
+struct Walk {
+    at: vec2<f32>,  // on the ground
+    way: vec2<f32>,
+    step: f32,      // metres walked
+    id: f32,        // stable index of the walker in its stream
+    size: f32,      // zero out of sight
 };
 
-// Walkers of a stream keep their distance and take the same time for
-// every cell. A cell's place in the stream delays it, so a mover leaves one
-// cell as it enters the next. Ambient only: no simulated trips.
-fn mover(v: VertexIn) -> Mover {
-    let hop = v.kind >> 8u;
-    let gap = max(v.contact, 16.) / 16.;
+// Walkers of a stream keep their distance and take the same time for every
+// cell. A cell's place in the stream delays it, so a walker leaves one cell as
+// it enters the next. Ambient only: no simulated trips.
+fn walk(center: vec2<f32>, kind: u32, spacing: f32) -> Walk {
+    let hop = kind >> 8u;
+    let gap = max(spacing, 16.) / 16.;
     let stream = f32((hop >> 20u) & 15u) + 16.;
     let x = g.forward.w*1.3/16. + hash(vec2(stream, 3.))*gap - f32((hop >> 8u) & 4095u);
     let id = floor(x / gap);
     let t = x - id*gap;
-    return Mover(t, id, t < 1.);
+    let c = course(side(hop & 3u), side((hop >> 2u) & 3u),
+                   (hop & 16u) != 0u, (hop & 32u) != 0u, min(t, 1.));
+    let right = vec2(-c.way.y, c.way.x);
+    // Where a stream begins or ends its walkers grow and shrink out of sight.
+    let start = select(1., smoothstep(0., 0.4, t), (hop & 64u) != 0u);
+    let end = select(1., smoothstep(0., 0.4, 1. - t), (hop & 128u) != 0u);
+    let apart = 4.75 + 0.45*(hash(vec2(id, stream)) - 0.5);
+    return Walk(center + c.at + right*apart, c.way, x*16., id, select(0., start*end, t < 1.));
 }
 
 struct Placed {
@@ -260,28 +144,7 @@ struct Placed {
     normal: vec3<f32>,
 };
 
-fn mover_position(v: VertexIn) -> Placed {
-    let m = mover(v);
-    let hop = v.kind >> 8u;
-    let c = course(side(hop & 3u), side((hop >> 2u) & 3u),
-                   (hop & 16u) != 0u, (hop & 32u) != 0u, m.t);
-    let right = vec2(-c.way.y, c.way.x);
-    // Where a stream begins or ends its movers grow and shrink out of sight.
-    let start = select(1., smoothstep(0., 0.4, m.t), (hop & 64u) != 0u);
-    let end = select(1., smoothstep(0., 0.4, 1. - m.t), (hop & 128u) != 0u);
-    let size = start * end;
-    let middle = v.center.xz + c.at + right*4.75;
-    let local = v.position * v.half_size * size;
-    let xz = middle + c.way*local.x + right*local.z;
-    let y = ground_at(middle) + v.center.y*size + local.y;
-    let n = c.way*v.normal.x + right*v.normal.z;
-    let hidden = !m.shown || size < 0.05;
-    return Placed(select(vec3(xz.x, y, xz.y), vec3(v.center.x, -1e4, v.center.z), hidden),
-                  vec3(n.x, v.normal.y, n.y));
-}
-
 fn solid_position(v: VertexIn) -> Placed {
-    if is_mover(v.kind) { return mover_position(v); }
     var q = v.position * v.half_size;
     var n = v.normal;
     if v.kind >= 8u && v.kind <= 11u {
@@ -301,10 +164,6 @@ fn solid_position(v: VertexIn) -> Placed {
     return Placed(v.center + q, n);
 }
 
-const SHIRTS = array<vec3<f32>, 6>(
-    vec3(0.69,0.66,0.56), vec3(0.04,0.08,0.16), vec3(0.40,0.07,0.045),
-    vec3(0.11,0.15,0.065), vec3(0.58,0.36,0.065), vec3(0.025,0.025,0.03));
-
 @vertex
 fn vs_caster(v: VertexIn) -> @builtin(position) vec4<f32> {
     return sun_clip(solid_position(v).pos);
@@ -315,18 +174,12 @@ fn vs_main(v: VertexIn) -> VertexOut {
     let placed = solid_position(v);
     var out = vertex(v, placed.pos, placed.normal);
     if v.kind == 5u || v.kind == 6u || v.kind == 16u { out.contact = hash(v.center.xz); }
-    if is_mover(v.kind) {
-        out.contact = 0.;
-        if !missing(v.color) && (v.kind & 255u) == 41u {
-            let pick = hash(vec2(mover(v).id, f32((v.kind >> 28u) + 16u)));
-            out.color = vec4(SHIRTS[u32(pick * 5.99)], 1.);
-        }
-    }
     return out;
 }
 
 @fragment
 fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
+    look_around(i.clip);
     if missing(i.color) { return i.color; }
     let n = i.normal;
     let shell = i.kind==5u || i.kind==6u;
@@ -389,7 +242,7 @@ struct ModelIn {
 };
 
 struct ModelOut {
-    @builtin(position) clip: vec4<f32>,
+    @builtin(position) @invariant clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) @interpolate(flat) tint: vec4<f32>, // what the builder paints it
     @location(2) world: vec3<f32>,
@@ -435,12 +288,6 @@ fn vs_model(v: ModelIn) -> ModelOut {
                     vec4(shade, v.shade.a), seed, height, v.uv, v.finish.xy);
 }
 
-// Toward the eye from a world point. The camera has perspective, so the
-// direction differs per fragment.
-fn eye_direction(world: vec3<f32>) -> vec3<f32> {
-    return normalize(g.eye.xyz - world);
-}
-
 // The room behind a pane, found by following the view ray into a box as wide
 // as the window. Curtains and blinds hang just behind the glass.
 fn room(i: ModelOut, n: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
@@ -471,7 +318,7 @@ fn room(i: ModelOut, n: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
     }
     let lamp = step(0.86, fract(pick*91.7));
     c *= 0.10 + 0.34*exp(-hit.z*0.55) + lamp*vec3(1.0,0.72,0.40);
-    let cloth = mix(vec3(0.66,0.61,0.52), vec3(0.42,0.47,0.50), other)*0.62;
+    let cloth = mix(vec3(0.66,0.61,0.52), vec3(0.42,0.47,0.50), other)*0.50;
     if size.x < 3.4 {
         let side = select(0., 0.13+0.16*other, pick < 0.42);
         if min(i.uv.x, 1.-i.uv.x) < side { c = cloth*(0.82+0.18*sin(at.x*42.)); }
@@ -485,27 +332,23 @@ fn room(i: ModelOut, n: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
 fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
     let view = eye_direction(i.world);
     var inside = vec3(0.03,0.045,0.05);
-    if abs(n.y) < 0.7 { inside = room(i, n, view)*0.72; }
+    // From afar rooms and panes run together into one calm dark sheet.
+    let far = smoothstep(0.05, 0.22, scale_at(i.world));
+    if abs(n.y) < 0.7 && far < 1. { inside = mix(room(i, n, view)*0.55, inside, far); }
     // Panes never hang quite true and are never quite the same glass, so each
     // one has its own tone. A building keeps to one family, green or blue.
     let code = u32(i.shade.r*255. + 0.5);
     let pane = fract(f32(code & 15u)/16. + f32(code >> 4u)*0.37 + i.seed*3.1);
     let coat = mix(vec3(0.70,0.98,0.90), vec3(0.78,0.92,1.10), step(0.5,fract(i.seed*7.3)))
-        *(0.50 + 0.85*pane);
+        *(0.50 + 0.85*mix(pane, 0.35, far*0.6));
     let ray = reflect(-view, normalize(n + vec3(0.,(pane-0.5)*0.09,0.)));
     let fresnel = 0.10 + 0.90*pow(1.-clamp(dot(n,view),0.,1.),5.);
-    // The view looks down on the city. Lift the ray so that glass still
-    // mirrors the sky above a soft line of roofs.
-    let lift = abs(ray.y)*0.75 + 0.02 + 0.012*i.height;
-    let roofs = 0.10 + 0.10*noise(vec2(atan2(ray.x,ray.z)*5., i.seed*9.));
-    let above = smoothstep(roofs-0.05, roofs+0.09, lift);
-    let heaven = mix(vec3(0.62,0.74,0.84), vec3(0.20,0.40,0.66), clamp(lift*1.15,0.,1.));
-    // Below the roofs the other side of the street shows, storey by storey.
-    let across = 0.19 + 0.17*noise(vec2(atan2(ray.x,ray.z)*9., i.height*0.7 + ray.y*14.));
-    let env = mix(across*vec3(1.02,1.0,0.95), heaven, above)*coat;
-    let glare = pow(max(dot(ray,g.sun.xyz),0.),90.)*vis;
-    return inside*(1.-fresnel)*mix(vec3(1.),coat,0.4) + env*(fresnel+0.34)*(0.80+0.20*vis)
-        + vec3(1.,0.85,0.69)*glare;
+    // The view looks down on the city, where a true mirror would show little but
+    // the street. Lift the ray, so that glass catches the sky and its clouds.
+    let up = normalize(vec3(ray.x, abs(ray.y)*0.8 + 0.05, ray.z));
+    let env = mirrored(up, i.height, 0.03, i.seed)*coat*mix(0.45, 1., open_sky);
+    let glare = SUNLIGHT*g.sun.w*vis*3.*pow(max(dot(ray,g.sun.xyz),0.),420.);
+    return inside*(1.-fresnel)*mix(vec3(1.),coat,0.4) + env*(fresnel+0.24) + glare;
 }
 
 // A normal from a texture, without stored tangents. Screen derivatives give
@@ -527,6 +370,7 @@ fn bumped(n: vec3<f32>, world: vec3<f32>, uv: vec2<f32>, xy: vec2<f32>) -> vec3<
 
 @fragment
 fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    look_around(i.clip);
     // Sample before divergent material branches so derivatives select the right
     // mip. Laid courses move on by whole bricks from floor to floor, or every
     // floor would show the same odd brick in the same place.
@@ -543,7 +387,8 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
     let vis = visibility(i.world,geometric);
     let open = i.shade.a*mix(0.72,1.,smoothstep(0.,1.8,i.height));
     if i.finish.y == 4u {
-        return vec4(air(glazing(i,geometric,vis)*open,i.world),1.);
+        open_sky *= open;
+        return vec4(air(glazing(i,geometric,vis)*mix(0.7,1.,open),i.world),1.);
     }
     let paint = i.shade.rgb*i.tint.rgb;
     let scale = scale_at(i.world);
@@ -559,12 +404,15 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
     }
     let rough = clamp(detail.b,0.15,1.);
     let view = eye_direction(i.world);
-    let h = normalize(g.sun.xyz + view);
-    let spec = pow(max(dot(relief,h),0.),mix(160.,5.,rough*rough));
-    let sun = spec*vis*max(0.,dot(g.sun.xyz,relief))*(1.-rough)*3.;
-    let ambient = vec3(0.32,0.46,0.6)*(0.3+0.5*relief.y)*(1.-rough*0.8);
-    let lit = c*diffuse(relief,vis) + 0.04*(sun+ambient);
-    return vec4(air(lit*base.a*open,i.world),1.);
+    // What the model itself shades counts against the sky, not against the sun.
+    open_sky *= open;
+    let hollow = base.a;
+    let facing = max(dot(relief,view),0.);
+    let mirror = mix(mirrored(reflect(-view,relief),i.height,rough,i.seed), ambient(relief), rough);
+    let shine = SUNLIGHT*g.sun.w*vis*min(glint(relief,view,rough,0.04),6.)
+        + mirror*sheen(0.04,rough,facing)*open_sky*hollow;
+    let lit = c*(ambient(relief)*hollow + sunshine(relief,vis)*mix(1.,hollow,0.45));
+    return vec4(air(lit + shine,i.world),1.);
 }
 
 // Vehicles. Corners carry a colour, how open they are to the sky and a class:
@@ -581,7 +429,7 @@ struct VehicleIn {
 };
 
 struct VehicleOut {
-    @builtin(position) clip: vec4<f32>,
+    @builtin(position) @invariant clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) world: vec3<f32>,
     @location(2) color: vec3<f32>,
@@ -624,6 +472,7 @@ fn street_mirror(ray: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_vehicle(i: VehicleOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    look_around(i.clip);
     if i.surface == 9u { return vec4(i.color, 1.); }
     let n = normalize(i.normal)*select(-1.,1.,front);
     let vis = visibility(i.world, n);
@@ -633,7 +482,8 @@ fn fs_vehicle(i: VehicleOut, @builtin(front_facing) front: bool) -> @location(0)
     let sun = max(dot(ray, normalize(g.sun.xyz)), 0.);
     let mirror = street_mirror(ray)*(0.45 + 0.55*i.open)*(0.75 + 0.25*vis);
     let glare = vec3(1.,0.88,0.72)*vis;
-    var c = i.color*diffuse(n, vis)*i.open;
+    open_sky *= i.open;
+    var c = i.color*diffuse(n, vis)*mix(0.7, 1., i.open);
     switch i.surface {
         case 0u, 1u: {
             // Clear lacquer over the paint, with a broad sheen from its flakes.
@@ -655,58 +505,178 @@ fn fs_vehicle(i: VehicleOut, @builtin(front_facing) front: bool) -> @location(0)
     return vec4(air(c, i.world), 1.);
 }
 
-fn tree_vertex(v: VertexIn) -> VertexOut {
+// Trees. A corner's finish tells bark, the dark heart of a crown and twigs, which
+// are cut out of a picture. Openness lies in the alpha of `shade`.
+const TWIG: u32 = 2u;
+
+struct TreeOut {
+    @builtin(position) @invariant clip: vec4<f32>,
+    @location(0) normal: vec3<f32>,
+    @location(1) color: vec3<f32>,
+    @location(2) world: vec3<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(4) open: f32,
+    @location(5) @interpolate(flat) part: u32,
+};
+
+fn leaf_color(seed: f32, at: vec2<f32>) -> vec3<f32> {
+    // Most are green, in families that share a grove. Some groves blossom or turn.
+    let grove = noise(at*0.012);
+    let deep = mix(vec3(0.030,0.084,0.031), vec3(0.062,0.136,0.038), grove);
+    let fresh = mix(vec3(0.072,0.150,0.036), vec3(0.132,0.190,0.047), grove);
+    let green = mix(deep, fresh, fract(seed*7.31));
+    let kind = noise(at*0.021 + 40.);
+    if kind > 0.80 && seed > 0.35 { return vec3(0.62,0.34,0.37)*(0.85 + 0.25*fract(seed*5.)); }
+    if kind < 0.16 && seed > 0.45 { return mix(vec3(0.40,0.25,0.035), vec3(0.34,0.13,0.03), fract(seed*3.)); }
+    return green;
+}
+
+fn tree_vertex(v: ModelIn) -> TreeOut {
     let seed = hash(v.center.xz);
     let spin = seed * 6.28318;
     let rot = mat2x2<f32>(cos(spin),sin(spin),-sin(spin),cos(spin));
     let p = v.position;
-    // A light breeze bends the crown, never the foot of the trunk.
+    // A light breeze bends the crown, never the foot of the trunk, and stirs
+    // the twigs.
     let sway = sin(g.forward.w * 1.1 + seed * 6.2832) * 0.035 * max(p.y + 0.3, 0.) * v.half_size.y;
-    let xz = v.center.xz + rot * (p.xz * v.half_size.xz) + vec2(sway, sway * 0.4);
+    let stir = select(0., 0.035*sin(g.forward.w*2.7 + p.x*9. + p.z*13. + seed*40.), v.finish.x == TWIG);
+    let xz = v.center.xz + rot * (p.xz * v.half_size.xz) + vec2(sway + stir, sway * 0.4);
     let n = rot * v.normal.xz;
-    var out = vertex(v,vec3(xz.x, v.center.y + p.y * v.half_size.y, xz.y),
-                     vec3(n.x, v.normal.y, n.y));
+    let world = vec3(xz.x, v.center.y + p.y * v.half_size.y + stir, xz.y);
+    var color = v.color.rgb;
     if !missing(v.color) {
-        let leaf = mix(vec3(0.018,0.066,0.036),vec3(0.125,0.205,0.050),seed*seed);
-        let trunk = abs(v.normal.y)<0.01;
-        out.color = vec4(select(leaf * (0.47 + p.y*0.88),vec3(0.14,0.084,0.04),trunk),1.);
+        color = select(leaf_color(seed, v.center.xz), vec3(0.12,0.080,0.050), v.finish.x == 0u);
+        if v.kind == 12u && v.finish.x != 0u { color = vec3(0.105,0.185,0.045); }
     }
-    return out;
+    return TreeOut(g.view_proj * vec4(world, 1.), normalize(vec3(n.x, v.normal.y, n.y)), color, world,
+                   v.uv, v.shade.a, v.finish.x);
 }
 
 @vertex
-fn vs_canopy(v: VertexIn) -> @builtin(position) vec4<f32> {
-    return sun_clip(tree_vertex(v).world);
-}
+fn vs_tree(v: ModelIn) -> TreeOut { return tree_vertex(v); }
+
+struct LeafShadow {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) @interpolate(flat) part: u32,
+};
 
 @vertex
-fn vs_tree(v: VertexIn) -> VertexOut { return tree_vertex(v); }
+fn vs_canopy(v: ModelIn) -> LeafShadow {
+    let tree = tree_vertex(v);
+    return LeafShadow(sun_clip(tree.world), tree.uv, tree.part);
+}
 
 @fragment
-fn fs_tree(i: VertexOut) -> @location(0) vec4<f32> {
-    if missing(i.color) { return i.color; }
-    let bark = i.color.r > i.color.g;
-    let dx = dpdx(i.local)/2.6*0.7;
-    let dy = dpdy(i.local)/2.6*0.7;
+fn fs_canopy(i: LeafShadow) {
+    let mask = textureSample(normal_rm, material_filter, i.uv, SPRIGS).a;
+    if i.part == TWIG && mask < 0.4 { discard; }
+}
+
+// How much of a pixel leaves cover, as the share of its samples. Small leaves
+// melt together in the coarse mips, so those count a little more.
+@fragment
+fn fs_cut_tree(i: TreeOut) -> @builtin(sample_mask) u32 {
+    let mask = textureSampleBias(normal_rm, material_filter, i.uv, SPRIGS, -0.5).a;
+    if i.part != TWIG { return 15u; }
+    let texels = length(fwidth(i.uv))*512.;
+    let full = mask*(1. + 0.16*max(log2(max(texels, 1.)), 0.));
+    let edge = clamp((full - 0.45)/max(fwidth(mask), 0.08) + 0.5, 0., 1.);
+    let count = u32(edge*4. + hash(i.clip.xy)*0.999);
+    let turn = (u32(i.clip.x) + 2u*u32(i.clip.y)) & 3u;
+    let bits = (1u << min(count, 4u)) - 1u;
+    return ((bits << turn) | (bits >> (4u - turn))) & 15u;
+}
+
+@fragment
+fn fs_tree(i: TreeOut) -> @location(0) vec4<f32> {
+    look_around(i.clip);
+    let twig = textureSampleBias(albedo_ao, material_filter, i.uv, SPRIGS, -0.5);
+    if all(i.color == vec3(0.8, 0., 0.8)) { return vec4(i.color, 1.); }
     let n = normalize(i.normal);
-    let near = 1. - smoothstep(0.12, 0.4, scale_at(i.world));
-    var leaf = vec3(1.);
-    if near > 0. {
-        // Leaves laid on from the side that the crown faces.
-        let q = i.local/2.6;
-        let a = abs(i.normal);
-        var uv = q.xz;
-        var ux = dx.xz;
-        var uy = dy.xz;
-        if a.x > a.y && a.x > a.z { uv = q.zy; ux = dx.zy; uy = dy.zy; }
-        else if a.z > a.y { uv = q.xy; ux = dx.xy; uy = dy.xy; }
-        let t = textureSampleGrad(albedo_ao, material_filter, uv, LEAVES, ux, uy);
-        leaf = mix(leaf, t.rgb*2.3*t.a, near);
+    let vis = visibility(i.world, n);
+    var c = i.color;
+    if i.part == 0u {
+        c *= 0.7 + 0.6*noise(vec2(i.uv.x*24., i.world.y*3.));
+        return vec4(air(c*diffuse(n, vis)*i.open, i.world), 1.);
     }
-    let sunlight = normalize(n + (leaf.g-1.)*vec3(0.5,0.6,-0.5));
-    let clump = 0.72 + 0.56*noise((i.world.xz + i.world.y)*0.9);
-    let c = i.color.rgb * select(leaf, vec3(0.8+0.4*leaf.g), bark);
-    return vec4(air(c * light(sunlight,i.world) * clump,i.world),1.);
+    if i.part == TWIG { c *= twig.rgb*2.; }
+    else { c *= 0.75 + 0.5*noise((i.world.xz + i.world.y)*1.3); }
+    open_sky = mix(open_sky, 1., 0.35)*i.open;
+    // Leaves are thin: light wraps round the crown and shines through it.
+    let view = eye_direction(i.world);
+    let face = dot(n, g.sun.xyz);
+    let sun = SUNLIGHT*g.sun.w*vis;
+    let through = max(0., 0.35 - 0.65*face)*(0.35 + 0.9*pow(max(dot(-view, g.sun.xyz), 0.), 3.));
+    let lit = c*(ambient(n) + sun*(max(face*0.78 + 0.22, 0.)*mix(0.55, 1., i.open)
+        + through*vec3(0.95,1.15,0.45)));
+    let wax = pow(max(dot(n, normalize(g.sun.xyz + view)), 0.), 18.)*0.05*i.open;
+    return vec4(air(lit + sun*wax, i.world), 1.);
+}
+
+// People on the sidewalks. A corner's finish tells what it wears and the limb it
+// swings with: none, a leg or an arm.
+const SHIRTS = array<vec3<f32>, 8>(
+    vec3(0.70,0.68,0.62), vec3(0.05,0.10,0.21), vec3(0.42,0.075,0.055), vec3(0.13,0.18,0.09),
+    vec3(0.60,0.40,0.12), vec3(0.035,0.036,0.042), vec3(0.24,0.38,0.52), vec3(0.62,0.42,0.42));
+const TROUSERS = array<vec3<f32>, 4>(
+    vec3(0.030,0.045,0.085), vec3(0.028,0.028,0.032), vec3(0.26,0.21,0.14), vec3(0.11,0.115,0.12));
+
+struct PersonOut {
+    @builtin(position) @invariant clip: vec4<f32>,
+    @location(0) normal: vec3<f32>,
+    @location(1) color: vec3<f32>,
+    @location(2) world: vec3<f32>,
+};
+
+fn person(v: ModelIn) -> PersonOut {
+    let w = walk(v.center.xz, v.kind, v.contact);
+    let pick = hash(vec2(w.id, f32(v.kind >> 28u) + 16.));
+    let tall = 0.92 + 0.15*fract(pick*31.7);
+    var p = v.position;
+    var n = v.normal.xyz;
+    if v.finish.y > 0u {
+        // Opposite legs and arms swing together, once in two steps.
+        let turn = select(-1., 1., v.finish.y == 1u || v.finish.y == 3u);
+        let leg = v.finish.y < 3u;
+        let a = sin(w.step*4.3/tall + pick*6.)*turn*select(0.42, 0.50, leg);
+        let pivot = select(1.40, 0.90, leg);
+        let s = sin(a);
+        let c = cos(a);
+        p = vec3(p.x*c - (p.y - pivot)*s, pivot + p.x*s + (p.y - pivot)*c, p.z);
+        n = vec3(n.x*c - n.y*s, n.x*s + n.y*c, n.z);
+    }
+    p *= tall*w.size;
+    let right = vec2(-w.way.y, w.way.x);
+    let xz = w.at + w.way*p.x + right*p.z;
+    let world = select(vec3(xz.x, ground_at(w.at) + 0.06 + p.y, xz.y),
+                       vec3(v.center.x, -1e4, v.center.z), w.size < 0.05);
+    let flat = w.way*n.x + right*n.z;
+    var color = v.color.rgb;
+    if !missing(v.color) {
+        switch v.finish.x {
+            case 0u: { color = mix(vec3(0.50,0.31,0.21), vec3(0.66,0.45,0.33), fract(pick*13.1)); }
+            case 1u: { color = SHIRTS[u32(pick*7.99)]; }
+            case 2u: { color = TROUSERS[u32(fract(pick*5.7)*3.99)]; }
+            case 3u: { color = mix(vec3(0.03), vec3(0.55), step(0.6, fract(pick*9.3))); }
+            default: { color = mix(vec3(0.012,0.010,0.009), vec3(0.075,0.040,0.020), step(0.75, fract(pick*3.9))); }
+        }
+    }
+    return PersonOut(g.view_proj*vec4(world, 1.), vec3(flat.x, n.y, flat.y), color, world);
+}
+
+@vertex
+fn vs_person(v: ModelIn) -> PersonOut { return person(v); }
+
+@vertex
+fn vs_person_caster(v: ModelIn) -> @builtin(position) vec4<f32> { return sun_clip(person(v).world); }
+
+@fragment
+fn fs_person(i: PersonOut) -> @location(0) vec4<f32> {
+    look_around(i.clip);
+    if all(i.color == vec3(0.8, 0., 0.8)) { return vec4(i.color, 1.); }
+    let n = normalize(i.normal);
+    return vec4(air(i.color*light(n, i.world), i.world), 1.);
 }
 
 // Each merged rectangle covers at most one chunk. Use the same world grid
@@ -763,8 +733,20 @@ fn landscape(i: VertexOut) -> vec3<f32> {
     var c = mix(meadow, woods, forest * (0.72+0.28*smoothstep(1.,4.,scale)));
     c = mix(c,vec3(0.36,0.31,0.235) * (0.68+clumps*0.75),rock);
     c *= 0.88 + 0.28*clumps + 0.32*grain;
+    // Drier and lusher patches as wide as a few lots, with weeds in between.
+    let seen = 1. - smoothstep(2.5, 5., scale);
+    if seen > 0. {
+        let patch_ = noise(p*0.045 + 3.*grove);
+        let lush = noise(mat2x2<f32>(0.8,0.6,-0.6,0.8)*p*0.11 + 11.);
+        c *= mix(vec3(1.), vec3(1.42,1.12,0.92), 0.55*seen*smoothstep(0.52,0.85,patch_)*(1.-forest));
+        c *= mix(vec3(1.), vec3(0.74,0.90,0.78), 0.8*seen*smoothstep(0.50,0.85,lush));
+    }
+    if scale < 0.9 {
+        let weeds = noise(mat2x2<f32>(0.6,0.8,-0.8,0.6)*p*0.8);
+        c *= 1. - 0.28*smoothstep(0.66,0.82,weeds)*(1.-smoothstep(0.2,0.9,scale));
+    }
     if close > 0. {
-        var turf = laid(p, GRASS, 5.);
+        var turf = turf_at(p);
         if rock > 0.01 { turf = mix(turf, laid(p, GRAVEL, 6.), rock); }
         c *= mix(vec3(1.), turf, close);
     }
@@ -806,7 +788,10 @@ fn track(p: vec2<f32>, arms: u32, slants: u32) -> Track {
         for (var i = 1; i <= 8; i++) {
             let next = course(a, b, (slants & 1u) != 0u, (slants & 2u) != 0u, f32(i)/8.).at;
             let leg = next - last;
-            let t = clamp(dot(p - last, leg)/dot(leg, leg), 0., 1.);
+            // The road goes on past the cell, or the edges of a slanting one
+            // would close in at every side.
+            let t = clamp(dot(p - last, leg)/dot(leg, leg),
+                          select(0., -8., i == 1), select(1., 9., i == 8));
             let d = distance(p, last + leg*t);
             if d < best.d { best = Track(d, (f32(i) - 1. + t)*1.55, 0.); }
             last = next;
@@ -901,12 +886,19 @@ fn lot(i: VertexOut) -> vec4<f32> {
     return vec4(air(c*light(normalize(i.normal),i.world),i.world), 1.);
 }
 
+// The outline of a lot covers part of the grid that it is drawn with.
+@fragment
+fn fs_cut(i: VertexOut) {
+    if i.kind == 0u && any(abs(i.local.xz) > i.size.xz) { discard; }
+}
+
 @fragment
 fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
+    look_around(i.clip);
     step_x = dpdx(i.world);
     step_y = dpdy(i.world);
     let ground = i.kind == 7u || i.kind == 14u;
-    if (i.kind == 0u || i.kind == 4u || ground) && any(abs(i.local.xz) > i.size.xz) { discard; }
+    if (i.kind == 0u || ground) && any(abs(i.local.xz) > i.size.xz) { discard; }
     if missing(i.color) { return i.color; }
     if i.kind == 1u || i.kind == 2u {
         return vec4(air(landscape(i),i.world),1.);
@@ -917,10 +909,6 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
         let edge = abs(i.local.xz)-i.size.xz+1.5;
         let d = length(max(edge,vec2(0.)))+min(max(edge.x,edge.y),0.);
         return vec4(i.color.rgb,i.color.a*(1.-smoothstep(-0.6,1.5,d)));
-    }
-    if i.kind == 4u {
-        let uv = i.local.xz / i.size.xz;
-        return vec4(i.color.rgb,i.color.a * (1.-smoothstep(0.35,1.,length(uv))));
     }
     return i.color;
 }

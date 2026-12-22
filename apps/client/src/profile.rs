@@ -5,7 +5,7 @@ use crate::{
     camera::Camera,
     host::{FeeChange, Live},
     palette, render,
-    render::Renderer,
+    render::{Quality, Renderer},
     review::Review,
     scene::{Detail, ViewParams},
     ui::{self, Painter, Ui},
@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const FRAMES: usize = 600;
+const FRAMES: usize = 300;
 const WARM_UP: usize = 30;
 const FRAME_STEP: Duration = Duration::from_micros(16_667);
 const PIXELS_PER_POINT: f32 = 1.25;
@@ -100,7 +100,7 @@ pub fn run(
 ) -> Result<(), Box<dyn Error>> {
     let (adapter, device, queue) = render::headless_device()?;
     let info = adapter.get_info();
-    let samples = render::sample_count(&adapter, render::CAPTURE_FORMAT);
+    let quality = Quality::of(&adapter);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("profile target"),
         size: wgpu::Extent3d {
@@ -118,7 +118,7 @@ pub fn run(
     let target = texture.create_view(&Default::default());
     let palette = palette(no_assets);
     println!(
-        "Client profile | {} ({:?}) | {width}x{height}, {samples}x MSAA | {} build | {FRAMES} frames at 60 Hz, first {WARM_UP} skipped",
+        "Client profile | {} ({:?}) | {width}x{height}, {quality:?} | {} build | {FRAMES} frames at 60 Hz, first {WARM_UP} skipped",
         info.name,
         info.backend,
         if cfg!(debug_assertions) {
@@ -165,7 +165,7 @@ pub fn run(
             ViewParams::from_camera(&camera),
             Some(cell),
         );
-        let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, samples);
+        let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, quality);
         let portraits = renderer.portraits(&device, &queue);
         let (mut ui, mut painter) = (
             Ui::default(),
@@ -176,14 +176,24 @@ pub fn run(
         let map_overlay = ui::MapOverlay::default();
         renderer.upload(&device, &queue, review.scene(), &palette);
         let (mut sim, mut scene, mut draw, mut frame) = (vec![], vec![], vec![], vec![]);
+        let mut upload = vec![];
+        let mut passes = std::collections::BTreeMap::<&str, Vec<f64>>::new();
         let (mut draws, mut max_items) = (0, 0);
+        let mut sent = review.revision();
         for i in 0..FRAMES {
             let t0 = Instant::now();
             let stepped = live.frame(FRAME_STEP)?;
             let t1 = Instant::now();
             if let Some((snapshot, _)) = stepped {
                 review.replace_current(snapshot);
-                renderer.upload(&device, &queue, review.scene(), &palette);
+                let built = Instant::now();
+                if sent != review.revision() {
+                    sent = review.revision();
+                    renderer.upload(&device, &queue, review.scene(), &palette);
+                    if i >= WARM_UP {
+                        upload.push(built.elapsed().as_secs_f64() * 1000.0);
+                    }
+                }
             }
             let t2 = Instant::now();
             renderer.render(&device, &queue, &target, &camera);
@@ -205,6 +215,11 @@ pub fn run(
                 .poll(wgpu::PollType::wait_indefinitely())
                 .map_err(|e| format!("GPU poll failed: {e}"))?;
             let t3 = Instant::now();
+            for (pass, ms) in renderer.timing.read(&device) {
+                if i >= WARM_UP {
+                    passes.entry(pass).or_default().push(ms);
+                }
+            }
             if i >= WARM_UP {
                 let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1000.0;
                 sim.push(ms(t0, t1));
@@ -233,7 +248,18 @@ pub fn run(
             summary(draw),
             summary(frame),
         );
-        println!("{:<11} final tick {}", "", review.snapshot().tick().get());
+        let median = |mut ms: Vec<f64>| {
+            ms.sort_by(f64::total_cmp);
+            percentile(&ms, 0.5)
+        };
+        print!("{:<11} graphics card, ms p50:", "");
+        for (pass, ms) in passes {
+            print!(" {pass} {:.2},", median(ms));
+        }
+        if !upload.is_empty() {
+            print!(" | sending the scene {:.2}", median(upload));
+        }
+        println!(" | final tick {}", review.snapshot().tick().get());
     }
     Ok(())
 }

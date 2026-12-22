@@ -9,6 +9,11 @@ use game_core::{NationId, grid::Cell};
 use simulation::{Simulation, Snapshot};
 use std::path::PathBuf;
 
+/// How many cities the start screen offers. The engine and the look are being
+/// built on one before the others open again. Rival governors still hold those,
+/// and saved games in them still load.
+const OFFERED: usize = 1;
+
 /// What the start screen shows for one nation at tick zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NationCard {
@@ -40,6 +45,16 @@ struct Fault {
 impl Menu {
     /// Validates the scenario once, so starting a game cannot fail later.
     pub fn new(scenario: &str, saves: PathBuf) -> Result<Self, String> {
+        Self::offering(scenario, saves, OFFERED)
+    }
+
+    /// With every city, as before and after the work on one.
+    #[cfg(test)]
+    pub fn whole(scenario: &str, saves: PathBuf) -> Result<Self, String> {
+        Self::offering(scenario, saves, usize::MAX)
+    }
+
+    fn offering(scenario: &str, saves: PathBuf, count: usize) -> Result<Self, String> {
         let opening = Simulation::from_toml(scenario, None)?.snapshot();
         let cards: Vec<NationCard> = opening
             .nations()
@@ -54,6 +69,7 @@ impl Menu {
                     town: town_centre(&opening, id),
                 })
             })
+            .take(count)
             .collect();
         let chosen = cards.first().ok_or("scenario has no governed nation")?.id;
         let mut menu = Self {
@@ -122,6 +138,10 @@ impl Menu {
 
     /// Read the slot files again.
     pub fn refresh(&mut self) {
+        // A loaded game may be in a city that is not offered.
+        if !self.cards.iter().any(|c| c.id == self.chosen) {
+            self.chosen = self.cards[0].id;
+        }
         self.slots = saves::list(&self.saves);
     }
 
@@ -180,7 +200,27 @@ mod tests {
     use std::time::Duration;
 
     fn menu(dir: &std::path::Path) -> Menu {
-        Menu::new(simulation::TERM_SCENARIO, dir.to_path_buf()).unwrap()
+        Menu::whole(simulation::TERM_SCENARIO, dir.to_path_buf()).unwrap()
+    }
+
+    #[test]
+    fn players_start_in_one_city_and_other_saves_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut whole = menu(dir.path());
+        whole.choose(NationId::new(3).unwrap());
+        let live = whole.new_game();
+        whole.save(&live, 1).unwrap();
+        let mut menu = Menu::new(simulation::TERM_SCENARIO, dir.path().to_path_buf()).unwrap();
+        assert_eq!(menu.cards(), &whole.cards()[..1]);
+        menu.choose(NationId::new(3).unwrap());
+        assert_eq!(menu.chosen().get(), 1);
+        assert_eq!(menu.new_game().player().get(), 1);
+        let live = menu.load(1).unwrap();
+        assert_eq!((live.player().get(), menu.chosen().get()), (3, 3));
+        assert_eq!(menu.town(live.player()), whole.cards()[2].town);
+        // Back at the start screen the offered city is chosen.
+        menu.refresh();
+        assert_eq!(menu.chosen().get(), 1);
     }
 
     #[test]

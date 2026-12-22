@@ -4,7 +4,7 @@
 use crate::{
     camera::Camera,
     governor::{self, NationSummary},
-    host::{FeeChange, Live, Status},
+    host::{AiSeats, FeeChange, Live, Status},
     land::LandCache,
     palette::{FALLBACK, Palette},
     render,
@@ -12,7 +12,7 @@ use crate::{
     scene::{self, ViewParams, VisualKey},
     ui,
 };
-use game_core::{Tick, commands::Rejection, grid::Cell};
+use game_core::{NationId, Tick, commands::Rejection, grid::Cell};
 use simulation::{DeveloperDecision, Simulation, StructureState, Use};
 use std::{collections::BTreeSet, time::Duration};
 
@@ -246,31 +246,44 @@ fn first_playable_scenario_through_the_client() {
     }
 }
 
+/// AI governors build in every town. Each shape must have a size, or a view
+/// cannot tell whether it holds it.
 #[test]
-fn debug_overlay_counts_shadow_passes_at_street_scale() {
-    let mut camera = Camera::new(
-        crate::focus_point(Cell::new(500, 500).unwrap()),
-        75.0,
-        1600,
-        900,
-    );
-    let snapshot = Simulation::new(42).snapshot();
+fn a_growing_town_can_be_drawn_at_every_stage() {
+    let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+    let player = NationId::new(1).unwrap();
+    let mut live = Live::start(make(), make(), player, AiSeats::All);
+    live.set_speed(4);
     let mut land = LandCache::default();
-    let mut draws = |camera: &Camera| {
-        let params = ViewParams::from_camera(camera);
-        let scene = scene::build(&snapshot, &mut land, &params, None);
-        let (_, batches) = render::gpu_instances(&scene, &Palette::placeholder());
-        batches.draw_calls(camera)
-    };
-    // The sky and six colour batches, plus three box casters. The isolated
-    // parcel has no models. In the town every mesh in view, a whole building or
-    // one storey of it, is drawn once and casts its shadow once.
-    assert_eq!(draws(&camera), 10);
+    let mut tallest = 0;
+    for tick in (100..=1_500).step_by(100) {
+        while live.snapshot().tick().get() < tick {
+            live.frame(Duration::from_millis(250)).unwrap();
+        }
+        let snapshot = live.snapshot();
+        for nation in 1..=4 {
+            let town = crate::menu::town_centre(&snapshot, NationId::new(nation).unwrap());
+            let camera = Camera::new(crate::focus_point(town), 75., 1600, 900);
+            let params = ViewParams::from_camera(&camera);
+            let scene = scene::build(&snapshot, &mut land, &params, None);
+            assert!(!render::shown(&scene, &camera).boxes.is_empty());
+            for i in &scene.instances {
+                assert!(i.half.iter().all(|&h| h >= 0.0), "{tick}: {i:?}");
+            }
+            let frames = |i: &&scene::Instance| i.key == VisualKey::Frame;
+            tallest = tallest.max(scene.instances.iter().filter(frames).count());
+        }
+    }
+    assert!(tallest > 0, "building sites are in view");
+}
+
+#[test]
+fn every_mesh_in_view_is_drawn_once_and_the_whole_map_casts_no_shadows() {
     let snapshot = Simulation::from_toml(simulation::TERM_SCENARIO, None)
         .unwrap()
         .snapshot();
     let mut land = LandCache::default();
-    let mut draws = |camera: &Camera| {
+    let mut shown = |camera: &Camera| {
         let params = ViewParams::from_camera(camera);
         let scene = scene::build(&snapshot, &mut land, &params, None);
         let meshes: BTreeSet<_> = scene
@@ -281,21 +294,34 @@ fn debug_overlay_counts_shadow_passes_at_street_scale() {
                 _ => None,
             })
             .collect();
-        let (_, batches) = render::gpu_instances(&scene, &Palette::placeholder());
-        (batches.draw_calls(camera), meshes.len() as u32)
+        (render::shown(&scene, camera), meshes)
     };
-    camera = Camera::new(
+    let mut camera = Camera::new(
         crate::focus_point(Cell::new(88, 93).unwrap()),
         75.,
         1600,
         900,
     );
-    let (calls, meshes) = draws(&camera);
-    assert!(meshes > 20, "{meshes}");
-    assert_eq!(calls, 10 + 2 * meshes);
+    let (street, meshes) = shown(&camera);
+    assert!(meshes.len() > 20, "{}", meshes.len());
+    for draws in &street.views {
+        let mut met = Vec::new();
+        for d in draws {
+            // One draw for a mesh with the same parts, whoever uses it.
+            assert!(!met.contains(&(d.kind, d.level)), "{d:?} twice");
+            met.push((d.kind, d.level));
+            assert!(!d.range.is_empty() && d.range.end as usize <= street.boxes.len());
+            if let render::Kind::Model(model, piece) = d.kind {
+                assert!(meshes.contains(&(model, piece)), "{d:?}");
+            }
+        }
+        assert!(!draws.is_empty(), "the eye and every square of the sun");
+    }
     camera.overview();
     camera.settle();
-    assert_eq!(draws(&camera), (7, 0));
+    let (map, meshes) = shown(&camera);
+    assert!(meshes.is_empty());
+    assert!(map.views[1..].iter().all(Vec::is_empty));
     let stats = ui::DebugStats::default();
     assert_eq!((stats.instances, stats.chunks), (0, 0));
 }

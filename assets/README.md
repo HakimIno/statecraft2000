@@ -3,7 +3,7 @@
 ## Buildings
 
 Graphics owns the building models in [runtime/buildings](runtime/buildings/):
-53 GLBs and 19 [materials](runtime/buildings/textures/), all made by our own
+53 GLBs and 20 [materials](runtime/buildings/textures/), all made by our own
 [scripts](../tools/buildings) ([ADR 0031](../docs/adr/0031-own-building-models.md),
 [ADR 0033](../docs/adr/0033-stacked-buildings-and-companies.md)).
 The client embeds them. Do not edit them by hand: the next build overwrites them.

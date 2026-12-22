@@ -121,8 +121,8 @@ impl Traffic {
         self.draws.last().map_or(0, |(_, range)| range.end)
     }
 
-    pub(super) fn draw_calls(&self, shadows: bool) -> u32 {
-        self.draws.len() as u32 * if shadows { 2 } else { 1 }
+    pub(super) fn draw_calls(&self) -> u32 {
+        self.draws.len() as u32
     }
 
     pub(super) fn bytes(&self) -> u64 {

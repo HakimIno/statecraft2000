@@ -39,7 +39,7 @@ use host::{AiSeats, FeeChange, Live};
 use lang::Lang;
 use menu::Menu;
 use palette::Palette;
-use render::Renderer;
+use render::{Quality, Renderer};
 use review::Review;
 use scene::ViewParams;
 use simulation::{Simulation, Snapshot};
@@ -386,8 +386,12 @@ fn capture_start(
     no_assets: bool,
 ) -> Result<(), Box<dyn Error>> {
     let (adapter, device, queue) = render::headless_device()?;
-    let samples = render::sample_count(&adapter, render::CAPTURE_FORMAT);
-    let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, samples);
+    let mut renderer = Renderer::new(
+        &device,
+        &queue,
+        render::CAPTURE_FORMAT,
+        Quality::of(&adapter),
+    );
     let portraits = renderer.portraits(&device, &queue);
     let (mut ui, mut painter) = (
         Ui::default(),
@@ -430,8 +434,12 @@ fn capture_all(
     camera.clear_of(|x, z| scene::roof_at(&pickables, x, z));
     review.set_view(ViewParams::from_camera(&camera));
     let (adapter, device, queue) = render::headless_device()?;
-    let samples = render::sample_count(&adapter, render::CAPTURE_FORMAT);
-    let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, samples);
+    let mut renderer = Renderer::new(
+        &device,
+        &queue,
+        render::CAPTURE_FORMAT,
+        Quality::of(&adapter),
+    );
     let portraits = renderer.portraits(&device, &queue);
     let (mut ui, mut painter) = (
         Ui::default(),
@@ -638,6 +646,8 @@ struct Gfx {
     renderer: Renderer,
     ui: Ui,
     painter: Painter,
+    /// The scene that the renderer holds.
+    sent: Option<u64>,
 }
 
 impl Gfx {
@@ -649,9 +659,12 @@ impl Gfx {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = instance.create_surface(window.clone())?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: render::power(),
             compatible_surface: Some(&surface),
             ..Default::default()
         }))?;
+        let quality = Quality::of(&adapter);
+        println!("Drawing with {}, {quality:?}", adapter.get_info().name);
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
         let PhysicalSize { width, height } = window.inner_size();
         let mut config = surface
@@ -665,8 +678,7 @@ impl Gfx {
         config.usage |= caps.usages & wgpu::TextureUsages::COPY_SRC;
         config.view_formats = vec![ui::view_format(config.format)];
         surface.configure(&device, &config);
-        let samples = render::sample_count(&adapter, config.format);
-        let mut renderer = Renderer::new(&device, &queue, config.format, samples);
+        let mut renderer = Renderer::new(&device, &queue, config.format, quality);
         let portraits = renderer.portraits(&device, &queue);
         let painter = Painter::new(&device, config.format, &portraits);
         Ok(Self {
@@ -678,6 +690,7 @@ impl Gfx {
             renderer,
             ui: Ui::default(),
             painter,
+            sent: None,
         })
     }
 
@@ -884,8 +897,11 @@ impl App {
         let rebuilt = self.review.set_view(ViewParams::from_camera(&self.camera)) || tinted;
         let Some(gfx) = &mut self.gfx else { return };
         if scene || rebuilt {
-            gfx.renderer
-                .upload(&gfx.device, &gfx.queue, self.review.scene(), &self.palette);
+            if gfx.sent != Some(self.review.revision()) {
+                gfx.sent = Some(self.review.revision());
+                gfx.renderer
+                    .upload(&gfx.device, &gfx.queue, self.review.scene(), &self.palette);
+            }
             let text = self.review.describe().unwrap_or_else(|| {
                 format!(
                     "Tick {} | no selection",
