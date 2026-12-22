@@ -859,7 +859,7 @@ mod tests {
             [
                 crate::saves::Slot::Saved {
                     nation: live.player(),
-                    date: "2000-10-27".into()
+                    at: game_core::Tick::ZERO.checked_add_const(3_000)
                 },
                 crate::saves::Slot::Empty,
                 crate::saves::Slot::Empty

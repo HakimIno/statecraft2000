@@ -28,13 +28,15 @@ the same style would each have needed a way around it.
    Font License ([assets](../../assets/README.md#interface-font)). One file
    gives every weight and has Latin and Thai glyphs.
 6. **The look follows the city builder Foundation**, as the project owner asked,
-   with blue where that game has gold. Dark, translucent panels without outlines
-   blur the city behind them. A ribbon across a panel says how things stand,
-   figures sit in titled groups, and explanations appear on paper. Blue marks the
-   main button, levels and what is chosen. Zones, nations, results and warnings
-   keep a colour of their own. Tests hold text to a contrast of 4.5 to 1, also
-   over the brightest ground. We drew everything ourselves and use none of
-   Foundation's artwork.
+   in black, white and mint green, which replaced blue on 22 December 2026 at
+   the owner's request. Black, translucent panels without outlines blur the city
+   behind them, and their text is white. A ribbon across a panel says how things
+   stand, figures sit in titled groups, and explanations appear on paper. Mint
+   marks the main button, levels, good results and what is chosen. White is
+   unreadable on it, so text there is dark. Ribbons are a deeper green that
+   carries white. Zones, nations and warnings keep a colour of their own. Tests
+   hold text to a contrast of 4.5 to 1, also over the brightest ground. We drew
+   everything ourselves and use none of Foundation's artwork.
    - **The blur** copies the finished scene and runs
      [four small passes](../../apps/client/src/ui/blur.wgsl) at reduced size. A
      window surface that cannot be copied shows dark panels without it.
@@ -57,8 +59,7 @@ the receipt says why.
   `cargo tree`.
 - We own focus, text entry, scrolling and layout. Text entry covers figures only.
   There is no screen reader support, clipboard or input method.
-- A Thai interface still needs line breaking inside words: wrapping breaks only
-  at spaces. The glyphs are there.
+- Lines broke only at spaces until [0030](0030-languages.md), which adds Thai.
 - The font file adds 5 MB to the client. Cutting it down to the scripts in use
   would need a font tool in the build.
 - A test fails if the interface prints a character the font lacks.

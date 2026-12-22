@@ -192,6 +192,9 @@ pub struct Ui {
     hint: Option<(Id, Rect, String)>,
     hint_age: (Id, f32),
     moving: bool,
+    /// Tests: each line of text as its layer, its box and its words.
+    #[cfg(test)]
+    pub written: Vec<(Id, Rect, String)>,
 }
 
 impl Default for Ui {
@@ -223,6 +226,8 @@ impl Default for Ui {
             hint: None,
             hint_age: (0, 0.0),
             moving: false,
+            #[cfg(test)]
+            written: Vec::new(),
         }
     }
 }
@@ -253,6 +258,8 @@ impl Ui {
         self.input = std::mem::take(&mut self.next);
         self.next.pointer = pointer;
         self.shapes.clear();
+        #[cfg(test)]
+        self.written.clear();
         self.clip = self.window();
         self.layer = 0;
         self.layers.clear();
@@ -613,6 +620,15 @@ impl Ui {
         // Capitals are close to 0.7 em tall in every face.
         let cap = size * 0.7;
         let baseline = (cy * self.scale + cap / 2.0).round();
+        #[cfg(test)]
+        {
+            let [x, w, h] = [left, line.width, cap].map(|v| v / self.scale);
+            let r = Rect::new(x, cy - h / 2.0, w, h);
+            // Text scrolled out of view does not count.
+            if (self.clip.y..self.clip.bottom()).contains(&cy) {
+                self.written.push((self.layer, r, text.to_owned()));
+            }
+        }
         let ends = [baseline - cap, baseline, 0.0, 0.0];
         for &(id, dx) in &line.glyphs {
             if let Some((s, whole)) = self.text.glyph(style.face, id, size, left + dx) {
@@ -622,24 +638,21 @@ impl Ui {
         line.width / self.scale
     }
 
-    /// Break text at spaces to fit `width`. A longer word gets its own line.
+    /// Break text between words to fit `width`. A longer word gets its own
+    /// line.
     pub fn wrap(&mut self, style: Style, width: f32, text: &str) -> Vec<String> {
         let mut out = Vec::new();
         for paragraph in text.split('\n') {
-            let mut line = String::new();
-            for word in paragraph.split_whitespace() {
-                let longer = if line.is_empty() {
-                    word.to_owned()
-                } else {
-                    format!("{line} {word}")
-                };
-                if !line.is_empty() && self.width(style, &longer) > width {
-                    out.push(std::mem::replace(&mut line, word.to_owned()));
-                } else {
-                    line = longer;
+            let (mut start, mut end) = (0, 0);
+            for &next in self.text.breaks(paragraph).iter() {
+                let longer = paragraph[start..next].trim_end();
+                if end > start && self.width(style, longer) > width {
+                    out.push(paragraph[start..end].trim_end().to_owned());
+                    start = end;
                 }
+                end = next;
             }
-            out.push(line);
+            out.push(paragraph[start..].trim_end().to_owned());
         }
         out
     }
@@ -784,8 +797,9 @@ impl Ui {
         self.paragraph(Align::Left, x + 12.0, y + 8.0, w, style, theme::INK, &text);
     }
 
-    /// The face of a button, blue for the main one and for what is switched
-    /// on. It lights under the pointer and sinks a little when held.
+    /// The face of a button, green for the main one and for what is switched
+    /// on: what it says is then in ink. It lights under the pointer and sinks
+    /// a little when held.
     pub fn face(&mut self, r: Rect, radius: f32, hit: Hit, main: bool) {
         let (rest, lit) = if main {
             (theme::MAIN, theme::MAIN_LIT)
@@ -810,7 +824,7 @@ impl Ui {
         let hit = self.hit(id(name), r, enabled);
         let color = if enabled {
             self.face(r, CORNER, hit, strong);
-            theme::WHITE
+            theme::on_face(strong)
         } else {
             self.pill(r, CORNER, theme::WELL);
             theme::DIM
@@ -946,26 +960,18 @@ impl Ui {
         }
         self.pill(r, 6.0, theme::WELL);
         self.pill(r, 6.0, theme::HOVER.fade(hit.warm));
-        let w = self.line(
-            Align::Right,
-            r.right() - 8.0,
-            r.cy(),
-            theme::FIGURE,
-            theme::WHITE,
-            &text,
-        );
-        if editing {
-            let fresh = self.edit.as_ref().is_some_and(|e| e.fresh);
-            if fresh {
-                let all = Rect::around(r.right() - 8.0 - w / 2.0, r.cy(), w + 4.0, r.h - 8.0);
-                self.pill(all, 3.0, theme::MAIN[0]);
-            } else {
-                self.fill(
-                    Rect::new(r.right() - 7.0, r.y + 6.0, 1.0, r.h - 12.0),
-                    theme::WHITE,
-                );
-            }
+        let right = r.right() - 8.0;
+        let fresh = editing && self.edit.as_ref().is_some_and(|e| e.fresh);
+        if fresh {
+            let w = self.width(theme::FIGURE, &text);
+            let all = Rect::around(right - w / 2.0, r.cy(), w + 4.0, r.h - 8.0);
+            self.pill(all, 3.0, theme::MAIN[0]);
+        } else if editing {
+            let caret = Rect::new(right + 1.0, r.y + 6.0, 1.0, r.h - 12.0);
+            self.fill(caret, theme::WHITE);
         }
+        let color = theme::on_face(fresh);
+        self.line(Align::Right, right, r.cy(), theme::FIGURE, color, &text);
     }
 
     /// A window onto taller content. `body` draws from the given top edge and
@@ -992,8 +998,9 @@ impl Ui {
             let edge = 26.0;
             if next < most - 0.5 {
                 let r = Rect::new(view.x, view.bottom() - edge, view.w, edge);
-                let ground = theme::PANEL[1];
-                self.pill(r, 0.0, [ground.fade(0.0), ground]);
+                // The panel itself comes in over the text, so no edge shows.
+                let a = [0.0, 1.0, 1.0, 0.0];
+                self.push(Kind::Panel, r, a, [0.0; 4], [theme::PANEL[1]; 2]);
             }
             let tall = (view.h * view.h / height).max(24.0);
             let y = view.y + (view.h - tall) * next / most;
@@ -1061,6 +1068,36 @@ pub mod testing {
         /// The sheets of the last frame, bottom first.
         pub fn sheets(&self) -> Vec<Rect> {
             self.last_layers.iter().map(|l| l.1).collect()
+        }
+
+        /// Text of the last frame that runs into other text of its sheet, or
+        /// out of its sheet or button.
+        pub fn crowded(&self) -> Vec<String> {
+            let mut out = Vec::new();
+            let within = |a: Rect, b: Rect| a.x > b.x - 0.5 && a.right() < b.right() + 0.5;
+            for (i, (layer, r, text)) in self.written.iter().enumerate() {
+                // The map's own labels move with the map.
+                let Some((_, sheet)) = self.last_layers.iter().find(|l| l.0 == *layer) else {
+                    continue;
+                };
+                if !within(*r, *sheet) {
+                    out.push(format!("{text:?} leaves its sheet"));
+                }
+                let about = |c: &Rect| c.contains([r.cx(), r.cy()]);
+                for (_, c) in self.stops.iter().filter(|s| about(&s.1)) {
+                    if !within(*r, *c) {
+                        out.push(format!("{text:?} leaves its control"));
+                    }
+                }
+                let around = Rect::new(r.x - 4.0, r.y, r.w + 8.0, r.h);
+                for (_, other, words) in self.written[..i].iter().filter(|w| w.0 == *layer) {
+                    let shared = around.meet(*other);
+                    if shared.w > 0.0 && shared.h > 0.0 {
+                        out.push(format!("{text:?} runs into {words:?}"));
+                    }
+                }
+            }
+            out
         }
     }
 }

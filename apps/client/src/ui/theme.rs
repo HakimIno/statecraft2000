@@ -1,7 +1,7 @@
-//! The look of the interface: dark panels that let the blurred city through,
-//! ribbons for how things stand, pictures of the real buildings, paper for
-//! explanations, and blue for what is chosen or can be pressed. Nothing is
-//! outlined. Every colour and text style lives here.
+//! The look of the interface: black panels that let the blurred city through,
+//! white text, ribbons for how things stand, pictures of the real buildings,
+//! paper for explanations, and mint green for what is chosen or can be
+//! pressed. Nothing is outlined. Every colour and text style lives here.
 use super::text::Face;
 
 /// sRGB with straight alpha, `0xRRGGBBAA`.
@@ -42,7 +42,7 @@ impl From<Color> for [Color; 2] {
 }
 
 /// The tint of panels over the blurred map.
-pub const PANEL: [Color; 2] = [Color(0x1821_29c6), Color(0x0e16_1dce)];
+pub const PANEL: [Color; 2] = [Color(0x0d0d_12b8), Color(0x0707_0ac4)];
 /// Fields and lists let into a panel.
 pub const WELL: Color = Color(0x0000_0059);
 /// What a level has yet to fill.
@@ -52,29 +52,34 @@ pub const HOVER: Color = Color(0xffff_ff24);
 /// Lines beside a heading.
 pub const LINE: Color = Color(0xffff_ff38);
 /// Plain buttons, at rest and under the pointer.
-pub const BUTTON: Color = Color::rgb(0x3b4957);
-pub const BUTTON_LIT: Color = Color::rgb(0x4d5e6f);
-/// The main button, what is chosen and levels.
-pub const MAIN: [Color; 2] = [Color::rgb(0x2a72d0), Color::rgb(0x1b59ae)];
-pub const MAIN_LIT: [Color; 2] = [Color::rgb(0x3a80de), Color::rgb(0x2565bf)];
-pub const LEVEL: Color = Color::rgb(0x3d8bf0);
-/// Figures and what is new.
-pub const FIGURES: Color = Color::rgb(0x9fceff);
+pub const BUTTON: Color = Color::rgb(0x3a3a44);
+pub const BUTTON_LIT: Color = Color::rgb(0x4e4e5a);
+/// The one accent: levels, and results that are good.
+const MINT: Color = Color::rgb(0x80de98);
+/// The main button and what is chosen. It is too bright for white, so text
+/// and pictograms on it are in [`INK`].
+pub const MAIN: [Color; 2] = [Color::rgb(0x88e4a0), Color::rgb(0x76d68f)];
+pub const MAIN_LIT: [Color; 2] = [Color::rgb(0xa2efb6), Color::rgb(0x90e5a7)];
+pub const LEVEL: Color = MINT;
+/// The player's own, costs and what is new.
+pub const FIGURES: Color = Color::rgb(0xb8f0c7);
 pub const WHITE: Color = Color::rgb(0xffffff);
 /// Labels and secondary text.
-pub const MUTED: Color = Color::rgb(0xc0c8d0);
+pub const MUTED: Color = Color::rgb(0xc6c6cc);
 /// What cannot be used now.
-pub const DIM: Color = Color(0xc0c8_d080);
+pub const DIM: Color = Color(0xc6c6_cc80);
 /// Over a map out of reach, and what panels cast on it.
-pub const BACKDROP: Color = Color(0x060c_1299);
+pub const BACKDROP: Color = Color(0x0606_0999);
 pub const SHADOW: Color = Color(0x0000_0059);
 /// Explanations under the pointer.
-pub const PAPER: [Color; 2] = [Color::rgb(0xf8f1df), Color::rgb(0xeadfc4)];
-pub const INK: Color = Color::rgb(0x2a2a2c);
-pub const GOOD: Color = Color::rgb(0x7ddc6e);
+pub const PAPER: [Color; 2] = [Color::rgb(0xf7f7f7), Color::rgb(0xe4e4e4)];
+/// Text on paper and on the main colour.
+pub const INK: Color = Color::rgb(0x1e1d2a);
+pub const GOOD: Color = MINT;
 pub const BAD: Color = Color::rgb(0xff8d85);
 pub const CAUTION: Color = Color::rgb(0xffc45c);
 /// Ribbons, for text in white.
+pub const RIBBON: [Color; 2] = [Color::rgb(0x237c49), Color::rgb(0x1a673b)];
 pub const RIBBON_BAD: [Color; 2] = [Color::rgb(0xb93a35), Color::rgb(0x982a28)];
 pub const RIBBON_CAUTION: [Color; 2] = [Color::rgb(0x9a5b0c), Color::rgb(0x7f4906)];
 /// The zone tints of the map, brighter on a card.
@@ -89,6 +94,11 @@ const NATIONS: [Color; 4] = [
     Color::rgb(0xb65400),
     Color::rgb(0x7a45c4),
 ];
+
+/// What a button, tab or row says, by whether its face is the main colour.
+pub fn on_face(main: bool) -> Color {
+    if main { INK } else { WHITE }
+}
 
 /// Nations count from 1.
 pub fn nation(id: game_core::NationId) -> Color {
@@ -196,15 +206,14 @@ mod tests {
         let grounds = [BUTTON, BUTTON_LIT]
             .into_iter()
             .chain(NATIONS)
-            .chain([MAIN, RIBBON_BAD, RIBBON_CAUTION].concat());
+            .chain([RIBBON, RIBBON_BAD, RIBBON_CAUTION].concat());
         for ground in grounds {
             let ratio = contrast(WHITE, ground);
             assert!(ratio >= 4.5, "{ground:?} {ratio}");
         }
-        let lit = MAIN_LIT[0].mix(MAIN_LIT[1], 0.5);
-        assert!(contrast(WHITE, lit) >= 4.5, "{}", contrast(WHITE, lit));
-        for paper in PAPER {
-            assert!(contrast(INK, paper) >= 7.0);
+        for ground in [MAIN, MAIN_LIT, PAPER].concat() {
+            let ratio = contrast(INK, ground);
+            assert!(ratio >= 7.0, "{ground:?} {ratio}");
         }
     }
 

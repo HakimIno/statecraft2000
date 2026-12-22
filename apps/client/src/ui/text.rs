@@ -1,6 +1,8 @@
 //! Shapes text and rasterises glyphs and pictograms into one coverage atlas.
 //! Works in physical pixels and knows nothing about layout or the GPU.
 use super::icons::Icon;
+use crate::lang;
+use icu_segmenter::{LineSegmenter, LineSegmenterBorrowed};
 use std::{collections::HashMap, rc::Rc};
 use swash::{
     FontRef, GlyphId,
@@ -107,6 +109,8 @@ pub struct Text {
     shape: ShapeContext,
     scale: ScaleContext,
     lines: HashMap<(Face, u32, u32), HashMap<String, Rc<Line>>>,
+    segmenter: LineSegmenterBorrowed<'static>,
+    breaks: HashMap<String, Rc<[usize]>>,
     sprites: HashMap<Key, Option<Sprite>>,
     pub atlas: Atlas,
 }
@@ -118,6 +122,8 @@ impl Text {
             shape: ShapeContext::new(),
             scale: ScaleContext::new(),
             lines: HashMap::new(),
+            segmenter: LineSegmenter::new_dictionary(Default::default()),
+            breaks: HashMap::new(),
             sprites: HashMap::new(),
             atlas: Atlas::new(),
         }
@@ -132,6 +138,32 @@ impl Text {
         if self.lines.values().map(HashMap::len).sum::<usize>() > MAX_LINES {
             self.lines.clear();
         }
+        if self.breaks.len() > MAX_LINES {
+            self.breaks.clear();
+        }
+    }
+
+    /// Where a line of `text` may end, as byte offsets, with its end. Thai has
+    /// no spaces between words, so a dictionary finds them.
+    pub fn breaks(&mut self, text: &str) -> Rc<[usize]> {
+        if let Some(known) = self.breaks.get(text) {
+            return known.clone();
+        }
+        let bytes = text.as_bytes();
+        let mut at: Vec<usize> = self.segmenter.segment_str(text).skip(1).collect();
+        // A figure stays with the unit after it, as in `3 เดือน`.
+        at.retain(|&i| {
+            let unit = i < bytes.len() && !bytes[i].is_ascii();
+            !(unit && i > 1 && bytes[i - 1] == b' ' && bytes[i - 2].is_ascii_digit())
+        });
+        for word in lang::together() {
+            for (from, _) in text.match_indices(word.as_str()) {
+                at.retain(|&i| i <= from || i >= from + word.len());
+            }
+        }
+        let at: Rc<[usize]> = at.into();
+        self.breaks.insert(text.to_owned(), at.clone());
+        at
     }
 
     /// `tracking` is extra pixels after each glyph. Figures share one width.
@@ -239,9 +271,30 @@ mod tests {
     #[test]
     fn every_character_the_interface_prints_has_a_glyph() {
         let t = Text::new();
-        for c in ('!'..='~').chain("−–×·%…≥’กขค".chars()) {
+        let words = lang::Lang::ALL.map(|l| l.source()).concat();
+        let shown = ('!'..='~').chain("−–×·%…≥’".chars()).chain(words.chars());
+        for c in shown.filter(|c| *c != '\n') {
             assert_ne!(t.font.charmap().map(c), 0, "no glyph for {c}");
         }
+    }
+
+    #[test]
+    fn thai_lines_end_between_words() {
+        let mut t = Text::new();
+        let mut words = |text: &str| -> Vec<String> {
+            let mut from = 0;
+            let ends = t.breaks(text);
+            let cut = |&to: &usize| text[std::mem::replace(&mut from, to)..to].trim().to_owned();
+            ends.iter().map(cut).collect()
+        };
+        assert_eq!(words("Roads, 3 days"), ["Roads,", "3", "days"]);
+        assert_eq!(words(""), [""; 0]);
+        lang::with(lang::Lang::Thai, || {
+            let text = "โรงพยาบาลดูแลคนได้มากกว่าคลินิก";
+            let cut = words(text);
+            assert_eq!(cut, ["โรงพยาบาล", "ดูแล", "คน", "ได้", "มากกว่า", "คลินิก"]);
+            assert_eq!(words("ภายใน 3 เดือน"), ["ภายใน", "3 เดือน"]);
+        });
     }
 
     #[test]

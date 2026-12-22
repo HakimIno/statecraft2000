@@ -120,7 +120,7 @@ pub fn icon_button(
 ) -> bool {
     let hit = ui.hit(id(name), r, true);
     ui.face(r, 5.0, hit, on);
-    ui.icon(icon, r.cx(), r.cy(), r.h * 0.55, theme::WHITE);
+    ui.icon(icon, r.cx(), r.cy(), r.h * 0.55, theme::on_face(on));
     ui.hint(r, hint);
     hit.clicked
 }
@@ -188,7 +188,7 @@ impl Column<'_> {
     /// A dated line: when, then what.
     pub fn entry(&mut self, when: &str, color: Color, text: &str) {
         let style = theme::BODY;
-        let side = 72.0;
+        let side = 80.0;
         let cy = self.y + style.size * style.leading / 2.0;
         self.ui
             .line(Align::Left, self.x, cy, theme::SMALL, theme::MUTED, when);
@@ -289,7 +289,7 @@ impl Column<'_> {
     }
 
     /// A slider, the figure it sets and the button that submits it.
-    pub fn setting(&mut self, name: &str, value: &mut u64, s: Setting) -> bool {
+    pub fn setting(&mut self, name: impl Hash + Copy, value: &mut u64, s: Setting) -> bool {
         self.y += 7.0;
         let track = Rect::new(self.x, self.y, self.w, 20.0);
         self.ui

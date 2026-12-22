@@ -1,5 +1,6 @@
 //! Warnings derived from the governor's own view. Presentation only: the
 //! simulation never reads them.
+use crate::lang::t;
 use game_core::{
     NationId, Tick,
     calendar::{TERM_END, TICKS_PER_DAY},
@@ -47,39 +48,29 @@ impl Warning {
 
     pub fn text(&self) -> String {
         match self {
-            Self::Crisis { months, left } => format!(
-                "Fiscal crisis for {months} month(s): pay obligations within {left} month(s) or the term ends."
-            ),
-            Self::LowCover { months } => format!(
-                "Treasury covers {months} month(s) of interest, upkeep and staff. Raise taxes or borrow."
-            ),
-            Self::UnmetHouseholds { households, reason } => match reason {
-                Some(r) => {
-                    let decision = Some(simulation::DeveloperDecision::Wait(*r));
-                    let (why, _) =
-                        crate::governor::zone_status(crate::governor::Kind::Homes, decision);
-                    format!("{households} households lack homes. {why}")
-                }
-                None => format!("{households} households lack homes."),
-            },
-            Self::FirmsWithoutLand => {
-                "Firms have demand but no land: zone shops or industry beside a road.".into()
+            Self::Crisis { months, left } => t!("warning.crisis", month = *months, n = *left),
+            Self::LowCover { months } => t!("warning.cover", n = *months),
+            Self::UnmetHouseholds { households, reason } => {
+                let unmet = t!("warning.unmet", n = *households);
+                let Some(r) = reason else { return unmet };
+                let decision = Some(simulation::DeveloperDecision::Wait(*r));
+                let (why, _) = crate::governor::zone_status(crate::governor::Kind::Homes, decision);
+                format!("{unmet} {why}")
             }
+            Self::FirmsWithoutLand => t!("warning.firms").into(),
             Self::Leaving {
                 residents,
                 to,
                 ahead,
             } => {
-                let gap = match ahead {
-                    0 => String::new(),
-                    ahead => format!(" Nation {} lives {ahead}% better.", to.get()),
-                };
-                format!(
-                    "{residents} more residents left for other nations than came in a year.{gap} \
-                     Lower income tax or add health care to keep them."
-                )
+                let mut text = t!("warning.leaving", n = *residents);
+                if *ahead > 0 {
+                    text += " ";
+                    text += &t!("warning.better", nation = to.get(), ahead = *ahead);
+                }
+                text + " " + t!("warning.keep")
             }
-            Self::TermEnding { days } => format!("The term ends in {days} days."),
+            Self::TermEnding { days } => t!("warning.ending", n = *days),
         }
     }
 }

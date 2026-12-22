@@ -9,6 +9,7 @@ mod governor;
 mod host;
 mod inspect;
 mod land;
+mod lang;
 mod material_maps;
 mod menu;
 mod models;
@@ -32,6 +33,7 @@ mod woods;
 use camera::Camera;
 use game_core::{NationId, grid::Cell};
 use host::{AiSeats, FeeChange, Live};
+use lang::Lang;
 use menu::Menu;
 use palette::Palette;
 use render::Renderer;
@@ -57,7 +59,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-const USAGE: &str = "usage: client [--menu] [--saves DIR] \
+const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
 [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile]\n\
 Without a development flag the client opens the start screen.";
@@ -126,6 +128,8 @@ struct Options {
     /// Open the start screen for the term scenario instead of a review or live session.
     menu: bool,
     saves: PathBuf,
+    /// Overrides the stored choice.
+    lang: Option<Lang>,
 }
 
 fn parse() -> Result<Options, Box<dyn Error>> {
@@ -148,6 +152,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         size: (1600, 900),
         menu: false,
         saves: PathBuf::from("saves"),
+        lang: None,
     };
     // Flags that choose a development mode instead of the start screen.
     let mut development = false;
@@ -176,6 +181,11 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         match arg.as_str() {
             "--menu" => force_menu = true,
             "--saves" => options.saves = next("save directory")?.into(),
+            "--lang" => {
+                let code = next("language")?;
+                let lang = Lang::from_code(&code).ok_or_else(|| format!("no language {code}"))?;
+                options.lang = Some(lang);
+            }
             "--permit-fee" => {
                 let nation =
                     NationId::new(next("nation ID")?.parse()?).ok_or("invalid nation ID")?;
@@ -274,6 +284,10 @@ fn main() -> ExitCode {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let options = parse()?;
+    // Captures and measurements do not depend on the player's choice.
+    let recorded = options.capture.is_some() || options.profile;
+    let stored = || lang::stored(&options.saves).filter(|_| !recorded);
+    lang::set(options.lang.or_else(stored).unwrap_or_default());
     if options.profile {
         return profile::run(options.change, options.size, options.no_assets);
     }
@@ -602,7 +616,7 @@ impl PanelData {
             }),
             summary: self.summary.as_ref(),
             rules: review.snapshot().permit_rules(),
-            selection: review.summary(),
+            lot: review.lot(),
             picture: review.picture(),
             report: self.report.as_ref(),
             slots: menu.map(Menu::slots),
@@ -1181,7 +1195,7 @@ impl App {
                     match menu.load(slot) {
                         Some(live) => self.begin(live),
                         None => {
-                            eprintln!("client: {}", menu.message().unwrap_or("load failed"));
+                            eprintln!("client: {}", menu.fault().unwrap_or("load failed"));
                             self.changed(false);
                         }
                     }
@@ -1190,6 +1204,13 @@ impl App {
                     self.follow = false;
                     self.review.select(None);
                     self.changed(true);
+                }
+                ui::Action::Speak(lang) => {
+                    let Some(menu) = &self.menu else { continue };
+                    if let Err(e) = menu.speak(lang) {
+                        eprintln!("client: the language was not stored: {e}");
+                    }
+                    self.changed(false);
                 }
                 ui::Action::OpenMenu => self.open_menu(),
                 ui::Action::MainMenu => self.main_menu(),
@@ -1228,7 +1249,7 @@ impl App {
         let Some(live) = &mut self.live else { return };
         let command = make(live.player());
         match live.submit(command) {
-            Ok(status) => println!("{}: {status:?}", tools::command_text(&command)),
+            Ok(status) => println!("{command:?}: {status:?}"),
             Err(e) => eprintln!("client: {e}"),
         }
     }

@@ -32,18 +32,6 @@ impl Tool {
         Tool::Hospital,
     ];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Tool::Road => "Road",
-            Tool::Zone => "Zone homes",
-            Tool::ZoneShops => "Zone shops",
-            Tool::ZoneIndustry => "Zone industry",
-            Tool::Unzone => "Unzone",
-            Tool::Clinic => "Clinic",
-            Tool::Hospital => "Hospital",
-        }
-    }
-
     /// Roads follow the longer side of the drag, one cell wide. Zones take
     /// the whole rectangle.
     pub fn area(self, start: Cell, end: Cell) -> Area {
@@ -100,47 +88,6 @@ impl Tool {
     }
 }
 
-/// One line for the request list.
-pub fn command_text(command: &Command) -> String {
-    let span = |min: Cell, max: Cell| {
-        let (a, b) = (min.coordinates(), max.coordinates());
-        let cells = Area::spanning(min, max).cells_len();
-        format!("({}, {})–({}, {}), {cells} cells", a.0, a.1, b.0, b.1)
-    };
-    match *command {
-        Command::SetPermitFee { fee_minor, .. } => format!("fee {fee_minor}"),
-        Command::ProposeHousing { cell, .. } => {
-            let (x, z) = cell.coordinates();
-            format!("housing at ({x}, {z})")
-        }
-        Command::BuildRoad { min, max, .. } => format!("road {}", span(min, max)),
-        Command::SetTaxRate { tax, rate_ppm, .. } => format!(
-            "{} tax {}",
-            crate::ui::tax_name(tax),
-            crate::ui::percent(rate_ppm)
-        ),
-        Command::Borrow { amount_minor, .. } => format!("borrow {amount_minor}"),
-        Command::Repay { amount_minor, .. } => format!("repay {amount_minor}"),
-        Command::ProposeWorkplace { cell, sector, .. } => {
-            let (x, z) = cell.coordinates();
-            format!("{} workplace at ({x}, {z})", crate::ui::sector_name(sector))
-        }
-        Command::BuildService { service, cell, .. } => {
-            let (x, z) = cell.coordinates();
-            format!("{} at ({x}, {z})", crate::ui::service_name(service))
-        }
-        Command::SetRelocationGrant { grant_minor, .. } => {
-            format!("relocation grant {grant_minor}")
-        }
-        Command::SetZone { min, max, zone, .. } => match zone {
-            Zone::Residential => format!("zone homes {}", span(min, max)),
-            Zone::Commercial => format!("zone shops {}", span(min, max)),
-            Zone::Industrial => format!("zone industry {}", span(min, max)),
-            Zone::Unzoned => format!("unzone {}", span(min, max)),
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,10 +113,6 @@ mod tests {
                 max: c(10, 30),
                 zone: Zone::Unzoned
             }
-        );
-        assert_eq!(
-            command_text(&Tool::Road.command(nation, road)),
-            "road (10, 10)–(10, 30), 21 cells"
         );
     }
 }

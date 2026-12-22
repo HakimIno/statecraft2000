@@ -30,6 +30,7 @@ and source link when a system acquires implementation details worth documenting.
 | Downtown models and shared textures | [Graphics](agents/GRAPHICS.md) | [Asset pack and validation](../assets/README.md) |
 | Client, UI, visuals, terrain and picking | [Graphics](agents/GRAPHICS.md) | [Phase 7 brief](PHASE_7.md), [review client](systems/client.md), [views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
 | Interface toolkit, screens, fonts and pictograms | [Graphics](agents/GRAPHICS.md) | [Interface](systems/client.md#interface), [decision](adr/0028-own-interface.md) |
+| Player-facing wording, translations, a new language | [Graphics](agents/GRAPHICS.md) | [Languages](systems/client.md#languages), [decision and word list](adr/0030-languages.md) |
 | Server, replication, session identity | [Network](agents/NETWORK.md) | [Network proof](systems/network.md), [commands](contracts/COMMANDS.md), [data](contracts/DATA_SCHEMA.md) |
 | Benchmarks and profiling | [Performance](agents/PERFORMANCE.md) | [Measurements](TESTING.md), [Phase 6.5 audit](PHASE_6_5.md) |
 | Invariants, regression and acceptance | [QA](agents/QA.md) | [Tests](TESTING.md), [roadmap](ROADMAP.md) |
@@ -69,3 +70,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0027 • Goals and rivals: a wider score, milestones and migration by living standard](adr/0027-goals-and-rivals.md)
 - [0028 • Our own interface toolkit instead of egui](adr/0028-own-interface.md)
 - [0029 • Drawn towns, and homes sized by land value](adr/0029-drawn-towns.md)
+- [0030 • The interface in several languages](adr/0030-languages.md)

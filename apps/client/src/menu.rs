@@ -2,6 +2,7 @@
 //! the sessions they start. No window or GPU state, so tests drive it directly.
 use crate::{
     host::{AiSeats, Live},
+    lang::{self, Lang, t},
     saves,
 };
 use game_core::{NationId, grid::Cell};
@@ -26,7 +27,14 @@ pub struct Menu {
     chosen: NationId,
     slots: Vec<saves::Slot>,
     /// The last refused load or failed save. The menu stays usable.
-    message: Option<String>,
+    fault: Option<Fault>,
+}
+
+/// A slot that could not be used, and the technical reason for logs.
+struct Fault {
+    slot: usize,
+    saving: bool,
+    reason: String,
 }
 
 impl Menu {
@@ -55,7 +63,7 @@ impl Menu {
             cards,
             chosen,
             slots: Vec::new(),
-            message: None,
+            fault: None,
         };
         menu.refresh();
         Ok(menu)
@@ -93,8 +101,23 @@ impl Menu {
         &self.slots
     }
 
-    pub fn message(&self) -> Option<&str> {
-        self.message.as_deref()
+    /// What the player reads about the last failure.
+    pub fn message(&self) -> Option<String> {
+        self.fault.as_ref().map(|f| match f.saving {
+            true => t!("slot.save_failed", number = f.slot),
+            false => t!("slot.load_failed", number = f.slot),
+        })
+    }
+
+    /// Why it failed, for logs.
+    pub fn fault(&self) -> Option<&str> {
+        self.fault.as_ref().map(|f| f.reason.as_str())
+    }
+
+    /// Change the language now and for later games.
+    pub fn speak(&self, lang: Lang) -> std::io::Result<()> {
+        lang::set(lang);
+        lang::store(&self.saves, lang)
     }
 
     /// Read the slot files again.
@@ -106,7 +129,7 @@ impl Menu {
     /// in the played session and in its baseline.
     pub fn new_game(&mut self) -> Live {
         let make = || Simulation::from_toml(&self.scenario, None).expect("validated scenario");
-        self.message = None;
+        self.fault = None;
         Live::start(make(), make(), self.chosen, AiSeats::Rivals)
     }
 
@@ -115,12 +138,16 @@ impl Menu {
         let path = saves::slot_path(&self.saves, slot);
         match Live::load(&self.scenario, &path, AiSeats::Rivals) {
             Ok(live) => {
-                self.message = None;
+                self.fault = None;
                 self.chosen = live.player();
                 Some(live)
             }
             Err(e) => {
-                self.message = Some(format!("Slot {slot} cannot be loaded: {e}"));
+                self.fault = Some(Fault {
+                    slot,
+                    saving: false,
+                    reason: e,
+                });
                 None
             }
         }
@@ -128,10 +155,11 @@ impl Menu {
 
     pub fn save(&mut self, live: &Live, slot: usize) -> Result<(), String> {
         let result = live.save(&saves::slot_path(&self.saves, slot));
-        self.message = result
-            .as_ref()
-            .err()
-            .map(|e| format!("Slot {slot} was not saved: {e}"));
+        self.fault = result.as_ref().err().map(|e| Fault {
+            slot,
+            saving: true,
+            reason: e.clone(),
+        });
         self.refresh();
         result
     }
@@ -181,6 +209,7 @@ mod tests {
         let mut menu = menu(dir.path());
         assert!(menu.load(2).is_none(), "an empty slot");
         assert!(menu.message().is_some_and(|m| m.contains("Slot 2")));
+        assert!(menu.fault().is_some_and(|r| r.contains("slot-2")));
         std::fs::write(saves::slot_path(dir.path(), 1), b"not a save").unwrap();
         menu.refresh();
         assert!(matches!(menu.slots()[0], Slot::Unreadable(_)));

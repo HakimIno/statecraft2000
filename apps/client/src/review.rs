@@ -146,9 +146,9 @@ impl Review {
     }
 
     /// The selection in a player's words.
-    pub fn summary(&self) -> Option<String> {
+    pub fn lot(&self) -> Option<inspect::Lot> {
         self.selected
-            .map(|cell| inspect::summary(self.snapshot(), cell))
+            .map(|cell| inspect::lot(self.snapshot(), cell))
     }
 }
 

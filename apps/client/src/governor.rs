@@ -1,5 +1,5 @@
 //! Read-only governor summaries derived from a snapshot. No gameplay rules live here.
-use crate::format::grouped;
+use crate::{format::grouped, lang::t};
 use game_core::{
     NationId, Tick,
     commands::{Rejection, Service, Tax},
@@ -27,17 +27,9 @@ pub enum Kind {
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Homes => "Homes",
-            Self::Shops => "Shops",
-            Self::Industry => "Industry",
-        }
-    }
-
-    /// What the demand counts.
-    pub fn unit(self) -> &'static str {
-        match self {
-            Self::Homes => "households",
-            Self::Shops | Self::Industry => "jobs",
+            Self::Homes => t!("zone.homes"),
+            Self::Shops => t!("zone.shops"),
+            Self::Industry => t!("zone.industry"),
         }
     }
 }
@@ -73,7 +65,7 @@ pub struct EconomySummary {
     pub wages: [u64; 2],
     pub balance: [u64; 2],
     pub workplaces: [usize; 2],
-    pub decisions: [String; 2],
+    pub decisions: [Option<DeveloperDecision>; 2],
     pub produced: u64,
     pub used: u64,
     pub imported: u64,
@@ -98,9 +90,10 @@ pub enum Access {
 /// One population milestone from the player's side.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GoalSummary {
+    /// As the scenario names it.
     pub name: String,
     pub residents: u64,
-    pub unlocks: Option<&'static str>,
+    pub unlocks: Option<Unlock>,
     pub reached_at: Option<Tick>,
 }
 
@@ -190,7 +183,7 @@ pub struct NationSummary {
     pub material_price_minor: u64,
     pub land_total: u32,
     pub land_buildable: u32,
-    pub decision: String,
+    pub decision: Option<DeveloperDecision>,
     /// Homes, then shops and industry when firms exist. Empty without private housing.
     pub demand: Vec<ZoneDemand>,
     /// Housing under construction, in request order.
@@ -239,7 +232,7 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
         material_price_minor: snapshot.material_price(nation),
         land_total: snapshot.map().counts(nation).map_or(0, |c| c.total),
         land_buildable: snapshot.map().counts(nation).map_or(0, |c| c.buildable),
-        decision: decision_text(snapshot.developer_decision(nation)),
+        decision: snapshot.developer_decision(nation),
         demand: demand_summary(snapshot, nation),
         projects: n
             .projects
@@ -261,7 +254,7 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
             .map(|g| GoalSummary {
                 name: g.name.to_owned(),
                 residents: g.residents,
-                unlocks: g.unlocks.map(unlock_name),
+                unlocks: g.unlocks,
                 reached_at: g.reached_at,
             })
             .collect(),
@@ -292,22 +285,8 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
         economy: economy_summary(snapshot, nation),
         works: snapshot.public_works_rules().map(|_| WorksSummary {
             project: n.public_project.map(|p| {
-                let label = match p.work {
-                    game_core::commands::Work::Road { min, max } => format!(
-                        "Road, {} cells",
-                        game_core::grid::Area::spanning(min, max).cells_len()
-                    ),
-                    game_core::commands::Work::Service { service, cell } => {
-                        let (x, z) = cell.coordinates();
-                        let name = match service {
-                            Service::Clinic => "Clinic",
-                            Service::Hospital => "Hospital",
-                        };
-                        format!("{name} at ({x}, {z})")
-                    }
-                };
                 (
-                    label,
+                    crate::ui::work_name(p.work),
                     tick.get().saturating_sub(p.started_at.get()),
                     p.finish_at.get() - p.started_at.get(),
                 )
@@ -321,13 +300,6 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
 
 fn count(n: &simulation::Nation, service: Service) -> usize {
     n.clinics.iter().filter(|c| c.service == service).count()
-}
-
-pub fn unlock_name(what: Unlock) -> &'static str {
-    match what {
-        Unlock::Hospital => "hospitals",
-        Unlock::RelocationGrant => "the relocation grant",
-    }
 }
 
 fn access(snapshot: &Snapshot, nation: NationId, what: Unlock, exists: bool) -> Access {
@@ -402,7 +374,7 @@ fn demand_summary(snapshot: &Snapshot, nation: NationId) -> Vec<ZoneDemand> {
         let (mut status, mut tone) = zone_status(kind, decision);
         // Firms share one limit: the other sector may hold every project.
         if under_way == 0 && decision == Some(DeveloperDecision::Wait(Rejection::AlreadyPending)) {
-            (status, tone) = ("Firms are busy with their other projects.", Tone::Idle);
+            (status, tone) = (t!("developer.elsewhere"), Tone::Idle);
         }
         ZoneDemand {
             kind,
@@ -446,57 +418,28 @@ fn demand_summary(snapshot: &Snapshot, nation: NationId) -> Vec<ZoneDemand> {
 pub fn zone_status(kind: Kind, decision: Option<DeveloperDecision>) -> (&'static str, Tone) {
     use Rejection::*;
     let Some(decision) = decision else {
-        return ("Not evaluated yet.", Tone::Idle);
+        return (t!("developer.unknown"), Tone::Idle);
     };
     let reason = match decision {
-        DeveloperDecision::Propose { .. } => {
-            return ("Starting a new building.", Tone::Building);
-        }
+        DeveloperDecision::Propose { .. } => return (t!("developer.starting"), Tone::Building),
         DeveloperDecision::Wait(reason) => reason,
     };
     match (reason, kind) {
-        (AlreadyPending, _) => ("Building as fast as developers can.", Tone::Building),
-        (Cooldown, _) => ("Between projects.", Tone::Building),
-        (NoDemand, Kind::Homes) => (
-            "No one is looking for a home. New jobs bring families.",
-            Tone::Idle,
-        ),
-        (NoDemand, Kind::Shops) => (
-            "Shop sales do not cover wages. Lower income tax to raise spending.",
-            Tone::Idle,
-        ),
-        (NoDemand, Kind::Industry) => (
-            "Material stock covers use. Industry waits for a shortage.",
-            Tone::Idle,
-        ),
-        (NoEligibleSite, Kind::Homes) => (
-            "No zoned lot on a road left. Zone more land for homes.",
-            Tone::Blocked,
-        ),
-        (NoEligibleSite, Kind::Shops) => (
-            "No zoned lot on a road left. Zone more land for shops.",
-            Tone::Blocked,
-        ),
-        (NoEligibleSite, Kind::Industry) => (
-            "No zoned lot on a road left. Zone more land for industry.",
-            Tone::Blocked,
-        ),
-        (BelowMargin, Kind::Homes) => (
-            "Homes would not sell for enough at this permit fee. Lower the fee, or zone homes near jobs and clinics.",
-            Tone::Blocked,
-        ),
-        (BelowMargin, Kind::Shops) => (
-            "Shops already have jobs waiting for workers. New homes bring families; a lower permit fee helps too.",
-            Tone::Blocked,
-        ),
-        (BelowMargin, _) => (
-            "New works would not pay: few workers are free, or the permit fee is too high.",
-            Tone::Blocked,
-        ),
-        (InsufficientWorkers, _) => ("Not enough free workers to build.", Tone::Blocked),
-        (InsufficientMaterials, _) => ("Not enough construction material.", Tone::Blocked),
-        (InsufficientFunds, _) => ("The developer is short of money.", Tone::Idle),
-        (TermEnded, _) => ("The term has ended.", Tone::Idle),
+        (AlreadyPending, _) => (t!("developer.busy"), Tone::Building),
+        (Cooldown, _) => (t!("developer.between"), Tone::Building),
+        (NoDemand, Kind::Homes) => (t!("developer.no_demand_homes"), Tone::Idle),
+        (NoDemand, Kind::Shops) => (t!("developer.no_demand_shops"), Tone::Idle),
+        (NoDemand, Kind::Industry) => (t!("developer.no_demand_industry"), Tone::Idle),
+        (NoEligibleSite, Kind::Homes) => (t!("developer.no_site_homes"), Tone::Blocked),
+        (NoEligibleSite, Kind::Shops) => (t!("developer.no_site_shops"), Tone::Blocked),
+        (NoEligibleSite, Kind::Industry) => (t!("developer.no_site_industry"), Tone::Blocked),
+        (BelowMargin, Kind::Homes) => (t!("developer.low_homes"), Tone::Blocked),
+        (BelowMargin, Kind::Shops) => (t!("developer.low_shops"), Tone::Blocked),
+        (BelowMargin, Kind::Industry) => (t!("developer.low_industry"), Tone::Blocked),
+        (InsufficientWorkers, _) => (t!("developer.no_workers"), Tone::Blocked),
+        (InsufficientMaterials, _) => (t!("developer.no_material"), Tone::Blocked),
+        (InsufficientFunds, _) => (t!("developer.no_money"), Tone::Idle),
+        (TermEnded, _) => (t!("developer.term_ended"), Tone::Idle),
         (other, _) => (rejection_text(other), Tone::Idle),
     }
 }
@@ -515,7 +458,7 @@ fn economy_summary(snapshot: &Snapshot, nation: NationId) -> Option<EconomySumma
         balance: [b.employers_minor, n.supplier_minor],
         workplaces: [count(Sector::Commerce), count(Sector::Industry)],
         decisions: [Sector::Commerce, Sector::Industry]
-            .map(|s| decision_text(snapshot.business_decision(nation, s))),
+            .map(|s| snapshot.business_decision(nation, s)),
         produced: m.produced,
         used: m.used,
         imported: m.imported,
@@ -565,58 +508,32 @@ fn budget_summary(snapshot: &Snapshot, nation: NationId) -> Option<BudgetSummary
     })
 }
 
-/// Plain-language reason for a refusal or a developer's wait.
+/// Plain-language reason for a refusal or a developer's wait, inside a sentence.
 pub fn rejection_text(reason: Rejection) -> &'static str {
     match reason {
-        Rejection::Unauthorized => "not authorized for this nation",
-        Rejection::InvalidSequence => "invalid request sequence",
-        Rejection::Duplicate => "duplicate request",
-        Rejection::Expired => "request arrived after its tick",
-        Rejection::TooFarAhead => "request scheduled too far ahead",
-        Rejection::FeeOutOfRange => "outside the allowed range",
-        Rejection::Unchanged => "nothing would change",
-        Rejection::AlreadyPending => "a change or project is already pending",
-        Rejection::Cooldown => "still in cooldown after the last change",
-        Rejection::InsufficientFunds => "not enough funds",
-        Rejection::NoDemand => "no unmet housing demand",
-        Rejection::NoEligibleSite => "not this nation's buildable land",
-        Rejection::Occupied => "site is occupied",
-        Rejection::InsufficientMaterials => "not enough materials",
-        Rejection::InsufficientWorkers => "not enough available workers",
-        Rejection::BelowMargin => "expected margin is below the investment threshold",
-        Rejection::Overflow => "value out of range",
-        Rejection::InvalidArea => "area too large for one command",
-        Rejection::NotConnected => "a new road must touch an existing road",
-        Rejection::DebtLimit => "debt would exceed the ceiling",
-        Rejection::FiscalCrisis => "no borrowing during a fiscal crisis",
-        Rejection::TermEnded => "the term ended in a fiscal crisis",
-        Rejection::Locked => "not unlocked yet: a population milestone opens it",
-    }
-}
-
-pub fn decision_text(decision: Option<DeveloperDecision>) -> String {
-    match decision {
-        None => "not evaluated yet".into(),
-        Some(DeveloperDecision::Wait(reason)) => {
-            let why = match reason {
-                Rejection::AlreadyPending => "already building a project",
-                Rejection::Cooldown => "cooling down after the last completion",
-                Rejection::NoEligibleSite => "no eligible site left",
-                other => rejection_text(other),
-            };
-            format!("waiting: {why}")
-        }
-        Some(DeveloperDecision::Propose {
-            cell,
-            margin_minor,
-            execute_at,
-        }) => {
-            let (x, z) = cell.coordinates();
-            format!(
-                "proposes ({x}, {z}), margin {margin_minor}, review at tick {}",
-                execute_at.get()
-            )
-        }
+        Rejection::Unauthorized => t!("reason.unauthorized"),
+        Rejection::InvalidSequence => t!("reason.sequence"),
+        Rejection::Duplicate => t!("reason.duplicate"),
+        Rejection::Expired => t!("reason.expired"),
+        Rejection::TooFarAhead => t!("reason.too_far"),
+        Rejection::FeeOutOfRange => t!("reason.out_of_range"),
+        Rejection::Unchanged => t!("reason.unchanged"),
+        Rejection::AlreadyPending => t!("reason.pending"),
+        Rejection::Cooldown => t!("reason.cooldown"),
+        Rejection::InsufficientFunds => t!("reason.funds"),
+        Rejection::NoDemand => t!("reason.no_demand"),
+        Rejection::NoEligibleSite => t!("reason.site"),
+        Rejection::Occupied => t!("reason.occupied"),
+        Rejection::InsufficientMaterials => t!("reason.materials"),
+        Rejection::InsufficientWorkers => t!("reason.workers"),
+        Rejection::BelowMargin => t!("reason.margin"),
+        Rejection::Overflow => t!("reason.overflow"),
+        Rejection::InvalidArea => t!("reason.area"),
+        Rejection::NotConnected => t!("reason.not_connected"),
+        Rejection::DebtLimit => t!("reason.debt_limit"),
+        Rejection::FiscalCrisis => t!("reason.crisis"),
+        Rejection::TermEnded => t!("reason.term_ended"),
+        Rejection::Locked => t!("reason.locked"),
     }
 }
 
@@ -625,19 +542,19 @@ pub fn compare(
     played: &NationSummary,
     baseline: &NationSummary,
 ) -> Vec<(&'static str, String, String)> {
-    let fee = |s: &NationSummary| s.active_fee_minor.map_or("none".into(), grouped);
+    let fee = |s: &NationSummary| s.active_fee_minor.map_or(t!("amount.none").into(), grouped);
     let row = |label, value: fn(&NationSummary) -> u64| {
         (label, grouped(value(played)), grouped(value(baseline)))
     };
     vec![
-        ("Active fee", fee(played), fee(baseline)),
-        row("Unmet households", |s| s.unmet_households.into()),
-        row("Housing slots", |s| s.housing_slots.into()),
-        row("Buildings completed", |s| s.buildings as u64),
-        row("Construction workers", |s| s.construction_jobs.into()),
-        row("Treasury", |s| s.treasury_minor),
-        row("Administration spent", |s| s.administration_minor),
-        ("Debt", debt(played), debt(baseline)),
+        (t!("compare.fee"), fee(played), fee(baseline)),
+        row(t!("compare.unmet"), |s| s.unmet_households.into()),
+        row(t!("compare.homes"), |s| s.housing_slots.into()),
+        row(t!("compare.completed"), |s| s.buildings as u64),
+        row(t!("compare.workers"), |s| s.construction_jobs.into()),
+        row(t!("compare.treasury"), |s| s.treasury_minor),
+        row(t!("compare.administration"), |s| s.administration_minor),
+        (t!("compare.debt"), debt(played), debt(baseline)),
     ]
 }
 
@@ -663,7 +580,7 @@ mod tests {
 
         assert_eq!(
             s[0].decision,
-            "waiting: expected margin is below the investment threshold"
+            Some(DeveloperDecision::Wait(Rejection::BelowMargin))
         );
         assert_eq!(
             s[1].pending_fee,
@@ -762,7 +679,7 @@ mod tests {
         };
         let s = run(simulation::TERM_SCENARIO, 300);
         assert_eq!(s.goals.len(), 3);
-        assert_eq!(s.goals[0].unlocks, Some("hospitals"));
+        assert_eq!(s.goals[0].unlocks, Some(Unlock::Hospital));
         assert_eq!(s.hospital, Access::Locked("Town".into(), 14_400));
         assert_eq!(s.grant_access, Access::Locked("City".into(), 18_000));
         assert_eq!(s.grant.unwrap().active_minor, 0);
@@ -790,11 +707,11 @@ mod tests {
     }
 
     #[test]
-    fn decision_text_without_an_evaluation() {
-        assert_eq!(decision_text(None), "not evaluated yet");
+    fn nothing_is_decided_before_an_evaluation() {
         let snapshot = Simulation::new(42).snapshot();
         let s = summarize(&snapshot, NationId::new(1).unwrap()).unwrap();
-        assert_eq!(s.decision, "not evaluated yet");
+        assert_eq!(s.decision, None);
+        assert_eq!(zone_status(Kind::Homes, None).0, "Not evaluated yet.");
         assert!(summarize(&snapshot, NationId::new(99).unwrap()).is_none());
     }
 }

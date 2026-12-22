@@ -1,5 +1,6 @@
 //! Text for people: grouped digits, dates instead of ticks and durations in
 //! days. Presentation only; nothing here is read back by the simulation.
+use crate::lang::{self, Arg, t};
 use game_core::{
     Tick,
     calendar::{Date, TICKS_PER_DAY},
@@ -28,58 +29,56 @@ pub fn signed(v: i128) -> String {
     }
 }
 
-/// The calendar date of a tick, as in the panel header.
+/// The calendar date of a tick: `30 Apr 2000`.
 pub fn date(tick: Tick) -> String {
-    Date::of(tick).to_string()
+    let (day, month, year) = calendar(tick, "month_short");
+    t!("date.short", day = day, month = month, year = year)
 }
 
 /// The same date spelled out: `30 April 2000`.
 pub fn long_date(tick: Tick) -> String {
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    let d = Date::of(tick);
-    format!("{} {} {}", d.day, MONTHS[usize::from(d.month) - 1], d.year)
+    let (day, month, year) = calendar(tick, "month");
+    t!("date.long", day = day, month = month, year = year)
 }
 
-/// A length of time in days, with one decimal only when it is not whole.
+fn calendar(tick: Tick, names: &str) -> (String, &'static str, String) {
+    let d = Date::of(tick);
+    let month = lang::find(&format!("{names}.{}", d.month)).unwrap_or_default();
+    (d.day.to_string(), month, d.year.to_string())
+}
+
+/// Days as a figure, with one decimal only when they are not whole.
+fn day_figure(ticks: u64) -> Arg {
+    match ticks % TICKS_PER_DAY {
+        0 => Arg::Number(ticks / TICKS_PER_DAY),
+        part => Arg::Text(format!(
+            "{}.{}",
+            grouped(ticks / TICKS_PER_DAY),
+            part * 10 / TICKS_PER_DAY
+        )),
+    }
+}
+
+/// A length of time: `180 days`.
 pub fn days(ticks: u64) -> String {
-    let (whole, tenths) = (ticks / TICKS_PER_DAY, ticks % TICKS_PER_DAY);
-    let number = if tenths == 0 {
-        grouped(whole)
-    } else {
-        format!("{}.{}", grouped(whole), tenths * 10 / TICKS_PER_DAY)
-    };
-    let unit = if ticks == TICKS_PER_DAY {
-        "day"
-    } else {
-        "days"
-    };
-    format!("{number} {unit}")
+    t!("time.days", n = day_figure(ticks))
+}
+
+/// How far along something is: `12.5 of 60 days`.
+pub fn progress(elapsed: u64, duration: u64) -> String {
+    t!(
+        "time.progress",
+        done = day_figure(elapsed),
+        n = day_figure(duration)
+    )
 }
 
 /// How long until `at`, from `now`: `today` or `in 3 days`.
 pub fn until(now: Tick, at: Tick) -> String {
     match at.get().saturating_sub(now.get()) {
-        0 => "today".into(),
-        left => format!("in {}", days(left)),
+        0 => t!("time.today").into(),
+        left => t!("time.later", time = days(left)),
     }
-}
-
-/// A scenario key such as `construction_material` as words.
-pub fn words(key: &str) -> String {
-    key.replace('_', " ")
 }
 
 #[cfg(test)]
@@ -108,8 +107,8 @@ mod tests {
 
     #[test]
     fn ticks_read_as_dates_and_days() {
-        assert_eq!(date(tick(0)), "2000-01-01");
-        assert_eq!(date(tick(36_500)), "2009-12-29");
+        assert_eq!(date(tick(0)), "1 Jan 2000");
+        assert_eq!(date(tick(36_500)), "29 Dec 2009");
         assert_eq!(long_date(tick(36_500)), "29 December 2009");
         assert_eq!(days(10), "1 day");
         assert_eq!(days(20), "2 days");
@@ -118,6 +117,11 @@ mod tests {
         assert_eq!(until(tick(100), tick(100)), "today");
         assert_eq!(until(tick(100), tick(400)), "in 30 days");
         assert_eq!(until(tick(500), tick(400)), "today");
-        assert_eq!(words("construction_material"), "construction material");
+        assert_eq!(progress(125, 600), "12.5 of 60 days");
+        lang::with(lang::Lang::Thai, || {
+            assert_eq!(date(tick(36_500)), "29 ธ.ค. 2009");
+            assert_eq!(long_date(tick(0)), "1 มกราคม 2000");
+            assert_eq!(until(tick(100), tick(400)), "อีก 30 วัน");
+        });
     }
 }

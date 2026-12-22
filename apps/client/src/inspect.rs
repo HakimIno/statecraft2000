@@ -1,13 +1,15 @@
 //! Parcel inspection text. Re-queried from each snapshot so a stale selection
 //! always reports current state.
-use crate::format::{date, days, grouped};
-use crate::governor::{Kind, zone_status};
+use crate::format::{date, progress};
+use crate::governor::{Kind, rejection_text, zone_status};
+use crate::lang::{self, Lang, t};
 use crate::portraits::Picture;
 use game_core::{
-    commands::{Sector, Service},
+    NationId, Tick,
+    commands::{Rejection, Sector, Service},
     grid::{Cell, CellUse},
 };
-use simulation::{DeveloperDecision, LandValue, Snapshot, StructureId, StructureState};
+use simulation::{DeveloperDecision, Snapshot, StructureId, StructureState};
 
 /// What stands on a parcel. None where nothing does, and for the few old
 /// offices that have no building model.
@@ -23,30 +25,39 @@ pub fn picture(snapshot: &Snapshot, cell: Cell) -> Option<Picture> {
     }
 }
 
-/// The parcel in a player's words, for the panel: its name, what stands there,
-/// then its zone and value. `describe` keeps the
+/// The parcel in a player's words, for the panel. `describe` keeps the
 /// technical record for logs and captures.
-pub fn summary(snapshot: &Snapshot, cell: Cell) -> String {
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Lot {
+    pub cell: Cell,
+    pub owner: NationId,
+    /// What stands there, then its zone and value.
+    pub facts: Vec<String>,
+}
+
+pub fn lot(snapshot: &Snapshot, cell: Cell) -> Lot {
     let view = snapshot.world_view();
-    let tick = view.tick().get();
     let parcel = view.parcel(cell);
     let owner = parcel.land.owner;
-    let (x, z) = cell.coordinates();
-    let mut lines = vec![format!("Lot ({x}, {z}) · Nation {}", owner.get())];
+    let mut facts = match parcel.occupant {
+        Some(s) => structure(&s, view.tick()),
+        None if matches!(parcel.planned, CellUse::Road | CellUse::RoadWorks) => Vec::new(),
+        None => vec![t!("lot.vacant").into()],
+    };
     if !parcel.land.buildable {
-        lines.push("Protected land: nothing can be built here".into());
+        facts.push(t!("lot.protected").into());
     }
     let (zone, kind) = match parcel.planned {
-        CellUse::Road => (Some("Road"), None),
-        CellUse::RoadWorks => (Some("Road under construction"), None),
-        CellUse::Residential => (Some("Zoned for homes"), Some(Kind::Homes)),
-        CellUse::Commercial => (Some("Zoned for shops"), Some(Kind::Shops)),
-        CellUse::Industrial => (Some("Zoned for industry"), Some(Kind::Industry)),
+        CellUse::Road => (Some(t!("lot.road")), None),
+        CellUse::RoadWorks => (Some(t!("lot.road_works")), None),
+        CellUse::Residential => (Some(t!("lot.homes_zone")), Some(Kind::Homes)),
+        CellUse::Commercial => (Some(t!("lot.shops_zone")), Some(Kind::Shops)),
+        CellUse::Industrial => (Some(t!("lot.industry_zone")), Some(Kind::Industry)),
         CellUse::Unzoned => (None, None),
     };
     if let Some(zone) = zone {
-        lines.push(if kind.is_some() && !parcel.reachable {
-            format!("{zone}, but no road touches it: developers skip it")
+        facts.push(if kind.is_some() && !parcel.reachable {
+            t!("lot.no_road", zone = zone)
         } else {
             zone.into()
         });
@@ -56,95 +67,89 @@ pub fn summary(snapshot: &Snapshot, cell: Cell) -> String {
         && matches!(parcel.planned, CellUse::Residential | CellUse::Unzoned)
         && let Some(v) = snapshot.land_value(cell)
     {
-        lines.push(land_value(&v));
+        facts.push(t!("lot.value", percent = v.value_ppm / 10_000));
+        facts.push(t!("lot.jobs_near", n = v.jobs));
+        if v.clinic {
+            facts.push(t!("lot.clinic_near").into());
+        }
+        if v.industry {
+            facts.push(t!("lot.industry_near").into());
+        }
         if let (None, Some(kind)) = (parcel.occupant, snapshot.housing_at(cell)) {
-            lines.push(format!("Suits a building of {} homes", kind.slots));
+            facts.push(t!("lot.suits", n = kind.slots));
         }
     }
-    let Some(s) = parcel.occupant else {
-        if !matches!(parcel.planned, CellUse::Road | CellUse::RoadWorks) {
-            lines.insert(1, "Vacant".into());
-        }
-        if let Some(kind) = kind
-            && parcel.reachable
-        {
-            let decision = match kind {
-                Kind::Homes => snapshot.developer_decision(owner),
-                Kind::Shops => snapshot.business_decision(owner, Sector::Commerce),
-                Kind::Industry => snapshot.business_decision(owner, Sector::Industry),
-            };
-            lines.push(zone_status(kind, decision).0.into());
-        }
-        return lines.join("\n");
-    };
-    let opening = matches!(s.id, StructureId::Opening(_));
-    let state = match s.state {
+    if let (None, Some(kind), true) = (parcel.occupant, kind, parcel.reachable) {
+        let decision = match kind {
+            Kind::Homes => snapshot.developer_decision(owner),
+            Kind::Shops => snapshot.business_decision(owner, Sector::Commerce),
+            Kind::Industry => snapshot.business_decision(owner, Sector::Industry),
+        };
+        facts.push(zone_status(kind, decision).0.into());
+    }
+    Lot { cell, owner, facts }
+}
+
+/// What a building is, then its crew or its age.
+fn structure(s: &simulation::Structure, now: Tick) -> Vec<String> {
+    let opened = |at: Tick| t!("lot.opened", date = date(at));
+    match s.state {
         StructureState::UnderConstruction {
             started_at,
             finish_at,
             workers,
-        } => format!(
-            "Under construction: {} of {} · {workers} workers",
-            days(tick.saturating_sub(started_at.get())),
-            days(finish_at.get() - started_at.get())
-        ),
-        StructureState::Completed { slots, .. } if opening => {
-            format!("Homes for {slots} households · opening town")
+        } => {
+            let done = now.get().saturating_sub(started_at.get());
+            let progress = progress(done, finish_at.get() - started_at.get());
+            vec![
+                t!("lot.building", progress = progress),
+                t!("lot.crew", n = workers),
+            ]
         }
         StructureState::Completed {
             completed_at,
             slots,
-        } => format!(
-            "Homes for {slots} households · built {}",
-            date(completed_at)
-        ),
-        StructureState::Workplace { jobs } => format!("Workplace with {jobs} jobs · opening town"),
+        } => vec![
+            t!("lot.homes", n = slots),
+            match s.id {
+                StructureId::Opening(_) => t!("lot.from_start").into(),
+                StructureId::Request(_) => t!("lot.built", date = date(completed_at)),
+            },
+        ],
+        StructureState::Workplace { jobs } => {
+            vec![t!("lot.workplace", n = jobs), t!("lot.from_start").into()]
+        }
         StructureState::Firm {
             sector,
             completed_at,
             jobs,
-        } => format!(
-            "{} with {jobs} jobs · opened {}",
+        } => vec![
             match sector {
-                Sector::Commerce => "Shops",
-                Sector::Industry => "Industry",
+                Sector::Commerce => t!("lot.shops", n = jobs),
+                Sector::Industry => t!("lot.industry", n = jobs),
             },
-            date(completed_at)
-        ),
+            opened(completed_at),
+        ],
         StructureState::Clinic {
             service,
             completed_at,
             capacity,
-        } => format!(
-            "{} serving {} residents · opened {}",
+        } => vec![
             match service {
-                Service::Clinic => "Clinic",
-                Service::Hospital => "Hospital",
+                Service::Clinic => t!("lot.clinic", n = capacity),
+                Service::Hospital => t!("lot.hospital", n = capacity),
             },
-            grouped(u64::from(capacity)),
-            date(completed_at)
-        ),
-    };
-    lines.insert(1, state);
-    lines.join("\n")
+            opened(completed_at),
+        ],
+    }
 }
 
-fn land_value(v: &LandValue) -> String {
-    let mut text = format!(
-        "Land value for homes {}% · {} jobs within reach",
-        v.value_ppm / 10_000,
-        grouped(u64::from(v.jobs))
-    );
-    if v.clinic {
-        text.push_str(" · clinic nearby");
-    }
-    if v.industry {
-        text.push_str(" · beside industry");
-    }
-    text
-}
-
+/// One line for logs and captures, always in English.
 pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
+    lang::with(Lang::English, || technical(snapshot, cell))
+}
+
+fn technical(snapshot: &Snapshot, cell: Cell) -> String {
     let view = snapshot.world_view();
     let tick = view.tick().get();
     let parcel = view.parcel(cell);
@@ -207,7 +212,10 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
                     jobs,
                 } => format!(
                     " | {} workplace opened at tick {} | {jobs} jobs | {id}",
-                    crate::ui::sector_name(sector),
+                    match sector {
+                        Sector::Commerce => "commerce",
+                        Sector::Industry => "industry",
+                    },
                     completed_at.get()
                 ),
                 StructureState::Clinic {
@@ -216,7 +224,10 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
                     capacity,
                 } => format!(
                     " | {} opened at tick {} | serves {capacity} residents | {id}",
-                    crate::ui::service_name(service),
+                    match service {
+                        Service::Clinic => "clinic",
+                        Service::Hospital => "hospital",
+                    },
                     completed_at.get()
                 ),
             });
@@ -231,8 +242,13 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
             text.push_str(&format!(" | developer proposes ({px}, {pz})"));
         }
         Some(DeveloperDecision::Wait(reason)) => {
-            let decision = crate::governor::decision_text(Some(DeveloperDecision::Wait(reason)));
-            text.push_str(&format!(" | developer {decision}"));
+            let why = match reason {
+                Rejection::AlreadyPending => "already building a project",
+                Rejection::Cooldown => "cooling down after the last completion",
+                Rejection::NoEligibleSite => "no eligible site left",
+                other => rejection_text(other),
+            };
+            text.push_str(&format!(" | developer waiting: {why}"));
         }
         None => {}
     }
@@ -251,12 +267,12 @@ mod tests {
             .snapshot();
         // An open lot in nation 1's town, and open country far from any job.
         for (x, z, homes) in [(84, 84, 20), (200, 200, 2)] {
-            let text = summary(&s, Cell::new(x, z).unwrap());
+            let facts = lot(&s, Cell::new(x, z).unwrap()).facts;
             let line = format!("Suits a building of {homes} homes");
-            assert!(text.contains(&line), "{text}");
+            assert!(facts.contains(&line), "{facts:?}");
         }
         // A street suits none.
-        let street = summary(&s, Cell::new(80, 98).unwrap());
-        assert!(!street.contains("Suits"), "{street}");
+        let street = lot(&s, Cell::new(80, 98).unwrap()).facts;
+        assert_eq!(street, ["Road"]);
     }
 }

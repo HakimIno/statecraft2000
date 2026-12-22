@@ -1,0 +1,471 @@
+# What the player reads, in English. Every other language has the same keys.
+#
+# {name} is filled in by the game. Keep each one, in any order.
+# An entry with `one` and `other` picks by {n}. A language whose words do not
+# change with a number needs only a plain sentence.
+# Short, whole sentences. One word for one thing: see docs/adr/0030-languages.md.
+
+[terms]
+# Words that never break across two lines, for scripts without spaces.
+together = []
+
+[start]
+about = "Govern one nation from the start of 2000 to the start of 2021."
+rivals = "AI governors run the other three under the same rules"
+new_game = "New game"
+start = "Start as nation {nation}"
+load_heading = "Load"
+load = "Load"
+controls = "Move with WASD or the arrows, turn with Q and E, tilt with Page Up and Page Down, zoom with the wheel. Drag to pan; drag with the right button to turn."
+language = "Language · ภาษา"
+quit = "Quit"
+
+[menu]
+open = "Game menu (Esc)"
+paused = "Paused"
+note = "Progress since the last save is lost on leaving."
+resume = "Resume"
+save_heading = "Save"
+save = "Save"
+main = "Main menu"
+
+[slot]
+empty = "Slot {number}: empty"
+saved = "Slot {number}: nation {nation}, {date}"
+unreadable = "Slot {number}: unreadable"
+damaged = "The file is damaged or comes from another version of the game."
+load_failed = "Slot {number} cannot be loaded. The file is damaged or comes from another version of the game."
+save_failed = "Slot {number} was not saved. Check that the disk has room and can be written to."
+
+[nation]
+name = "Nation {nation}"
+you = "Nation {nation} (you)"
+standing = "{points} points, {place} of {total}"
+label = "{points} points, {place}"
+hint = "Your score and rank. Every nation starts at 50 points."
+
+[page]
+treasury = "Treasury"
+housing = "Housing"
+economy = "Economy"
+people = "People"
+works = "Works"
+rivals = "Rivals"
+records = "Records"
+treasury_note = "Taxes, spending and debt."
+housing_note = "Homes, building sites and the permit fee."
+economy_note = "Shops, industry and construction material."
+people_note = "Who lives here, and who comes and goes."
+works_note = "Roads, clinics and hospitals."
+rivals_note = "How the nations compare."
+records_note = "Your orders and what followed."
+open = "Open {page}"
+close = "Close (Esc)"
+
+[bar]
+treasury = "Treasury"
+people = "People"
+material = "Material"
+health = "Health"
+balance_hint = "Money in the treasury"
+result_hint = "Last month's result"
+residents_hint = "Residents"
+homeless_hint = "Households without a home"
+idle_hint = "Workers without a job"
+material_hint = "Construction material in stock, at {price} a unit"
+health_hint = "Residents covered by health care"
+
+[clock]
+resume = "Resume (Space)"
+pause = "Pause (Space)"
+key = "Key {key}"
+term = "How much of the term, 2000 to 2021, has passed"
+paused = "Paused. You can still build and set policy."
+
+[date]
+long = "{day} {month} {year}"
+short = "{day} {month} {year}"
+
+[month]
+1 = "January"
+2 = "February"
+3 = "March"
+4 = "April"
+5 = "May"
+6 = "June"
+7 = "July"
+8 = "August"
+9 = "September"
+10 = "October"
+11 = "November"
+12 = "December"
+
+[month_short]
+1 = "Jan"
+2 = "Feb"
+3 = "Mar"
+4 = "Apr"
+5 = "May"
+6 = "Jun"
+7 = "Jul"
+8 = "Aug"
+9 = "Sep"
+10 = "Oct"
+11 = "Nov"
+12 = "Dec"
+
+[time]
+days = { one = "{n} day", other = "{n} days" }
+months = { one = "{n} month", other = "{n} months" }
+progress = "{done} of {n} days"
+today = "today"
+later = "in {time}"
+
+[goal]
+heading = "Goals"
+progress = "{have} of {residents} residents"
+unlocks = "{goal} unlocks {what}."
+reached = "reached {date}"
+reached_notice = "Milestone reached: {goal}."
+reached_unlocks = "Milestone reached: {goal}. It unlocks {what}."
+locked = "Locked until {goal}: {residents} residents."
+unlocks_note = "Unlocks {what}."
+
+[milestone]
+town = "Town"
+city = "City"
+metropolis = "Metropolis"
+
+[unlock]
+hospital = "hospitals"
+grant = "the relocation grant"
+
+[material]
+construction_material = "Construction material"
+
+[zone]
+homes = "Homes"
+shops = "Shops"
+industry = "Industry"
+status = "{zone}: {status}"
+
+[tool]
+select = "Select"
+road = "Road"
+homes = "Zone homes"
+shops = "Zone shops"
+industry = "Zone industry"
+unzone = "Clear zones"
+unzone_tile = "Clear"
+clinic = "Clinic"
+hospital = "Hospital"
+value = "Land value map"
+value_tile = "Value"
+select_note = "Click a lot to inspect it."
+road_note = "Drag a straight line. It must touch an existing road."
+homes_note = "Drag a rectangle. Homes need a zoned lot on a road."
+shops_note = "Drag a rectangle. Shops need a zoned lot on a road."
+industry_note = "Drag a rectangle beside a road, away from homes."
+unzone_note = "Drag a rectangle to clear its zones."
+clinic_note = "Click one lot. A clinic lowers deaths and lifts homes nearby."
+hospital_note = "Click one lot. A hospital covers many more residents."
+value_note = "Homes are worth more near jobs and clinics, less beside industry."
+service_cost = "{cost}, {time}\nStaff {staff} a month for {residents} residents"
+road_cost = "{cost} and {time} a cell"
+cell_cost = "{cost} a cell"
+zone_cost = "{cost} a change"
+
+[demand]
+homes = { one = "{n} household wants a home", other = "{n} households want a home" }
+jobs = { one = "Room for {n} more job", other = "Room for {n} more jobs" }
+under_way = "{demand}, {building} under way"
+
+[developer]
+unknown = "Not evaluated yet."
+starting = "Starting a new building."
+busy = "Building as fast as developers can."
+between = "Between projects."
+elsewhere = "Firms are busy with their other projects."
+no_demand_homes = "No one is looking for a home. New jobs bring families."
+no_demand_shops = "Shop sales do not cover wages. Lower income tax to raise spending."
+no_demand_industry = "Material stock covers use. Industry waits for a shortage."
+no_site_homes = "No zoned lot on a road left. Zone more land for homes."
+no_site_shops = "No zoned lot on a road left. Zone more land for shops."
+no_site_industry = "No zoned lot on a road left. Zone more land for industry."
+low_homes = "Homes would not sell for enough at this permit fee. Lower the fee, or zone homes near jobs and clinics."
+low_shops = "Shops already have jobs waiting for workers. New homes bring families; a lower permit fee helps too."
+low_industry = "New factories would not pay: few workers are free, or the permit fee is too high."
+no_workers = "Not enough free workers to build."
+no_material = "Not enough construction material."
+no_money = "The developer is short of money."
+term_ended = "The term has ended."
+
+[reason]
+unauthorized = "not authorized for this nation"
+sequence = "invalid request sequence"
+duplicate = "duplicate request"
+expired = "the order came too late"
+too_far = "scheduled too far ahead"
+out_of_range = "outside the allowed range"
+unchanged = "nothing would change"
+pending = "a change or project is already pending"
+cooldown = "too soon after the last change"
+funds = "not enough funds"
+no_demand = "no unmet housing demand"
+site = "not this nation's buildable land"
+occupied = "something already stands there"
+materials = "not enough materials"
+workers = "not enough available workers"
+margin = "expected margin is below the investment threshold"
+overflow = "value out of range"
+area = "area too large for one command"
+not_connected = "a new road must touch an existing road"
+debt_limit = "debt would exceed the limit"
+crisis = "no borrowing during a fiscal crisis"
+term_ended = "the term ended in a fiscal crisis"
+locked = "not unlocked yet: a population milestone opens it"
+
+[warning]
+crisis = { one = "Fiscal crisis, month {month}. Pay what is due within {n} month or the term ends.", other = "Fiscal crisis, month {month}. Pay what is due within {n} months or the term ends." }
+cover = { one = "The treasury covers {n} month of interest, upkeep and staff. Raise taxes or borrow.", other = "The treasury covers {n} months of interest, upkeep and staff. Raise taxes or borrow." }
+unmet = { one = "{n} household lacks a home.", other = "{n} households lack homes." }
+firms = "Firms want to grow but have no land. Zone shops or industry beside a road."
+leaving = { one = "{n} more resident left for other nations than came in a year.", other = "{n} more residents left for other nations than came in a year." }
+better = "Nation {nation} lives {ahead}% better."
+keep = "Lower income tax or add health care to keep them."
+ending = { one = "The term ends in {n} day.", other = "The term ends in {n} days." }
+
+[lot]
+title = "Lot ({x}, {z})"
+heading = "Lot"
+place = "Nation {nation} · ({x}, {z})"
+protected = "Protected land. Nothing can be built here."
+vacant = "Vacant"
+road = "Road"
+road_works = "Road under construction"
+homes_zone = "Zoned for homes"
+shops_zone = "Zoned for shops"
+industry_zone = "Zoned for industry"
+no_road = "{zone}, but no road touches it, so developers skip it"
+value = "Land value for homes {percent}%"
+jobs_near = { one = "{n} job within reach", other = "{n} jobs within reach" }
+clinic_near = "Clinic nearby"
+industry_near = "Beside industry"
+suits = "Suits a building of {n} homes"
+building = "Under construction: {progress}"
+crew = { one = "{n} worker", other = "{n} workers" }
+homes = "Homes for {n} households"
+from_start = "Here since the start"
+built = "Built {date}"
+opened = "Opened {date}"
+workplace = "Workplace with {n} jobs"
+shops = "Shops with {n} jobs"
+industry = "Factory with {n} jobs"
+clinic = "Clinic serving {n} residents"
+hospital = "Hospital serving {n} residents"
+follow = "Keep in view"
+unfollow = "Stop following"
+
+[tax]
+income = "Income tax"
+property = "Property tax"
+
+[amount]
+of = "{part} of {whole}"
+none = "none"
+
+[change]
+now = "Now"
+from = "From {date}"
+from_soon = "From {date} ({when})"
+pending = "A change is already pending."
+wait = "Next change allowed {date}."
+cost = "Cost per change"
+
+[treasury]
+balance = "Balance"
+administration = "Administration spent"
+ended = "The term ended {date} after {n} months of unpaid bills."
+crisis = "Fiscal crisis: month {month} of {limit}. Raise revenue or cut costs."
+gain = "Last month brought in more than it cost"
+loss = "Last month cost more than it brought in"
+even = "Last month broke even"
+result = "Monthly result"
+income = "Income"
+spending = "Spending"
+upkeep = "Road upkeep"
+staff = "Clinic and hospital staff"
+interest = "Interest"
+grants = "Relocation grants"
+rates = "Tax rates"
+set_rate = "Set rate"
+debt = "Debt"
+owed = "Owed, of the limit"
+borrow = "Borrow"
+repay = "Repay"
+term = "Over the term"
+
+[housing]
+households = "Households"
+homes = "Homes"
+without = "Without a home"
+completed = "Buildings completed"
+under_way = "Under construction"
+site_hint = "{workers} workers, {wages} wages held, {material} material units"
+watch = "Watch the newest site"
+fee = "Permit fee"
+set_fee = "Set fee"
+range = "Allowed range"
+delay = "Takes effect after"
+cooldown = "Wait between changes"
+
+[people]
+total = { one = "{n} resident", other = "{n} residents" }
+children = "Children"
+adults = "Adults"
+seniors = "Seniors"
+work = "Work"
+workers = "Workers"
+regular = "Regular jobs"
+construction = "Construction jobs"
+idle = "Without work"
+since = "Since the start"
+came = "Came"
+went = "Went"
+births = "Births, deaths"
+nations = "Other nations"
+abroad = "Beyond the map"
+
+[grant]
+heading = "Relocation grant"
+about = "Paid to each household that moves here from another nation."
+set = "Set grant"
+paid = "Paid last month"
+
+[economy]
+last_month = "Last month"
+sales = "Sales"
+wages = "Wages"
+balance = "Balance"
+built = "Workplaces built"
+households = "Households"
+wages_received = "Wages received"
+rent = "Rent to developers"
+price = "Price"
+stock = "In stock"
+lasts = "Stock lasts"
+unused = "no recent use"
+made = "Made"
+used = "Used"
+imported = "Imported"
+exported = "Exported"
+prices = "Prices abroad"
+land = "Land"
+buildable = "Buildable cells"
+
+[works]
+busy = "The public crew is at work"
+free = "The public crew is free"
+pick = "Pick a road, a clinic or a hospital below."
+health = "Health"
+covered = "Residents covered"
+clinics = "Clinics"
+hospitals = "Hospitals"
+costs = "Costs"
+road = { one = "Road, {n} cell", other = "Road, {n} cells" }
+clinic = "Clinic at ({x}, {z})"
+hospital = "Hospital at ({x}, {z})"
+
+[score]
+homes = "Homes"
+jobs = "Jobs"
+income = "Income"
+finances = "Finances"
+points = "Points"
+people = "People"
+living = "Living"
+moved = "Moved"
+rank = "Rank"
+
+[rivals]
+standing = "{place} of {total} with {points} points"
+par = "Every nation started at 50 points."
+standings = "Standings"
+row = "{rank}. Nation {nation}"
+hint = "Living is monthly pay after tax per household, raised by health care and the grant. Households move to the nation where it is highest. Moved is those who came from other nations less those who left for them, over 12 months."
+milestones = "Milestones"
+
+[records]
+orders = "Orders"
+none = "None yet. Orders you give appear here with their answer."
+line = "{order}: {answer}"
+events = "Recent events"
+baseline = "If you had changed nothing"
+yours = "Yours"
+unchanged = "Unchanged"
+
+[compare]
+fee = "Active fee"
+unmet = "Unmet households"
+homes = "Homes"
+completed = "Buildings completed"
+workers = "Construction workers"
+treasury = "Treasury"
+administration = "Administration spent"
+debt = "Debt"
+
+[order]
+area = { one = "({x1}, {z1})–({x2}, {z2}), {n} cell", other = "({x1}, {z1})–({x2}, {z2}), {n} cells" }
+fee = "Permit fee {amount}"
+homes = "Homes at ({x}, {z})"
+shops = "Shops at ({x}, {z})"
+industry = "Factory at ({x}, {z})"
+road = "Road {area}"
+tax = "{tax} {rate}"
+borrow = "Borrow {amount}"
+repay = "Repay {amount}"
+grant = "Relocation grant {amount}"
+zone_homes = "Zone homes {area}"
+zone_shops = "Zone shops {area}"
+zone_industry = "Zone industry {area}"
+unzone = "Clear zones {area}"
+
+[answer]
+queued = "queued for {date}"
+accepted = "accepted {date}"
+refused = "refused, {why}"
+
+[event]
+administration = "Paid {amount} for administration"
+scheduled = "{what} {value} from {date}"
+active = "{what} now {value}"
+homes_started = { one = "Homes started at ({x}, {z}) with {n} worker", other = "Homes started at ({x}, {z}) with {n} workers" }
+homes_completed = { one = "{n} home finished at ({x}, {z})", other = "{n} homes finished at ({x}, {z})" }
+homes_wanted = { one = "{homes}. {n} household still lacks one.", other = "{homes}. {n} households still lack one." }
+road_built = { one = "Road built, {n} cell", other = "Road built, {n} cells" }
+shops_started = "Shops started, due {date}"
+industry_started = "Factory started, due {date}"
+shops_opened = { one = "Shops opened with {n} job", other = "Shops opened with {n} jobs" }
+industry_opened = { one = "Factory opened with {n} job", other = "Factory opened with {n} jobs" }
+imported = "Imported {units} units of material from nation {nation} for {amount}"
+works_started = "{work} started, due {date}"
+works_completed = "{work} finished"
+borrowed = "Borrowed {amount}. Debt is now {debt}."
+repaid = "Repaid {amount}. Debt is now {debt}."
+zoned_homes = { one = "Zoned {n} cell for homes", other = "Zoned {n} cells for homes" }
+zoned_shops = { one = "Zoned {n} cell for shops", other = "Zoned {n} cells for shops" }
+zoned_industry = { one = "Zoned {n} cell for industry", other = "Zoned {n} cells for industry" }
+unzoned = { one = "Cleared the zone of {n} cell", other = "Cleared the zones of {n} cells" }
+
+[report]
+over = "The term is over"
+finished = "Your nation finished {place}"
+ended_on = "The term ended on {date}."
+with_goal = "{name}, {goal}"
+ended_early = "{name}, ended {date}"
+over_term = "Nation {nation} over the term"
+start = "Start"
+end = "End"
+residents = "Residents went from {start} to {end}. {came} came from other nations and {left} left for them."
+lead = "Furthest ahead: {what}, by {points} points."
+gap = "Furthest behind: {what}, by {points} points."

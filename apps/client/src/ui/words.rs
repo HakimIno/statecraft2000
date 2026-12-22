@@ -3,30 +3,32 @@ use crate::{
     format::{date, grouped},
     governor,
     host::{PlayerRequest, Status},
+    lang::{self, Lang, t},
     saves::Slot,
+    tools,
 };
-use game_core::commands::{Fact, Service, Tax};
+use game_core::{
+    commands::{Fact, Sector, Service, Tax, Work, Zone},
+    grid::{Area, Cell},
+    view::Component,
+};
+use simulation::Unlock;
 
 pub fn fact_text(fact: &Fact) -> String {
+    let money = |v: u64| grouped(v);
     match *fact {
         Fact::AdministrationPaid { amount_minor } => {
-            format!("administration paid {}", grouped(amount_minor))
+            t!("event.administration", amount = amount_minor)
         }
         Fact::PermitFeeScheduled {
             new_minor,
             effective_at,
             ..
-        } => format!(
-            "fee {} scheduled from {}",
-            grouped(new_minor),
-            date(effective_at)
-        ),
-        Fact::PermitFeeActivated { new_minor, .. } => {
-            format!("fee {} active", grouped(new_minor))
-        }
+        } => scheduled(t!("housing.fee"), money(new_minor), date(effective_at)),
+        Fact::PermitFeeActivated { new_minor, .. } => active(t!("housing.fee"), money(new_minor)),
         Fact::HousingStarted { cell, workers, .. } => {
             let (x, z) = cell.coordinates();
-            format!("housing started at ({x}, {z}), {workers} workers")
+            t!("event.homes_started", x = x, z = z, n = workers)
         }
         Fact::HousingCompleted {
             cell,
@@ -35,105 +37,194 @@ pub fn fact_text(fact: &Fact) -> String {
             ..
         } => {
             let (x, z) = cell.coordinates();
-            format!(
-                "housing completed at ({x}, {z}), +{slots} slots, unmet {}",
-                grouped(u64::from(unmet_households))
-            )
+            let homes = t!("event.homes_completed", x = x, z = z, n = slots);
+            match unmet_households {
+                0 => homes,
+                n => t!("event.homes_wanted", homes = homes, n = n),
+            }
         }
-        Fact::RoadBuilt { cells, .. } => format!("road built, {cells} cells"),
+        Fact::RoadBuilt { cells, .. } => t!("event.road_built", n = cells),
         Fact::WorkplaceStarted {
             sector, finish_at, ..
-        } => format!(
-            "{} workplace started, due {}",
-            sector_name(sector),
-            date(finish_at)
-        ),
-        Fact::WorkplaceCompleted { sector, jobs, .. } => {
-            format!("{} workplace opened, +{jobs} jobs", sector_name(sector))
-        }
+        } => match sector {
+            Sector::Commerce => t!("event.shops_started", date = date(finish_at)),
+            Sector::Industry => t!("event.industry_started", date = date(finish_at)),
+        },
+        Fact::WorkplaceCompleted { sector, jobs, .. } => match sector {
+            Sector::Commerce => t!("event.shops_opened", n = jobs),
+            Sector::Industry => t!("event.industry_opened", n = jobs),
+        },
         Fact::MaterialImported {
             from,
             units,
             amount_minor,
-        } => format!(
-            "imported {} units from nation {} for {}",
-            grouped(u64::from(units)),
-            from.get(),
-            grouped(amount_minor)
+        } => t!(
+            "event.imported",
+            units = units,
+            nation = from.get(),
+            amount = amount_minor
         ),
         Fact::WorksStarted {
             work, finish_at, ..
-        } => format!("{} started, due {}", work_name(work), date(finish_at)),
-        Fact::WorksCompleted { work, .. } => format!("{} completed", work_name(work)),
+        } => t!(
+            "event.works_started",
+            work = work_name(work),
+            date = date(finish_at)
+        ),
+        Fact::WorksCompleted { work, .. } => t!("event.works_completed", work = work_name(work)),
         Fact::TaxRateScheduled {
             tax,
             new_ppm,
             effective_at,
             ..
-        } => format!(
-            "{} tax {} scheduled from {}",
-            tax_name(tax),
-            percent(new_ppm),
-            date(effective_at)
-        ),
-        Fact::TaxRateActivated { tax, new_ppm, .. } => {
-            format!("{} tax {} active", tax_name(tax), percent(new_ppm))
-        }
+        } => scheduled(tax_name(tax), percent(new_ppm), date(effective_at)),
+        Fact::TaxRateActivated { tax, new_ppm, .. } => active(tax_name(tax), percent(new_ppm)),
         Fact::RelocationGrantScheduled {
             new_minor,
             effective_at,
             ..
-        } => format!(
-            "relocation grant {} scheduled from {}",
-            grouped(new_minor),
-            date(effective_at)
-        ),
+        } => scheduled(t!("grant.heading"), money(new_minor), date(effective_at)),
         Fact::RelocationGrantActivated { new_minor, .. } => {
-            format!("relocation grant {} active", grouped(new_minor))
+            active(t!("grant.heading"), money(new_minor))
         }
         Fact::Borrowed {
             amount_minor,
             debt_minor,
-        } => format!(
-            "borrowed {}, debt {}",
-            grouped(amount_minor),
-            grouped(debt_minor)
-        ),
+        } => t!("event.borrowed", amount = amount_minor, debt = debt_minor),
         Fact::Repaid {
             amount_minor,
             debt_minor,
-        } => format!(
-            "repaid {}, debt {}",
-            grouped(amount_minor),
-            grouped(debt_minor)
-        ),
+        } => t!("event.repaid", amount = amount_minor, debt = debt_minor),
         Fact::ZoneChanged { zone, cells, .. } => match zone {
-            game_core::commands::Zone::Residential => format!("{cells} cells zoned for homes"),
-            game_core::commands::Zone::Commercial => format!("{cells} cells zoned for shops"),
-            game_core::commands::Zone::Industrial => format!("{cells} cells zoned for industry"),
-            game_core::commands::Zone::Unzoned => format!("{cells} cells unzoned"),
+            Zone::Residential => t!("event.zoned_homes", n = cells),
+            Zone::Commercial => t!("event.zoned_shops", n = cells),
+            Zone::Industrial => t!("event.zoned_industry", n = cells),
+            Zone::Unzoned => t!("event.unzoned", n = cells),
         },
     }
 }
 
-pub fn sector_name(sector: game_core::commands::Sector) -> &'static str {
-    match sector {
-        game_core::commands::Sector::Commerce => "commerce",
-        game_core::commands::Sector::Industry => "industry",
+fn scheduled(what: &str, value: String, date: String) -> String {
+    t!("event.scheduled", what = what, value = value, date = date)
+}
+
+fn active(what: &str, value: String) -> String {
+    t!("event.active", what = what, value = value)
+}
+
+/// One line for the list of orders.
+pub fn command_text(command: &game_core::commands::Command) -> String {
+    use game_core::commands::Command;
+    let area = |min: Cell, max: Cell| {
+        let ((x1, z1), (x2, z2)) = (min.coordinates(), max.coordinates());
+        let cells = Area::spanning(min, max).cells_len();
+        t!("order.area", x1 = x1, z1 = z1, x2 = x2, z2 = z2, n = cells)
+    };
+    match *command {
+        Command::SetPermitFee { fee_minor, .. } => t!("order.fee", amount = fee_minor),
+        Command::ProposeHousing { cell, .. } => {
+            let (x, z) = cell.coordinates();
+            t!("order.homes", x = x, z = z)
+        }
+        Command::BuildRoad { min, max, .. } => t!("order.road", area = area(min, max)),
+        Command::SetTaxRate { tax, rate_ppm, .. } => {
+            t!("order.tax", tax = tax_name(tax), rate = percent(rate_ppm))
+        }
+        Command::Borrow { amount_minor, .. } => t!("order.borrow", amount = amount_minor),
+        Command::Repay { amount_minor, .. } => t!("order.repay", amount = amount_minor),
+        Command::ProposeWorkplace { cell, sector, .. } => {
+            let (x, z) = cell.coordinates();
+            match sector {
+                Sector::Commerce => t!("order.shops", x = x, z = z),
+                Sector::Industry => t!("order.industry", x = x, z = z),
+            }
+        }
+        Command::BuildService { service, cell, .. } => work_name(Work::Service { service, cell }),
+        Command::SetRelocationGrant { grant_minor, .. } => {
+            t!("order.grant", amount = grant_minor)
+        }
+        Command::SetZone { min, max, zone, .. } => {
+            let area = area(min, max);
+            match zone {
+                Zone::Residential => t!("order.zone_homes", area = area),
+                Zone::Commercial => t!("order.zone_shops", area = area),
+                Zone::Industrial => t!("order.zone_industry", area = area),
+                Zone::Unzoned => t!("order.unzone", area = area),
+            }
+        }
     }
 }
 
-pub fn service_name(service: Service) -> &'static str {
-    match service {
-        Service::Clinic => "clinic",
-        Service::Hospital => "hospital",
-    }
+/// An order and what became of it.
+pub fn request_text(r: &PlayerRequest) -> String {
+    let answer = match r.status {
+        Status::Queued => t!("answer.queued", date = date(r.execute_at)),
+        Status::Applied => t!(
+            "answer.accepted",
+            date = r.resolved_at.map_or_else(String::new, date)
+        ),
+        Status::Refused(reason) | Status::Rejected(reason) => {
+            t!("answer.refused", why = governor::rejection_text(reason))
+        }
+    };
+    t!(
+        "records.line",
+        order = command_text(&r.command),
+        answer = answer
+    )
 }
 
 pub fn tax_name(tax: Tax) -> &'static str {
     match tax {
-        Tax::Income => "income",
-        Tax::Property => "property",
+        Tax::Income => t!("tax.income"),
+        Tax::Property => t!("tax.property"),
+    }
+}
+
+pub fn score_name(component: Component) -> &'static str {
+    match component {
+        Component::Homes => t!("score.homes"),
+        Component::Jobs => t!("score.jobs"),
+        Component::Income => t!("score.income"),
+        Component::Finances => t!("score.finances"),
+    }
+}
+
+pub fn unlock_name(what: Unlock) -> &'static str {
+    match what {
+        Unlock::Hospital => t!("unlock.hospital"),
+        Unlock::RelocationGrant => t!("unlock.grant"),
+    }
+}
+
+/// A milestone, which the scenario names in English.
+pub fn goal_name(name: &str) -> &str {
+    lang::find(&format!("milestone.{}", name.to_lowercase())).unwrap_or(name)
+}
+
+pub fn work_name(work: Work) -> String {
+    match work {
+        Work::Road { min, max } => t!("works.road", n = Area::spanning(min, max).cells_len()),
+        Work::Service { service, cell } => {
+            let (x, z) = cell.coordinates();
+            match service {
+                Service::Clinic => t!("works.clinic", x = x, z = z),
+                Service::Hospital => t!("works.hospital", x = x, z = z),
+            }
+        }
+    }
+}
+
+pub fn tool_name(tool: tools::Tool) -> &'static str {
+    use tools::Tool;
+    match tool {
+        Tool::Road => t!("tool.road"),
+        Tool::Zone => t!("tool.homes"),
+        Tool::ZoneShops => t!("tool.shops"),
+        Tool::ZoneIndustry => t!("tool.industry"),
+        Tool::Unzone => t!("tool.unzone"),
+        Tool::Clinic => t!("tool.clinic"),
+        Tool::Hospital => t!("tool.hospital"),
     }
 }
 
@@ -142,85 +233,79 @@ pub fn percent(ppm: u64) -> String {
     format!("{}.{:02}%", ppm / 10_000, ppm % 10_000 / 100)
 }
 
-fn work_name(work: game_core::commands::Work) -> String {
-    use game_core::commands::Work;
-    match work {
-        Work::Road { min, max } => {
-            format!(
-                "road works {}",
-                game_core::grid::Area::spanning(min, max).cells_len()
-            ) + " cells"
-        }
-        Work::Service { service, cell } => {
-            let (x, z) = cell.coordinates();
-            format!("{} at ({x}, {z})", service_name(service))
-        }
-    }
+/// `3 of 5`.
+pub fn part_of(part: u64, whole: u64) -> String {
+    t!("amount.of", part = part, whole = whole)
 }
 
 pub fn paid(paid: u64, due: u64) -> String {
     if paid == due {
         grouped(paid)
     } else {
-        format!("{} of {}", grouped(paid), grouped(due))
-    }
-}
-
-pub fn status_text(r: &PlayerRequest) -> String {
-    let resolved = || r.resolved_at.map_or_else(String::new, date);
-    match r.status {
-        Status::Queued => format!("queued for {}", date(r.execute_at)),
-        Status::Applied => format!("accepted {}", resolved()),
-        Status::Refused(reason) => format!("refused: {}", governor::rejection_text(reason)),
-        Status::Rejected(reason) => format!(
-            "rejected {}: {}",
-            resolved(),
-            governor::rejection_text(reason)
-        ),
+        part_of(paid, due)
     }
 }
 
 pub fn slot_text(number: usize, slot: &Slot) -> String {
     match slot {
-        Slot::Empty => format!("Slot {number}: empty"),
-        Slot::Saved { nation, date } => format!("Slot {number}: nation {}, {date}", nation.get()),
-        Slot::Unreadable(_) => format!("Slot {number}: unreadable"),
+        Slot::Empty => t!("slot.empty", number = number),
+        Slot::Saved { nation, at } => t!(
+            "slot.saved",
+            number = number,
+            nation = nation.get(),
+            date = date(*at)
+        ),
+        Slot::Unreadable(_) => t!("slot.unreadable", number = number),
     }
 }
 
 pub fn locked_text(name: &str, residents: u64) -> String {
-    format!("Locked until {name}: {} residents.", grouped(residents))
+    t!("goal.locked", goal = goal_name(name), residents = residents)
 }
 
-/// `1st`, `2nd`, `3rd`, `4th`.
-pub fn ordinal(n: u32) -> String {
-    let suffix = match (n % 100, n % 10) {
-        (11..=13, _) => "th",
-        (_, 1) => "st",
-        (_, 2) => "nd",
-        (_, 3) => "rd",
-        _ => "th",
-    };
-    format!("{n}{suffix}")
-}
-
-/// The same words with a capital first letter.
-pub fn sentence(text: &str) -> String {
-    let mut chars = text.chars();
-    chars.next().map_or_else(String::new, |c| {
-        c.to_uppercase().collect::<String>() + chars.as_str()
-    })
+/// A rank inside a sentence: `1st`, `2nd`, `3rd`, `4th` in English.
+pub fn place(n: u32) -> String {
+    match lang::current() {
+        Lang::English => {
+            let suffix = match (n % 100, n % 10) {
+                (11..=13, _) => "th",
+                (_, 1) => "st",
+                (_, 2) => "nd",
+                (_, 3) => "rd",
+                _ => "th",
+            };
+            format!("{n}{suffix}")
+        }
+        // The sentence says that it is a rank.
+        Lang::Thai => n.to_string(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_core::{NationId, commands::Command};
 
     #[test]
-    fn ranks_and_sentences_read_naturally() {
-        let ranks: Vec<_> = [1, 2, 3, 4, 11, 12, 21].map(ordinal).into();
+    fn ranks_read_naturally() {
+        let ranks: Vec<_> = [1, 2, 3, 4, 11, 12, 21].map(place).into();
         assert_eq!(ranks, ["1st", "2nd", "3rd", "4th", "11th", "12th", "21st"]);
-        assert_eq!(sentence("road built, 3 cells"), "Road built, 3 cells");
-        assert_eq!(sentence(""), "");
+        assert_eq!(lang::with(Lang::Thai, || place(2)), "2");
+    }
+
+    #[test]
+    fn an_order_reads_the_same_in_each_language() {
+        let c = |x, z| Cell::new(x, z).unwrap();
+        let road = Command::BuildRoad {
+            nation: NationId::new(1).unwrap(),
+            min: c(10, 10),
+            max: c(10, 30),
+        };
+        assert_eq!(command_text(&road), "Road (10, 10)–(10, 30), 21 cells");
+        lang::with(Lang::Thai, || {
+            assert_eq!(command_text(&road), "สร้างถนน (10, 10)–(10, 30) รวม 21 ช่อง");
+            assert_eq!(goal_name("City"), "นคร");
+            assert_eq!(goal_name("Unheard of"), "Unheard of");
+        });
     }
 }

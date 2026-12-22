@@ -20,11 +20,13 @@ pub use gpu::{Painter, view_format};
 pub use kit::Ui;
 pub use pages::Page;
 pub use screens::{start_cover, start_screen};
-pub use words::{percent, sector_name, service_name, tax_name};
+pub use words::work_name;
 
 use crate::{
     governor::NationSummary,
     host::{PlayerRequest, Status},
+    inspect::Lot,
+    lang::Lang,
     menu::NationCard,
     portraits::Picture,
     saves::Slot,
@@ -62,6 +64,8 @@ pub enum Action {
     Load(usize),
     /// Leave the played term for the start screen.
     MainMenu,
+    /// Change the language of the interface.
+    Speak(Lang),
     Quit,
 }
 
@@ -83,7 +87,8 @@ pub struct PanelInput<'a> {
     pub live: Option<LiveState<'a>>,
     pub summary: Option<&'a NationSummary>,
     pub rules: Option<&'a PermitRules>,
-    pub selection: Option<String>,
+    /// The selected parcel.
+    pub lot: Option<Lot>,
     /// What stands on the selected lot.
     pub picture: Option<Picture>,
     /// Present once the term is over.
@@ -91,7 +96,7 @@ pub struct PanelInput<'a> {
     /// Save slots, when the game was started from the start screen.
     pub slots: Option<&'a [Slot]>,
     /// The last failed save.
-    pub message: Option<&'a str>,
+    pub message: Option<String>,
     /// Nation labels and people moving, over the map at national scale.
     pub overlay: &'a MapOverlay,
 }
@@ -118,7 +123,7 @@ pub struct MenuInput<'a> {
     pub chosen: NationId,
     pub slots: &'a [Slot],
     /// The last refused load.
-    pub message: Option<&'a str>,
+    pub message: Option<String>,
 }
 
 /// A nation's name and score over its town at national scale.
@@ -168,7 +173,7 @@ pub struct Panel {
     pub menu: bool,
     /// The page and the lot drawn last, while they slide away.
     shown: Option<Page>,
-    shown_lot: Option<(String, Option<Picture>)>,
+    shown_lot: Option<(Lot, Option<Picture>)>,
     /// The nation whose result the term report explains.
     explained: Option<NationId>,
     notices: Vec<Notice>,

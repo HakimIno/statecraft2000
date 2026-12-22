@@ -135,12 +135,14 @@ fn fs(in: Varying) -> @location(0) vec4f {
             return vec4f(color.rgb * alpha, alpha);
         }
         case PANEL: {
-            // The scene behind, blurred, under a dark tint that keeps text
-            // readable on any ground.
+            // The scene behind, blurred, under a black tint that keeps text
+            // readable on any ground. Paler than it is, so grass does not
+            // turn the black green. `a.z` lets it come in from the top.
             let c = textureSampleLevel(backdrop, smooth_sampler, p / screen.size, 0.0).rgb;
-            let rich = clamp(mix(vec3f(dot(c, LUMA)), c, 1.35), vec3f(0.0), vec3f(1.0));
-            let ground = mix(rich, fill.rgb, fill.a) + grain(p);
-            return shaded(rounded(q, half, in.a.x), vec4f(ground, in.a.y), 0.0);
+            let pale = mix(vec3f(dot(c, LUMA)), c, 0.7);
+            let ground = mix(pale, fill.rgb, fill.a) + grain(p);
+            let seen = in.a.y * mix(1.0, down, in.a.z);
+            return shaded(rounded(q, half, in.a.x), vec4f(ground, seen), 0.0);
         }
         case PICTURE: {
             // Sixteen reads average what a pixel covers, since pictures are

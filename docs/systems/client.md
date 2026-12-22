@@ -15,6 +15,7 @@ box geometry with shaded facades. The terrain is visual only.
 ```sh
 cargo run --release -p client
 cargo run --release -p client -- --menu --capture captures
+cargo run --release -p client -- --menu --lang th --capture captures
 cargo run -p client -- --permit-fee 1 2000 --live
 cargo run -p client -- --permit-fee 1 2000 --hold 60,100,141
 cargo run -p client -- --permit-fee 1 2000 --capture captures
@@ -98,7 +99,8 @@ player's governor.
 `--saves DIR`. Esc or the menu button pauses and opens the game menu, which
 saves, returns to the start screen or quits. The term report offers
 the last two. Loading validates the checkpoint against the scenario,
-seats the AI again and rebuilds the baseline. A refused slot shows why.
+seats the AI again and rebuilds the baseline. A refused slot says that the file
+is damaged or from another version, and its hint adds the technical reason.
 
 ## Interface
 
@@ -132,8 +134,26 @@ beside a slider can be typed.
 | [gpu](../../apps/client/src/ui/gpu.rs), [ui.wgsl](../../apps/client/src/ui/ui.wgsl), [blur](../../apps/client/src/ui/blur.rs) | The single instanced draw and its shapes, and the blurred scene behind panels |
 | [portraits](../../apps/client/src/portraits.rs) | Pictures of buildings, a road and a building site, rendered once at startup |
 | [text](../../apps/client/src/ui/text.rs), [icons](../../apps/client/src/ui/icons.rs) | Shaping, glyph atlas, pictograms |
+| [lang](../../apps/client/src/lang.rs) | The language files, the current language and the stored choice |
 | [theme](../../apps/client/src/ui/theme.rs), [words](../../apps/client/src/ui/words.rs) | Colours and type styles, wording of facts and requests |
 | [hud](../../apps/client/src/ui/hud.rs), [pages](../../apps/client/src/ui/pages.rs), [screens](../../apps/client/src/ui/screens.rs), [sheet](../../apps/client/src/ui/sheet.rs) | What lies on the map, the pages, start screen with menu and report, and their shared panel and column layout |
+
+### Languages
+
+The interface speaks English and Thai
+([ADR 0030](../adr/0030-languages.md), with the word list). Every sentence has a
+key in [lang/en.toml](../../apps/client/lang/en.toml) and
+[lang/th.toml](../../apps/client/lang/th.toml), and code asks for it with
+[`t!`](../../apps/client/src/lang.rs). Never write a player's text in code: tests
+fail on a missing or unused key, a character the font lacks, and text that runs
+into other text or out of its panel.
+
+The player picks the language on the start screen or in the game menu. The choice
+is stored in `settings.toml` beside the save slots. `--lang en|th` overrides it
+without storing it. Captures and `--profile` are in English unless `--lang` says
+otherwise. Logs are always in English.
+
+### Size
 
 The layout is drawn for 1280 × 720 points. It shrinks to fit smaller windows
 and grows slightly in larger ones. The interface asks for another frame only

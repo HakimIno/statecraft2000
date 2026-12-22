@@ -6,6 +6,7 @@ use super::{
 use crate::{
     PanelData,
     host::{AiSeats, Live},
+    lang::{self, Lang},
     menu::Menu,
     review::Review,
     scene::ViewParams,
@@ -113,10 +114,10 @@ fn a_tax_rate_is_set_with_the_stepper_and_its_button() {
     let mut g = Game::new();
     g.click(id(Page::Treasury));
     g.settle();
-    let slider = id(("Income tax", "slider"));
+    let slider = id((("tax", 0_usize), "slider"));
     assert_eq!(g.click(id((slider, 1))), []);
     assert_eq!(g.click(id((slider, 1))), []);
-    let submit = id(("Income tax", "submit"));
+    let submit = id((("tax", 0_usize), "submit"));
     assert_eq!(
         g.click(submit),
         [Action::SubmitTax(Tax::Income, 102_000)],
@@ -192,7 +193,7 @@ fn a_lot_and_a_page_stay_open_together_and_the_map_stays_reachable() {
         g.panel
             .shown_lot
             .as_ref()
-            .is_some_and(|t| t.0.starts_with("Lot ("))
+            .is_some_and(|(lot, _)| !lot.facts.is_empty())
     );
     g.click(id(Page::People));
     g.settle();
@@ -271,6 +272,43 @@ fn a_tools_card_keeps_off_an_open_page() {
 }
 
 #[test]
+fn text_keeps_apart_in_every_language() {
+    let mut g = Game::new();
+    let fee = crate::host::FeeChange {
+        nation: g.live.player(),
+        fee_minor: 6_000,
+    };
+    g.live.submit_fee(fee).unwrap();
+    let _ = g.live.submit_fee(fee);
+    g.run_to(1_200);
+    g.review.select(g.menu.cards().first().map(|c| c.town));
+    // The tall window shows each page whole.
+    for (lang, size) in Lang::ALL
+        .into_iter()
+        .flat_map(|l| [(l, [1280, 720]), (l, [1280, 2600])])
+    {
+        lang::set(lang);
+        g.size = size;
+        g.settle();
+        for page in Page::ALL {
+            g.panel.page = Some(page);
+            g.settle();
+            assert_eq!(g.ui.crowded(), [""; 0], "{} {page:?}", lang.code());
+        }
+        for tool in Tool::ALL {
+            g.tool = Some(tool);
+            g.settle();
+            assert_eq!(g.ui.crowded(), [""; 0], "{} {tool:?}", lang.code());
+        }
+        g.tool = None;
+        g.panel.menu = true;
+        g.settle();
+        assert_eq!(g.ui.crowded(), [""; 0], "{} menu", lang.code());
+        g.panel.menu = false;
+    }
+}
+
+#[test]
 fn a_tiny_window_still_draws() {
     let mut g = Game::new();
     g.run_to(20);
@@ -314,6 +352,14 @@ fn the_start_screen_picks_a_nation_and_starts() {
         ui.release();
         show(ui, menu)
     };
+    for lang in Lang::ALL.into_iter().rev() {
+        let chosen = click(&mut ui, &menu, id(("language", lang)));
+        assert_eq!(ui.crowded(), [""; 0], "{}", lang::current().code());
+        let new = (lang != lang::current()).then_some(Action::Speak(lang));
+        assert_eq!(chosen, Vec::from_iter(new));
+        menu.speak(lang).unwrap();
+        assert_eq!(lang::stored(dir.path()), Some(lang), "it holds next time");
+    }
     let third = menu.cards()[2].id;
     let pick = click(&mut ui, &menu, id(("nation", third.get())));
     assert_eq!(pick, [Action::Choose(third)]);
@@ -335,7 +381,11 @@ fn the_report_explains_any_nation() {
         g.live.frame(Duration::from_secs(1)).unwrap();
     }
     g.review.replace_current(g.live.snapshot());
-    g.settle();
+    for lang in Lang::ALL.into_iter().rev() {
+        lang::set(lang);
+        g.settle();
+        assert_eq!(g.ui.crowded(), [""; 0], "{}", lang.code());
+    }
     assert_eq!(g.click(id(("result", 3_u32))), []);
     assert_eq!(g.panel.explained, NationId::new(3));
     assert_eq!(g.click(id("Main menu")), [Action::MainMenu]);

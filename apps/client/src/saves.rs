@@ -1,7 +1,7 @@
 //! Save slots: a persistence envelope around the played session's checkpoint
 //! and the player's nation. The baseline is not saved, because the scenario
 //! and the tick determine it.
-use game_core::{NationId, calendar::Date};
+use game_core::{NationId, Tick, calendar::Date};
 use serde::{Deserialize, Serialize};
 use simulation::Checkpoint;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ pub const FORMAT: u32 = 1;
 pub struct SaveGame {
     pub format: u32,
     pub player: NationId,
-    /// For the slot list only. The checkpoint's tick is authoritative.
+    /// For people who read the file. The checkpoint's tick is authoritative.
     pub date: String,
     pub checkpoint: Checkpoint,
 }
@@ -61,7 +61,7 @@ pub fn read(path: &Path) -> Result<SaveGame, String> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Slot {
     Empty,
-    Saved { nation: NationId, date: String },
+    Saved { nation: NationId, at: Tick },
     Unreadable(String),
 }
 
@@ -75,7 +75,7 @@ pub fn list(dir: &Path) -> Vec<Slot> {
             match read(&path) {
                 Ok(save) => Slot::Saved {
                     nation: save.player,
-                    date: save.date,
+                    at: save.checkpoint.tick(),
                 },
                 Err(e) => Slot::Unreadable(e),
             }
