@@ -1,5 +1,8 @@
 # 0021 • Offline Downtown City assets
 
+The client no longer uses this pack. It draws
+[our own models](0031-own-building-models.md).
+
 The [isometric client](0010-isometric-3d.md) needs reusable geometry without
 coupling simulation data to vendor names. Graphics maintains an isolated
 [source and runtime pack](../../assets/README.md). Use the existing glTF

@@ -1,172 +1,256 @@
-//! Building meshes, including the [Downtown City pack](../../../assets/README.md).
-//! Shared materials follow the GLB image references. Assemblies keep the
-//! original module pivots until the whole building is centred for placement.
-use crate::camera::Vec3;
+//! Building models made by our own [Blender scripts](../../../tools/buildings).
+//! Each GLB holds one detailed mesh, whose materials name a shared texture and
+//! a finish, and a few plain blocks that stand for the building from afar.
+use crate::{
+    camera::{Ray, Vec3, cross, dot, sub},
+    material_maps::MATERIALS,
+};
 use std::sync::LazyLock;
 
-mod buildings;
-mod homes;
-mod kit;
-mod services;
+/// List every design once: its key and its file.
+macro_rules! designs {
+    ($($(#[$note:meta])* $model:ident $file:literal,)*) => {
+        /// Visual model key. Independent of entity, structure and definition IDs.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, PartialOrd, Ord)]
+        pub enum Model {
+            $($(#[$note])* $model,)*
+        }
 
-/// Visual model key. Independent of entity, structure and definition IDs.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, PartialOrd, Ord)]
-pub enum Model {
-    /// About five floors on a 12 m footprint.
-    LowRise,
-    /// About eight floors on a 15 × 13 m footprint.
-    MidRise,
-    Villas,
-    Garden,
-    Crescent,
-    TwinTower,
-    Arcade,
-    Office,
-    Mansard,
-    Lofts,
-    Exchange,
-    /// Industrial works with a chimney and silos.
-    Factory,
-    Clinic,
-    Hospital,
-    /// Houses for one or two households.
-    Cottage,
-    Bungalow,
-    Pair,
-    /// Rows as wide as the lot, for a few households.
-    Terrace,
-    TownHouses,
-    /// A small shop with a home above it.
-    Shop,
-    /// Fourteen floors, for the dearest land.
-    Tower,
+        impl Model {
+            pub const ALL: [Model; [$($file),*].len()] = [$(Self::$model),*];
+
+            fn file(self) -> &'static [u8] {
+                match self {
+                    $(Self::$model => include_bytes!(concat!(
+                        "../../../assets/runtime/buildings/",
+                        $file,
+                        ".glb"
+                    )),)*
+                }
+            }
+        }
+    };
+}
+
+designs! {
+    // China: a courtyard house, a lane row, work-unit flats, a teahouse.
+    ChinaHouse "china_house",
+    /// Three tiled storeys that a family built for itself.
+    ChinaVilla "china_villa",
+    ChinaRow "china_row",
+    ChinaBlock "china_block",
+    ChinaTower "china_tower",
+    ChinaShop "china_shop",
+    ChinaHall "china_hall",
+    ChinaSpire "china_spire",
+    // Japan: a tiled house, town houses, a housing slab, stacked signs.
+    JapanHouse "japan_house",
+    /// A maker's house with panels on its one slope.
+    JapanPrefab "japan_prefab",
+    JapanRow "japan_row",
+    JapanBlock "japan_block",
+    JapanTower "japan_tower",
+    JapanShop "japan_shop",
+    JapanHall "japan_hall",
+    JapanSpire "japan_spire",
+    // South Korea: a hanok, brick villas with green roofs, an estate tower.
+    KoreaHouse "korea_house",
+    /// A brick house of the 1980s with a terrace.
+    KoreaBrick "korea_brick",
+    KoreaRow "korea_row",
+    KoreaBlock "korea_block",
+    KoreaTower "korea_tower",
+    KoreaShop "korea_shop",
+    KoreaHall "korea_hall",
+    KoreaSpire "korea_spire",
+    // Singapore: a black-and-white bungalow, shophouses, public housing.
+    SingaporeHouse "singapore_house",
+    /// Two houses under one ridge, each with a car porch.
+    SingaporeSemi "singapore_semi",
+    SingaporeRow "singapore_row",
+    SingaporeBlock "singapore_block",
+    SingaporeTower "singapore_tower",
+    SingaporeShop "singapore_shop",
+    SingaporeHall "singapore_hall",
+    SingaporeSpire "singapore_spire",
+    // Modern buildings that every nation puts up.
+    Crescent "crescent",
+    TwinTower "twin",
+    /// Fourteen floors and more, for the dearest land.
+    Tower "tower",
+    Office "office",
+    Bureau "bureau",
+    /// Brick works with a chimney and silos.
+    Factory "factory",
+    /// A steel-clad hall with tanks.
+    Plant "plant",
+    Clinic "clinic",
+    Hospital "hospital",
+}
+
+/// Whose architecture a nation builds in. Presentation only.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Country {
+    China,
+    Japan,
+    Korea,
+    Singapore,
+}
+
+/// A country's own designs.
+pub struct Style {
+    pub houses: [Model; 2],
+    pub row: Model,
+    pub block: Model,
+    pub tower: Model,
+    pub shop: Model,
+    pub hall: Model,
+    /// The tallest offices, a landmark that names the country.
+    pub spire: Model,
+}
+
+impl Country {
+    pub const ALL: [Self; 4] = [Self::China, Self::Japan, Self::Korea, Self::Singapore];
+
+    /// Nations take the countries in turn, by their number.
+    pub fn of(nation: game_core::NationId) -> Self {
+        Self::ALL[(nation.get() as usize - 1) % Self::ALL.len()]
+    }
+
+    pub fn style(self) -> Style {
+        use Model::*;
+        let (houses, [row, block, tower, shop, hall, spire]) = match self {
+            Self::China => (
+                [ChinaHouse, ChinaVilla],
+                [
+                    ChinaRow, ChinaBlock, ChinaTower, ChinaShop, ChinaHall, ChinaSpire,
+                ],
+            ),
+            Self::Japan => (
+                [JapanHouse, JapanPrefab],
+                [
+                    JapanRow, JapanBlock, JapanTower, JapanShop, JapanHall, JapanSpire,
+                ],
+            ),
+            Self::Korea => (
+                [KoreaHouse, KoreaBrick],
+                [
+                    KoreaRow, KoreaBlock, KoreaTower, KoreaShop, KoreaHall, KoreaSpire,
+                ],
+            ),
+            Self::Singapore => (
+                [SingaporeHouse, SingaporeSemi],
+                [
+                    SingaporeRow,
+                    SingaporeBlock,
+                    SingaporeTower,
+                    SingaporeShop,
+                    SingaporeHall,
+                    SingaporeSpire,
+                ],
+            ),
+        };
+        Style {
+            houses,
+            row,
+            block,
+            tower,
+            shop,
+            hall,
+            spire,
+        }
+    }
+}
+
+/// A stable pick that mixes styles along a street.
+fn pick(styles: &[Model], cell: game_core::grid::Cell) -> Model {
+    let (x, z) = cell.coordinates();
+    let hash = x.wrapping_mul(0x9e3779b9) ^ z.wrapping_mul(0x85ebca6b);
+    // Fold the high bits down, so neighbours differ whatever the list's length.
+    let hash = (hash ^ (hash >> 15)).wrapping_mul(0x2c1b3c6d);
+    styles[(hash >> 12) as usize % styles.len()]
 }
 
 impl Model {
-    pub const ALL: [Model; 21] = [
-        Self::LowRise,
-        Self::MidRise,
-        Self::Villas,
-        Self::Garden,
-        Self::Crescent,
-        Self::TwinTower,
-        Self::Arcade,
-        Self::Office,
-        Self::Mansard,
-        Self::Lofts,
-        Self::Exchange,
-        Self::Factory,
-        Self::Clinic,
-        Self::Hospital,
-        Self::Cottage,
-        Self::Bungalow,
-        Self::Pair,
-        Self::Terrace,
-        Self::TownHouses,
-        Self::Shop,
-        Self::Tower,
-    ];
-
-    /// The building for this many households. Styles of one size mix along a
-    /// street.
-    pub fn home(slots: u32, cell: game_core::grid::Cell) -> Self {
-        let (x, z) = cell.coordinates();
-        let hash = x.wrapping_mul(0x9e3779b9) ^ z.wrapping_mul(0x85ebca6b);
-        let styles: &[Self] = match slots {
-            0..=1 => &[Self::Cottage, Self::Bungalow],
-            2 => &[Self::Pair],
-            3..=7 => &[Self::Terrace, Self::TownHouses],
-            8..=14 => &[Self::LowRise, Self::Mansard, Self::Garden, Self::Villas],
-            15..=29 => &[Self::MidRise, Self::Crescent, Self::TwinTower, Self::Lofts],
-            _ => &[Self::Tower],
-        };
-        styles[(hash >> 8) as usize % styles.len()]
+    /// The building for this many households.
+    pub fn home(country: Country, slots: u32, cell: game_core::grid::Cell) -> Self {
+        let own = country.style();
+        match slots {
+            0..=2 => pick(&own.houses, cell),
+            3..=7 => own.row,
+            8..=14 => own.block,
+            // A country's own towers outnumber those found everywhere.
+            15..=29 => pick(
+                &[
+                    own.tower,
+                    own.tower,
+                    own.tower,
+                    Self::Crescent,
+                    Self::TwinTower,
+                ],
+                cell,
+            ),
+            _ => pick(&[own.tower, Self::Tower], cell),
+        }
     }
 
-    /// Homes on a lawn. Everything else stands on paving.
-    pub fn has_garden(self) -> bool {
+    /// The building for an opening workplace of this many floors. Those with
+    /// few jobs are shops, whatever their floors.
+    pub fn workplace(
+        country: Country,
+        jobs: u32,
+        floors: u64,
+        cell: game_core::grid::Cell,
+    ) -> Self {
+        let own = country.style();
+        match (jobs, floors) {
+            (0..=20, _) => own.shop,
+            (_, 0..=6) => own.hall,
+            (_, 7..=8) => pick(&[Self::Office, Self::Bureau], cell),
+            _ => own.spire,
+        }
+    }
+
+    pub fn firm(
+        country: Country,
+        sector: game_core::commands::Sector,
+        cell: game_core::grid::Cell,
+    ) -> Self {
+        let own = country.style();
+        match sector {
+            game_core::commands::Sector::Industry => pick(&[Self::Factory, Self::Plant], cell),
+            game_core::commands::Sector::Commerce => pick(&[own.shop, own.hall], cell),
+        }
+    }
+
+    /// Styles a nation's opening towns show. Works, clinics, hospitals and the
+    /// tallest homes come later.
+    #[cfg(test)]
+    pub fn opening(country: Country) -> impl Iterator<Item = Model> {
+        let own = country.style();
+        own.houses.into_iter().chain([
+            own.row,
+            own.block,
+            own.tower,
+            own.shop,
+            own.hall,
+            own.spire,
+            Self::Crescent,
+            Self::TwinTower,
+            Self::Office,
+            Self::Bureau,
+        ])
+    }
+
+    /// Buildings on a lawn. Everything else stands on paving.
+    pub fn has_lawn(self) -> bool {
         matches!(
             self,
-            Self::Cottage | Self::Bungalow | Self::Pair | Self::Terrace | Self::Villas
+            Self::SingaporeHouse
+                | Self::SingaporeSemi
+                | Self::SingaporeBlock
+                | Self::SingaporeTower
         )
-    }
-
-    fn load(self) -> Result<ModelMesh, String> {
-        match self {
-            Self::LowRise => mesh(include_bytes!(
-                "../../../assets/runtime/downtown-city/buildings/building_small_1.glb"
-            )),
-            Self::MidRise => mesh(include_bytes!(
-                "../../../assets/runtime/downtown-city/buildings/building_medium_2_001.glb"
-            )),
-            Self::Villas => buildings::villas(),
-            Self::Garden => buildings::garden(),
-            Self::Crescent => buildings::crescent(),
-            Self::TwinTower => buildings::twin_tower(),
-            Self::Arcade => buildings::arcade(),
-            Self::Office => buildings::office(),
-            Self::Mansard => kit::mansard(),
-            Self::Lofts => kit::lofts(),
-            Self::Exchange => kit::exchange(),
-            Self::Factory => services::factory(),
-            Self::Clinic => services::clinic(),
-            Self::Hospital => services::hospital(),
-            Self::Cottage => homes::cottage(),
-            Self::Bungalow => homes::bungalow(),
-            Self::Pair => homes::pair(),
-            Self::Terrace => homes::terrace(),
-            Self::TownHouses => homes::town_houses(),
-            Self::Shop => homes::shop(),
-            Self::Tower => homes::tower(),
-        }
-    }
-
-    /// Styles the opening towns show. Works, clinics and hospitals come later,
-    /// like the homes only developers build.
-    #[cfg(test)]
-    pub fn opening() -> impl Iterator<Item = Model> {
-        Self::ALL.into_iter().filter(|m| {
-            !matches!(
-                m,
-                Self::Factory | Self::Clinic | Self::Hospital | Self::Pair | Self::Tower
-            )
-        })
-    }
-
-    /// Height of the eaves under a pitched roof, in metres.
-    pub fn eaves(self) -> Option<f32> {
-        match self {
-            Self::Bungalow => Some(3.2),
-            Self::Cottage | Self::Pair => Some(5.6),
-            Self::Terrace => Some(6.),
-            _ => None,
-        }
-    }
-
-    /// Boxes that stand for the model from afar, as centres and half extents in
-    /// model space. Together they reach the model's bounds in height. The
-    /// second box of a model with eaves is its roof.
-    pub fn massing(self, half: Vec3) -> [Option<(Vec3, Vec3)>; 2] {
-        if let Some(eaves) = self.eaves() {
-            let [w, h, d] = half;
-            let rise = h - eaves * 0.5;
-            return [
-                Some(([0., eaves * 0.5 - h, 0.], [w * 0.85, eaves * 0.5, d * 0.7])),
-                Some(([0., h - rise, 0.], [w * 0.72, rise, d * 0.38])),
-            ];
-        }
-        let blocks = match self {
-            Self::Factory => services::FACTORY_MASSING,
-            Self::Clinic => services::CLINIC_MASSING,
-            _ => return [Some(([0.; 3], half)), None],
-        };
-        blocks.map(|(low, high)| {
-            let middle = |a: usize| (low[a] + high[a]) * 0.5;
-            Some((
-                [middle(0), middle(1) - half[1], middle(2)],
-                [0, 1, 2].map(|a| (high[a] - low[a]) * 0.5),
-            ))
-        })
     }
 }
 
@@ -190,29 +274,45 @@ impl Facing {
         }
     }
 
+    /// The turn that undoes this one.
+    pub fn inverse(self) -> Self {
+        Self((4 - self.0 % 4) % 4)
+    }
+
     /// Half extents after the turn. Quarter turns keep boxes axis aligned.
     pub fn extents(self, [x, y, z]: Vec3) -> Vec3 {
         self.rotate([x, y, z]).map(f32::abs)
     }
 }
 
-/// Shading class per vertex, shared with WGSL.
-pub const PLAIN: f32 = 0.0;
-/// Facade walls take a per-building tint.
-pub const WALL: f32 = 1.0;
-pub const GLASS: f32 = 2.0;
-const MODULAR_BRICK: f32 = 7.;
+/// How the client colours a surface, shared with WGSL. A plain one keeps its
+/// own colour. The next three multiply it by a colour picked for each lot.
+pub const PLAIN: u8 = 0;
+pub const WALL: u8 = 1;
+pub const ROOF: u8 = 2;
+pub const ACCENT: u8 = 3;
+/// Colours hold a room number and the pane's size over 16 m instead.
+pub const GLASS: u8 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ModelVertex {
     pub position: [f32; 3],
-    pub normal: [f32; 3],
-    /// Linear RGB and the shading class in alpha.
-    pub color: [f32; 4],
-    /// TEXCOORD_0 and shared layer (-1 for an untextured finish).
-    pub uv_layer: [f32; 3],
-    pub tangent: [f32; 4],
+    /// Signed and normalized. The last byte is unused.
+    pub normal: [i8; 4],
+    /// Gamma-encoded colour, and how open the corner is to the sky in alpha.
+    pub color: [u8; 4],
+    pub uv: [f32; 2],
+    /// Texture layer and surface class.
+    pub finish: [u8; 4],
+}
+
+/// One plain block of a distant building, in the model's space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Block {
+    pub center: Vec3,
+    pub half: Vec3,
+    pub roof: bool,
 }
 
 /// Centred on its bounds, so an instance's box is also its placement.
@@ -221,13 +321,34 @@ pub struct ModelMesh {
     pub vertices: Vec<ModelVertex>,
     pub indices: Vec<u16>,
     pub half: Vec3,
-    /// A box just inside the walls and roof, in the same model space. It casts
-    /// the model's sun shadow without darkening the facades it encloses.
-    pub core: (Vec3, Vec3),
+    pub far: Vec<Block>,
 }
 
-/// How far the shadow box stays inside the outer walls and roof, in metres.
-const CORE_INSET: f32 = 0.35;
+impl ModelMesh {
+    /// Distance along a ray in the model's space to the nearest surface, seen
+    /// from either side.
+    pub fn hit(&self, ray: &Ray) -> Option<f32> {
+        let corner = |i: u16| self.vertices[usize::from(i)].position;
+        self.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter_map(|t| {
+                let [a, b, c] = t.map(corner);
+                let (ab, ac, to) = (sub(b, a), sub(c, a), sub(ray.origin, a));
+                let p = cross(ray.dir, ac);
+                let area = dot(ab, p);
+                if area.abs() < 1e-9 {
+                    return None;
+                }
+                let q = cross(to, ab);
+                let (u, v) = (dot(to, p) / area, dot(ray.dir, q) / area);
+                let distance = dot(ac, q) / area;
+                (u >= 0. && v >= 0. && u + v <= 1. && distance >= 0.).then_some(distance)
+            })
+            .min_by(f32::total_cmp)
+    }
+}
 
 pub struct Catalog {
     meshes: Vec<ModelMesh>,
@@ -237,17 +358,9 @@ impl Catalog {
     pub fn load() -> Result<Self, String> {
         let meshes = Model::ALL
             .iter()
-            .map(|m| m.load().map_err(|e| format!("{m:?}: {e}")))
+            .map(|m| read(m.file()).map_err(|e| format!("{m:?}: {e}")))
             .collect::<Result<_, _>>()?;
-        let catalog = Self { meshes };
-        for model in Model::ALL {
-            let mesh = catalog.mesh(model);
-            let (center, half) = mesh.core;
-            if (0..3).any(|a| half[a] <= 0. || center[a].abs() + half[a] > mesh.half[a] + 1e-4) {
-                return Err(format!("{model:?}: invalid shadow bounds"));
-            }
-        }
-        Ok(catalog)
+        Ok(Self { meshes })
     }
 
     pub fn mesh(&self, model: Model) -> &ModelMesh {
@@ -255,7 +368,7 @@ impl Catalog {
     }
 }
 
-/// Parsed once from the embedded pack. A broken model falls back to the
+/// Parsed once from the embedded files. A broken model falls back to the
 /// box geometry instead of stopping the client.
 pub static CATALOG: LazyLock<Option<Catalog>> = LazyLock::new(|| {
     Catalog::load()
@@ -263,292 +376,203 @@ pub static CATALOG: LazyLock<Option<Catalog>> = LazyLock::new(|| {
         .ok()
 });
 
-fn srgb(hex: u32) -> [f32; 3] {
-    let c = |shift: u32| ((((hex >> shift) & 0xff) as f32) / 255.0).powf(2.2);
-    [c(16), c(8), c(0)]
-}
-
-/// Tint and class by glTF material name. `None` drops the primitive:
-/// interiors sit behind glass that the client draws opaque.
-fn material(name: &str) -> Option<([f32; 3], f32)> {
-    Some(match name {
-        "MI_RedBrick" | "MI_RedBrick_Pale" => (srgb(0xd9c7ab), WALL),
-        "MI_Trim" => (srgb(0xe2ded4), PLAIN),
-        "MI_Trim_MetalConcrete" | "MI_Concrete" => (srgb(0xb9b5ab), PLAIN),
-        "MI_Trim_Dark" => (srgb(0x4b525a), PLAIN),
-        "MI_Trim_Green" => (srgb(0x56645c), PLAIN),
-        "MI_Ornaments" => (srgb(0xbdbfba), PLAIN),
-        "MI_Roof_Slate" => (srgb(0x485b67), PLAIN),
-        "MI_Asphalt" => (srgb(0x5b5c5a), PLAIN),
-        "MI_Glass" => (srgb(0x1d2a33), GLASS),
-        n if n.starts_with("MI_FakeInterior") || n.starts_with("MI_Interior") => return None,
-        // Unknown materials stay visible in the fallback colour.
-        _ => ([0.8, 0.0, 0.8], PLAIN),
-    })
-}
-
-/// Match each material's URI triplet to the baked arrays, independent of
-/// the module directory depth and local texture indices.
-fn texture_layer(material: &gltf::Material) -> Result<f32, String> {
-    let pbr = material.pbr_metallic_roughness();
-    let Some(color) = pbr.base_color_texture() else {
-        return Ok(-1.);
-    };
-    let normal = material.normal_texture().ok_or("missing normal texture")?;
-    let orm = pbr
-        .metallic_roughness_texture()
-        .ok_or("missing ORM texture")?;
-    if [color.tex_coord(), normal.tex_coord(), orm.tex_coord()] != [0; 3] {
-        return Err("unsupported UV set".into());
+/// Texture layer and class of a material such as `plaster.wall`.
+fn finish(name: &str) -> Result<[u8; 4], String> {
+    if name == "glass" {
+        return Ok([0, GLASS, 0, 0]);
     }
-    let maps = [color.texture(), normal.texture(), orm.texture()];
-    crate::material_maps::SETS
-        .iter()
-        .position(|(base, detail)| {
-            let names = [
-                format!("t_{base}_basecolor.png"),
-                format!("t_{detail}_normal.png"),
-                format!("t_{detail}_orm.png"),
-            ];
-            maps.iter().zip(names).all(|(tex, name)| {
-                matches!(tex.source().source(),
-            gltf::image::Source::Uri {uri,..} if uri.rsplit('/').next()==Some(name.as_str()))
-            })
-        })
-        .map(|i| i as f32)
-        .ok_or_else(|| format!("unknown texture set for {:?}", material.name()))
+    let (texture, class) = name.split_once('.').unwrap_or((name, ""));
+    let layer = MATERIALS.iter().position(|m| *m == texture);
+    let class = match class {
+        "" => PLAIN,
+        "wall" => WALL,
+        "roof" => ROOF,
+        "accent" => ACCENT,
+        _ => return Err(format!("unknown class of material {name:?}")),
+    };
+    let layer = layer.ok_or_else(|| format!("unknown material {name:?}"))?;
+    Ok([layer as u8, class, 0, 0])
 }
 
-#[derive(Default)]
-struct Part {
-    vertices: Vec<ModelVertex>,
-    indices: Vec<u16>,
-}
-
-fn mesh(bytes: &[u8]) -> Result<ModelMesh, String> {
-    let part = read_part(bytes)?;
-    centred(part.vertices, part.indices)
-}
-
-fn read_part(bytes: &[u8]) -> Result<Part, String> {
+fn read(bytes: &[u8]) -> Result<ModelMesh, String> {
     let gltf = gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
     let blob = gltf.blob.as_deref().ok_or("no binary chunk")?;
-    let mut nodes = gltf.nodes().filter(|n| n.mesh().is_some());
-    let node = nodes.next().ok_or("no mesh node")?;
-    if nodes.next().is_some() {
-        return Err("more than one mesh node".into());
-    }
-    let identity = gltf::scene::Transform::Decomposed {
-        translation: [0.0; 3],
-        rotation: [0.0, 0.0, 0.0, 1.0],
-        scale: [1.0; 3],
-    };
-    if node.transform().matrix() != identity.matrix() {
-        return Err("node transform is not identity".into());
-    }
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    for primitive in node.mesh().expect("filtered").primitives() {
-        if primitive.mode() != gltf::mesh::Mode::Triangles {
-            return Err("non-triangle primitive".into());
-        }
-        let name = primitive.material().name().unwrap_or_default();
-        let Some((rgb, class)) = material(name) else {
-            continue;
-        };
-        let reader = primitive.reader(|buffer| match buffer.source() {
-            gltf::buffer::Source::Bin => Some(blob),
-            gltf::buffer::Source::Uri(_) => None,
-        });
-        let positions = reader.read_positions().ok_or("missing positions")?;
-        let normals = reader.read_normals().ok_or("missing normals")?;
-        let layer = texture_layer(&primitive.material())?;
-        let uv = reader.read_tex_coords(0).ok_or("missing UVs")?.into_f32();
-        let mut tangents = reader.read_tangents();
-        let base = vertices.len() as u32;
-        for ((position, normal), [u, v]) in positions.zip(normals).zip(uv) {
-            let tangent = if layer < 0. {
-                [0.; 4]
-            } else {
-                tangents
-                    .as_mut()
-                    .and_then(Iterator::next)
-                    .ok_or("missing tangent frame")?
-            };
-            vertices.push(ModelVertex {
-                position,
-                normal,
-                color: [rgb[0], rgb[1], rgb[2], class],
-                uv_layer: [u, v, layer],
-                tangent,
-            });
-        }
-        let read = reader.read_indices().ok_or("missing indices")?;
-        for i in read.into_u32() {
-            let index = u16::try_from(base + i).map_err(|_| "over 65,535 vertices")?;
-            if usize::from(index) >= vertices.len() {
-                return Err("index out of range".into());
-            }
-            indices.push(index);
-        }
-    }
-    Ok(Part { vertices, indices })
-}
-
-fn centred(mut vertices: Vec<ModelVertex>, indices: Vec<u16>) -> Result<ModelMesh, String> {
-    if indices.is_empty() {
-        return Err("no visible triangles".into());
-    }
+    let (mut vertices, mut indices, mut far) = (Vec::new(), Vec::new(), Vec::new());
     let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-    for v in &vertices {
-        for a in 0..3 {
-            min[a] = min[a].min(v.position[a]);
-            max[a] = max[a].max(v.position[a]);
+    for node in gltf.nodes() {
+        let Some(mesh) = node.mesh() else { continue };
+        let name = node.name().unwrap_or_default();
+        for primitive in mesh.primitives() {
+            let bounds = primitive.bounding_box();
+            if let Some(kind) = name.strip_prefix("far ") {
+                far.push(Block {
+                    center: [0, 1, 2].map(|a| (bounds.min[a] + bounds.max[a]) * 0.5),
+                    half: [0, 1, 2].map(|a| (bounds.max[a] - bounds.min[a]) * 0.5),
+                    roof: kind.starts_with("roof"),
+                });
+                continue;
+            }
+            for a in 0..3 {
+                min[a] = min[a].min(bounds.min[a]);
+                max[a] = max[a].max(bounds.max[a]);
+            }
+            if primitive.mode() != gltf::mesh::Mode::Triangles {
+                return Err("non-triangle primitive".into());
+            }
+            let finish = finish(primitive.material().name().unwrap_or_default())?;
+            // Room numbers and sizes stay linear. Colours keep more dark steps.
+            let gamma = if finish[1] == GLASS { 1. } else { 1. / 2.2 };
+            let reader = primitive.reader(|buffer| match buffer.source() {
+                gltf::buffer::Source::Bin => Some(blob),
+                gltf::buffer::Source::Uri(_) => None,
+            });
+            let positions = reader.read_positions().ok_or("missing positions")?;
+            let normals = reader.read_normals().ok_or("missing normals")?;
+            let uvs = reader.read_tex_coords(0).ok_or("missing UVs")?.into_f32();
+            let colors = reader.read_colors(0).ok_or("missing colours")?;
+            let base = vertices.len();
+            for (((position, normal), uv), [r, g, b, open]) in
+                positions.zip(normals).zip(uvs).zip(colors.into_rgba_f32())
+            {
+                let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+                let [r, g, b] = [r, g, b].map(|v| byte(v.powf(gamma)));
+                let [x, y, z] = normal.map(|v| (v * 127.).round() as i8);
+                vertices.push(ModelVertex {
+                    position,
+                    normal: [x, y, z, 0],
+                    color: [r, g, b, byte(open)],
+                    uv,
+                    finish,
+                });
+            }
+            for i in reader.read_indices().ok_or("missing indices")?.into_u32() {
+                let index = base + i as usize;
+                if index >= vertices.len() {
+                    return Err("index out of range".into());
+                }
+                indices.push(u16::try_from(index).map_err(|_| "over 65,536 vertices")?);
+            }
         }
+    }
+    if indices.is_empty() || far.is_empty() {
+        return Err("no visible triangles or no distant blocks".into());
     }
     let centre: Vec3 = [0, 1, 2].map(|a| (min[a] + max[a]) * 0.5);
-    let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-    for v in vertices.iter().filter(|v| {
-        matches!(
-            v.color[3],
-            WALL | MODULAR_BRICK
-                | buildings::PLASTER
-                | buildings::STUCCO
-                | buildings::PAINTED
-                | GLASS
-        )
-    }) {
-        for a in 0..3 {
-            lo[a] = lo[a].min(v.position[a]);
-            hi[a] = hi[a].max(v.position[a]);
-        }
-    }
-    if lo[0] > hi[0] {
-        return Err("no wall surfaces".into());
-    }
-    let (lo, hi) = (
-        [lo[0] + CORE_INSET, min[1], lo[2] + CORE_INSET],
-        [hi[0] - CORE_INSET, max[1] - CORE_INSET, hi[2] - CORE_INSET],
-    );
     for v in &mut vertices {
         v.position = [0, 1, 2].map(|a| v.position[a] - centre[a]);
+    }
+    for block in &mut far {
+        block.center = [0, 1, 2].map(|a| block.center[a] - centre[a]);
     }
     Ok(ModelMesh {
         vertices,
         indices,
         half: [0, 1, 2].map(|a| (max[a] - min[a]) * 0.5),
-        core: (
-            [0, 1, 2].map(|a| (lo[a] + hi[a]) * 0.5 - centre[a]),
-            [0, 1, 2].map(|a| (hi[a] - lo[a]) * 0.5),
-        ),
+        far,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_core::{NationId, commands::Sector, grid::Cell};
+    use std::collections::BTreeSet;
+
+    fn styles(of: impl Fn(Cell) -> Model) -> BTreeSet<Model> {
+        (75..83)
+            .flat_map(|x| (100..108).map(move |z| Cell::new(x, z).unwrap()))
+            .map(of)
+            .collect()
+    }
 
     #[test]
     fn every_model_loads_inside_a_lot_with_known_materials() {
         let catalog = Catalog::load().unwrap();
         for model in Model::ALL {
             let mesh = catalog.mesh(model);
-            let kit = matches!(
-                model,
-                Model::LowRise | Model::MidRise | Model::Mansard | Model::Lofts | Model::Exchange
-            );
-            let min_triangles = if kit { 1000 } else { 500 };
-            assert!(mesh.indices.len() >= 3 * min_triangles, "{model:?}");
             assert_eq!(mesh.indices.len() % 3, 0);
-            for facing in 0..4 {
-                let [x, _, z] = Facing(facing).extents(mesh.half);
-                assert!(x <= 8.0 && z <= 8.0, "{model:?} leaves its 16 m lot");
-            }
-            let min_height = if matches!(model, Model::Arcade | Model::Shop | Model::Bungalow) {
-                6.
-            } else if matches!(
-                model,
-                Model::Villas
-                    | Model::Clinic
-                    | Model::Cottage
-                    | Model::Pair
-                    | Model::Terrace
-                    | Model::TownHouses
-            ) {
-                9.
-            } else {
-                12.
-            };
-            assert!(mesh.half[1] * 2. > min_height, "{model:?}");
+            let triangles = mesh.indices.len() / 3;
+            assert!(
+                (1500..=26_000).contains(&triangles),
+                "{model:?} {triangles}"
+            );
+            let [x, y, z] = mesh.half;
+            assert!(x <= 8.001 && z <= 8.001, "{model:?} leaves its 16 m lot");
+            assert!(
+                (6.0..=65.0).contains(&(y * 2.)),
+                "{model:?} is {} m",
+                y * 2.
+            );
             for v in &mesh.vertices {
-                assert_ne!(
-                    &v.color[..3],
-                    &[0.8, 0.0, 0.8],
-                    "{model:?} has an unknown material"
-                );
-                assert!((0..3).all(|a| v.position[a].abs() <= mesh.half[a] + 1e-4));
+                assert!((0..3).all(|a| v.position[a].abs() <= mesh.half[a] + 1e-3));
+                assert!(v.normal != [0; 4], "{model:?} has a face without a normal");
             }
-            assert!(mesh.vertices.iter().any(|v| v.color[3] == GLASS));
-            assert!(mesh.vertices.iter().any(|v| matches!(
-                v.color[3],
-                WALL | MODULAR_BRICK | buildings::PLASTER | buildings::STUCCO | buildings::PAINTED
-            )));
-            if kit {
-                continue;
-            }
-            for tri in mesh.indices.as_chunks::<3>().0 {
-                let [a, b, c] = [0, 1, 2].map(|i| mesh.vertices[usize::from(tri[i])]);
-                let normal = crate::camera::cross(
-                    crate::camera::sub(b.position, a.position),
-                    crate::camera::sub(c.position, a.position),
-                );
-                assert!(
-                    crate::camera::dot(normal, a.normal) > 0.,
-                    "{model:?} invalid triangle"
-                );
+            // The hanok has paper windows, the coffee shop shutters.
+            let glazed = mesh.vertices.iter().any(|v| v.finish[1] == GLASS);
+            let bare = matches!(model, Model::KoreaHouse | Model::SingaporeShop);
+            assert_eq!(glazed, !bare, "{model:?}");
+            // The distant blocks stand on the ground, inside the building.
+            let low = |b: &Block| b.center[1] - b.half[1];
+            assert!(mesh.far.iter().any(|b| low(b) < 3. - y), "{model:?} floats");
+            for block in &mesh.far {
+                for a in 0..3 {
+                    let reach = block.center[a].abs() + block.half[a];
+                    assert!(reach <= mesh.half[a] + 0.05, "{model:?} {block:?}");
+                }
             }
         }
-        let (low, mid) = (catalog.mesh(Model::LowRise), catalog.mesh(Model::MidRise));
-        assert!(low.half[1] < mid.half[1]);
     }
 
     #[test]
-    fn each_size_of_home_has_its_own_mix_of_styles() {
-        use game_core::grid::Cell;
-        use std::collections::BTreeSet;
-        let styles = |slots| {
-            (75..79)
-                .flat_map(|x| (100..104).map(move |z| Model::home(slots, Cell::new(x, z).unwrap())))
-                .collect::<BTreeSet<_>>()
-        };
-        assert_eq!(styles(1), BTreeSet::from([Model::Cottage, Model::Bungalow]));
-        assert_eq!(styles(2), BTreeSet::from([Model::Pair]));
-        assert_eq!(
-            styles(4),
-            BTreeSet::from([Model::Terrace, Model::TownHouses])
-        );
-        assert_eq!(styles(40), BTreeSet::from([Model::Tower]));
-        assert_eq!(
-            styles(10),
-            BTreeSet::from([Model::LowRise, Model::Villas, Model::Garden, Model::Mansard])
-        );
-        assert_eq!(
-            styles(20),
-            BTreeSet::from([
-                Model::MidRise,
-                Model::Crescent,
-                Model::TwinTower,
-                Model::Lofts
-            ])
-        );
+    fn each_size_of_building_has_its_own_mix_of_styles() {
+        use Model::*;
+        for country in Country::ALL {
+            let own = country.style();
+            let homes = |slots| styles(|cell| Model::home(country, slots, cell));
+            for (slots, expected) in [
+                (1, own.houses.to_vec()),
+                (2, own.houses.to_vec()),
+                (4, vec![own.row]),
+                (10, vec![own.block]),
+                (20, vec![own.tower, Crescent, TwinTower]),
+                (40, vec![own.tower, Tower]),
+            ] {
+                assert_eq!(homes(slots), expected.into_iter().collect(), "{slots}");
+            }
+            let work = |jobs, floors| styles(|cell| Model::workplace(country, jobs, floors, cell));
+            assert_eq!(work(12, 9), BTreeSet::from([own.shop]));
+            assert_eq!(work(60, 3), BTreeSet::from([own.hall]));
+            assert_eq!(work(60, 7), BTreeSet::from([Office, Bureau]));
+            assert_eq!(work(60, 9), BTreeSet::from([own.spire]));
+            let firms = |sector| styles(|cell| Model::firm(country, sector, cell));
+            assert_eq!(firms(Sector::Industry), BTreeSet::from([Factory, Plant]));
+            assert_eq!(
+                firms(Sector::Commerce),
+                BTreeSet::from([own.shop, own.hall])
+            );
+        }
     }
 
     #[test]
-    fn interiors_behind_glass_are_dropped() {
-        assert_eq!(material("MI_FakeInterior_3"), None);
-        assert_eq!(material("MI_InteriorWall"), None);
-        assert_eq!(material("MI_InteriorFloor"), None);
-        assert_eq!(material("MI_Something_New").unwrap().0, [0.8, 0.0, 0.8]);
+    fn four_nations_build_in_four_countries_with_nothing_in_common_but_the_modern() {
+        let countries = [1, 2, 3, 4].map(|n| Country::of(NationId::new(n).unwrap()));
+        assert_eq!(countries, Country::ALL);
+        assert_eq!(Country::of(NationId::new(5).unwrap()), Country::China);
+        let own: BTreeSet<Model> = Country::ALL
+            .into_iter()
+            .flat_map(|c| Model::opening(c).take(8))
+            .collect();
+        assert_eq!(own.len(), 32);
+    }
+
+    #[test]
+    fn materials_name_a_texture_and_a_class() {
+        assert_eq!(finish("smooth").unwrap(), [0, PLAIN, 0, 0]);
+        assert_eq!(finish("plaster.wall").unwrap(), [1, WALL, 0, 0]);
+        assert_eq!(finish("tiles.roof").unwrap(), [6, ROOF, 0, 0]);
+        assert_eq!(finish("ceramic.accent").unwrap(), [15, ACCENT, 0, 0]);
+        assert_eq!(finish("glass").unwrap()[1], GLASS);
+        assert!(finish("marble").is_err() && finish("brick.floor").is_err());
     }
 
     #[test]

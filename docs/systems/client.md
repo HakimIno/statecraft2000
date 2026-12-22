@@ -5,10 +5,11 @@ follows one parcel through construction. 7B adds navigation of the whole map.
 7C runs the session live at 20 ticks per second. 7D adds the governor panel.
 7E repeats the playable scenario through the client and profiles it.
 Dependencies are recorded in [ADR 0011](../adr/0011-client-dependencies.md),
-[ADR 0022](../adr/0022-building-models.md) and
-[ADR 0028](../adr/0028-own-interface.md). The view is a
+[ADR 0022](../adr/0022-building-models.md),
+[ADR 0028](../adr/0028-own-interface.md) and
+[ADR 0031](../adr/0031-own-building-models.md). The view is a
 [perspective orbit camera](../adr/0023-perspective-camera.md) with sky, haze
-and ambient traffic. Finished homes and selected workplaces use
+and ambient traffic. Every finished building uses one of our
 [building models](#building-models) up close. The other structures use
 box geometry with shaded facades. The terrain is visual only.
 
@@ -250,8 +251,8 @@ commerce and industry, workplaces built by each, both developers' decisions,
 material made and used, and how many months the stock covers. With trade it
 adds units imported and exported and the other nations' posted prices. The
 material price row and the tool hint use the nation's posted price. Commercial
-zones tint blue and industrial zones purple. Commercial firms use a two-storey arcade
-and industrial ones a gabled hall with silos and a striped chimney.
+zones tint blue and industrial zones purple. Commercial firms use a shopping arcade
+or a market hall, and industrial ones brick works or a steel-clad hall with tanks.
 
 ## Public works
 
@@ -260,7 +261,7 @@ progress, the number of clinics and the share of residents covered. The map
 tools add **Clinic** and, once unlocked, **Hospital**: a click submits
 `BuildService` for that cell. The hint lists costs, durations and monthly staff.
 Road works draw as brown slabs. Clinics are low white buildings and hospitals
-white towers with a rooftop helipad, both under a white cross on teal.
+white towers with a rooftop helipad.
 
 ## Goals and rivals
 
@@ -289,38 +290,35 @@ chunks near a change of land use.
 
 ## Building models
 
-The [catalog](../../apps/client/src/models.rs) loads two Downtown City GLBs
-and builds original meshes for [homes and
-workplaces](../../apps/client/src/models/buildings.rs), for [houses, terraces,
-small shops and towers](../../apps/client/src/models/homes.rs) and for
-[factories, clinics and hospitals](../../apps/client/src/models/services.rs)
-once at startup ([ADR 0022](../adr/0022-building-models.md)). It skips textures
-and interiors behind opaque glass. The shader varies plaster, roof tiles,
-timber, glass and blinds by location, but factories, clinics and hospitals
-keep one paint everywhere. Moving the camera or restoring a
-snapshot preserves the choice.
+The [catalog](../../apps/client/src/models.rs) reads our 32
+[models](../../assets/README.md#buildings) once at startup
+([ADR 0031](../adr/0031-own-building-models.md)). They share 16 textures. The
+shader picks the colour of walls, roofs and awnings by location, and shows a
+room, a curtain or a blind behind each pane. Brick, stone, clinics and hospitals
+keep one colour everywhere. Moving the camera or restoring a snapshot
+preserves the choice.
 
-| Structure | Near detail |
+| Structure | Designs |
 | --- | --- |
-| Homes for one household | Cottage with a gable, or a bungalow with a hip roof and garage |
-| 2 | A pair of houses |
-| 3 to 7 | Terrace as wide as its lot, so that rows join up, or flat-roofed town houses |
-| 8 to 14 | Low-rise GLB, mansard block, stepped garden terraces or paired villas |
-| 15 to 29 | Mid-rise GLB, rounded balconies with a rooftop pergola, two staggered wings or lofts |
-| 30 or more | Tower of 14 floors |
-| Workplaces of up to 20 jobs | Small shop with a home above |
-| Larger opening workplaces | Shopfront arcades, glazed offices with vertical fins or individually sized blocks |
-| New commercial workplaces | Shopfront arcade |
-| New industrial workplaces | Factory hall with a chimney and silos |
+| Homes for one household | Cottage, bungalow, modern house, raised teak house |
+| 2 | Pair of houses, duplex |
+| 3 to 7 | Terrace as wide as its lot, so that rows join up, gabled town houses, shophouses |
+| 8 to 14 | Walk-up, mansard block, stepped garden terraces, villas |
+| 15 to 29 | Art deco block, rounded balconies, two staggered wings, lofts, timber frame |
+| 30 or more | Tower, stacked boxes |
+| Workplaces of up to 20 jobs | Corner shop, café |
+| Larger opening workplaces, by height | Arcade, market hall, exchange, two kinds of office, spire |
+| New commercial workplaces | Arcade, market hall |
+| New industrial workplaces | Brick works with a chimney, steel-clad hall with tanks |
 | Clinics and hospitals | Two-storey clinic, or a ward tower with a helipad |
 
 Several styles of one size mix along a street by cell. The front faces a road
 beside the lot: south first, then east, north and west. A plinth levels the centred mesh over sloping
-terrain. Each occupied model batch draws once per pass. Distant models use
-one block with matching bounds and wall tint. A block with a ridged roof stands
-for a house, and a second block shows where a chimney or a
-sign tower stands above a low building. If the catalog fails to load,
-the client warns and uses detailed boxes. Missing materials draw magenta.
+terrain. Each occupied model batch draws once per pass. From afar the few plain
+blocks stored with each model take its place, with the same wall and roof colours
+by lot. A click tests the model's own surface, so it passes beside a mast or over
+a low wing. If the catalog fails to load, the client warns and uses detailed
+boxes. `--no-assets` draws magenta.
 
 To review housing and commerce at street scale, run from the repository root.
 
@@ -357,6 +355,26 @@ covers 200 ticks in seven views. Two show the drawn town of `term_2000.toml`. It
 sessions), scene rebuild and render with the interface, waiting for the GPU each
 frame. It measures the small policy fixture, not the loaded
 [headless benchmark](../PHASE_6_5.md).
+
+### Our own models
+
+On 22 December 2026 one run of `--scenario content/scenarios/term_2000.toml --profile`
+before the [new models](#building-models) and one after, on the machine and
+settings below.
+
+| View | Draws | Before p50 / p95 (ms) | After p50 / p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Close-up | 35 | 18.73 / 22.65 | 17.90 / 20.71 |
+| District | 35 | 11.31 / 26.58 | 10.89 / 20.93 |
+| Border | 15 | 7.93 / 15.31 | 7.72 / 14.67 |
+| Whole map | 12 | 4.89 / 6.77 | 5.18 / 8.23 |
+| Town | 35 | 19.25 / 24.73 | 18.07 / 23.74 |
+| Term centre | 63 | 18.11 / 28.71 | 17.97 / 28.43 |
+| Term town | 15 | 8.54 / 18.14 | 9.20 / 18.01 |
+
+With one run each, differences of a millisecond are noise. GPU memory rose from
+about 104 to 126 MiB. Models have 2,138 to 24,936 triangles, 8,295 on average.
+The close-up, town and term centre views still miss 60 frames per second.
 
 ### Drawn towns
 

@@ -65,16 +65,6 @@ impl Picture {
                     },
                     layer: Layer::Opaque,
                 });
-                if model.has_garden() || matches!(model, Model::Garden | Model::Mansard) {
-                    for (dx, dz, tall) in [(-1.0, 1.15, 6.0), (1.05, 1.2, 4.6)] {
-                        instances.push(Instance {
-                            center: [x + dx * half[0], ground, z + dz * half[2]],
-                            half: [tall * 0.38, tall, tall * 0.38],
-                            key: VisualKey::Tree,
-                            layer: Layer::Opaque,
-                        });
-                    }
-                }
             }
             Self::Road => {
                 for i in -1..=1 {

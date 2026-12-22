@@ -15,7 +15,7 @@ use crate::{
     governor::{Access, Kind, NationSummary, Tone, ZoneDemand},
     host::Status,
     lang::t,
-    models::Model,
+    models::{Country, Model},
     portraits::Picture,
     tools::Tool,
     warnings::Warning,
@@ -377,7 +377,7 @@ impl Panel {
             icon: Some(page.into()),
             title: page.name(),
             note: page.note(),
-            picture: Some(page.picture()),
+            picture: Some(page.picture(Country::of(s.nation))),
             close: Some(("close page", t!("page.close"))),
             ..Head::default()
         };
@@ -764,6 +764,7 @@ impl Tools {
         out: &mut Vec<Action>,
     ) {
         let area = self.area;
+        let country = Country::of(s.nation);
         let mut card = None;
         ui.layer("tools", area, |ui| {
             ui.panel(area, sheet::CORNER);
@@ -780,7 +781,7 @@ impl Tools {
                     let on = live.tool == tool;
                     let look = Tile {
                         icon,
-                        picture: tool.and_then(tile_picture),
+                        picture: tool.and_then(|t| tile_picture(t, country)),
                         name: tile_name(tool),
                         on,
                         locked: access != Access::Open,
@@ -794,7 +795,7 @@ impl Tools {
                         let r = Rect::around(x, cy, TILE[0], TILE[1]);
                         ui.hint(r, locked_text(name, *residents));
                     } else if over || (on && tool.is_some() && card.is_none()) {
-                        card = Some(tool_card(tool, demand, live));
+                        card = Some(tool_card(tool, country, demand, live));
                     }
                     x += PITCH;
                 }
@@ -844,11 +845,12 @@ fn tile_name(tool: Option<Tool>) -> &'static str {
 }
 
 /// What a tool brings, as it stands on the map.
-fn tile_picture(tool: Tool) -> Option<Picture> {
+fn tile_picture(tool: Tool, country: Country) -> Option<Picture> {
+    let own = country.style();
     match tool {
         Tool::Road => Some(Picture::Road),
-        Tool::Zone => Some(Picture::Building(Model::Mansard)),
-        Tool::ZoneShops => Some(Picture::Building(Model::Arcade)),
+        Tool::Zone => Some(Picture::Building(own.block)),
+        Tool::ZoneShops => Some(Picture::Building(own.shop)),
         Tool::ZoneIndustry => Some(Picture::Building(Model::Factory)),
         Tool::Clinic => Some(Picture::Building(Model::Clinic)),
         Tool::Hospital => Some(Picture::Building(Model::Hospital)),
@@ -856,7 +858,12 @@ fn tile_picture(tool: Tool) -> Option<Picture> {
     }
 }
 
-fn tool_card(tool: Option<Tool>, demand: Option<&ZoneDemand>, live: &LiveState) -> Card {
+fn tool_card(
+    tool: Option<Tool>,
+    country: Country,
+    demand: Option<&ZoneDemand>,
+    live: &LiveState,
+) -> Card {
     let Some(tool) = tool else {
         return Card {
             picture: None,
@@ -867,7 +874,7 @@ fn tool_card(tool: Option<Tool>, demand: Option<&ZoneDemand>, live: &LiveState) 
         };
     };
     Card {
-        picture: tile_picture(tool),
+        picture: tile_picture(tool, country),
         name: tool_name(tool).into(),
         cost: tool_cost(tool, live).unwrap_or_default(),
         note: tool_note(tool).into(),

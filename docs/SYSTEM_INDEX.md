@@ -27,7 +27,7 @@ and source link when a system acquires implementation details worth documenting.
 | Score, warnings, end-of-term report | [QA](agents/QA.md), [Graphics](agents/GRAPHICS.md) | [Game frame](systems/game-frame.md), [views](contracts/EVENTS.md) |
 | AI governors for nations without a player | [Game AI](agents/GAME_AI.md) | [AI governors](systems/ai.md), [commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
 | Future units and logistics | [Military](agents/MILITARY.md) | [Vision](VISION.md), [order](contracts/SIMULATION_ORDER.md) |
-| Downtown models and shared textures | [Graphics](agents/GRAPHICS.md) | [Asset pack and validation](../assets/README.md) |
+| Building models and textures | [Graphics](agents/GRAPHICS.md) | [Build and add a design](../assets/README.md#buildings), [building models](systems/client.md#building-models), [decision](adr/0031-own-building-models.md) |
 | Client, UI, visuals, terrain and picking | [Graphics](agents/GRAPHICS.md) | [Phase 7 brief](PHASE_7.md), [review client](systems/client.md), [views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
 | Interface toolkit, screens, fonts and pictograms | [Graphics](agents/GRAPHICS.md) | [Interface](systems/client.md#interface), [decision](adr/0028-own-interface.md) |
 | Player-facing wording, translations, a new language | [Graphics](agents/GRAPHICS.md) | [Languages](systems/client.md#languages), [decision and word list](adr/0030-languages.md) |
@@ -71,3 +71,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0028 • Our own interface toolkit instead of egui](adr/0028-own-interface.md)
 - [0029 • Drawn towns, and homes sized by land value](adr/0029-drawn-towns.md)
 - [0030 • The interface in several languages](adr/0030-languages.md)
+- [0031 • Our own building models, made with Blender scripts](adr/0031-own-building-models.md)

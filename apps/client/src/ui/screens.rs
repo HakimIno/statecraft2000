@@ -11,7 +11,7 @@ use super::{
 use crate::{
     format::{date, grouped, long_date, signed},
     lang::{self, Lang, t},
-    models::Model,
+    models::Country,
     portraits::Picture,
     saves::Slot,
 };
@@ -56,7 +56,8 @@ pub fn start_screen(ui: &mut Ui, input: &MenuInput) -> Vec<Action> {
             t!("start.about"),
         );
         let place = Rect::new(right - 88.0, r.y + 5.0, 88.0, 88.0);
-        ui.picture(Picture::Building(Model::TwinTower), place, false);
+        let own = Country::of(input.chosen).style();
+        ui.picture(Picture::Building(own.hall), place, false);
         sheet::body(ui, "start", r, head, |c| {
             c.ribbon(theme::RIBBON, t!("start.rivals"));
             c.y -= 8.0;

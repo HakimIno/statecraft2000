@@ -1,8 +1,44 @@
 # Client assets
 
+## Buildings
+
+Graphics owns the building models in [runtime/buildings](runtime/buildings/):
+32 GLBs and 16 [materials](runtime/buildings/textures/), all made by our own
+[scripts](../tools/buildings) ([ADR 0031](../docs/adr/0031-own-building-models.md)).
+The client embeds them. Do not edit them by hand: the next build overwrites them.
+
+| File | Designs |
+| --- | --- |
+| [homes.py](../tools/buildings/homes.py) | cottage, bungalow, modern, teak, pair, duplex, terrace, town_houses, shophouses |
+| [blocks.py](../tools/buildings/blocks.py) | walkup, mansard, garden, villas, deco, crescent, twin, lofts, timber, tower, stacks |
+| [works.py](../tools/buildings/works.py) | shop, cafe, market, arcade, exchange, office, bureau, spire, factory, plant, clinic, hospital |
+
+Run from the repository root with [uv](https://docs.astral.sh/uv/). The
+environment takes about 800 MB and is only needed to change a building.
+
+```sh
+uv venv --python 3.11 tools/buildings/.venv
+uv pip install --python tools/buildings/.venv/bin/python -r tools/buildings/requirements.txt
+tools/buildings/.venv/bin/python tools/buildings/build.py
+tools/buildings/.venv/bin/python tools/buildings/build.py cottage cafe --preview previews
+tools/buildings/.venv/bin/python tools/buildings/build.py cottage --blend previews
+```
+
+The first `build.py` line builds everything, the second two designs with a
+picture of each, and the third saves a `.blend` file to open in Blender. The
+build fails if a design leaves its 16 m lot or has more than 65,535 vertices.
+
+To add a design, write a function in one of the three files and add it to that
+file's `DESIGNS`. Metres are the unit and the front faces -Y. Give it at least one
+`core`, which also makes its shape from afar. Then add a line to `designs!` in
+[models.rs](../apps/client/src/models.rs) and name it in `home`, `workplace` or
+`firm`. A new texture is a function in [textures.py](../tools/buildings/textures.py)
+with a tile size in `METRES`, and a line in
+[material_maps.rs](../apps/client/src/material_maps.rs) in the same order.
+
 ## Downtown City assets
 
-Graphics owns the [Quaternius Downtown City MegaKit](https://quaternius.com/packs/downtowncitymegakit.html)
+The client no longer uses this pack. Graphics owns the [Quaternius Downtown City MegaKit](https://quaternius.com/packs/downtowncitymegakit.html)
 Standard export. Its [original license](source/quaternius/downtown-city-megakit-standard/License_Standard.txt)
 is CC0 1.0. The [packaging decision](../docs/adr/0021-downtown-assets.md)
 covers the offline tools and the boundary with gameplay.
@@ -29,7 +65,7 @@ covers the offline tools and the boundary with gameplay.
 | decals | Road markings | 17 |
 | props | Street furniture and equipment | 5 |
 
-## Rebuild and verify
+### Rebuild and verify
 
 Run from the repository root with Node.js 22 and npm.
 
@@ -46,17 +82,6 @@ The build validates all models before writing changed files. The test
 regenerates the pack in memory, validates it with Khronos glTF Validator and
 checks all installed bytes. Unexpected GLBs or PNGs are reported for review.
 Make edits in the source workflow and rebuild. Runtime edits can be overwritten.
-
-## First client trial
-
-Use [building_small_1.glb](runtime/downtown-city/buildings/building_small_1.glb)
-to test a 16 m parcel. Align its ground bounds to the parcel center before
-placing it. The small and medium examples fit individually. The large
-example spans about 20.64 × 16.65 m. Its placement needs a separate decision.
-The client embeds `building_small_1` and `building_medium_2_001` for
-finished homes and reads their geometry only, without textures
-([ADR 0022](../docs/adr/0022-building-models.md)). It does not use the
-author's custom engine shaders.
 
 ## Interface font
 

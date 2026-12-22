@@ -1,12 +1,12 @@
-//! Two filtered arrays shared by all kit pieces and generated facades.
-use crate::material_maps::{LEVELS, SETS, SIDE};
+//! Two filtered arrays shared by every building model.
+use crate::material_maps::{LEVELS, MATERIALS, SIDE};
 use wgpu::{
     util::{DeviceExt, TextureDataOrder},
     *,
 };
 
-const COLOR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/albedo-ao.bin"));
-const DETAIL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/normal-rm.bin"));
+const COLOR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/color.bin"));
+const DETAIL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/surface.bin"));
 pub const BYTES: u64 = (COLOR.len() + DETAIL.len()) as u64;
 
 pub fn upload(device: &Device, queue: &Queue) -> (BindGroupLayout, BindGroup) {
@@ -19,7 +19,7 @@ pub fn upload(device: &Device, queue: &Queue) -> (BindGroupLayout, BindGroup) {
                     size: Extent3d {
                         width: SIDE,
                         height: SIDE,
-                        depth_or_array_layers: SETS.len() as u32,
+                        depth_or_array_layers: MATERIALS.len() as u32,
                     },
                     mip_level_count: LEVELS,
                     sample_count: 1,
@@ -39,7 +39,7 @@ pub fn upload(device: &Device, queue: &Queue) -> (BindGroupLayout, BindGroup) {
         COLOR,
     );
     let surfaces = array(
-        "building normals and roughness/metallic",
+        "building normals, roughness and tint mask",
         TextureFormat::Rgba8Unorm,
         DETAIL,
     );
@@ -49,6 +49,8 @@ pub fn upload(device: &Device, queue: &Queue) -> (BindGroupLayout, BindGroup) {
         mag_filter: FilterMode::Linear,
         min_filter: FilterMode::Linear,
         mipmap_filter: MipmapFilterMode::Linear,
+        // Streets are seen at a slant, where plain mipmaps blur the courses.
+        anisotropy_clamp: 8,
         ..Default::default()
     });
     let binding = |binding, ty| BindGroupLayoutEntry {
@@ -99,7 +101,7 @@ mod tests {
     fn complete_mip_chain_for_each_material() {
         let texels: u32 = (0..LEVELS).map(|i| (SIDE >> i).pow(2)).sum();
         for data in [COLOR, DETAIL] {
-            assert_eq!(data.len(), texels as usize * 4 * SETS.len());
+            assert_eq!(data.len(), texels as usize * 4 * MATERIALS.len());
         }
     }
 }

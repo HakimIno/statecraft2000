@@ -1,6 +1,5 @@
 //! Street-scale details. Only the underlying structure has a parcel identity.
 use crate::{
-    models::Facing,
     roads::{Hop, Streams},
     scene::{Instance, Layer, VisualKey as K, boxed},
     terrain,
@@ -101,47 +100,14 @@ fn patch(out: &mut Vec<Instance>, [x0, z0]: [f32; 2], [x1, z1]: [f32; 2], y: f32
 /// The ground of a built lot, up to the middle of the roads beside it. The
 /// road is drawn over it, so no strip of meadow shows between them. `roads`
 /// lists the sides by facing: south, east, north, west.
-pub fn lot(out: &mut Vec<Instance>, cx: f32, cz: f32, roads: [bool; 4], garden: bool) {
+pub fn lot(out: &mut Vec<Instance>, cx: f32, cz: f32, roads: [bool; 4], lawn: bool) {
     let [s, e, n, w] = roads.map(|r| if r { 16. } else { 8. });
-    let (key, y) = if garden {
+    let (key, y) = if lawn {
         (K::Lawn, 0.012)
     } else {
         (K::Paving, 0.02)
     };
     patch(out, [cx - w, cz - n], [cx + e, cz + s], y, key);
-}
-
-/// A drive from the front of a house to the road.
-pub fn path(out: &mut Vec<Instance>, cx: f32, cz: f32, facing: Facing) {
-    let corner = |x: f32, z: f32| {
-        let [x, _, z] = facing.rotate([x, 0., z]);
-        [cx + x, cz + z]
-    };
-    let (a, b) = (corner(-1.1, 2.), corner(1.1, 12.));
-    let low = [a[0].min(b[0]), a[1].min(b[1])];
-    let high = [a[0].max(b[0]), a[1].max(b[1])];
-    patch(out, low, high, 0.03, K::Path);
-}
-
-/// One or two trees behind a house, within its lot.
-pub fn garden(out: &mut Vec<Instance>, cell: Cell, cx: f32, cz: f32, facing: Facing) {
-    let (x, z) = cell.coordinates();
-    let id = x.wrapping_mul(0x9e37_79b1) ^ z.wrapping_mul(0x85eb_ca77);
-    let id = (id ^ (id >> 15)).wrapping_mul(0x2c1b_3c6d) >> 8;
-    for (i, side) in [-1.0_f32, 1.].into_iter().enumerate() {
-        let id = id >> (8 * i);
-        if id % 4 == 0 {
-            continue;
-        }
-        let [dx, _, dz] = facing.rotate([side * 6., 0., -6.3 + (id >> 2 & 3) as f32 * 0.4]);
-        let h = 3.4 + (id >> 4 & 7) as f32 * 0.35;
-        out.push(Instance {
-            center: terrain::point(cx + dx, cz + dz),
-            half: [h * 0.36, h, h * 0.36],
-            key: K::Tree,
-            layer: Layer::Opaque,
-        });
-    }
 }
 
 /// Trussed tower crane. The mast stands at the back corner of the project.

@@ -1,5 +1,8 @@
 # 0022 • Building models in the client
 
+The models, materials and distant blocks below are superseded by
+[0031](0031-own-building-models.md). Loading, facing and batching still hold.
+
 **Proposed** for step 16A of the [first complete game](../FIRST_GAME.md)
 (art and feel). Extends [0011](0011-client-dependencies.md) and
 [0021](0021-downtown-assets.md). Adds one external crate to `apps/client` and

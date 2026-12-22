@@ -15,7 +15,7 @@ use crate::{
     governor::{self, Access, BudgetSummary, Kind, NationSummary, RateSummary, Tone},
     host::Status,
     lang::{self, t},
-    models::Model,
+    models::{Country, Model},
     portraits::Picture,
     tools,
 };
@@ -69,14 +69,15 @@ impl Page {
         }
     }
 
-    pub fn picture(self) -> Picture {
+    pub fn picture(self, country: Country) -> Picture {
+        let own = country.style();
         match self {
-            Page::Treasury => Picture::Building(Model::Exchange),
-            Page::Housing => Picture::Building(Model::Villas),
+            Page::Treasury => Picture::Building(own.hall),
+            Page::Housing => Picture::Building(own.houses[0]),
             Page::Economy => Picture::Building(Model::Factory),
-            Page::People => Picture::Building(Model::Crescent),
+            Page::People => Picture::Building(own.row),
             Page::Works => Picture::Site,
-            Page::Rivals => Picture::Building(Model::TwinTower),
+            Page::Rivals => Picture::Building(own.tower),
             Page::Records => Picture::Building(Model::Office),
         }
     }

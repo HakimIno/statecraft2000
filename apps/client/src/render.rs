@@ -60,7 +60,7 @@ struct Globals {
 }
 
 // Boundaries between the fixed batches. Material numbers are shared with WGSL.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Batches {
     /// One batch per building model, in `Model::ALL` order, before the boxes.
     models: [u32; Model::ALL.len()],
@@ -72,6 +72,16 @@ pub struct Batches {
 }
 
 impl Batches {
+    /// Nothing to draw.
+    const EMPTY: Self = Self {
+        models: [0; Model::ALL.len()],
+        solid: 0,
+        trees: 0,
+        palms: 0,
+        terrain: 0,
+        overlays: 0,
+    };
+
     /// Skip absent styles in both passes, including all models at far detail.
     fn model_ranges(&self) -> impl Iterator<Item = (usize, std::ops::Range<u32>)> {
         let mut start = 0;
@@ -127,7 +137,6 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Palm => 12,
             VisualKey::Paving => 7,
             VisualKey::Lawn => 14,
-            VisualKey::Path => 15,
             VisualKey::Roof => 16,
             VisualKey::Brace { up, east } => 8 + u32::from(up) + 2 * u32::from(east),
             VisualKey::Road(shape) => 64 + shape.bits(),
@@ -141,34 +150,32 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             _ => 0,
         },
     };
+    let group = |i: &crate::scene::Instance| match i.key {
+        VisualKey::Building { model, .. } => 20 + model as u8,
+        VisualKey::Tree => 1,
+        VisualKey::Palm => 5,
+        VisualKey::Land { .. } | VisualKey::Selection => 2,
+        VisualKey::Lawn => 4,
+        VisualKey::Paving => 6,
+        VisualKey::Road(_) | VisualKey::RoadWorks(_) => 8,
+        VisualKey::ContactShadow | VisualKey::TreeShadow | VisualKey::Preview => 9,
+        _ if i.layer == Layer::Overlay => 3,
+        _ => 0,
+    };
+    // Every model is a batch of its own, so look the groups up only once.
+    let groups: Vec<u8> = scene.instances.iter().map(group).collect();
     let mut out = Vec::with_capacity(scene.instances.len());
     let mut batch = |id| {
-        out.extend(
-            scene
-                .instances
-                .iter()
-                .filter(|i| {
-                    let group = match i.key {
-                        VisualKey::Building { model, .. } => 20 + model as u32,
-                        VisualKey::Tree => 1,
-                        VisualKey::Palm => 5,
-                        VisualKey::Land { .. } | VisualKey::Selection => 2,
-                        VisualKey::Lawn => 4,
-                        VisualKey::Paving => 6,
-                        VisualKey::Path => 7,
-                        VisualKey::Road(_) | VisualKey::RoadWorks(_) => 8,
-                        VisualKey::ContactShadow | VisualKey::TreeShadow | VisualKey::Preview => 9,
-                        _ if i.layer == Layer::Overlay => 3,
-                        _ => 0,
-                    };
-                    group == id
-                })
-                .map(convert),
-        );
+        let own = scene
+            .instances
+            .iter()
+            .zip(&groups)
+            .filter(|(_, g)| **g == id);
+        out.extend(own.map(|(i, _)| convert(i)));
         out.len() as u32
     };
     let ends = Batches {
-        models: Model::ALL.map(|m| batch(20 + m as u32)),
+        models: Model::ALL.map(|m| batch(20 + m as u8)),
         solid: batch(0),
         trees: batch(1),
         palms: batch(5),
@@ -392,7 +399,7 @@ impl Renderer {
             immediate_size: 0,
         });
         let vertex_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-        let model_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 7 => Float32x4, 8 => Float32x3, 9 => Float32x4];
+        let model_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 7 => Unorm8x4, 8 => Float32x2, 9 => Uint8x4];
         let instance_attrs = wgpu::vertex_attr_array![2 => Float32x3, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Uint32];
         let pipeline = |vs: &str, fs: Option<&str>, overlay: bool| {
             let model = vs.starts_with("vs_model");
@@ -534,7 +541,7 @@ impl Renderer {
             bind_group,
             instances: Self::instance_buffer(device, capacity),
             capacity,
-            batches: Batches::default(),
+            batches: Batches::EMPTY,
             total: 0,
             targets: None,
             clock: 0.0,
@@ -664,7 +671,7 @@ impl Renderer {
             });
             self.draw(device, queue, &view, &camera, false);
         }
-        self.batches = Batches::default();
+        self.batches = Batches::EMPTY;
         self.total = 0;
         texture
     }

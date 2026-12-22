@@ -62,8 +62,10 @@ fn noise(p: vec2<f32>) -> f32 {
 
 // Project along the sun onto a horizontal plane. Snap the origin to
 // the shadow texel grid to keep still objects stable while panning.
+fn sun_radius() -> f32 { return max(55., g.focus.w * 2.5); }
+
 fn sun_clip(world: vec3<f32>) -> vec4<f32> {
-    let radius = max(55., g.focus.w * 2.5);
+    let radius = sun_radius();
     let step = 2.*radius / g.ground.w;
     let slant = g.sun.xz / g.sun.y;
     let origin = round((g.focus.xz-g.focus.y*slant) / step)*step;
@@ -73,7 +75,10 @@ fn sun_clip(world: vec3<f32>) -> vec4<f32> {
 
 fn visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
     if g.focus.w >= 620. { return 1.; }
-    let clip = sun_clip(world + n * (0.024 + g.focus.w*0.00085));
+    // Step off the surface, or it shades itself in a fine pattern. A wall
+    // that the sun grazes must clear the whole filter, two texels wide.
+    let texel = 2. * sun_radius() / g.ground.w;
+    let clip = sun_clip(world + n * (0.024 + texel * mix(2.2, 0.7, abs(n.y))));
     let uv = clip.xy*vec2(0.5,-0.5)+0.5;
     let fade = max(smoothstep(0.83,1.,max(abs(clip.x),abs(clip.y))),smoothstep(400.,620.,g.focus.w));
     var total = 0.;
@@ -306,10 +311,8 @@ fn vs_main(v: VertexIn) -> VertexOut {
 }
 
 fn facade_color(seed: f32, homes: bool) -> vec3<f32> {
-    if seed < 0.16 { return vec3(0.49,0.31,0.23); }
-    let stone = mix(vec3(0.57,0.48,0.41),vec3(0.86,0.83,0.74),seed);
     let stucco = mix(vec3(0.32,0.38,0.42),vec3(0.78,0.78,0.73),seed);
-    return select(stucco,stone,homes);
+    return select(stucco,wall_tint(seed),homes);
 }
 
 @fragment
@@ -322,7 +325,7 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     var c = i.color.rgb;
     if i.kind == 16u {
         // The same tiles as the model's roof.
-        if i.contact < 0.35 { c = vec3(0.11,0.16,0.19); }
+        c = roof_tint(i.contact);
         occlusion = 1.;
     }
     if shell {
@@ -362,14 +365,15 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     return vec4(air(c * light(n,i.world) * occlusion,i.world), i.color.a);
 }
 
-// All models use a shared array of mipmapped materials.
+// Models share an array of mipmapped materials. Each vertex carries its own
+// colour, how open it is to the sky, a texture layer and a surface class.
 // Instances hold the turned bounds' centre and a quarter turn in `kind`.
 struct ModelIn {
     @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(7) shade: vec4<f32>, // linear rgb, surface: 0 plain, 1 kit wall, 2 glass, 3 plaster, 4 trim, 5 tile, 6 stucco, 7 modular brick, 8 painted
-    @location(8) uv_layer: vec3<f32>,
-    @location(9) tangent: vec4<f32>,
+    @location(1) normal: vec4<f32>,
+    @location(7) shade: vec4<f32>, // gamma-encoded rgb, openness
+    @location(8) uv: vec2<f32>,
+    @location(9) finish: vec4<u32>, // layer, class: 0 plain, 1 wall, 2 roof, 3 accent, 4 glass
     @location(2) center: vec3<f32>,
     @location(3) contact: f32,
     @location(4) half_size: vec3<f32>,
@@ -380,16 +384,13 @@ struct ModelIn {
 struct ModelOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
-    @location(1) color: vec4<f32>,
+    @location(1) @interpolate(flat) color: vec4<f32>,
     @location(2) world: vec3<f32>,
-    @location(3) shade: vec4<f32>,
+    @location(3) shade: vec4<f32>, // linear rgb, or a glass pane's room and size
     @location(4) @interpolate(flat) seed: f32,
     @location(5) height: f32,
-    @location(6) local: vec3<f32>,  // model space, before the turn
-    @location(7) facade: vec3<f32>, // model-space normal
-    @location(8) @interpolate(flat) extent: vec3<f32>, // model-space half size
-    @location(9) uv_layer: vec3<f32>,
-    @location(10) tangent: vec4<f32>,
+    @location(6) uv: vec2<f32>,
+    @location(7) @interpolate(flat) finish: vec2<u32>,
 };
 
 // Matches `Facing::rotate`: the front turns from +Z toward +X, -Z, -X.
@@ -410,112 +411,149 @@ fn vs_model_caster(v: ModelIn) -> @builtin(position) vec4<f32> {
 @vertex
 fn vs_model(v: ModelIn) -> ModelOut {
     let world = v.center + turn(v.position, v.kind);
-    // Same seed as the distant block, so the wall colour holds across detail levels.
-    let extent = select(v.half_size, v.half_size.zyx, (v.kind & 1u) == 1u);
-    return ModelOut(g.view_proj * vec4(world, 1.), turn(v.normal, v.kind), v.color, world,
-                    v.shade, hash(v.center.xz), v.position.y + v.half_size.y,
-                    v.position, v.normal, extent, v.uv_layer, vec4(turn(v.tangent.xyz,v.kind), v.tangent.w));
+    let glass = v.finish.y == 4u;
+    let shade = select(pow(v.shade.rgb, vec3(2.2)), v.shade.rgb, glass);
+    // The distant blocks use the same seed, so colours hold across detail levels.
+    return ModelOut(g.view_proj * vec4(world, 1.), turn(v.normal.xyz, v.kind), v.color, world,
+                    vec4(shade, v.shade.a), hash(v.center.xz), v.position.y + v.half_size.y,
+                    v.uv, v.finish.xy);
 }
 
-// The kit's side and back walls are blank party walls. A quiet grid of whole
-// windows lets a home read as housing on both faces the camera sees.
-fn party_windows(i: ModelOut, c: vec3<f32>) -> vec3<f32> {
-    if i.facade.z > 0.5 || abs(i.facade.y) > 0.5 { return c; }
-    let side = abs(i.facade.x) > 0.5;
-    let along = select(i.local.x, i.local.z, side);
-    let width = select(i.extent.x, i.extent.z, side);
-    let bay = round(along / 3.2);
-    let row = floor((i.height - 0.6) / 3.4);
-    if abs(bay)*3.2 + 1.3 > width || row < 1. || row*3.4 + 4. > i.extent.y*2. - 0.8 { return c; }
-    let uv = vec2(along - bay*3.2, i.height - 2.5 - row*3.4);
-    let edge = min(0.62 - abs(uv.x), 0.78 - abs(uv.y));
-    if edge < -0.09 { return c; }
-    if edge < 0. { return c * 0.62; }
-    let pane = hash(vec2(bay, row) + i.seed*19.);
-    return mix(vec3(0.038,0.078,0.105),vec3(0.16,0.24,0.28),i.seed) * (0.8 + 0.4*pane + 0.15*uv.y);
+// Colours that change from lot to lot.
+fn wall_tint(seed: f32) -> vec3<f32> {
+    let tints = array<vec3<f32>, 8>(
+        vec3(0.86,0.79,0.64), vec3(0.83,0.81,0.75), vec3(0.74,0.58,0.36), vec3(0.76,0.47,0.34),
+        vec3(0.55,0.62,0.47), vec3(0.58,0.67,0.71), vec3(0.80,0.66,0.38), vec3(0.67,0.66,0.63));
+    return tints[u32(seed*7.99)];
 }
 
-// Orthographic view direction, taken from the depth row of the camera matrix.
+fn roof_tint(seed: f32) -> vec3<f32> {
+    let tints = array<vec3<f32>, 5>(
+        vec3(0.47,0.13,0.055), vec3(0.38,0.115,0.06), vec3(0.24,0.105,0.065),
+        vec3(0.50,0.20,0.09), vec3(0.11,0.14,0.17));
+    return tints[u32(fract(seed*13.7)*4.99)];
+}
+
+fn accent_tint(seed: f32) -> vec3<f32> {
+    let tints = array<vec3<f32>, 7>(
+        vec3(0.03,0.14,0.14), vec3(0.20,0.03,0.025), vec3(0.03,0.07,0.16), vec3(0.05,0.12,0.055),
+        vec3(0.50,0.27,0.04), vec3(0.05,0.065,0.075), vec3(0.30,0.09,0.035));
+    return tints[u32(fract(seed*29.3)*6.99)];
+}
+
 // Toward the eye from a world point. The camera has perspective, so the
 // direction differs per fragment.
 fn eye_direction(world: vec3<f32>) -> vec3<f32> {
     return normalize(g.eye.xyz - world);
 }
 
+// The room behind a pane, found by following the view ray into a box as wide
+// as the window. Curtains and blinds hang just behind the glass.
+fn room(i: ModelOut, n: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
+    let pick = fract(i.shade.r*17. + i.seed*31.);
+    let other = fract(pick*57.31);
+    let size = i.shade.gb*16.;
+    let at = vec2(i.uv.x, 1.-i.uv.y)*size;
+    let right = normalize(cross(vec3(0.,1.,0.), n));
+    let ray = vec3(-dot(view,right), -view.y, max(dot(view,n),0.02));
+    let low = vec3(-0.6, -0.9, 0.);
+    let high = vec3(size.x+0.6, size.y+0.35, 4.2);
+    let ahead = ray > vec3(0.);
+    // Keep the sign of a ray that runs along a wall, so it never points back.
+    let safe = select(min(ray, vec3(-1e-4)), max(ray, vec3(1e-4)), ahead);
+    let reach = (select(low, high, ahead) - vec3(at,0.)) / safe;
+    let t = min(min(reach.x,reach.y),reach.z);
+    let hit = vec3(at,0.) + ray*t;
+    let paint = mix(vec3(0.40,0.33,0.25), vec3(0.36,0.40,0.42), other);
+    var c = paint*0.8;
+    if t == reach.y {
+        c = select(vec3(0.17,0.10,0.055), vec3(0.62,0.61,0.57), ray.y > 0.);
+    } else if t == reach.z {
+        // A low cupboard and a picture against the far wall.
+        c = paint;
+        let x = fract((hit.x+pick*3.)/2.3);
+        if hit.y < 0.05 && x < 0.66 { c = vec3(0.13,0.075,0.04); }
+        if hit.y > 0.5 && hit.y < 1.15 && abs(x-0.33) < 0.13 { c = mix(vec3(0.35,0.12,0.07),vec3(0.07,0.17,0.22),other); }
+    }
+    let lamp = step(0.86, fract(pick*91.7));
+    c *= 0.10 + 0.34*exp(-hit.z*0.55) + lamp*vec3(1.0,0.72,0.40);
+    let cloth = mix(vec3(0.66,0.61,0.52), vec3(0.42,0.47,0.50), other)*0.62;
+    if size.x < 3.4 {
+        let side = select(0., 0.13+0.16*other, pick < 0.42);
+        if min(i.uv.x, 1.-i.uv.x) < side { c = cloth*(0.82+0.18*sin(at.x*42.)); }
+    }
+    if pick > 0.60 && pick < 0.88 && i.uv.y < 0.12+0.55*other {
+        c = cloth*(0.86+0.14*step(0.35,fract(at.y*9.)));
+    }
+    return c;
+}
+
 fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
-    let along = select(i.local.x,i.local.z,abs(i.facade.x)>0.5);
-    let pane = hash(vec2(floor(along/1.5),floor(i.height/3.)) + i.seed*41.);
-    let level = fract(i.height/3.);
-    let blind = pane > 0.72 && level > 0.58 && level < 0.85;
-    let inside = select(vec3(0.012,0.026,0.032),vec3(0.23,0.19,0.13),blind);
     let view = eye_direction(i.world);
-    let ray = reflect(-view,n);
-    let fresnel = 0.12+0.88*pow(1.-clamp(dot(n,view),0.,1.),5.);
-    // Approximate the reflected skyline in world space. Higher panes see more sky.
-    let u = dot(i.world.xz,vec2(-ray.z,ray.x));
-    let horizon = 3.+12.*hash(vec2(floor(u/5.),i.seed));
-    let sky = smoothstep(horizon-2.,horizon+5.,i.height);
-    let env = mix(vec3(0.075,0.14,0.17),vec3(0.41,0.63,0.79),sky);
-    let reflection = env*(0.63+0.58*pane+0.29*n.z+0.35*noise(vec2(u,i.height)*0.3));
-    let glare = pow(max(dot(ray,g.sun.xyz),0.),80.)*vis;
-    return vec3(1.,0.85,0.69)*glare + inside*(0.58+0.38*vis) + reflection*(fresnel+0.13)*(0.7+0.3*vis);
+    var inside = vec3(0.03,0.045,0.05);
+    if abs(n.y) < 0.7 { inside = room(i, n, view); }
+    // Panes never hang quite true, so each one catches a little more or less.
+    let pane = fract(i.shade.r*7.7 + i.seed*3.1);
+    let ray = reflect(-view, normalize(n + vec3(0.,(pane-0.5)*0.05,0.)));
+    let fresnel = 0.10 + 0.90*pow(1.-clamp(dot(n,view),0.,1.),5.);
+    // The view looks down on the city. Lift the ray so that glass still
+    // mirrors the sky above a soft line of roofs.
+    let lift = abs(ray.y)*0.75 + 0.02 + 0.012*i.height;
+    let roofs = 0.10 + 0.10*noise(vec2(atan2(ray.x,ray.z)*5., i.seed*9.));
+    let above = smoothstep(roofs-0.05, roofs+0.09, lift);
+    let heaven = mix(vec3(0.62,0.74,0.84), vec3(0.20,0.40,0.66), clamp(lift*1.15,0.,1.));
+    let env = mix(vec3(0.10,0.12,0.12), heaven, above)*(0.86+0.28*pane);
+    let glare = pow(max(dot(ray,g.sun.xyz),0.),90.)*vis;
+    return inside*(1.-fresnel)*0.95 + env*(fresnel+0.20)*(0.80+0.20*vis) + vec3(1.,0.85,0.69)*glare;
+}
+
+// A normal from a texture, without stored tangents. Screen derivatives give
+// the directions in which the texture's two axes grow.
+fn bumped(n: vec3<f32>, world: vec3<f32>, uv: vec2<f32>, xy: vec2<f32>) -> vec3<f32> {
+    let p = dpdx(world);
+    let q = dpdy(world);
+    let a = dpdx(uv);
+    let b = dpdy(uv);
+    let across = cross(q, n);
+    let along = cross(n, p);
+    let hand = sign(dot(p, across));
+    let t = (across*a.x + along*b.x)*hand;
+    let s = (across*a.y + along*b.y)*hand;
+    let scale = inverseSqrt(max(max(dot(t,t),dot(s,s)),1e-20));
+    // Images run downward and their normals upward.
+    return normalize((t*xy.x - s*xy.y)*scale + n*sqrt(max(0.05,1.-dot(xy,xy))));
 }
 
 @fragment
 fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let layer = i32(round(i.uv_layer.z));
-    let uv = i.uv_layer.xy;
     // Sample before divergent material branches so derivatives select the right mip.
-    let base = textureSample(albedo_ao,material_filter,uv,max(layer,0));
-    let detail = textureSample(normal_rm,material_filter,uv,max(layer,0));
-    if missing(i.color) { return i.color; }
+    let base = textureSample(albedo_ao,material_filter,i.uv,i.finish.x);
+    let detail = textureSample(normal_rm,material_filter,i.uv,i.finish.x);
     let geometric = normalize(i.normal)*select(-1.,1.,front);
+    let relief = bumped(geometric,i.world,i.uv,detail.rg*2.-1.);
+    if missing(i.color) { return i.color; }
     let vis = visibility(i.world,geometric);
-    let surface = u32(round(i.shade.a));
-    let contact = mix(0.56,1.,smoothstep(0.,2.7,i.height));
-    if surface == 2u {
-        return vec4(air(glazing(i,geometric,vis)*contact,i.world),1.);
+    let open = i.shade.a*mix(0.72,1.,smoothstep(0.,1.8,i.height));
+    if i.finish.y == 4u {
+        return vec4(air(glazing(i,geometric,vis)*open,i.world),1.);
     }
-    var c = i.shade.rgb;
-    if surface == 1u || surface == 7u {
-        // Keep the brick bond and mortar visible under the district tint.
-        let tint = mix(vec3(1.6,1.2,0.93),vec3(3.05,4.2,5.15),i.seed);
-        c = base.rgb*tint;
-        if surface == 1u { c = party_windows(i,c); }
-    } else if surface == 3u || surface == 6u {
-        c = facade_color(i.seed,surface != 6u)*(0.42+base.rgb*2.55);
-    } else if surface == 4u {
-        if i.seed < 0.28 { c = vec3(0.12,0.21,0.21); }
-        if i.seed > 0.72 { c = vec3(0.22,0.13,0.075); }
-    } else if surface == 5u {
-        if i.seed < 0.35 { c = vec3(0.11,0.16,0.19); }
-        c *= 0.82 + 0.32*noise(i.local.xz*4.);
-    } else if surface == 8u {
-        c *= 0.42+base.rgb*2.55;
-    } else if layer >= 0 {
-        c = mix(c,base.rgb*1.6,0.64);
+    var paint = i.shade.rgb;
+    switch i.finish.y {
+        case 1u: { paint *= wall_tint(i.seed); }
+        case 2u: { paint *= roof_tint(i.seed); }
+        case 3u: { paint *= accent_tint(i.seed); }
+        default: {}
     }
-    var n = geometric;
-    var ao = 1.;
-    var rough = 0.8;
-    var metal = 0.;
-    if layer >= 0 {
-        let t = normalize(i.tangent.xyz - geometric*dot(i.tangent.xyz,geometric));
-        let b = cross(geometric,t)*i.tangent.w;
-        let xy = detail.rg*2.-1.;
-        n = normalize(t*xy.x+b*xy.y+geometric*sqrt(max(0.01,1.-dot(xy,xy))));
-        ao = base.a;
-        rough = clamp(detail.b,0.15,1.);
-        metal = detail.a;
-    }
+    // Tinted texels average one half, and the mask spares mortar and the like.
+    let c = base.rgb*mix(vec3(1.),paint*2.,detail.a);
+    let rough = clamp(detail.b,0.15,1.);
     let view = eye_direction(i.world);
     let h = normalize(g.sun.xyz + view);
-    let spec = pow(max(dot(n,h),0.),mix(160.,5.,rough*rough));
-    let f0 = mix(vec3(0.04),c,metal);
-    let sun = spec*vis*max(0.,dot(g.sun.xyz,n))*(1.-rough)*3.;
-    let ambient = vec3(0.32,0.46,0.6)*(0.3+0.5*n.y)*(1.-rough*0.8);
-    let lit = c*(1.-metal)*diffuse(n,vis) + f0*(sun+ambient);
-    return vec4(air(lit*ao*contact,i.world),1.);
+    let spec = pow(max(dot(relief,h),0.),mix(160.,5.,rough*rough));
+    let sun = spec*vis*max(0.,dot(g.sun.xyz,relief))*(1.-rough)*3.;
+    let ambient = vec3(0.32,0.46,0.6)*(0.3+0.5*relief.y)*(1.-rough*0.8);
+    let lit = c*diffuse(relief,vis) + 0.04*(sun+ambient);
+    return vec4(air(lit*base.a*open,i.world),1.);
 }
 
 fn tree_vertex(v: VertexIn) -> VertexOut {
@@ -716,7 +754,7 @@ fn road(i: VertexOut) -> vec4<f32> {
     return vec4(air(c*light(normalize(i.normal),i.world),i.world), alpha);
 }
 
-// The ground of a lot: paving, lawn or a drive.
+// The ground of a lot: paving or lawn.
 fn lot(i: VertexOut) -> vec4<f32> {
     let pos = i.world.xz;
     let scale = scale_at(i.world);
@@ -725,8 +763,6 @@ fn lot(i: VertexOut) -> vec4<f32> {
         let blades = (noise(pos*2.6)-0.5)*(1. - smoothstep(0.1,0.7,scale));
         c = mix(vec3(0.115,0.205,0.052), vec3(0.20,0.275,0.085), noise(pos*0.09));
         c *= 0.9 + 0.5*blades + 0.12*noise(pos*0.5);
-    } else if i.kind == 15u {
-        c = vec3(0.40,0.375,0.32)*(0.85+0.2*noise(pos*2.));
     } else {
         let tile = fract(pos*0.63);
         if min(tile.x,tile.y) < 0.023 { c *= 1. - 0.16*(1. - smoothstep(0.08,0.35,scale)); }
@@ -737,7 +773,7 @@ fn lot(i: VertexOut) -> vec4<f32> {
 
 @fragment
 fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
-    let ground = i.kind == 7u || i.kind == 14u || i.kind == 15u;
+    let ground = i.kind == 7u || i.kind == 14u;
     if (i.kind == 0u || i.kind == 4u || ground) && any(abs(i.local.xz) > i.size.xz) { discard; }
     if missing(i.color) { return i.color; }
     if i.kind == 1u || i.kind == 2u {

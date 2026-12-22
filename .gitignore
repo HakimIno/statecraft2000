@@ -5,6 +5,8 @@
 
 .DS_Store
 /tools/assets/node_modules/
+/tools/buildings/.venv/
+__pycache__/
 
 # Local map downloads and their inventory
 /assets/source/polyhaven/

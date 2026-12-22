@@ -4,7 +4,7 @@
 use crate::{
     camera::{Camera, Ray, Vec3},
     land::LandCache,
-    models::{CATALOG, Catalog, Facing, Model},
+    models::{CATALOG, Catalog, Country, Facing, Model},
     roads::{Hop, Shape},
     terrain,
 };
@@ -33,8 +33,6 @@ pub enum VisualKey {
     /// The ground of a lot. It reaches under the verge of the road beside it.
     Paving,
     Lawn,
-    /// From a front door to the road.
-    Path,
     Foundation,
     Frame,
     Scaffold,
@@ -190,6 +188,26 @@ impl Aabb {
 pub struct Pickable {
     pub bounds: Aabb,
     pub cell: Cell,
+    /// The building model inside the bounds. Domes, masts and setbacks leave
+    /// much of the box empty, so a ray must meet the model itself.
+    pub model: Option<Instance>,
+}
+
+impl Pickable {
+    fn hit(&self, ray: &Ray) -> Option<f32> {
+        let outer = self.bounds.hit(ray)?;
+        let (Some(i), Some(catalog)) = (self.model, CATALOG.as_ref()) else {
+            return Some(outer);
+        };
+        let VisualKey::Building { model, facing } = i.key else {
+            return Some(outer);
+        };
+        let back = facing.inverse();
+        catalog.mesh(model).hit(&Ray {
+            origin: back.rotate([0, 1, 2].map(|a| ray.origin[a] - i.center[a])),
+            dir: back.rotate(ray.dir),
+        })
+    }
 }
 
 /// How much construction detail to draw at the current scale.
@@ -481,25 +499,21 @@ fn facing(roads: [bool; 4], cell: Cell) -> Facing {
 /// The building model a finished structure shows. None while it is being built
 /// and for sizes that have no model.
 pub fn style(s: &Structure) -> Option<Model> {
+    let country = Country::of(s.owner);
     match s.state {
         StructureState::UnderConstruction { .. } => None,
-        StructureState::Firm { sector, .. } => Some(match sector {
-            game_core::commands::Sector::Industry => Model::Factory,
-            game_core::commands::Sector::Commerce => Model::Arcade,
-        }),
+        StructureState::Firm { sector, .. } => Some(Model::firm(country, sector, s.cell)),
         StructureState::Clinic { service, .. } => Some(match service {
             game_core::commands::Service::Clinic => Model::Clinic,
             game_core::commands::Service::Hospital => Model::Hospital,
         }),
-        StructureState::Completed { slots, .. } => Some(Model::home(slots, s.cell)),
-        StructureState::Workplace { jobs: 0..=20 } => Some(Model::Shop),
-        StructureState::Workplace { .. } => match opening_floors(s.cell) - 1 {
-            2 | 3 => Some(Model::Arcade),
-            4 | 5 => Some(Model::Exchange),
-            6 | 7 => Some(Model::Office),
-            // Keep the original individually sized office blocks too.
-            _ => None,
-        },
+        StructureState::Completed { slots, .. } => Some(Model::home(country, slots, s.cell)),
+        StructureState::Workplace { jobs } => Some(Model::workplace(
+            country,
+            jobs,
+            opening_floors(s.cell),
+            s.cell,
+        )),
     }
 }
 
@@ -531,16 +545,10 @@ fn structures(
         let roads = frontage(plan, s.cell);
         let facing = facing(roads, s.cell);
         let (cx, cz) = (x + LOT / 2.0, z + LOT / 2.0);
-        let garden = style(&s).is_some_and(Model::has_garden);
         // Too small to see from where the woods merge into the land.
         if trees {
-            crate::city::lot(instances, cx, cz, roads, garden);
-            if garden && roads[usize::from(facing.0)] {
-                crate::city::path(instances, cx, cz, facing);
-            }
-        }
-        if garden && detail == Detail::Near {
-            crate::city::garden(instances, s.cell, cx, cz, facing);
+            let lawn = style(&s).is_some_and(Model::has_lawn);
+            crate::city::lot(instances, cx, cz, roads, lawn);
         }
         let start = instances.len();
         let f = FOOTPRINT_HALF;
@@ -576,11 +584,9 @@ fn structures(
                 );
                 stand([0.; 3], half, VisualKey::Building { model, facing });
             } else {
-                let blocks = model.massing(mesh.half).into_iter().flatten();
-                for (i, (offset, half)) in blocks.enumerate() {
-                    let roof = i == 1 && model.eaves().is_some();
-                    let key = if roof { VisualKey::Roof } else { key };
-                    stand(facing.rotate(offset), facing.extents(half), key);
+                for block in &mesh.far {
+                    let key = if block.roof { VisualKey::Roof } else { key };
+                    stand(facing.rotate(block.center), facing.extents(block.half), key);
                 }
             }
             2. * half[1]
@@ -634,9 +640,13 @@ fn structures(
             .map(Aabb::of)
             .reduce(Aabb::union)
             .expect("structure emits geometry");
+        let model = instances[start..]
+            .iter()
+            .find(|i| matches!(i.key, VisualKey::Building { .. }));
         scene.pickables.push(Pickable {
             bounds,
             cell: s.cell,
+            model: model.copied(),
         });
         if detail == Detail::Near {
             // Only taller buildings need a tower crane.
@@ -796,7 +806,7 @@ pub fn pick(scene: &Scene, ray: &Ray, ground: Option<Vec3>) -> Option<Cell> {
     scene
         .pickables
         .iter()
-        .filter_map(|p| p.bounds.hit(ray).map(|t| (t, p.cell)))
+        .filter_map(|p| p.hit(ray).map(|t| (t, p.cell)))
         .filter(|&(t, _)| t <= limit)
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, cell)| cell)
@@ -866,6 +876,7 @@ mod tests {
             pickables: vec![Pickable {
                 bounds: Aabb::of(&tall),
                 cell: Cell::new(101, 101).unwrap(),
+                model: None,
             }],
         };
         let cam = Camera::new([1624.0, h, 1624.0], 40.0, 1200, 800);
@@ -886,6 +897,7 @@ mod tests {
         scene.pickables.push(Pickable {
             bounds: Aabb::of(&front),
             cell: Cell::new(102, 102).unwrap(),
+            model: None,
         });
         let (px, py) = cam.project([1634.0, h + 5.0, 1634.0]);
         let ray = cam.ray(px, py);
@@ -908,6 +920,7 @@ mod tests {
                 max: [1800.0, h + 120.0, 1800.0],
             },
             cell: Cell::new(101, 101).unwrap(),
+            model: None,
         };
         assert_eq!(roof_at(&[tower], 1499.0, 1650.0), h + 120.0);
         assert_eq!(roof_at(&[tower], 1400.0, 1650.0), f32::NEG_INFINITY);
@@ -967,12 +980,9 @@ mod tests {
             let cell = cell_at(x, z).unwrap();
             assert_eq!(terrain::height(x, z), y);
             let parcel = snapshot.world_view().parcel(cell);
-            if let Some(s) = parcel.occupant {
-                // Behind a house, clear of its walls.
-                assert!(style(&s).is_some_and(Model::has_garden));
-                let (dx, dz) = (x % LOT - 8., z % LOT - 8.);
-                assert!(dx.abs().max(dz.abs()) > 5., "{cell:?}");
-            } else if parcel.planned == CellUse::Road {
+            // Built lots bring their own trees.
+            assert!(parcel.occupant.is_none(), "{cell:?}");
+            if parcel.planned == CellUse::Road {
                 // On the sidewalk, off the carriageway.
                 let (dx, dz) = (x % LOT - 8., z % LOT - 8.);
                 assert!(dx.abs().max(dz.abs()) > 4.5, "{cell:?}");
@@ -1038,71 +1048,121 @@ mod tests {
     fn finished_buildings_use_models_inside_their_lots_facing_the_street() {
         let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
         let snapshot = sim.snapshot();
-        let home = snapshot.nations()[0];
-        let town = snapshot.town(home).unwrap();
-        let first = town.iter().next().unwrap().cell;
-        let (x, z) = cell_origin(first);
-        let camera = Camera::new(terrain::point(x + 8.0, z + 8.0), 60.0, 1600, 900);
-        let near = ViewParams::from_camera(&camera);
-        assert_eq!(near.detail, Detail::Near);
         let catalog = crate::models::Catalog::load().unwrap();
-        let mut cache = LandCache::default();
-        let scene = build_with(&snapshot, &mut cache, &near, None, Some(&catalog));
-        let plan = snapshot.land_use();
-        let mut seen = std::collections::BTreeSet::new();
-        let mut facings = std::collections::BTreeSet::new();
-        for i in &scene.instances {
-            let VisualKey::Building { model, facing } = i.key else {
-                continue;
-            };
-            seen.insert(model);
-            let b = Aabb::of(i);
-            let cell = cell_at(i.center[0], i.center[2]).unwrap();
-            let (x, z) = cell_origin(cell);
-            assert!(b.min[0] >= x && b.max[0] <= x + LOT, "{cell:?}");
-            assert!(b.min[2] >= z && b.max[2] <= z + LOT, "{cell:?}");
-            assert_eq!(i.half, facing.extents(catalog.mesh(model).half));
-            assert!((b.min[1] - terrain::pad(x + 8.0, z + 8.0).1).abs() < 1e-3);
-            // Every opening building stands on a street and fronts it.
-            let front = facing.rotate([0.0, 0.0, 1.0]);
-            let road = |dx: f32, dz: f32| {
-                cell_at(x + 8.0 + dx * LOT, z + 8.0 + dz * LOT)
-                    .is_some_and(|c| matches!(plan.at(c), CellUse::Road | CellUse::RoadWorks))
-            };
-            assert!(
-                road(front[0], front[2]),
-                "{cell:?} faces away from its road"
-            );
-            facings.insert(facing);
-            let pick = scene.pickables.iter().find(|p| p.cell == cell).unwrap();
-            assert!(pick.bounds.max[1] >= b.max[1] && pick.bounds.min[1] <= b.min[1]);
-        }
-        assert_eq!(seen, Model::opening().collect());
-        assert_eq!(facings, (0..4).map(Facing).collect());
-        let boxes = build_with(&snapshot, &mut cache, &near, None, None);
-        assert!(
-            !boxes
-                .instances
-                .iter()
-                .any(|i| matches!(i.key, VisualKey::Building { .. }))
-        );
-        assert_eq!(boxes.pickables.len(), scene.pickables.len());
-        // From afar each model is one block with the model's height.
-        let far = from_afar(&near);
-        let blocks = build_with(&snapshot, &mut cache, &far, None, Some(&catalog));
-        let top = |s: &Scene, cell| {
-            s.pickables
-                .iter()
-                .find(|p| p.cell == cell)
-                .map(|p| p.bounds.max[1])
-                .unwrap()
-        };
-        for i in &scene.instances {
-            if matches!(i.key, VisualKey::Building { .. }) {
+        for &nation in snapshot.nations() {
+            let town = snapshot.town(nation).unwrap();
+            let first = town.iter().next().unwrap().cell;
+            let (x, z) = cell_origin(first);
+            let camera = Camera::new(terrain::point(x + 8.0, z + 8.0), 60.0, 1600, 900);
+            let near = ViewParams::from_camera(&camera);
+            assert_eq!(near.detail, Detail::Near);
+            let mut cache = LandCache::default();
+            let scene = build_with(&snapshot, &mut cache, &near, None, Some(&catalog));
+            let plan = snapshot.land_use();
+            let mut seen = std::collections::BTreeSet::new();
+            let mut facings = std::collections::BTreeSet::new();
+            for i in &scene.instances {
+                let VisualKey::Building { model, facing } = i.key else {
+                    continue;
+                };
+                seen.insert(model);
+                let b = Aabb::of(i);
                 let cell = cell_at(i.center[0], i.center[2]).unwrap();
-                assert!((top(&blocks, cell) - top(&scene, cell)).abs() < 1e-3);
+                let (x, z) = cell_origin(cell);
+                assert!(b.min[0] >= x && b.max[0] <= x + LOT, "{cell:?}");
+                assert!(b.min[2] >= z && b.max[2] <= z + LOT, "{cell:?}");
+                assert_eq!(i.half, facing.extents(catalog.mesh(model).half));
+                assert!((b.min[1] - terrain::pad(x + 8.0, z + 8.0).1).abs() < 1e-3);
+                // Every opening building stands on a street and fronts it.
+                let front = facing.rotate([0.0, 0.0, 1.0]);
+                let road = |dx: f32, dz: f32| {
+                    cell_at(x + 8.0 + dx * LOT, z + 8.0 + dz * LOT)
+                        .is_some_and(|c| matches!(plan.at(c), CellUse::Road | CellUse::RoadWorks))
+                };
+                assert!(
+                    road(front[0], front[2]),
+                    "{cell:?} faces away from its road"
+                );
+                facings.insert(facing);
+                let pick = scene.pickables.iter().find(|p| p.cell == cell).unwrap();
+                assert!(pick.bounds.max[1] >= b.max[1] && pick.bounds.min[1] <= b.min[1]);
+            }
+            assert_eq!(seen, Model::opening(Country::of(nation)).collect());
+            assert_eq!(facings, (0..4).map(Facing).collect());
+            let boxes = build_with(&snapshot, &mut cache, &near, None, None);
+            assert!(
+                !boxes
+                    .instances
+                    .iter()
+                    .any(|i| matches!(i.key, VisualKey::Building { .. }))
+            );
+            assert_eq!(boxes.pickables.len(), scene.pickables.len());
+            // From afar plain blocks stand for each model, which keeps most of its height.
+            let far = from_afar(&near);
+            let blocks = build_with(&snapshot, &mut cache, &far, None, Some(&catalog));
+            let top = |s: &Scene, cell| {
+                s.pickables
+                    .iter()
+                    .find(|p| p.cell == cell)
+                    .map(|p| p.bounds.max[1])
+                    .unwrap()
+            };
+            for i in &scene.instances {
+                if matches!(i.key, VisualKey::Building { .. }) {
+                    let cell = cell_at(i.center[0], i.center[2]).unwrap();
+                    let (near, far) = (top(&scene, cell), top(&blocks, cell));
+                    let ground = near - 2. * i.half[1];
+                    let share = (far - ground) / (near - ground);
+                    assert!((0.6..1.001).contains(&share), "{:?} {share}", i.key);
+                }
             }
         }
+    }
+
+    #[test]
+    fn a_click_meets_the_model_and_not_the_empty_part_of_its_box() {
+        let mesh = |model| CATALOG.as_ref().unwrap().mesh(model);
+        for facing in (0..4).map(Facing) {
+            for model in [Model::JapanSpire, Model::ChinaHouse, Model::SingaporeShop] {
+                let half = mesh(model).half;
+                let i = Instance {
+                    center: [1608., half[1], 1608.],
+                    half: facing.extents(half),
+                    key: VisualKey::Building { model, facing },
+                    layer: Layer::Opaque,
+                };
+                let p = Pickable {
+                    bounds: Aabb::of(&i),
+                    cell: Cell::new(100, 100).unwrap(),
+                    model: Some(i),
+                };
+                // Straight down onto the middle of faces that look up.
+                let v = &mesh(model).vertices;
+                let up = |t: &&[u16; 3]| v[usize::from(t[0])].normal[1] > 100;
+                let faces = mesh(model).indices.as_chunks::<3>().0.iter().filter(up);
+                for t in faces.step_by(23) {
+                    let [a, b, c] = t.map(|k| v[usize::from(k)].position);
+                    let middle = [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.);
+                    let [x, y, z] = facing.rotate(middle);
+                    let origin = [1608. + x, 200., 1608. + z];
+                    let ray = Ray {
+                        origin,
+                        dir: [0., -1., 0.],
+                    };
+                    let drop = p.hit(&ray).expect("a face that looks up");
+                    assert!(200. - drop >= half[1] + y - 0.01, "{model:?} {facing:?}");
+                }
+            }
+        }
+        // Beside the mast there is only air, though its box is there.
+        let half = mesh(Model::JapanSpire).half;
+        let across = |y: f32, z: f32| Ray {
+            origin: [-50., y, z],
+            dir: [1., 0., 0.],
+        };
+        let hit = |ray: &Ray| mesh(Model::JapanSpire).hit(ray);
+        assert!(hit(&across(half[1] - 2., half[2] * 0.7)).is_none());
+        assert!(hit(&across(0., 0.)).is_some());
     }
 
     #[test]
@@ -1179,25 +1239,36 @@ mod tests {
                 .copied()
                 .collect()
         };
-        for (cell, expected, key, blocks) in [
-            (works[0], Model::Factory, VisualKey::Factory, 2),
-            (clinic, Model::Clinic, VisualKey::Clinic, 2),
-            (hospital, Model::Hospital, VisualKey::Clinic, 1),
+        let industry = Model::firm(
+            Country::of(nation),
+            game_core::commands::Sector::Industry,
+            works[0],
+        );
+        for (cell, expected, key) in [
+            (works[0], industry, VisualKey::Factory),
+            (clinic, Model::Clinic, VisualKey::Clinic),
+            (hospital, Model::Hospital, VisualKey::Clinic),
         ] {
             let model = |i: &&Instance| matches!(i.key, VisualKey::Building { .. });
             let near = on(&scenes[0], cell);
             let shown: Vec<_> = near.iter().filter(model).collect();
             assert_eq!(shown.len(), 1, "{expected:?}");
             assert!(matches!(shown[0].key, VisualKey::Building { model, .. } if model == expected));
-            // From afar plain blocks take its place, inside its bounds and as tall.
+            // From afar plain blocks take its place, inside its bounds. Masts
+            // and railings may rise a little above them.
             let far = on(&scenes[1], cell);
-            let far: Vec<_> = far.iter().filter(|i| i.key == key).map(Aabb::of).collect();
-            assert_eq!(far.len(), blocks, "{expected:?}");
+            let far: Vec<_> = far
+                .iter()
+                .filter(|i| i.key == key || i.key == VisualKey::Roof)
+                .map(Aabb::of)
+                .collect();
+            assert_eq!(far.len(), catalog.mesh(expected).far.len(), "{expected:?}");
             let (whole, bounds) = (
                 far.into_iter().reduce(Aabb::union).unwrap(),
                 Aabb::of(shown[0]),
             );
-            assert!((whole.max[1] - bounds.max[1]).abs() < 0.01, "{expected:?}");
+            let missing = bounds.max[1] - whole.max[1];
+            assert!((-0.01..4.0).contains(&missing), "{expected:?} {missing}");
             for a in [0, 2] {
                 assert!(whole.min[a] >= bounds.min[a] - 0.01, "{expected:?}");
                 assert!(whole.max[a] <= bounds.max[a] + 0.01, "{expected:?}");

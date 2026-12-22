@@ -1,0 +1,4 @@
+# Offline model building only. Python 3.11. bpy 4.5 is the last line with
+# wheels for Intel Macs as well as Apple silicon, Linux and Windows.
+bpy==4.5.18
+numpy==1.26.4

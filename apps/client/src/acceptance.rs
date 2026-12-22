@@ -77,16 +77,20 @@ fn first_playable_scenario_through_the_client() {
         assert_eq!(town.slots(), u64::from(nation.housing_slots));
         assert_eq!(town.jobs(), u64::from(nation.jobs));
     }
-    let drawn = |key| map.instances.iter().filter(|i| i.key == key).count();
+    // Some buildings are several blocks from afar, all on one lot.
+    let drawn: BTreeSet<_> = map
+        .instances
+        .iter()
+        .filter(|i| matches!(i.key, VisualKey::Apartment | VisualKey::Workplace))
+        .filter_map(|i| scene::cell_at(i.center[0], i.center[2]))
+        .map(Cell::coordinates)
+        .collect();
     let towns: usize = start
         .nations()
         .iter()
         .map(|&n| start.town(n).unwrap().len())
         .sum();
-    assert_eq!(
-        drawn(VisualKey::Apartment) + drawn(VisualKey::Workplace),
-        towns
-    );
+    assert_eq!(drawn.len(), towns);
     let workplace = start
         .town(home)
         .unwrap()
@@ -102,7 +106,11 @@ fn first_playable_scenario_through_the_client() {
         &ViewParams::from_camera(&street),
         None,
     );
-    let (px, py) = street.project(centre);
+    // Aim at the middle of the building. The offices in front hide its door.
+    let shown = local.pickables.iter().find(|p| p.cell == workplace.cell);
+    let bounds = shown.unwrap().bounds;
+    let middle = [0, 1, 2].map(|a| (bounds.min[a] + bounds.max[a]) * 0.5);
+    let (px, py) = street.project(middle);
     let picked = scene::pick(&local, &street.ray(px, py), street.ground_point(px, py));
     assert_eq!(picked, Some(workplace.cell));
     let text = crate::inspect::describe(&start, workplace.cell);
@@ -274,7 +282,7 @@ fn debug_overlay_counts_shadow_passes_at_street_scale() {
     );
     assert_eq!(
         draws(&camera),
-        10 + 2 * crate::models::Model::opening().count() as u32
+        10 + 2 * crate::models::Model::opening(crate::models::Country::China).count() as u32
     );
     camera.overview();
     camera.settle();
