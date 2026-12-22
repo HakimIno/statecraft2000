@@ -289,6 +289,49 @@ pub struct Driven {
     pub size: f32,
 }
 
+/// A private car left at a place. `own` picks which.
+pub fn parked(country: Country, own: u32, position: Vec3, turn: f32) -> Driven {
+    use Vehicle::*;
+    let own = scramble(u64::from(own) + 1);
+    let private = |v| {
+        matches!(
+            v,
+            Sedan
+                | Executive
+                | Hatch
+                | Wagon
+                | Crossover
+                | Suv
+                | Mpv
+                | Coupe
+                | Microvan
+                | Kei
+                | Van
+        )
+    };
+    let kinds = country.vehicles().iter().filter(|(v, _)| private(*v));
+    let total: u64 = kinds.clone().map(|&(_, w)| u64::from(w)).sum();
+    let mut pick = own % total;
+    let vehicle = kinds
+        .into_iter()
+        .find(|&&(_, w)| {
+            let here = pick < u64::from(w);
+            pick = pick.saturating_sub(u64::from(w));
+            here
+        })
+        .expect("weights add up to their total")
+        .0;
+    let liveries = country.liveries(vehicle);
+    Driven {
+        vehicle,
+        livery: liveries[(own >> 24) as usize % liveries.len()],
+        position,
+        forward: [turn.sin(), 0.0, turn.cos()],
+        up: [0.0, 1.0, 0.0],
+        size: 1.0,
+    }
+}
+
 /// Scramble a number. The same vehicle comes out the same everywhere.
 fn scramble(mut x: u64) -> u64 {
     x = (x ^ x >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);

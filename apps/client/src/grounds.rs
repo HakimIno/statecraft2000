@@ -1,0 +1,359 @@
+//! What a town does with its empty lots: gardens, squares, markets, courts, car
+//! parks and plots that wait for a builder. Presentation only. The lots stay
+//! free, and a filling goes as soon as one is built on, zoned or selected.
+use crate::{
+    companies::{Look, Paint},
+    land::chunk_origin,
+    models::{Catalog, Country, Facing, Item, Model},
+    scene::{self, ChunkView, Detail, Instance, Layer, Piece, Trees, VisualKey},
+    terrain, traffic,
+    woods::Lot,
+};
+use game_core::grid::{CELL_METRES, CELLS_PER_CHUNK, CHUNK_SIDE, Cell, CellUse};
+use simulation::{Snapshot, StructureState};
+
+/// The most metres that a filled lot may rise from side to side. Steeper ones
+/// keep their trees, since level ground would stand on a wall there.
+const STEEPEST: f32 = 1.6;
+/// Lots along each side of an area that repeats one order of kinds.
+const AREA: u32 = 7;
+
+/// How many homes and places of work stand near a lot.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Around {
+    homes: u32,
+    work: u32,
+    /// Those of either that stand tall.
+    tall: u32,
+}
+
+/// What fills an empty lot that nobody zoned. `None` leaves it to the trees.
+///
+/// Kinds follow each other in a fixed order, so lots side by side differ. Each
+/// area starts at another place in the order.
+fn choose(country: Country, street: bool, around: Around, [x, z]: [u32; 2]) -> Option<Model> {
+    use Model::*;
+    let china = country == Country::China;
+    let busy = around.work >= around.homes;
+    let order: &[Option<Model>] = match (street, china, busy) {
+        (true, true, true) => &[
+            Some(CarPark),
+            Some(ChinaMarket),
+            Some(ChinaSquare),
+            None,
+            Some(ChinaGarden),
+            Some(BallCourt),
+            Some(BuildingPlot),
+        ],
+        (true, true, false) => &[
+            Some(ChinaGarden),
+            Some(Playground),
+            Some(ChinaMarket),
+            Some(BallCourt),
+            None,
+            Some(ChinaSquare),
+            Some(CarPark),
+        ],
+        (true, false, _) => &[
+            Some(CarPark),
+            Some(Playground),
+            None,
+            Some(BallCourt),
+            Some(CourtGarden),
+        ],
+        // Behind the houses.
+        (false, ..) if 2 * around.tall < around.homes + around.work => &[
+            Some(CourtGarden),
+            None,
+            Some(Allotments),
+            None,
+            Some(Playground),
+            None,
+        ],
+        // Between towers.
+        (false, true, _) => &[
+            Some(CourtGarden),
+            Some(ChinaSquare),
+            None,
+            Some(Playground),
+            Some(ChinaGarden),
+            Some(BallCourt),
+            None,
+        ],
+        (false, false, _) => &[
+            Some(CourtGarden),
+            None,
+            Some(Playground),
+            Some(BallCourt),
+            None,
+        ],
+    };
+    let area = (x / AREA).wrapping_mul(0x9e37_79b9) ^ (z / AREA).wrapping_mul(0x85eb_ca6b);
+    let turn = (area ^ area >> 15) % 64;
+    order[(x + 3 * z + turn) as usize % order.len()]
+}
+
+/// Fill the empty lots of a chunk, and tell how each of its lots is used.
+pub fn fill(
+    snapshot: &Snapshot,
+    catalog: Option<&Catalog>,
+    selected: Option<Cell>,
+    piece: &mut Piece,
+) -> [Lot; CELLS_PER_CHUNK] {
+    let view = piece.view();
+    let mut lots = [Lot::Open; CELLS_PER_CHUNK];
+    let mut around = [Around::default(); CELLS_PER_CHUNK];
+    for s in piece.standing() {
+        let (x, z) = place(s.cell.chunk_address().1);
+        for (near_x, near_z) in square(x, z, 2) {
+            let at = (near_z * CHUNK_SIDE + near_x) as usize;
+            let (homes, tall) = match s.state {
+                StructureState::Completed { slots, .. } => (true, slots > 7),
+                StructureState::Workplace { jobs } => (false, jobs > 20),
+                _ => (false, false),
+            };
+            around[at].homes += u32::from(homes);
+            around[at].work += u32::from(!homes);
+            around[at].tall += u32::from(tall);
+            if near_x.abs_diff(x) <= 1 && near_z.abs_diff(z) <= 1 {
+                lots[at] = Lot::Town;
+            }
+        }
+    }
+    for s in piece.standing() {
+        lots[s.cell.chunk_address().1] = Lot::Taken;
+    }
+    let Some(catalog) = catalog else {
+        return lots;
+    };
+    let (ox, oz) = chunk_origin(view.index);
+    let (plan, map) = (snapshot.land_use(), snapshot.map());
+    for (i, lot) in lots.iter_mut().enumerate() {
+        let (x, z) = place(i);
+        let (x, z) = (ox + x, oz + z);
+        let cell = Cell::new(x, z).expect("visible chunk");
+        let land = map.land(cell);
+        if *lot != Lot::Town || Some(cell) == selected || !land.buildable {
+            continue;
+        }
+        let roads = scene::frontage(plan, cell);
+        let street = roads.contains(&true);
+        let country = Country::of(land.owner);
+        let model = match plan.at(cell) {
+            CellUse::Unzoned => choose(country, street, around[i], [x, z]),
+            CellUse::Road | CellUse::RoadWorks => None,
+            // A zoned lot by a street waits for a builder. Most stay bare, so
+            // the zone still shows.
+            _ => (street && (x + 2 * z).is_multiple_of(5)).then_some(Model::BuildingPlot),
+        };
+        let unit = CELL_METRES as f32;
+        let middle = [(x as f32 + 0.5) * unit, (z as f32 + 0.5) * unit];
+        let (low, high) = terrain::pad(middle[0], middle[1]);
+        let Some(model) = model.filter(|_| high - low <= STEEPEST) else {
+            continue;
+        };
+        *lot = Lot::Taken;
+        lay(
+            piece,
+            catalog,
+            model,
+            scene::facing(roads, cell),
+            middle,
+            (roads, country, view),
+        );
+    }
+    lots
+}
+
+fn place(offset: usize) -> (u32, u32) {
+    (offset as u32 % CHUNK_SIDE, offset as u32 / CHUNK_SIDE)
+}
+
+/// The lots of the chunk up to `reach` away.
+fn square(x: u32, z: u32, reach: u32) -> impl Iterator<Item = (u32, u32)> {
+    let side = move |a: u32| a.saturating_sub(reach)..=(a + reach).min(CHUNK_SIDE - 1);
+    side(z).flat_map(move |z| side(x).map(move |x| (x, z)))
+}
+
+/// One filled lot: its ground, its model and what is marked there.
+fn lay(
+    piece: &mut Piece,
+    catalog: &Catalog,
+    model: Model,
+    facing: Facing,
+    [cx, cz]: [f32; 2],
+    (roads, country, view): ([bool; 4], Country, ChunkView),
+) {
+    let near = view.detail == Detail::Near;
+    let out = &mut piece.instances;
+    crate::city::lot(out, cx, cz, roads, model.has_lawn());
+    let mut high = terrain::height(cx, cz);
+    // Its large parts cost little from afar. Farther still the bare ground
+    // and two trees stand for it.
+    let all = view.trees == Trees::All;
+    if near || all {
+        let look = Look {
+            model,
+            floors: 0,
+            first: 0,
+            paint: Paint {
+                accent: 0x2F7D6B,
+                ..Paint::default()
+            },
+            company: "",
+        };
+        let start = out.len();
+        scene::building(out, catalog, look, facing, [cx, cz], true);
+        high = scene::settle(&mut out[start..], [cx, cz]);
+    }
+    let mut trees = 0;
+    for mark in &catalog.design(model).marks {
+        let [dx, y, dz] = facing.rotate(mark.at);
+        let at = [cx + dx, high + y, cz + dz];
+        let turn = mark.turn + f32::from(facing.0) * std::f32::consts::FRAC_PI_2;
+        match mark.item {
+            Item::Tree { height, radius } => {
+                trees += 1;
+                if all || trees <= 2 {
+                    out.push(Instance {
+                        center: at,
+                        half: [radius, height, radius],
+                        key: VisualKey::Tree,
+                        layer: Layer::Opaque,
+                    });
+                }
+            }
+            Item::Car if near => {
+                let own = (at[0] * 8.0) as u32 ^ ((at[2] * 8.0) as u32) << 16;
+                piece.parked.push(traffic::parked(country, own, at, turn));
+            }
+            Item::Person(pose) if near => out.push(Instance {
+                center: at,
+                half: [0.4, 1.0, 0.4],
+                key: VisualKey::Person {
+                    pose,
+                    turn: (turn / std::f32::consts::TAU * 256.0).round() as i32 as u8,
+                },
+                layer: Layer::Opaque,
+            }),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        camera::Camera,
+        land::LandCache,
+        models::CATALOG,
+        scene::{Scene, ViewParams},
+    };
+    use game_core::NationId;
+    use simulation::Simulation;
+    use std::collections::BTreeMap;
+
+    const LOW: Around = Around {
+        homes: 5,
+        work: 1,
+        tall: 0,
+    };
+    const TOWERS: Around = Around {
+        homes: 1,
+        work: 5,
+        tall: 6,
+    };
+
+    #[test]
+    fn neighbours_differ_and_countries_keep_their_own() {
+        for country in Country::ALL {
+            for (street, around) in [(true, LOW), (true, TOWERS), (false, LOW), (false, TOWERS)] {
+                let at = |x, z| choose(country, street, around, [x, z]);
+                let mut seen = Vec::new();
+                for z in 0..60 {
+                    for x in 0..60 {
+                        let own = at(x, z);
+                        seen.push(own);
+                        for (nx, nz) in [(x + 1, z), (x, z + 1)] {
+                            if (nx / AREA, nz / AREA) == (x / AREA, z / AREA) {
+                                assert!(own.is_none() || own != at(nx, nz), "{own:?} {x} {z}");
+                            }
+                        }
+                    }
+                }
+                // Some lots stay green.
+                assert!(seen.contains(&None));
+                let chinese = seen.iter().flatten().any(|m| {
+                    matches!(
+                        m,
+                        Model::ChinaGarden | Model::ChinaSquare | Model::ChinaMarket
+                    )
+                });
+                assert!(country == Country::China || !chinese);
+            }
+        }
+    }
+
+    fn cell(i: &Instance) -> (u32, u32) {
+        (i.center[0] as u32 / 16, i.center[2] as u32 / 16)
+    }
+
+    /// The filled lots of a scene.
+    fn filled(scene: &Scene) -> BTreeMap<(u32, u32), Model> {
+        let ground = |i: &Instance| match i.key {
+            VisualKey::Building { model, .. } if model.is_ground() => Some((cell(i), model)),
+            _ => None,
+        };
+        scene.instances.iter().filter_map(ground).collect()
+    }
+
+    #[test]
+    fn only_empty_lots_are_filled_and_a_selected_one_shows_bare_ground() {
+        let snapshot = Simulation::from_toml(simulation::TERM_SCENARIO, None)
+            .unwrap()
+            .snapshot();
+        let centre = crate::menu::town_centre(&snapshot, NationId::new(1).unwrap());
+        let (x, z) = centre.coordinates();
+        let focus = terrain::point(x as f32 * 16.0, z as f32 * 16.0);
+        let camera = Camera::new(focus, 90.0, 1600, 900);
+        let params = ViewParams::from_camera(&camera);
+        let mut land = LandCache::default();
+        let mut draw =
+            |selected| scene::build_with(&snapshot, &mut land, &params, selected, CATALOG.as_ref());
+        let town = draw(None);
+        let lots = filled(&town);
+        let kinds: std::collections::BTreeSet<_> = lots.values().collect();
+        assert!(
+            lots.len() > 60 && kinds.len() >= 8,
+            "{} {kinds:?}",
+            lots.len()
+        );
+        for (&(x, z), model) in &lots {
+            let cell = Cell::new(x, z).unwrap();
+            let plan = snapshot.land_use().at(cell);
+            assert!(!matches!(plan, CellUse::Road | CellUse::RoadWorks));
+            let free = plan == CellUse::Unzoned;
+            assert!(
+                free || *model == Model::BuildingPlot,
+                "{model:?} at {cell:?}"
+            );
+            assert!(town.pickables.iter().all(|p| p.cell != cell), "{cell:?}");
+        }
+        // Cars and people stand on the lots that hold them.
+        assert!(town.parked.len() > 20);
+        for car in &town.parked {
+            let at = (car.position[0] as u32 / 16, car.position[2] as u32 / 16);
+            assert_eq!(lots.get(&at), Some(&Model::CarPark));
+        }
+        let people = town.instances.iter();
+        let mut people = people.filter(|i| matches!(i.key, VisualKey::Person { .. }));
+        assert!(people.all(|i| lots.contains_key(&cell(i))));
+        // Selecting one clears it and leaves the others alone.
+        let (&(x, z), _) = lots.iter().next().unwrap();
+        let bare = filled(&draw(Cell::new(x, z)));
+        assert!(!bare.contains_key(&(x, z)));
+        assert_eq!(bare.len(), lots.len() - 1);
+        assert_eq!(filled(&draw(None)), lots);
+    }
+}

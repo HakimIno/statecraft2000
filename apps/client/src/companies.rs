@@ -488,7 +488,7 @@ mod tests {
 
     #[test]
     fn every_design_has_a_company_and_every_country_can_build_everything() {
-        for model in Model::ALL {
+        for &model in Model::BUILT {
             assert_eq!(typical(model).model, model);
         }
         for country in Country::ALL {

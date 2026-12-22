@@ -629,8 +629,30 @@ struct PersonOut {
     @location(2) world: vec3<f32>,
 };
 
+// Someone who stays at a place: 0 stands, 1 dances with everyone near and 2 is
+// a child who hops about.
+fn stay(center: vec2<f32>, pose: u32, turn: f32) -> Walk {
+    let way = vec2(sin(turn), cos(turn));
+    let right = vec2(-way.y, way.x);
+    let id = floor(center.x*7.) + floor(center.y*7.)*61.;
+    let own = hash(vec2(id, 5.));
+    let t = g.forward.w;
+    switch pose {
+        case 1u: { return Walk(center + right*0.28*sin(t*2.1), way, t*1.0, id, 1.); }
+        case 2u: {
+            let round = t*(0.9 + 0.5*own) + own*40.;
+            let ahead = vec2(-sin(round), cos(round));
+            return Walk(center + vec2(cos(round), sin(round))*0.7, ahead, t*2.6, id, 0.66);
+        }
+        default: { return Walk(center, way, 0., id, 1.); }
+    }
+}
+
 fn person(v: ModelIn) -> PersonOut {
-    let w = walk(v.center.xz, v.kind, v.contact);
+    let stays = (v.kind & 255u) == 42u;
+    let pose = (v.kind >> 8u) & 3u;
+    var w = walk(v.center.xz, v.kind, v.contact);
+    if stays { w = stay(v.center.xz, pose, v.contact); }
     let pick = hash(vec2(w.id, f32(v.kind >> 28u) + 16.));
     let tall = 0.92 + 0.15*fract(pick*31.7);
     var p = v.position;
@@ -639,7 +661,10 @@ fn person(v: ModelIn) -> PersonOut {
         // Opposite legs and arms swing together, once in two steps.
         let turn = select(-1., 1., v.finish.y == 1u || v.finish.y == 3u);
         let leg = v.finish.y < 3u;
-        let a = sin(w.step*4.3/tall + pick*6.)*turn*select(0.42, 0.50, leg);
+        var a = sin(w.step*4.3/tall + pick*6.)*turn*select(0.42, 0.50, leg);
+        // Dancers keep time and lift their arms, and one who stands sways.
+        if stays && pose == 1u { a = select(1.35 + 0.75*sin(w.step*4.2), 0.32*sin(w.step*4.2)*turn, leg); }
+        if stays && pose == 0u { a = select(0.10 + 0.06*sin(g.forward.w*0.9 + pick*9.), 0.05*turn, leg); }
         let pivot = select(1.40, 0.90, leg);
         let s = sin(a);
         let c = cos(a);
@@ -649,7 +674,8 @@ fn person(v: ModelIn) -> PersonOut {
     p *= tall*w.size;
     let right = vec2(-w.way.y, w.way.x);
     let xz = w.at + w.way*p.x + right*p.z;
-    let world = select(vec3(xz.x, ground_at(w.at) + 0.06 + p.y, xz.y),
+    let base = select(ground_at(w.at) + 0.06, v.center.y, stays);
+    let world = select(vec3(xz.x, base + p.y, xz.y),
                        vec3(v.center.x, -1e4, v.center.z), w.size < 0.05);
     let flat = w.way*n.x + right*n.z;
     var color = v.color.rgb;

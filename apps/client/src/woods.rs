@@ -1,7 +1,7 @@
 //! Cosmetic groves. No gameplay RNG, tree entities or occupancy changes.
 use crate::{
     land::chunk_origin,
-    scene::{Instance, Layer, Pickable, VisualKey},
+    scene::{Instance, Layer, VisualKey},
     terrain,
 };
 use game_core::grid::{CELL_METRES, CELLS_PER_CHUNK, CHUNK_SIDE, Cell, CellUse};
@@ -27,6 +27,17 @@ fn waves(x: u32, z: u32, step: u32) -> f32 {
     near * (1.0 - v) + far * v
 }
 
+/// How the town uses a lot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Lot {
+    /// Out in the country.
+    Open,
+    /// Empty, next to a building.
+    Town,
+    /// Built on, or filled with open [ground](crate::grounds).
+    Taken,
+}
+
 /// What grows on an empty lot.
 #[derive(Clone, Copy, PartialEq)]
 enum Cover {
@@ -40,29 +51,20 @@ enum Cover {
     Meadow,
 }
 
-/// `all` draws every tree. Otherwise a larger one stands for those of a lot.
+/// `lots` tells for each cell of the chunk what already uses it. `all` draws
+/// every tree. Otherwise a larger one stands for those of a lot.
 pub fn populate(
     snapshot: &Snapshot,
     chunk: usize,
     all: bool,
-    structures: &[Pickable],
+    lots: &[Lot; CELLS_PER_CHUNK],
     selected: Option<Cell>,
     out: &mut Vec<Instance>,
 ) {
-    let mut occupied = [false; CELLS_PER_CHUNK];
-    for p in structures {
-        occupied[p.cell.chunk_address().1] = true;
-    }
     let (ox, oz) = chunk_origin(chunk);
     let plan = snapshot.land_use().chunk(chunk);
-    // A lot next to a building belongs to the town.
-    let in_town = |i: usize| {
-        let (x, z) = (i as u32 % CHUNK_SIDE, i as u32 / CHUNK_SIDE);
-        let near = |a: u32| a.saturating_sub(1)..=(a + 1).min(CHUNK_SIDE - 1);
-        near(z).any(|z| near(x).any(|x| occupied[(z * CHUNK_SIDE + x) as usize]))
-    };
-    for (i, &taken) in occupied.iter().enumerate() {
-        if taken || plan.is_some_and(|p| p.at(i) != CellUse::Unzoned) {
+    for (i, &lot) in lots.iter().enumerate() {
+        if lot == Lot::Taken || plan.is_some_and(|p| p.at(i) != CellUse::Unzoned) {
             continue;
         }
         let x = ox + i as u32 % CHUNK_SIDE;
@@ -81,7 +83,7 @@ pub fn populate(
             + (level * 0.0011).clamp(0.0, 0.2);
         let cover = if !snapshot.map().land(cell).buildable && z % 500 >= 490 {
             Cover::Bank
-        } else if in_town(i) {
+        } else if lot == Lot::Town {
             Cover::Green
         } else if wood > 0.575 {
             Cover::Forest

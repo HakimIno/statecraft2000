@@ -125,6 +125,11 @@ fn bounds(kind: Kind, b: &GpuBox) -> Bounds {
             center: [x, y + 0.65 * h, z],
             half: [1.4 * w.max(d), 0.8 * h, 1.4 * w.max(d)],
         },
+        // Someone who stays, with room for the arms and a step.
+        Kind::Person if b.kind & 255 == super::PERSON => Bounds {
+            center: [x, y + 1.0, z],
+            half: [1.2, 1.2, 1.2],
+        },
         // The shader moves walkers through their cell and drapes them.
         Kind::Person => Bounds {
             center: [x, y + terrain::height(x, z), z],

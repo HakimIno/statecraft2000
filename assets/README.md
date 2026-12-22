@@ -3,15 +3,17 @@
 ## Buildings
 
 Graphics owns the building models in [runtime/buildings](runtime/buildings/):
-53 GLBs and 20 [materials](runtime/buildings/textures/), all made by our own
+62 GLBs and 20 [materials](runtime/buildings/textures/), all made by our own
 [scripts](../tools/buildings) ([ADR 0031](../docs/adr/0031-own-building-models.md),
-[ADR 0033](../docs/adr/0033-stacked-buildings-and-companies.md)).
+[ADR 0033](../docs/adr/0033-stacked-buildings-and-companies.md),
+[ADR 0035](../docs/adr/0035-open-ground-on-empty-lots.md)).
 The client embeds them. Do not edit them by hand: the next build overwrites them.
 
 | File | Designs |
 | --- | --- |
 | [china.py](../tools/buildings/china.py), [japan.py](../tools/buildings/japan.py), [korea.py](../tools/buildings/korea.py), [singapore.py](../tools/buildings/singapore.py) | Homes, shops, halls and landmarks of each country |
 | [blocks.py](../tools/buildings/blocks.py), [works.py](../tools/buildings/works.py) | Flats, offices, works, clinics and hospitals found everywhere |
+| [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
 | [homes.py](../tools/buildings/homes.py) | Spare designs that the game does not use |
 
 Run from the repository root with [uv](https://docs.astral.sh/uv/). The
@@ -35,7 +37,10 @@ file's `DESIGNS`. Metres are the unit and the front faces -Y. Give it at least o
 `STACKS` instead: call `heights`, then make a `base`, some `floors` and a `top`,
 each from height zero. Then add a line to `designs!` in
 [models.rs](../apps/client/src/models.rs) and an offer to a company in
-[companies.rs](../apps/client/src/companies.rs). A new texture is a function in [textures.py](../tools/buildings/textures.py)
+[companies.rs](../apps/client/src/companies.rs). Open ground
+starts with `ground`, which fills the lot, and has no company: it gets a place in an order in
+[grounds.rs](../apps/client/src/grounds.rs). `mark` leaves room for a tree, a car or a
+person that the client draws. A new texture is a function in [textures.py](../tools/buildings/textures.py)
 with a tile size in `METRES`, and a line in
 [material_maps.rs](../apps/client/src/material_maps.rs) in the same order.
 

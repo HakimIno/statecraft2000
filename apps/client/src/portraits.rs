@@ -35,10 +35,10 @@ const ROAD: Shape = Shape {
 const TILT_DEGREES: f32 = 9.0;
 
 impl Picture {
-    pub const COUNT: u32 = Model::ALL.len() as u32 + 2;
+    pub const COUNT: u32 = Model::BUILT.len() as u32 + 2;
 
     pub fn all() -> impl Iterator<Item = Picture> {
-        let buildings = Model::ALL.into_iter().map(Picture::Building);
+        let buildings = Model::BUILT.iter().copied().map(Picture::Building);
         buildings.chain([Picture::Road, Picture::Site])
     }
 
@@ -111,6 +111,7 @@ impl Picture {
             tick: game_core::Tick::ZERO,
             instances,
             traffic,
+            parked: Vec::new(),
             pickables: Vec::new(),
         };
         (scene, framed(bounds))

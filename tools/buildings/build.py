@@ -26,13 +26,14 @@ def designs(spare=False):
     """The game's designs by name, or those that it does not use."""
     import blocks
     import china
+    import grounds
     import homes
     import japan
     import korea
     import singapore
     import works
 
-    modules = (china, japan, korea, singapore, homes, blocks, works)
+    modules = (china, japan, korea, singapore, homes, blocks, works, grounds)
     return {f.__name__: f for m in modules for f in (getattr(m, "SPARE", []) if spare else [*m.DESIGNS, *stacks(m)])}
 
 
@@ -188,6 +189,7 @@ def make(job):
             for block in piece.blocks():
                 block.location.z = rise
                 far.append(block)
+            far += piece.places()
         bpy.context.view_layer.update()
         for o in [*things, *far]:
             o.select_set(True)

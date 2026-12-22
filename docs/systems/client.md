@@ -187,7 +187,7 @@ down from the highest parcel corner to the lowest. Above 0.4 m per pixel,
 construction collapses to a block with a scaffold band and loses its contact
 shadow. [Trees](../../apps/client/src/woods.rs) grow in forests that follow
 broad waves over the land, thin out at the edges and stand singly in meadows and between
-buildings. They clear occupied, planned or selected parcels. From 0.9 m per
+buildings. They clear occupied, planned, selected and [filled](#open-ground) parcels. From 0.9 m per
 pixel one tree stands for those of a lot, and at 2.5 m per pixel
 and beyond only the terrain shading represents forest. The selection ring
 grows outward with zoom.
@@ -321,7 +321,7 @@ chunks near a change of land use.
 
 ## Building models
 
-The [catalog](../../apps/client/src/models.rs) reads our 53
+The [catalog](../../apps/client/src/models.rs) reads our 62
 [models](../../assets/README.md#buildings) once at startup
 ([ADR 0031](../adr/0031-own-building-models.md)). They share 19 textures with the
 roads, lawns and trees. Taller buildings are piled up from a ground
@@ -361,6 +361,23 @@ To review housing and commerce at street scale, run from the repository root.
 cargo run --release -p client -- --scenario content/scenarios/term_2000.toml --hold 1 --focus 68 86 --zoom 55
 cargo run --release -p client -- --scenario content/scenarios/term_2000.toml --hold 1 --focus 66 96 --zoom 44
 ```
+
+### Open ground
+
+[Grounds](../../apps/client/src/grounds.rs) fills the empty lots next to buildings
+([ADR 0035](../adr/0035-open-ground-on-empty-lots.md)). Presentation only: the lots
+stay free, and a filling goes when its lot is built on, zoned or selected.
+
+| Where | China | Elsewhere |
+| --- | --- | --- |
+| On a street | Garden with a pavilion, dancing square, market, ball court, playground, car park, building plot | Car park, playground, ball court, shared garden |
+| Behind low houses | Shared garden, vegetable beds, playground | The same |
+| Between towers | Shared garden, dancing square, playground, garden with a pavilion, ball court | Shared garden, playground, ball court |
+| Zoned, on a street | Building plot on one lot in five | The same |
+
+The design's file marks where trees, parked cars and people stand, and the client
+draws its own there. Cars and people show at near detail. Where one tree
+stands for a lot, bare ground and two trees stand for the design.
 
 ## Opening city
 
@@ -409,6 +426,19 @@ with the interface. The passes are p50 on the graphics card.
 
 The whole map draws no shadows. When a chunk changes, sending the scene takes about 3 ms
 at `High` and 6 to 8 ms at `Light`.
+
+[Open ground](#open-ground) came later. On the RTX 5060, two runs with it and two without, in
+turn, ms at p50 with the interface:
+
+| View | Without | With |
+| --- | ---: | ---: |
+| Close-up | 9.2, 9.3 | 10.0, 10.0 |
+| District | 9.8, 9.8 | 10.6, 11.3 |
+| Town | 9.7, 12.2 | 9.5, 11.9 |
+| Term centre | 10.9, 8.3 | 12.2, 12.0 |
+| Term town | 6.0, 6.0 | 7.7, 7.6 |
+
+It costs 1 to 4 ms in the opening city. `Light` was not measured with it.
 
 ### Vehicles
 

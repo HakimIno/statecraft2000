@@ -194,9 +194,17 @@ class Model:
         # Blocks that stand for the building from afar: footprint, heights and
         # whether it is a roof.
         self.far = []
+        # What the client puts here from its own models: see `mark`.
+        self.marks = []
         # What the object is called in the file, for a piece of a stack.
         self.label = ""
         self.random = random.Random(name)
+
+    def mark(self, what, x, y, z=0.0, turn=0.0):
+        """A place for something the client draws itself: `tree HEIGHT RADIUS`,
+        `car`, or `person stand`, `dance` or `play`. `turn` is in degrees; at zero
+        a car's nose and a person's face look to the front."""
+        self.marks.append((what, x, y, z, turn))
 
     # Faces and solids
 
@@ -854,6 +862,17 @@ class Model:
             mesh = bpy.data.meshes.new(" ".join(filter(None, ("far", self.label, kind, str(i), paints[kind]))))
             mesh.from_pydata([(*p, z) for z in (low, high) for p in rect(x, y, w, d)], [], [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)])
             out.append(bpy.data.objects.new(mesh.name, mesh))
+            bpy.context.scene.collection.objects.link(out[-1])
+        return out
+
+    def places(self):
+        """The marks as empty objects, which the file holds as bare nodes."""
+        out = []
+        for i, (what, x, y, z, turn) in enumerate(self.marks):
+            # Numbered, since Blender gives no two objects one name.
+            out.append(bpy.data.objects.new(f"mark {what} #{i}", None))
+            out[-1].location = (x, y, z)
+            out[-1].rotation_euler.z = math.radians(turn)
             bpy.context.scene.collection.objects.link(out[-1])
         return out
 

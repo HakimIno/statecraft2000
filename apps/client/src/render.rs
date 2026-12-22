@@ -23,6 +23,8 @@ use timing::Timing;
 use traffic::Traffic;
 use wgpu::util::DeviceExt;
 
+/// The kind of a person who stays at a place, as the shader knows it.
+const PERSON: u32 = 42;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Reversed depth: zero is infinitely far.
 const FAR_DEPTH: f32 = 0.0;
@@ -113,6 +115,8 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             | VisualKey::Frame
             | VisualKey::Scaffold
             | VisualKey::Apartment => 1.0,
+            // People who stay carry the way they look.
+            VisualKey::Person { turn, .. } => f32::from(turn) * std::f32::consts::TAU / 256.0,
             key => key.motion().map_or(0.0, |(_, spacing)| f32::from(spacing)),
         },
         half: i.half,
@@ -130,6 +134,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         },
         kind: match i.key {
             VisualKey::Walker { hop, .. } => 41 | hop.bits() << 8,
+            VisualKey::Person { pose, .. } => PERSON | (pose as u32) << 8,
             VisualKey::Land {
                 buildable: true, ..
             } => 1,
@@ -160,7 +165,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         VisualKey::Building { .. } => MODELS,
         VisualKey::Tree => 1,
         VisualKey::Palm => 5,
-        VisualKey::Walker { .. } => 7,
+        VisualKey::Walker { .. } | VisualKey::Person { .. } => 7,
         VisualKey::Land { .. } | VisualKey::Selection => 2,
         VisualKey::Lawn => 4,
         VisualKey::Paving => 6,
@@ -758,7 +763,7 @@ impl Renderer {
         self.batches = batches;
         self.total = boxes.len() as u32;
         let painted = palette.resolve(VisualKey::Vehicle) != FALLBACK;
-        self.traffic.upload(&scene.traffic, painted);
+        self.traffic.upload(&scene.traffic, &scene.parked, painted);
     }
 
     /// A picture of each subject, in the layers of one texture. What a picture
@@ -796,7 +801,7 @@ impl Renderer {
         self.batches = Batches::default();
         self.solids = Solids::default();
         self.total = 0;
-        self.traffic.upload(&[], true);
+        self.traffic.upload(&[], &[], true);
         texture
     }
 
@@ -1168,6 +1173,7 @@ mod tests {
         let scene = Scene {
             tick: Tick::ZERO,
             traffic: vec![],
+            parked: vec![],
             instances: vec![
                 boxed(VisualKey::ContactShadow, Layer::Overlay),
                 boxed(VisualKey::Apartment, Layer::Opaque),

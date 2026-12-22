@@ -2,7 +2,7 @@
 //! vertex and one index buffer, and each one in view is one draw call.
 use crate::{
     camera::Camera,
-    traffic::Slot,
+    traffic::{Driven, Slot},
     vehicles::{FLEET, Fleet, Part, Vehicle, VehicleVertex},
 };
 use bytemuck::{Pod, Zeroable};
@@ -33,6 +33,7 @@ pub(super) struct Traffic {
     instances: wgpu::Buffer,
     capacity: usize,
     slots: Vec<Slot>,
+    parked: Vec<Driven>,
     painted: bool,
     /// What the last frame drew: a mesh and its instances.
     draws: Vec<(Part, Range<u32>)>,
@@ -67,6 +68,7 @@ impl Traffic {
             instances: Self::buffer(device, capacity),
             capacity,
             slots: Vec::new(),
+            parked: Vec::new(),
             painted: true,
             draws: Vec::new(),
         }
@@ -81,9 +83,11 @@ impl Traffic {
         })
     }
 
-    pub(super) fn upload(&mut self, slots: &[Slot], painted: bool) {
+    pub(super) fn upload(&mut self, slots: &[Slot], parked: &[Driven], painted: bool) {
         self.slots.clear();
         self.slots.extend_from_slice(slots);
+        self.parked.clear();
+        self.parked.extend_from_slice(parked);
         self.painted = painted;
     }
 
@@ -95,7 +99,14 @@ impl Traffic {
         camera: &Camera,
         clock: f32,
     ) {
-        let (placed, draws) = place(&FLEET, &self.slots, camera, clock, self.painted);
+        let (placed, draws) = place(
+            &FLEET,
+            &self.slots,
+            &self.parked,
+            camera,
+            clock,
+            self.painted,
+        );
         self.draws = draws;
         if placed.len() > self.capacity {
             self.capacity = placed.len().next_power_of_two();
@@ -139,6 +150,7 @@ impl Traffic {
 fn place(
     fleet: &Fleet,
     slots: &[Slot],
+    parked: &[Driven],
     camera: &Camera,
     clock: f32,
     painted: bool,
@@ -158,7 +170,17 @@ fn place(
             if !frustum.intersects(min, max) {
                 return None;
             }
-            let d = slot.at(clock, |v| fleet.design(v).reach[2])?;
+            slot.at(clock, |v| fleet.design(v).reach[2])
+        })
+        .chain(parked.iter().copied().filter(|d| {
+            let [x, y, z] = d.position;
+            let (min, max) = (
+                [x - MARGIN, y - 1.0, z - MARGIN],
+                [x + MARGIN, y + 4.0, z + MARGIN],
+            );
+            frustum.intersects(min, max)
+        }))
+        .map(|d| {
             let away = crate::camera::sub(d.position, camera.eye());
             let scale = crate::camera::dot(away, away).sqrt() * camera.pixel_angle();
             let colour = |c: u32| if painted { c as f32 } else { -1.0 };
@@ -170,7 +192,7 @@ fn place(
                 up: d.up,
                 band: colour(d.livery.band),
             };
-            Some((d.vehicle, scale > FAR_SCALE, gpu))
+            (d.vehicle, scale > FAR_SCALE, gpu)
         })
         .collect();
     seen.sort_by_key(|&(vehicle, far, _)| (vehicle, far));
@@ -208,7 +230,7 @@ mod tests {
         let look = |half_height: f32| {
             let focus = terrain::point(1480.0, 1400.0);
             let camera = Camera::new(focus, half_height, 1600, 900);
-            place(&FLEET, &slots, &camera, 5.0, true)
+            place(&FLEET, &slots, &[], &camera, 5.0, true)
         };
         let near_parts = |draws: &[(Part, Range<u32>)]| {
             let near = |p: &Part| Vehicle::ALL.iter().any(|&v| FLEET.design(v).near == *p);
@@ -227,7 +249,7 @@ mod tests {
         assert!(!close.is_empty() && close.len() < wide.len());
         assert!(near_parts(&draws) > 0);
         let camera = Camera::new(terrain::point(1480.0, 1400.0), 300.0, 1600, 900);
-        let (bare, _) = place(&FLEET, &slots, &camera, 5.0, false);
+        let (bare, _) = place(&FLEET, &slots, &[], &camera, 5.0, false);
         assert_eq!(bare.len(), wide.len(), "missing colours hide nothing");
         assert!(bare.iter().all(|v| v.paint < 0.0 && v.band < 0.0));
     }

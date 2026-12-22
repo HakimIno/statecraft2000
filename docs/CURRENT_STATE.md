@@ -89,6 +89,8 @@ gardens. Saves are at ruleset 4.
 The [renderer](adr/0034-frame-and-culling.md) was rebuilt on 22 December 2026 and awaits
 review. The start screen offers one city, nation 1, while the engine and the look are
 worked on. The simulation still runs all four nations.
+Empty town lots show [gardens, squares, markets and car
+parks](adr/0035-open-ground-on-empty-lots.md), as presentation only, also awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

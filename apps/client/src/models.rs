@@ -117,6 +117,22 @@ designs! {
     Plant "plant",
     Clinic "clinic",
     Hospital "hospital",
+    // Open ground that fills the empty lots of a town. These come last: see
+    // `Model::BUILT`.
+    /// A garden that the houses around share.
+    CourtGarden "court_garden",
+    /// Beds of vegetables.
+    Allotments "allotments",
+    Playground "playground",
+    BallCourt "ball_court",
+    CarPark "car_park",
+    /// Cleared land behind a hoarding.
+    BuildingPlot "building_plot",
+    /// A pavilion over a pond, behind a moon gate.
+    ChinaGarden "china_garden",
+    /// Where neighbours dance in the evening.
+    ChinaSquare "china_square",
+    ChinaMarket "china_market",
 }
 
 /// Whose architecture a nation builds in. Presentation only.
@@ -193,6 +209,15 @@ impl Country {
 }
 
 impl Model {
+    /// The buildings, which companies put up. The rest is open
+    /// [ground](crate::grounds).
+    pub const BUILT: &[Model] = Self::ALL.split_at(Self::CourtGarden as usize).0;
+
+    #[cfg(test)]
+    pub fn is_ground(self) -> bool {
+        !Self::BUILT.contains(&self)
+    }
+
     pub fn use_(self) -> Use {
         use Model::*;
         match self {
@@ -204,7 +229,7 @@ impl Model {
         }
     }
 
-    /// Buildings on a lawn. Everything else stands on paving.
+    /// Buildings and gardens on a lawn. Everything else stands on paving.
     pub fn has_lawn(self) -> bool {
         matches!(
             self,
@@ -215,6 +240,11 @@ impl Model {
                 | Self::SingaporeCondo
                 | Self::SingaporeHdb
                 | Self::SingaporeHighrise
+                | Self::CourtGarden
+                | Self::Allotments
+                | Self::Playground
+                | Self::BuildingPlot
+                | Self::ChinaGarden
         )
     }
 }
@@ -356,12 +386,40 @@ pub struct Placed {
     pub height: f32,
 }
 
+/// What people on open ground do.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Pose {
+    Stand,
+    /// Everyone near moves together.
+    Dance,
+    /// A child who hops about.
+    Play,
+}
+
+/// Something that the client draws itself in a design.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Item {
+    Tree { height: f32, radius: f32 },
+    Car,
+    Person(Pose),
+}
+
+/// Where an item stands in the design's space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub item: Item,
+    pub at: Vec3,
+    /// Radians from the front, toward the east.
+    pub turn: f32,
+}
+
 #[derive(Debug)]
 pub struct Design {
     /// The whole building, or its ground floor, the versions of the floor
     /// above and its roof.
     pub meshes: Vec<ModelMesh>,
     pub stack: Option<Stack>,
+    pub marks: Vec<Mark>,
 }
 
 impl Design {
@@ -501,6 +559,22 @@ fn piece_name(name: &str) -> Option<usize> {
     }
 }
 
+/// `mark tree 6.0 2.1 #3`: a tree with its height and radius in metres.
+fn item(name: &str) -> Option<Item> {
+    let mut words = name.split(' ');
+    Some(match (words.next()?, words.next()?) {
+        ("tree", height) => Item::Tree {
+            height: height.parse().ok()?,
+            radius: words.next()?.parse().ok()?,
+        },
+        ("car", _) => Item::Car,
+        ("person", "stand") => Item::Person(Pose::Stand),
+        ("person", "dance") => Item::Person(Pose::Dance),
+        ("person", "play") => Item::Person(Pose::Play),
+        _ => return None,
+    })
+}
+
 fn read(bytes: &[u8]) -> Result<Design, String> {
     let gltf = gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
     let blob = gltf.blob.as_deref().ok_or("no binary chunk")?;
@@ -531,7 +605,16 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
         })
         .collect();
     let mut bounds = vec![([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]); count];
+    let mut marks = Vec::new();
     for node in gltf.nodes() {
+        if let Some(name) = node.name().and_then(|n| n.strip_prefix("mark ")) {
+            let (at, [_, y, _, w], _) = node.transform().decomposed();
+            marks.push(Mark {
+                item: item(name).ok_or_else(|| format!("unknown mark {name:?}"))?,
+                at,
+                turn: 2.0 * y.atan2(w),
+            });
+        }
         let Some(mesh) = node.mesh() else { continue };
         let name = node.name().unwrap_or_default();
         let block = name.strip_prefix("far ");
@@ -576,10 +659,14 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
     let sunk = bounds[0].0[1];
     bounds[0].0[1] -= sunk;
     bounds[0].1[1] -= sunk;
+    let middle = [(low[0] + high[0]) * 0.5, sunk, (low[2] + high[2]) * 0.5];
+    for mark in &mut marks {
+        mark.at = sub(mark.at, middle);
+    }
     for (piece, (mesh, (min, max))) in meshes.iter_mut().zip(&bounds).enumerate() {
         let sunk = if piece == 0 { sunk } else { 0.0 };
         let rise = (min[1] + max[1]) * 0.5;
-        let middle = [(low[0] + high[0]) * 0.5, sunk, (low[2] + high[2]) * 0.5];
+        let middle = [middle[0], sunk, middle[2]];
         for v in &mut mesh.vertices {
             v.position = sub(sub(v.position, middle), [0.0, rise, 0.0]);
         }
@@ -593,7 +680,11 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
         ];
         mesh.rise = rise;
     }
-    Ok(Design { meshes, stack })
+    Ok(Design {
+        meshes,
+        stack,
+        marks,
+    })
 }
 
 /// Put the triangles of large parts first, so that the beginning of the list
@@ -695,9 +786,9 @@ mod tests {
     use game_core::NationId;
 
     #[test]
-    fn every_model_loads_inside_a_lot_with_known_materials() {
+    fn every_building_loads_inside_a_lot_with_known_materials() {
         let catalog = Catalog::load().unwrap();
-        for model in Model::ALL {
+        for &model in Model::BUILT {
             let design = catalog.design(model);
             for (piece, mesh) in design.meshes.iter().enumerate() {
                 assert_eq!(mesh.indices.len() % 3, 0);
@@ -742,6 +833,51 @@ mod tests {
                 assert!(top <= height + 0.05, "{model:?} {block:?}");
             }
         }
+    }
+
+    #[test]
+    fn open_ground_fills_its_lot_and_marks_stand_on_it() {
+        let catalog = Catalog::load().unwrap();
+        for &model in &Model::ALL[Model::BUILT.len()..] {
+            let design = catalog.design(model);
+            let [mesh] = &design.meshes[..] else {
+                panic!("{model:?} is made in pieces");
+            };
+            let [x, _, z] = mesh.half;
+            assert!(
+                (x - 8.0).abs() < 1e-3 && (z - 8.0).abs() < 1e-3,
+                "{model:?}"
+            );
+            assert!(design.height(0) < 7.0, "{model:?} is a building");
+            assert!((500..=12_000).contains(&(mesh.indices.len() / 3)));
+            assert!(!design.marks.is_empty(), "{model:?} is empty");
+            for mark in &design.marks {
+                let [x, y, z] = mark.at;
+                assert!(x.abs() < 8.0 && z.abs() < 8.0, "{model:?} {mark:?}");
+                // A part below the ground would lift all the others.
+                assert!((0.0..0.7).contains(&y), "{model:?} {mark:?}");
+            }
+        }
+        // The front of a car faces its bay's end, not the sky.
+        let cars = &catalog.design(Model::CarPark).marks;
+        let cars = cars.iter().filter(|m| m.item == Item::Car);
+        assert!(cars.clone().count() >= 6);
+        for car in cars {
+            assert!(car.turn.sin().abs() > 0.99, "{car:?}");
+        }
+    }
+
+    #[test]
+    fn marks_name_what_stands_there() {
+        let tree = Item::Tree {
+            height: 6.0,
+            radius: 2.1,
+        };
+        assert_eq!(item("tree 6.0 2.1 #3"), Some(tree));
+        assert_eq!(item("car #0"), Some(Item::Car));
+        assert_eq!(item("person dance #1"), Some(Item::Person(Pose::Dance)));
+        assert_eq!(item("person fly #1"), None);
+        assert_eq!(item("tree tall wide #1"), None);
     }
 
     #[test]
