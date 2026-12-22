@@ -4,6 +4,7 @@ use crate::{
     camera::{Camera, Vec3, add, normalize, scale},
     city,
     models::{Catalog, Facing, Model},
+    roads::{Hop, Shape},
     scene::{self, Aabb, Instance, Layer, Scene, VisualKey, boxed},
     terrain,
 };
@@ -21,6 +22,12 @@ pub enum Picture {
 pub const SIDE: u32 = 256;
 /// Where pictures are taken. Roads lie on the ground there.
 const PLACE: [f32; 2] = [1112.0, 1400.0];
+/// A straight street from west to east.
+const ROAD: Shape = Shape {
+    arms: 3,
+    slants: 0,
+    country: false,
+};
 /// The camera looks down a little steeper than it does near a street.
 const TILT_DEGREES: f32 = 9.0;
 
@@ -58,7 +65,7 @@ impl Picture {
                     },
                     layer: Layer::Opaque,
                 });
-                if matches!(model, Model::Villas | Model::Garden | Model::Mansard) {
+                if model.has_garden() || matches!(model, Model::Garden | Model::Mansard) {
                     for (dx, dz, tall) in [(-1.0, 1.15, 6.0), (1.05, 1.2, 4.6)] {
                         instances.push(Instance {
                             center: [x + dx * half[0], ground, z + dz * half[2]],
@@ -75,11 +82,13 @@ impl Picture {
                     instances.push(boxed(
                         [cx - 8.0, 0.0, z - 8.0],
                         [cx + 8.0, 0.06, z + 8.0],
-                        VisualKey::Road,
+                        VisualKey::Road(ROAD),
                         Layer::Opaque,
                     ));
-                    city::movers(&mut instances, cx, z, true, false, (18, 16));
-                    city::street_light(&mut instances, cx, z - 6.2, true);
+                    for hop in Hop::pair(i) {
+                        city::movers(&mut instances, [cx, z], hop, false, (18, 16));
+                    }
+                    city::street_light(&mut instances, cx, z - 4.9, true);
                 }
             }
             Self::Site => {
@@ -94,7 +103,7 @@ impl Picture {
             .map(|i| {
                 let mut b = Aabb::of(i);
                 // Roads and cars are placed above the ground, not above the sea.
-                if i.key == VisualKey::Road || i.key.motion().is_some() {
+                if matches!(i.key, VisualKey::Road(_)) || i.key.motion().is_some() {
                     b.min[1] += ground;
                     b.max[1] += ground;
                 }
@@ -157,7 +166,8 @@ mod tests {
             assert_eq!(p.layer(), i as u32);
             let (scene, camera) = p.compose(&catalog);
             let mut reach = 0.0_f32;
-            let placed = |i: &&Instance| i.key != VisualKey::Road && i.key.motion().is_none();
+            let placed =
+                |i: &&Instance| !matches!(i.key, VisualKey::Road(_)) && i.key.motion().is_none();
             for i in scene.instances.iter().filter(placed) {
                 let (x, y) = camera.project(i.center);
                 for v in [x, y] {

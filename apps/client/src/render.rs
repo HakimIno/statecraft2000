@@ -100,7 +100,7 @@ impl Batches {
 pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches) {
     let convert = |i: &crate::scene::Instance| GpuBox {
         center: i.center,
-        // Movers carry their lane gap here instead of a contact flag.
+        // Movers carry their gap here instead of a contact flag.
         contact: match i.key.motion() {
             Some((_, spacing)) => f32::from(spacing),
             None => f32::from(matches!(
@@ -114,10 +114,10 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         half: i.half,
         color: palette.resolve(i.key),
         kind: match i.key {
-            VisualKey::Car { lane, .. } => 40 + lane as u32,
-            VisualKey::Walker { lane, .. } => 44 + lane as u32,
-            VisualKey::CarCabin { lane, .. } => 48 + lane as u32,
-            VisualKey::WalkerHead { lane, .. } => 52 + lane as u32,
+            VisualKey::Car { hop, .. } => 40 | hop.bits() << 8,
+            VisualKey::Walker { hop, .. } => 41 | hop.bits() << 8,
+            VisualKey::CarCabin { hop, .. } => 42 | hop.bits() << 8,
+            VisualKey::WalkerHead { hop, .. } => 43 | hop.bits() << 8,
             VisualKey::Land {
                 buildable: true, ..
             } => 1,
@@ -126,9 +126,12 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             } => 2,
             VisualKey::Palm => 12,
             VisualKey::Paving => 7,
-            VisualKey::Crossing(mask) => 16 + u32::from(mask),
+            VisualKey::Lawn => 14,
+            VisualKey::Path => 15,
+            VisualKey::Roof => 16,
             VisualKey::Brace { up, east } => 8 + u32::from(up) + 2 * u32::from(east),
-            VisualKey::Road => 3,
+            VisualKey::Road(shape) => 64 + shape.bits(),
+            VisualKey::RoadWorks(shape) => 192 + (shape.bits() & 63),
             VisualKey::TreeShadow => 4,
             VisualKey::ContactShadow => 13,
             VisualKey::Apartment => 5,
@@ -146,17 +149,15 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                 .iter()
                 .filter(|i| {
                     let group = match i.key {
-                        VisualKey::Building { model, .. } => 10 + model as u32,
+                        VisualKey::Building { model, .. } => 20 + model as u32,
                         VisualKey::Tree => 1,
                         VisualKey::Palm => 5,
-                        VisualKey::Land { .. }
-                        | VisualKey::Road
-                        | VisualKey::RoadWorks
-                        | VisualKey::Selection => 2,
-                        VisualKey::ContactShadow
-                        | VisualKey::TreeShadow
-                        | VisualKey::Paving
-                        | VisualKey::Crossing(_) => 4,
+                        VisualKey::Land { .. } | VisualKey::Selection => 2,
+                        VisualKey::Lawn => 4,
+                        VisualKey::Paving => 6,
+                        VisualKey::Path => 7,
+                        VisualKey::Road(_) | VisualKey::RoadWorks(_) => 8,
+                        VisualKey::ContactShadow | VisualKey::TreeShadow | VisualKey::Preview => 9,
                         _ if i.layer == Layer::Overlay => 3,
                         _ => 0,
                     };
@@ -167,14 +168,18 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         out.len() as u32
     };
     let ends = Batches {
-        models: Model::ALL.map(|m| batch(10 + m as u32)),
+        models: Model::ALL.map(|m| batch(20 + m as u32)),
         solid: batch(0),
         trees: batch(1),
         palms: batch(5),
         terrain: batch(2),
         overlays: batch(3),
     };
-    batch(4);
+    // Patches of a few cells, laid over each other in this order: they blend
+    // at their edges and write no depth.
+    for layer in [4, 6, 7, 8, 9] {
+        batch(layer);
+    }
     (out, ends)
 }
 
@@ -203,7 +208,7 @@ fn cube() -> (Vec<Vertex>, Vec<u16>) {
     (vertices, indices)
 }
 
-/// The first 3 × 3 cells can also drape a small contact shadow.
+/// The first 3 × 3 cells also drape roads, lots and small shadows.
 fn grid() -> (Vec<Vertex>, Vec<u16>) {
     let n = game_core::grid::CHUNK_SIDE as u16;
     let mut vertices = Vec::new();

@@ -20,12 +20,14 @@ impl Funding {
     pub fn plan(
         n: &Nation,
         rules: &crate::developer::HousingRules,
+        building: &crate::HousingType,
         quote: crate::trade::MaterialQuote,
     ) -> Result<Self, Rejection> {
         let fee = n.permit_fee.ok_or(Rejection::Unauthorized)?.active_minor;
+        let fee = rules.share(fee, building.slots);
         // Bounded at load by the highest price the rules allow.
         let materials = quote.total;
-        let wages_minor = rules.wage_per_worker_minor * u64::from(rules.workers);
+        let wages_minor = rules.wage_per_worker_minor * u64::from(building.workers);
         let total = (materials + wages_minor)
             .checked_add(fee)
             .ok_or(Rejection::Overflow)?;
@@ -38,7 +40,7 @@ impl Funding {
             total,
             quote,
             escrow: Escrow {
-                material_units: rules.material_units,
+                material_units: building.material_units,
                 wages_minor,
             },
         })

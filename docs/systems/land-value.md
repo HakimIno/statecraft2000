@@ -13,7 +13,7 @@ rank by distance to the town centre.
 | Writes | The rank of each eligible home lot in the developer's candidate index. |
 | Commands | None. Zoning, roads, workplaces and clinics change it. |
 | Facts | None. `Snapshot::land_value(cell)` reports a lot's value and its parts. |
-| Cadence | A lot is valued when its candidate entry refreshes, and again when a workplace or clinic completes within reach. The developer reads it at each decision. |
+| Cadence | A lot is valued when its candidate entry refreshes, and again when a workplace or clinic completes within reach. With `jobs_full_ppm`, any completion revalues all of the nation's home lots. The developer reads it at each decision. |
 | Invariant | Every home candidate's rank equals its current value. Values stay within 0 and 4,000,000 ppm. |
 | Failure | Invalid rules fail at load. |
 
@@ -24,12 +24,17 @@ A lot's value, in millionths of `expected_per_slot_minor`, is the sum of:
 | Part | Rule |
 | --- | --- |
 | Base | `base_ppm`. |
-| Jobs | Every opening or firm job of the lot's nation counts by closeness: fully at the lot, not at all from `jobs_radius_cells`. Weighted jobs up to `jobs_for_full` earn up to `jobs_ppm`, in proportion. |
+| Jobs | Every opening or firm job of the lot's nation counts by closeness: fully at the lot, not at all from `jobs_radius_cells`. They earn up to `jobs_ppm`, in proportion. The whole bonus takes `jobs_for_full` weighted jobs, or `jobs_full_ppm` of all the nation's jobs where that is more. |
 | Clinic | `clinic_ppm` if a completed clinic stands within `clinic_radius_cells`. |
 | Industry | Minus `industry_ppm` if an industrial workplace stands within `industry_radius_cells`. |
 
 Distances are straight lines between cells, in cells. Only the lot's own
 nation's structures count.
+
+`jobs_full_ppm` is optional and zero by default. With it, value follows how
+central a lot is rather than how large the nation has grown. A new workplace
+raises the lots near it and slightly lowers the rest, so a town that doubles
+its jobs keeps cheap edges.
 
 ## Use
 
@@ -39,8 +44,13 @@ first, then by distance to the town centre and row-major order. The most
 valuable eligible lot is the developer's site, so if it misses the margin every
 other lot does too.
 
+Value also decides what the developer builds there: houses on cheap land and
+towers on dear land, through the [housing types](construction.md#employment-and-investment)
+of the scenario.
+
 The client's lot panel shows a vacant or home-zoned lot's value, its weighted
-jobs within reach, and whether a clinic or industry is near. Its
+jobs within reach, whether a clinic or industry is near, and the size of building
+a vacant lot suits. Its
 [land value map](client.md) colours all buildable land.
 `Snapshot::land_value_field(area)` values a whole rectangle, gathering each
 nation's sources within reach once; it equals `land_value` at every cell.

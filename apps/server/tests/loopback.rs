@@ -5,7 +5,7 @@ use game_core::{
 };
 use network::{Outcome, Refusal, encode};
 use server::{Host, Remote, governor_credentials, pump};
-use simulation::{DEFAULT_SCENARIO, Simulation, TERM_SCENARIO};
+use simulation::{DEFAULT_SCENARIO, GRID_SCENARIO, Simulation, TERM_SCENARIO};
 
 fn nation(id: u32) -> NationId {
     NationId::new(id).unwrap()
@@ -248,7 +248,7 @@ fn deltas_stay_small_after_the_baseline() {
 #[test]
 fn a_remote_road_reaches_every_view_as_land_rows() {
     use game_core::grid::{Cell, CellUse};
-    let mut net = Net::with(TERM_SCENARIO, &["nation-1", "nation-2"]);
+    let mut net = Net::with(GRID_SCENARIO, &["nation-1", "nation-2"]);
     assert_eq!(net.remotes[1].client.view().unwrap().land, []);
     let road = Command::BuildRoad {
         nation: nation(1),

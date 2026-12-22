@@ -5,7 +5,7 @@ use game_core::{
     commands::{ActorId, Command, Fact, Rejection, Request, Service, Tax, Zone},
     grid::Cell,
 };
-use simulation::{BUDGET_INTERVAL, Simulation, Snapshot, StructureState, TERM_SCENARIO, Unlock};
+use simulation::{BUDGET_INTERVAL, GRID_SCENARIO, Simulation, Snapshot, StructureState, Unlock};
 
 const MONTH: u64 = BUDGET_INTERVAL.get();
 /// Touches the opening road at z = 119, outside the town.
@@ -78,7 +78,7 @@ fn open_land(sim: &mut Simulation, id: u32) {
 
 /// The first two milestones come 1% and 2% above the opening residents.
 fn easy() -> String {
-    TERM_SCENARIO
+    GRID_SCENARIO
         .replacen("residents_ppm = 1200000", "residents_ppm = 1010000", 1)
         .replacen("residents_ppm = 1500000", "residents_ppm = 1020000", 1)
 }
@@ -206,7 +206,7 @@ fn a_hospital_serves_as_many_as_four_clinics_on_one_lot() {
 #[test]
 fn households_leave_a_nation_whose_taxes_lower_its_living_standard() {
     let run = |rate: u64| {
-        let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+        let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
         order(&mut sim, 1, income_tax(1, rate)).unwrap();
         for id in 1..=4 {
             open_land(&mut sim, id);
@@ -315,12 +315,12 @@ fn a_grant_draws_households_and_the_treasury_pays_for_each() {
 fn a_grant_the_treasury_cannot_pay_draws_nobody() {
     // What the grant adds to pay, in months with room for several households.
     let above_pay = |grant: u64| -> Vec<u64> {
-        let text = TERM_SCENARIO.replacen(
+        let text = GRID_SCENARIO.replacen(
             "initial_minor = 0, min_minor = 0, max_minor = 3000,",
             &format!("initial_minor = {grant}, min_minor = 0, max_minor = 100000000,"),
             1,
         );
-        assert_ne!(text, TERM_SCENARIO);
+        assert_ne!(text, GRID_SCENARIO);
         let mut sim = Simulation::from_toml(&text, None).unwrap();
         open_land(&mut sim, 1);
         // Before the first month closes there is no pay to compare.
@@ -416,8 +416,8 @@ fn invalid_goals_and_migration_fail_at_load_time() {
         ("capacity = 12000", "capacity = 0", "positive"),
     ];
     for (from, to, expect) in cases {
-        let text = TERM_SCENARIO.replacen(from, to, 1);
-        assert_ne!(text, TERM_SCENARIO, "{from}");
+        let text = GRID_SCENARIO.replacen(from, to, 1);
+        assert_ne!(text, GRID_SCENARIO, "{from}");
         let err = Simulation::from_toml(&text, None).err().unwrap();
         assert!(err.contains(expect), "{from}: {err}");
     }

@@ -3,7 +3,7 @@ use game_core::{
     commands::{ActorId, Command, Fact, Rejection, Request, Sector, Tax},
     grid::{Cell, CellUse},
 };
-use simulation::{BUDGET_INTERVAL, DeveloperDecision, Simulation, Snapshot, TERM_SCENARIO};
+use simulation::{BUDGET_INTERVAL, DeveloperDecision, GRID_SCENARIO, Simulation, Snapshot};
 
 fn home() -> NationId {
     NationId::new(1).unwrap()
@@ -57,7 +57,7 @@ fn money(s: &Snapshot) -> u128 {
 
 /// Industry wants material as soon as anything is used.
 fn eager_industry() -> String {
-    TERM_SCENARIO.replacen(
+    GRID_SCENARIO.replacen(
         "target_cover_months = 60",
         "target_cover_months = 100000",
         1,
@@ -66,7 +66,7 @@ fn eager_industry() -> String {
 
 #[test]
 fn commerce_builds_where_idle_workers_would_fill_jobs_and_money_is_conserved() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let opening = money(&sim.snapshot());
     let jobs = sim.snapshot().nation(home()).unwrap().jobs;
     let mut started = None;
@@ -163,7 +163,7 @@ fn industry_builds_when_stock_runs_short_then_produces_and_pays_its_workers() {
 
 #[test]
 fn only_business_developers_propose_workplaces_and_ended_terms_stop_them() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let cell = Cell::new(80, 100).unwrap();
     let propose = Command::ProposeWorkplace {
         nation: home(),
@@ -239,7 +239,7 @@ fn workplaces_replay_from_a_checkpoint_and_tampering_is_caught() {
 
 #[test]
 fn rezoning_moves_where_firms_build() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let governor = actor(101);
     // Shops in the block south of the residential zone instead.
     let block = |x| Command::SetZone {
@@ -284,14 +284,14 @@ fn invalid_business_definitions_fail_at_load_time() {
         ),
     ];
     for (from, to, expect) in cases {
-        let text = TERM_SCENARIO.replacen(from, to, 1);
-        assert_ne!(text, TERM_SCENARIO, "{from}");
+        let text = GRID_SCENARIO.replacen(from, to, 1);
+        assert_ne!(text, GRID_SCENARIO, "{from}");
         let err = Simulation::from_toml(&text, None).err().unwrap();
         assert!(err.contains(expect), "{from}: {err}");
     }
-    let start = TERM_SCENARIO.find("# Every 30 days").unwrap();
-    let end = TERM_SCENARIO.find("# The treasury builds").unwrap();
-    let mut without_budget = TERM_SCENARIO.to_string();
+    let start = GRID_SCENARIO.find("# Every 30 days").unwrap();
+    let end = GRID_SCENARIO.find("# The treasury builds").unwrap();
+    let mut without_budget = GRID_SCENARIO.to_string();
     without_budget.replace_range(start..end, "");
     let without_budget = without_budget.replace("employers_minor", "# employers_minor");
     let without_budget = without_budget.replace("creditors_minor", "# creditors_minor");

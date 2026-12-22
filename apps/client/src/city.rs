@@ -1,6 +1,8 @@
 //! Street-scale details. Only the underlying structure has a parcel identity.
 use crate::{
-    scene::{Instance, Lane, Layer, VisualKey as K, boxed},
+    models::Facing,
+    roads::{Hop, Streams},
+    scene::{Instance, Layer, VisualKey as K, boxed},
     terrain,
 };
 use game_core::grid::Cell;
@@ -92,13 +94,54 @@ pub fn building(out: &mut Vec<Instance>, cell: Cell, shell: Instance, detailed: 
     }
 }
 
-pub fn plaza(out: &mut Vec<Instance>, x: f32, z: f32) {
-    out.push(boxed(
-        [x, 0.0, z],
-        [x + 16., 0.014, z + 16.],
-        K::Paving,
-        Layer::Opaque,
-    ));
+fn patch(out: &mut Vec<Instance>, [x0, z0]: [f32; 2], [x1, z1]: [f32; 2], y: f32, key: K) {
+    out.push(boxed([x0, 0.0, z0], [x1, y, z1], key, Layer::Overlay));
+}
+
+/// The ground of a built lot, up to the middle of the roads beside it. The
+/// road is drawn over it, so no strip of meadow shows between them. `roads`
+/// lists the sides by facing: south, east, north, west.
+pub fn lot(out: &mut Vec<Instance>, cx: f32, cz: f32, roads: [bool; 4], garden: bool) {
+    let [s, e, n, w] = roads.map(|r| if r { 16. } else { 8. });
+    let (key, y) = if garden {
+        (K::Lawn, 0.012)
+    } else {
+        (K::Paving, 0.02)
+    };
+    patch(out, [cx - w, cz - n], [cx + e, cz + s], y, key);
+}
+
+/// A drive from the front of a house to the road.
+pub fn path(out: &mut Vec<Instance>, cx: f32, cz: f32, facing: Facing) {
+    let corner = |x: f32, z: f32| {
+        let [x, _, z] = facing.rotate([x, 0., z]);
+        [cx + x, cz + z]
+    };
+    let (a, b) = (corner(-1.1, 2.), corner(1.1, 12.));
+    let low = [a[0].min(b[0]), a[1].min(b[1])];
+    let high = [a[0].max(b[0]), a[1].max(b[1])];
+    patch(out, low, high, 0.03, K::Path);
+}
+
+/// One or two trees behind a house, within its lot.
+pub fn garden(out: &mut Vec<Instance>, cell: Cell, cx: f32, cz: f32, facing: Facing) {
+    let (x, z) = cell.coordinates();
+    let id = x.wrapping_mul(0x9e37_79b1) ^ z.wrapping_mul(0x85eb_ca77);
+    let id = (id ^ (id >> 15)).wrapping_mul(0x2c1b_3c6d) >> 8;
+    for (i, side) in [-1.0_f32, 1.].into_iter().enumerate() {
+        let id = id >> (8 * i);
+        if id % 4 == 0 {
+            continue;
+        }
+        let [dx, _, dz] = facing.rotate([side * 6., 0., -6.3 + (id >> 2 & 3) as f32 * 0.4]);
+        let h = 3.4 + (id >> 4 & 7) as f32 * 0.35;
+        out.push(Instance {
+            center: terrain::point(cx + dx, cz + dz),
+            half: [h * 0.36, h, h * 0.36],
+            key: K::Tree,
+            layer: Layer::Opaque,
+        });
+    }
 }
 
 /// Trussed tower crane. The mast stands at the back corner of the project.
@@ -202,124 +245,82 @@ pub fn street_light(out: &mut Vec<Instance>, x: f32, z: f32, along_x: bool) {
     );
 }
 
-/// Gaps between cars and between walkers on each lane, in metres. Busier
-/// chunks are denser. A gap never drops below one cell, so a lane cell
-/// draws at most one car and one walker.
+/// Gaps between cars and between walkers in a stream, in metres. Busier
+/// chunks are denser. A gap never drops below one cell, so a road cell
+/// draws at most one car and one walker per stream.
 pub fn spacing(activity: usize) -> (u8, u8) {
-    let cars = 220usize.saturating_sub(activity * 6 / 5).max(36);
+    let cars = 250usize.saturating_sub(activity).max(64);
     let walkers = 120usize.saturating_sub(activity).max(16);
     (cars as u8, walkers as u8)
 }
 
-/// Lane offsets from the road's centre line, in metres.
-const CAR_LANE: f32 = 2.5;
-const SIDEWALK: f32 = 6.6;
+/// Where the sidewalk's outer half lies, for lights and street trees.
+const KERB: f32 = 4.9;
 const ROAD_TOP: f32 = 0.06;
 
-/// Car and walker slots of one road cell. Heights are above the ground: the
-/// shader moves each slot along its lane and drapes it on the terrain.
+/// One car and one walker slot of a stream through a road cell. Sizes are
+/// along and across the way of travel, and heights above the ground: the
+/// shader moves each slot along its road and drapes it on the terrain.
 pub fn movers(
     out: &mut Vec<Instance>,
-    cx: f32,
-    cz: f32,
-    along_x: bool,
+    [cx, cz]: [f32; 2],
+    hop: Hop,
     walk: bool,
-    gaps: (u8, u8),
+    (cars, walkers): (u8, u8),
 ) {
-    let lanes = if along_x {
-        [(Lane::East, 1.0), (Lane::West, -1.0)]
-    } else {
-        [(Lane::South, 1.0), (Lane::North, -1.0)]
-    };
-    // Turn a size given along the lane into world axes.
-    let orient = |l: f32, h: f32, w: f32| if along_x { [l, h, w] } else { [w, h, l] };
-    for (lane, sign) in lanes {
-        // Keep to the right: east lanes run on the south side, south lanes on the west.
-        let side = if along_x { sign } else { -sign };
-        let at = |offset: f32, back: f32, y: f32| {
-            if along_x {
-                [cx - back * sign, y, cz + offset * side]
-            } else {
-                [cx + offset * side, y, cz - back * sign]
-            }
-        };
-        let spacing = gaps.0;
+    let at = |y: f32| [cx, ROAD_TOP + y, cz];
+    let spacing = cars;
+    block(out, at(0.72), [2.1, 0.5, 0.86], K::Car { hop, spacing });
+    block(
+        out,
+        at(1.58),
+        [1.15, 0.36, 0.76],
+        K::CarCabin { hop, spacing },
+    );
+    if walk {
+        let spacing = walkers;
         block(
             out,
-            at(CAR_LANE, 0.0, ROAD_TOP + 0.72),
-            orient(2.2, 0.5, 0.9),
-            K::Car { lane, spacing },
+            at(0.74),
+            [0.17, 0.74, 0.24],
+            K::Walker { hop, spacing },
         );
         block(
             out,
-            at(CAR_LANE, 0.3, ROAD_TOP + 1.58),
-            orient(1.2, 0.36, 0.8),
-            K::CarCabin { lane, spacing },
+            at(1.62),
+            [0.11, 0.13, 0.11],
+            K::WalkerHead { hop, spacing },
         );
-        if walk {
-            let spacing = gaps.1;
-            block(
-                out,
-                at(SIDEWALK, 0.0, ROAD_TOP + 0.74),
-                orient(0.17, 0.74, 0.24),
-                K::Walker { lane, spacing },
-            );
-            block(
-                out,
-                at(SIDEWALK, 0.0, ROAD_TOP + 1.62),
-                [0.11, 0.13, 0.11],
-                K::WalkerHead { lane, spacing },
-            );
-        }
     }
 }
 
-/// At street scale infer crossings from actual connected roads, including
-/// the adjacent chunk. A sidewalk must not cut across a through lane.
-/// `activity` sets how busy the chunk's streets look.
-pub fn streets(out: &mut Vec<Instance>, plan: &simulation::LandUse, chunk: usize, activity: usize) {
-    use game_core::grid::{CHUNK_SIDE, CellUse};
-    let Some(data) = plan.chunk(chunk) else {
-        return;
-    };
+/// Traffic, lights and street trees along a chunk's road cells. `activity`
+/// sets how busy the streets look.
+pub fn streets(out: &mut Vec<Instance>, plan: &[Instance], streams: &Streams, activity: usize) {
     let gaps = spacing(activity);
-    let (ox, oz) = crate::land::chunk_origin(chunk);
-    for i in 0..CHUNK_SIDE * CHUNK_SIDE {
-        if data.at(i as usize) != CellUse::Road {
+    for road in plan {
+        let K::Road(shape) = road.key else { continue };
+        let [cx, _, cz] = road.center;
+        let cell = crate::scene::cell_at(cx, cz).expect("roads lie on the map");
+        for &hop in streams.at(cell) {
+            movers(out, [cx, cz], hop, !shape.country, gaps);
+        }
+        let Some(along_x) = shape.straight().filter(|_| !shape.country) else {
             continue;
-        }
-        let (x, z) = (ox + i % CHUNK_SIDE, oz + i / CHUNK_SIDE);
-        let mut mask = 0;
-        for next in Cell::new(x, z).expect("inside chunk").neighbours() {
-            if plan.at(next) == CellUse::Road {
-                let (a, b) = next.coordinates();
-                mask |= if a < x {
-                    1
-                } else if a > x {
-                    2
-                } else if b < z {
-                    4
-                } else {
-                    8
-                };
-            }
-        }
-        let (cx, cz) = (x as f32 * 16. + 8., z as f32 * 16. + 8.);
-        let (east_west, north_south) = (mask & 3 != 0, mask & 12 != 0);
-        if east_west && north_south {
-            block(out, [cx, 0.069, cz], [8., 0., 8.], K::Crossing(mask));
-            // Traffic passes straight through. Walkers keep to the blocks.
-            movers(out, cx, cz, true, false, gaps);
-            movers(out, cx, cz, false, false, gaps);
-            continue;
-        }
-        movers(out, cx, cz, !north_south, true, gaps);
+        };
+        let (x, z) = cell.coordinates();
         if (x + z).is_multiple_of(2) {
-            if east_west {
-                street_light(out, cx, cz - 6.2, true);
-            } else {
-                street_light(out, cx - 6.2, cz, false);
-            }
+            let (dx, dz) = if along_x { (0., -KERB) } else { (-KERB, 0.) };
+            street_light(out, cx + dx, cz + dz, along_x);
+        } else if (x ^ z) % 3 == 0 {
+            let (dx, dz) = if along_x { (3., KERB) } else { (KERB, 3.) };
+            let h = 3.4 + ((x * 7 + z * 3) % 5) as f32 * 0.3;
+            out.push(Instance {
+                center: terrain::point(cx + dx, cz + dz),
+                half: [h * 0.32, h, h * 0.32],
+                key: K::Tree,
+                layer: Layer::Opaque,
+            });
         }
     }
 }

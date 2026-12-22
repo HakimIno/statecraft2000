@@ -6,7 +6,7 @@ use game_core::{
     grid::Cell,
     view::{DeveloperView, View},
 };
-use simulation::{Simulation, TERM_SCENARIO};
+use simulation::{GRID_SCENARIO, Simulation};
 
 fn home() -> NationId {
     NationId::new(1).unwrap()
@@ -15,7 +15,7 @@ fn home() -> NationId {
 /// Nation 1's governor view after the first month, with quiet developers,
 /// a treasury of eight months and coverage met.
 fn setup() -> (Static, View) {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     while sim.snapshot().tick().get() < 300 {
         sim.step().unwrap();
     }
@@ -232,7 +232,7 @@ fn a_clinic_needs_low_coverage_a_free_crew_and_a_year_of_reserves() {
     let [Command::BuildService { cell, .. }] = built[..] else {
         panic!("{built:?}");
     };
-    let s = Simulation::from_toml(TERM_SCENARIO, None)
+    let s = Simulation::from_toml(GRID_SCENARIO, None)
         .unwrap()
         .snapshot();
     assert!(s.land_use().reachable(s.map(), cell));
@@ -318,7 +318,7 @@ fn another_actors_view_or_an_ended_term_yields_nothing() {
 
 #[test]
 fn a_released_seat_stops_deciding_and_the_others_continue() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let mut driver = ai::Driver::all(&sim);
     let s = sim.snapshot();
     let actor = |id: u32| {

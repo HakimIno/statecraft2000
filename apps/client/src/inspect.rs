@@ -57,6 +57,9 @@ pub fn summary(snapshot: &Snapshot, cell: Cell) -> String {
         && let Some(v) = snapshot.land_value(cell)
     {
         lines.push(land_value(&v));
+        if let (None, Some(kind)) = (parcel.occupant, snapshot.housing_at(cell)) {
+            lines.push(format!("Suits a building of {} homes", kind.slots));
+        }
     }
     let Some(s) = parcel.occupant else {
         if !matches!(parcel.planned, CellUse::Road | CellUse::RoadWorks) {
@@ -234,4 +237,26 @@ pub fn describe(snapshot: &Snapshot, cell: Cell) -> String {
         None => {}
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use simulation::{Simulation, TERM_SCENARIO};
+
+    #[test]
+    fn a_vacant_lot_says_what_its_value_calls_for() {
+        let s = Simulation::from_toml(TERM_SCENARIO, None)
+            .unwrap()
+            .snapshot();
+        // An open lot in nation 1's town, and open country far from any job.
+        for (x, z, homes) in [(84, 84, 20), (200, 200, 2)] {
+            let text = summary(&s, Cell::new(x, z).unwrap());
+            let line = format!("Suits a building of {homes} homes");
+            assert!(text.contains(&line), "{text}");
+        }
+        // A street suits none.
+        let street = summary(&s, Cell::new(80, 98).unwrap());
+        assert!(!street.contains("Suits"), "{street}");
+    }
 }

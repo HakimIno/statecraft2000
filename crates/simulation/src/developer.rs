@@ -25,7 +25,25 @@ pub(crate) struct HousingRules {
     /// Construction takes workers from regular jobs instead of only idle ones.
     #[serde(default)]
     pub hires_from_jobs: bool,
+    /// Buildings by the land value of the lot, cheapest land first. Without
+    /// any, every lot takes the standard building above.
+    #[serde(default)]
+    types: Vec<HousingType>,
     pub developers: [Developer; 4],
+}
+
+/// One kind of housing. The permit fee, the site risk and the minimum margin
+/// are quoted for the standard building and scale with the number of homes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HousingType {
+    /// The least land value, in millionths, that calls for this building.
+    pub min_value_ppm: u64,
+    pub slots: u32,
+    pub material_units: u32,
+    pub workers: u32,
+    pub duration_ticks: u64,
+    pub expected_per_slot_minor: u64,
 }
 
 /// The most live projects one developer may hold.
@@ -50,6 +68,36 @@ pub(crate) struct Developer {
 }
 
 impl HousingRules {
+    pub(crate) fn varies(&self) -> bool {
+        !self.types.is_empty()
+    }
+
+    fn standard(&self) -> HousingType {
+        HousingType {
+            min_value_ppm: 0,
+            slots: self.slots,
+            material_units: self.material_units,
+            workers: self.workers,
+            duration_ticks: self.duration_ticks,
+            expected_per_slot_minor: self.expected_per_slot_minor,
+        }
+    }
+
+    /// The building a lot of this value calls for.
+    pub(crate) fn type_at(&self, value_ppm: u64) -> HousingType {
+        self.types
+            .iter()
+            .rfind(|t| t.min_value_ppm <= value_ppm)
+            .copied()
+            .unwrap_or_else(|| self.standard())
+    }
+
+    /// An amount quoted for the standard building, for one with `slots` homes.
+    pub(crate) fn share(&self, amount_minor: u64, slots: u32) -> u64 {
+        let scaled = u128::from(amount_minor) * u128::from(slots) / u128::from(self.slots);
+        scaled.min(u64::MAX.into()) as u64
+    }
+
     pub(crate) fn lists_sites(&self) -> bool {
         self.developers
             .iter()
@@ -114,7 +162,7 @@ impl SiteArea {
                         buildable: true,
                     }
             })
-            .filter(|&c| town.at(c).is_none() && !town.is_gap(c))
+            .filter(|&c| town.at(c).is_none() && !town.is_street(c))
             .collect();
         cells.sort_by_key(|c| {
             let (x, z) = c.coordinates();
@@ -155,20 +203,34 @@ impl HousingRules {
         if !(1..=MAX_PROJECTS).contains(&self.max_projects) {
             return Err(format!("housing.max_projects must be 1 to {MAX_PROJECTS}"));
         }
-        let wages = self
-            .wage_per_worker_minor
-            .checked_mul(u64::from(self.workers));
-        let materials = price.checked_mul(u64::from(self.material_units));
-        if wages
-            .zip(materials)
-            .and_then(|(w, m)| w.checked_add(m))
-            .is_none()
-            || self
-                .expected_per_slot_minor
-                .checked_mul(u64::from(self.slots))
-                .is_none()
+        if self.types.iter().any(|t| {
+            t.slots == 0
+                || t.material_units == 0
+                || t.workers == 0
+                || t.duration_ticks == 0
+                || t.expected_per_slot_minor == 0
+        }) || self.types.first().is_some_and(|t| t.min_value_ppm != 0)
+            || !self
+                .types
+                .is_sorted_by(|a, b| a.min_value_ppm < b.min_value_ppm)
         {
-            return Err("housing: cost or expected proceeds overflow".into());
+            return Err(
+                "housing.types: quantities must be positive and land values rise from 0".into(),
+            );
+        }
+        for t in self.types.iter().copied().chain([self.standard()]) {
+            let wages = self.wage_per_worker_minor.checked_mul(t.workers.into());
+            let materials = price.checked_mul(t.material_units.into());
+            if wages
+                .zip(materials)
+                .and_then(|(w, m)| w.checked_add(m))
+                .is_none()
+                || t.expected_per_slot_minor
+                    .checked_mul(t.slots.into())
+                    .is_none()
+            {
+                return Err("housing: cost or expected proceeds overflow".into());
+            }
         }
         self.developers.sort_by_key(|d| d.nation_id);
         for (i, d) in self.developers.iter().enumerate() {

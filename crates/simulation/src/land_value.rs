@@ -23,6 +23,11 @@ pub struct LandValueRules {
     pub jobs_radius_cells: u32,
     /// Weighted jobs nearby that earn the whole jobs bonus.
     pub jobs_for_full: u32,
+    /// The least share of the nation's jobs, in millionths, that weighted jobs
+    /// nearby must reach for the whole bonus. It keeps a town that adds jobs
+    /// from growing dear out to its edges. Zero leaves `jobs_for_full` alone.
+    #[serde(default)]
+    pub jobs_full_ppm: u64,
     pub jobs_ppm: u64,
     /// A working clinic within this distance adds its bonus.
     pub clinic_radius_cells: u32,
@@ -58,6 +63,9 @@ impl LandValueRules {
         if self.jobs_for_full == 0 {
             return Err("land_value: jobs_for_full must be positive".into());
         }
+        if self.jobs_full_ppm > PPM {
+            return Err("land_value: jobs_full_ppm must be at most 1,000,000".into());
+        }
         if self.base_ppm + self.jobs_ppm + self.clinic_ppm > 4 * PPM
             || self.industry_ppm > self.base_ppm
         {
@@ -68,7 +76,13 @@ impl LandValueRules {
         Ok(())
     }
 
-    /// The farthest a new workplace or clinic changes a lot's value.
+    /// Weighted jobs that earn the whole bonus in a nation with `total` jobs.
+    fn full(&self, total: u64) -> u64 {
+        let share = u128::from(total) * u128::from(self.jobs_full_ppm) / u128::from(PPM);
+        u64::from(self.jobs_for_full).max(share as u64)
+    }
+
+    /// The farthest a workplace or clinic counts toward a lot's value.
     pub(crate) fn reach(&self) -> u32 {
         self.jobs_radius_cells
             .max(self.clinic_radius_cells)
@@ -91,6 +105,8 @@ struct Sources {
     jobs: Vec<(Cell, u32)>,
     clinics: Vec<Cell>,
     industry: Vec<Cell>,
+    /// Weighted jobs that earn the whole jobs bonus.
+    full: u64,
 }
 
 impl crate::Scenario {
@@ -124,6 +140,7 @@ impl crate::Scenario {
                 .map(|w| w.cell)
                 .filter(|&c| near(c, r.industry_radius_cells))
                 .collect(),
+            full: r.full(n.jobs.into()),
         }
     }
 
@@ -158,8 +175,7 @@ impl LandValueRules {
             .iter()
             .any(|&c| within(c, cell, self.industry_radius_cells));
         let value_ppm = self.base_ppm
-            + self.jobs_ppm * u64::from(jobs.min(self.jobs_for_full))
-                / u64::from(self.jobs_for_full)
+            + self.jobs_ppm * u64::from(jobs).min(s.full) / s.full
             + if clinic { self.clinic_ppm } else { 0 }
             - if industry { self.industry_ppm } else { 0 };
         LandValue {
@@ -172,15 +188,17 @@ impl LandValueRules {
 }
 
 impl Simulation {
-    /// Re-rank the nation's home lots that a workplace or clinic at `cell` reaches.
+    /// Re-rank the nation's home lots that a workplace or clinic at `cell`
+    /// changes: those it reaches, or all when a share of all jobs counts.
     pub(super) fn revalue_near(&mut self, i: usize, cell: Cell) {
-        let Some(reach) = self.scenario.land_value.as_ref().map(LandValueRules::reach) else {
+        let Some(rules) = &self.scenario.land_value else {
             return;
         };
+        let (reach, all) = (rules.reach(), rules.jobs_full_ppm > 0);
         let near: Vec<Cell> = self.home_ranks[i]
             .keys()
             .map(|&(x, z)| Cell::new(x, z).expect("indexed cell"))
-            .filter(|&c| within(c, cell, reach))
+            .filter(|&c| all || within(c, cell, reach))
             .collect();
         for c in near {
             self.refresh_candidate(c);
@@ -224,14 +242,25 @@ impl crate::Snapshot {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Simulation, TERM_SCENARIO};
+    use crate::{GRID_SCENARIO, Simulation, TERM_SCENARIO};
     use game_core::grid::Cell;
 
-    /// Workplaces and clinics re-rank every home lot they reach, so the
+    /// Workplaces and clinics re-rank every home lot they change, so the
     /// developer's order always follows current values.
     #[test]
     fn home_ranks_follow_current_values() {
-        let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+        ranks_follow_values(GRID_SCENARIO);
+    }
+
+    /// With a share of all jobs, a workplace changes lots beyond its reach.
+    #[test]
+    fn home_ranks_follow_the_share_of_jobs() {
+        assert!(TERM_SCENARIO.contains("jobs_full_ppm"));
+        ranks_follow_values(TERM_SCENARIO);
+    }
+
+    fn ranks_follow_values(text: &str) {
+        let mut sim = Simulation::from_toml(text, None).unwrap();
         while sim.snapshot().tick().get() < 3 * 3653 {
             sim.step().unwrap();
         }

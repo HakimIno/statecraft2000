@@ -199,7 +199,10 @@ impl Scenario {
             }
         }
         let map = WorldMap::load(def.nations.each_ref().map(|n| n.id), &def.regions)?;
-        let towns = TownRules::build(def.town.as_mut(), &def.nations, &map)?;
+        let zoning = def.zoning.as_ref();
+        let towns = TownRules::build(def.town.as_mut(), &def.nations, &map, |nation, cell| {
+            zoning.is_some_and(|z| z.zones_at_opening(nation, cell))
+        })?;
         if let Some(population) = &mut def.population {
             population.validate(&mut def.nations)?;
         } else if def.nations.iter().any(|n| n.children > 0 || n.seniors > 0) {
@@ -258,6 +261,8 @@ impl Scenario {
                 return Err("land_value requires [zoning] and [housing]".into());
             }
             value.validate()?;
+        } else if def.housing.as_ref().is_some_and(HousingRules::varies) {
+            return Err("housing.types require [land_value]".into());
         }
         if let Some(housing) = &mut def.housing {
             housing.validate(&def.nations, &map, &towns, price)?;

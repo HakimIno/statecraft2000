@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 /// 2: nations hold lists of housing and workplace projects.
 /// 3: milestones, migration between nations and hospitals.
-const RULESET: u32 = 3;
+/// 4: drawn towns and homes sized by land value.
+const RULESET: u32 = 4;
 /// Bound work induced by a file's tick counter in the replay-validated v1 format.
 pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 

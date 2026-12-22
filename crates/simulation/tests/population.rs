@@ -3,7 +3,7 @@ use game_core::{
     calendar::TERM_END,
     commands::{ActorId, Command, Request},
 };
-use simulation::{Nation, POPULATION_INTERVAL, Simulation, Snapshot, TERM_SCENARIO};
+use simulation::{GRID_SCENARIO, Nation, POPULATION_INTERVAL, Simulation, Snapshot};
 
 fn set_fee(sim: &mut Simulation, fee_minor: u64) {
     let snapshot = sim.snapshot();
@@ -65,7 +65,7 @@ fn assert_conserved(opening: &Snapshot, now: &Snapshot) {
 
 #[test]
 fn a_full_term_conserves_people_every_month_and_replays_exactly() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     set_fee(&mut sim, 2000);
     let opening = sim.snapshot();
     let mut months = 0;
@@ -85,7 +85,7 @@ fn a_full_term_conserves_people_every_month_and_replays_exactly() {
     assert!(home.buildings.len() > 10, "{}", home.buildings.len());
     assert!(home.residents > nation(&opening, 0).residents);
 
-    let mut replay = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut replay = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     set_fee(&mut replay, 2000);
     run_to(&mut replay, TERM_END.get());
     assert_eq!(replay.snapshot(), end);
@@ -94,10 +94,10 @@ fn a_full_term_conserves_people_every_month_and_replays_exactly() {
 #[test]
 fn a_prohibitive_fee_stalls_the_growth_the_opening_fee_allows() {
     let ten_years = 3653 * 10;
-    let mut raised = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut raised = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     set_fee(&mut raised, 30_000);
     run_to(&mut raised, ten_years);
-    let mut unchanged = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut unchanged = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     run_to(&mut unchanged, ten_years);
     let (a, b) = (raised.snapshot(), unchanged.snapshot());
     let (stalled, grown) = (nation(&a, 0), nation(&b, 0));
@@ -113,11 +113,11 @@ fn a_prohibitive_fee_stalls_the_growth_the_opening_fee_allows() {
 
 #[test]
 fn a_mid_term_checkpoint_resumes_like_an_uninterrupted_term() {
-    let mut control = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut control = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     set_fee(&mut control, 2000);
     run_to(&mut control, 9_000);
     let saved = control.checkpoint().unwrap();
-    let mut resumed = Simulation::from_checkpoint(TERM_SCENARIO, &saved).unwrap();
+    let mut resumed = Simulation::from_checkpoint(GRID_SCENARIO, &saved).unwrap();
     run_to(&mut control, 12_000);
     run_to(&mut resumed, 12_000);
     assert_eq!(resumed.snapshot(), control.snapshot());
@@ -142,14 +142,14 @@ fn invalid_population_definitions_fail_at_load_time() {
         ("children = 2400", "children = 12000", "no adults"),
         ("seniors = 1000", "seniors = 2401", "no adults"),
     ] {
-        assert!(TERM_SCENARIO.contains(from), "{from}");
-        let text = TERM_SCENARIO.replacen(from, to, 1);
+        assert!(GRID_SCENARIO.contains(from), "{from}");
+        let text = GRID_SCENARIO.replacen(from, to, 1);
         let err = Simulation::from_toml(&text, None).err().unwrap();
         assert!(err.contains(reason), "{from}: {err}");
     }
-    let start = TERM_SCENARIO.find("[population]").unwrap();
-    let end = TERM_SCENARIO.find("# Stocks are whole units").unwrap();
-    let mut without = TERM_SCENARIO.to_string();
+    let start = GRID_SCENARIO.find("[population]").unwrap();
+    let end = GRID_SCENARIO.find("# Stocks are whole units").unwrap();
+    let mut without = GRID_SCENARIO.to_string();
     without.replace_range(start..end, "");
     let err = Simulation::from_toml(&without, None).err().unwrap();
     assert!(err.contains("require a [population] table"), "{err}");
@@ -158,7 +158,7 @@ fn invalid_population_definitions_fail_at_load_time() {
 #[test]
 fn site_areas_rank_owned_buildable_cells_nearest_the_town() {
     // The term scenario uses zoning. Swap it for site areas, as in step 10.
-    let mut text = TERM_SCENARIO.to_string();
+    let mut text = GRID_SCENARIO.to_string();
     // Public works and land value need zoning, and the milestones a hospital.
     let start = text.find("# Goals, in multiples").unwrap();
     let end = text.find("# Stocks are whole units").unwrap();
@@ -197,8 +197,8 @@ fn site_areas_rank_owned_buildable_cells_nearest_the_town() {
     let town = s.town(home).unwrap();
     let first = n.buildings.iter().next().expect("built from the area");
     assert!(town.at(first.cell).is_none(), "never on an opening lot");
-    assert!(!town.is_gap(first.cell), "never in a gap between blocks");
-    assert!(n.buildings.iter().all(|b| !town.is_gap(b.cell)));
+    assert!(!town.is_street(first.cell), "never in a gap between blocks");
+    assert!(n.buildings.iter().all(|b| !town.is_street(b.cell)));
     assert_eq!(s.map().land(first.cell).owner, home);
     // The first site touches the town: it is the nearest eligible cell to its centre.
     let (x, z) = first.cell.coordinates();
@@ -214,7 +214,7 @@ fn site_areas_rank_owned_buildable_cells_nearest_the_town() {
         for (nx, nz) in [(ox + 1, oz), (ox, oz + 1)] {
             let neighbour = game_core::grid::Cell::new(nx, nz).unwrap();
             if town.at(neighbour).is_none()
-                && !town.is_gap(neighbour)
+                && !town.is_street(neighbour)
                 && s.map().land(neighbour).buildable
             {
                 assert!(d((x, z)) <= d((nx, nz)), "{:?} is nearer", (nx, nz));

@@ -63,8 +63,10 @@ lowest and highest values. It replaces zone tints; roads, buildings and trees
 stay. The colours are opaque and softened toward the ground, and neighbouring
 rectangles overlap by 5 cm, so no seams show at a distance. Each chunk is valued
 once with `Snapshot::land_value_field` and remeshed only when a new workplace
-or clinic of any nation lies within reach of it; a removal, as when review
-steps back, remeshes it. The whole map takes about 50 ms at the end of a
+or clinic of any nation lies within reach of it. Where the rules count shares of
+all jobs, a new workplace remeshes every chunk its nation's jobs reach: 16 to 21
+chunks, valued in about 6 ms at the end of a term. A removal, as when review
+steps back, also remeshes. The whole map takes about 50 ms at the end of a
 four-AI term. `--land-value` opens a capture with the map shown.
 
 ## Live pacing
@@ -166,6 +168,20 @@ hashes and clear occupied, planned or selected parcels. At 2.5 m per pixel
 and beyond only the terrain shading represents forest. The selection ring
 grows outward with zoom.
 
+**Roads** are curves over square cells
+([roads](../../apps/client/src/roads.rs)). A road cell's shape follows from which
+neighbours are road: straight, a bend, a junction with rounded corners, or a dead
+end with room to turn. Bends that alternate read as one slanting road, which
+crosses the shared side at 45°. Neighbouring cells always agree on how the road
+crosses between them. Each cell is one small draped patch, and the shader finds
+tar, sidewalk, kerb and markings from the distance to the middle line. A road
+between places, with no town nearby, has gravel shoulders and edge lines instead
+of sidewalks. The simulation knows only which cells are road.
+
+**Lots.** A house, a pair or a terrace stands on a lawn with
+a path to its street and often trees behind it. Other buildings stand on paving. Zone tints show only
+while a map tool is in hand.
+
 After opaque geometry a full-screen pass fills the uncovered pixels with sky,
 and with muted country below the horizon around the map. Colour fades into the horizon with distance from
 the eye, completely before the view distance. Facade, water and grass detail
@@ -173,19 +189,21 @@ follow the scale at each fragment.
 
 ## Ambient life
 
-At near detail every road cell holds slots for two cars and, on straight
-roads, two walkers ([city](../../apps/client/src/city.rs)). Each slot carries
-its lane and the gap to the next mover, which narrows with the number of
-structures in the chunk. The shader moves cars and walkers along lanes shared
-by every cell on a line. It paints each one from its place in the stream,
-drapes it on the terrain and casts its shadow. Traffic passes straight
-through crossings. Trees sway and the river flows. A presentation clock
+At near detail every road cell holds slots for two cars and two walkers, one
+each way ([city](../../apps/client/src/city.rs)). Streams of traffic are traced
+along the roads over the whole map and follow the same curves. A slot carries how
+its stream crosses the cell, its place in the stream and the gap to the next
+mover, so one cell hands each car on to the next. The gap narrows with the
+number of structures in the chunk. The shader paints each mover from its place in the
+stream, drapes it on the terrain and casts its shadow. Where a stream ends, movers
+shrink out of sight. Trees sway and the river flows. A presentation clock
 drives the motion. It runs on the start screen and in unpaused play, stops on
 pause and is zero in captures. None of this is simulated.
 
 An active project at near detail draws a foundation, floor slabs,
 columns, a core and scaffold. Built floors come from the view tick and the
-project's start and finish ticks. Only `StructureState::Completed` draws the
+project's start and finish ticks. The size of its crew gives the planned height:
+two, five or twelve floors, with a crane above two. Only `StructureState::Completed` draws the
 finished block. Every structure stays inside its 16 × 16 m lot.
 
 ## Scenarios
@@ -245,14 +263,16 @@ with public works, Clinic and Hospital. With a tool active, a left drag
 previews a rectangle and its release submits one governor command; arrows
 still pan and Esc returns to Select. Roads follow the longer side of the drag,
 one cell wide. The request list shows each command and its receipt, such as
-`a new road must touch an existing road`. Roads draw as grey slabs and zones
-as a translucent yellow tint, remeshed only for chunks whose land use changed.
+`a new road must touch an existing road`. Zones
+draw as translucent tints while a tool is in hand. Roads and zones are remeshed only for
+chunks near a change of land use.
 
 ## Building models
 
 The [catalog](../../apps/client/src/models.rs) loads two Downtown City GLBs
 and builds original meshes for [homes and
-workplaces](../../apps/client/src/models/buildings.rs) and for
+workplaces](../../apps/client/src/models/buildings.rs), for [houses, terraces,
+small shops and towers](../../apps/client/src/models/homes.rs) and for
 [factories, clinics and hospitals](../../apps/client/src/models/services.rs)
 once at startup ([ADR 0022](../adr/0022-building-models.md)). It skips textures
 and interiors behind opaque glass. The shader varies plaster, roof tiles,
@@ -262,17 +282,23 @@ snapshot preserves the choice.
 
 | Structure | Near detail |
 | --- | --- |
-| Homes in the lower height band, including new housing | Low-rise GLB, paired houses with hip roofs or stepped garden terraces |
-| Homes in the upper band | Mid-rise GLB, rounded balconies with a rooftop pergola or two staggered wings |
-| Opening workplaces | Shopfront arcades, glazed offices with vertical fins or individually sized blocks |
+| Homes for one household | Cottage with a gable, or a bungalow with a hip roof and garage |
+| 2 | A pair of houses |
+| 3 to 7 | Terrace as wide as its lot, so that rows join up, or flat-roofed town houses |
+| 8 to 14 | Low-rise GLB, mansard block, stepped garden terraces or paired villas |
+| 15 to 29 | Mid-rise GLB, rounded balconies with a rooftop pergola, two staggered wings or lofts |
+| 30 or more | Tower of 14 floors |
+| Workplaces of up to 20 jobs | Small shop with a home above |
+| Larger opening workplaces | Shopfront arcades, glazed offices with vertical fins or individually sized blocks |
 | New commercial workplaces | Shopfront arcade |
 | New industrial workplaces | Factory hall with a chimney and silos |
 | Clinics and hospitals | Two-storey clinic, or a ward tower with a helipad |
 
-The front faces south toward a road there, else east toward a road there,
-else south or east by cell. A plinth levels the centred mesh over sloping
+Several styles of one size mix along a street by cell. The front faces a road
+beside the lot: south first, then east, north and west. A plinth levels the centred mesh over sloping
 terrain. Each occupied model batch draws once per pass. Distant models use
-one block with matching bounds and wall tint, or two where a chimney or a
+one block with matching bounds and wall tint. A block with a ridged roof stands
+for a house, and a second block shows where a chimney or a
 sign tower stands above a low building. If the catalog fails to load,
 the client warns and uses detailed boxes. Missing materials draw magenta.
 
@@ -285,7 +311,7 @@ cargo run --release -p client -- --scenario content/scenarios/term_2000.toml --h
 
 ## Opening city
 
-Opening homes and workplaces use visual height bands derived from the cell.
+The height of an opening home or workplace follows from its slots or jobs.
 Inspection names each structure as opening or request and reports its slots
 or jobs. Models never change these values.
 
@@ -307,10 +333,29 @@ cargo run --release -p client -- --permit-fee 1 2000 --profile [--no-assets] [--
 ```
 
 The profile renders offscreen with the interface and its longest page at 60 frames per second, so it
-covers 200 ticks in four views. It times the host step (played and baseline
+covers 200 ticks in seven views. Two show the drawn town of `term_2000.toml`. It times the host step (played and baseline
 sessions), scene rebuild and render with the interface, waiting for the GPU each
 frame. It measures the small policy fixture, not the loaded
 [headless benchmark](../PHASE_6_5.md).
+
+### Drawn towns
+
+On 22 December 2026 after step 21, one run on the machine and settings below.
+
+| View | Draws | Peak instances | Frame p50 / p95 / max (ms) |
+| --- | ---: | ---: | ---: |
+| Close-up | 29 | 8,767 | 18.85 / 22.24 / 27.56 |
+| District | 29 | 17,909 | 11.42 / 19.86 / 24.34 |
+| Border | 15 | 13,686 | 7.26 / 14.25 / 60.41 |
+| Whole map | 12 | 2,659 | 4.67 / 6.38 / 7.77 |
+| Town | 29 | 10,933 | 19.20 / 23.76 / 99.80 |
+| Term centre | 47 | 17,547 | 17.93 / 25.37 / 104.45 |
+| Term town | 15 | 19,387 | 8.56 / 16.59 / 72.95 |
+
+The close-up and town views are about 3 to 4 ms faster than in the interface run
+below, but still miss 60 frames per second. The drawn town costs no more than the
+old one. Single frames up to 104 ms fall on scene rebuilds. The run covers the
+opening town only, not the larger towns late in a term.
 
 ### Interface
 
@@ -435,11 +480,14 @@ and rejected panel requests that leave the session running, and the camera
 inset. For 7E the acceptance test repeats the playable scenario end to end.
 For step 16A the model tests load both GLBs, check generated triangle winding,
 materials, dropped interiors and lot fit for every facing. A street view of
-the opening city places all eight styles inside their lots on the pads,
-facing south or east and toward a road on those sides. It checks that heights
+the drawn opening town places its houses, terraces, shops and larger blocks inside
+their lots on the pads, each facing a road beside it. It checks that heights
 match the distant blocks and verifies the fallback without a catalog. Another
 scene builds a factory, a clinic and a hospital through governor commands and
 checks their models up close and their blocks from afar.
+For step 21 the [road tests](../../apps/client/src/roads.rs) check that
+neighbouring cells agree on how a road crosses between them and that every
+stream hands its cars on to the next cell.
 For step 15B the [menu tests](../../apps/client/src/menu.rs) list the nations,
 towns and empty slots, keep the menu usable after a bad slot, and play a whole
 term through the start screen: nation 3 at 2×, a save, a load and 4× to the

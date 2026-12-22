@@ -32,7 +32,7 @@ pub use business::{BusinessRules, Workplace, WorkplaceProject, WorkplaceRules};
 pub use checkpoint::{Checkpoint, MAX_SAVE_TICK};
 pub use commands::COMMAND_WINDOW;
 pub use construction::Project;
-pub use developer::DeveloperDecision;
+pub use developer::{DeveloperDecision, HousingType};
 pub use economy::Escrow;
 pub use land_use::{LandChunk, LandUse, MAX_ROAD_CELLS, MAX_ZONE_CELLS};
 pub use land_value::{LandValue, LandValueRules};
@@ -55,6 +55,9 @@ const DEVELOPER_INTERVAL: NonZeroU64 = NonZeroU64::new(TICKS_PER_SECOND).unwrap(
 pub const DEFAULT_SCENARIO: &str = include_str!("../../../content/scenarios/four_nations.toml");
 /// The 20-year term with calendar-scaled durations and population dynamics.
 pub const TERM_SCENARIO: &str = include_str!("../../../content/scenarios/term_2000.toml");
+/// The step 20 term on a block grid with one size of home. Rule tests name its
+/// cells and amounts, so it does not follow the tuning of the played term.
+pub const GRID_SCENARIO: &str = include_str!("../../../content/scenarios/term_grid.toml");
 
 /// Per nation: industry, then commerce.
 pub type BusinessDecisions = [[Option<DeveloperDecision>; 2]; 4];
@@ -255,9 +258,19 @@ impl Snapshot {
         self.scenario.budget.as_ref()
     }
 
-    /// Households one housing project adds, with private housing.
+    /// Households the standard housing project adds, with private housing.
     pub fn housing_project_slots(&self) -> Option<u32> {
         self.scenario.housing.as_ref().map(|h| h.slots)
+    }
+
+    /// The housing a lot's land value calls for now.
+    pub fn housing_at(&self, cell: game_core::grid::Cell) -> Option<HousingType> {
+        let i = self.scenario.map.slot(self.scenario.map.land(cell).owner);
+        let value = self
+            .scenario
+            .land_value(i, &self.nations[i], cell)
+            .value_ppm;
+        Some(self.scenario.housing.as_ref()?.type_at(value))
     }
 
     /// Public works rules, when the scenario has them.

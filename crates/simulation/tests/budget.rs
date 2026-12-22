@@ -3,7 +3,7 @@ use game_core::{
     commands::{ActorId, Command, Fact, Rejection, Request, Tax, Zone},
     grid::Cell,
 };
-use simulation::{BUDGET_INTERVAL, DeveloperDecision, Simulation, Snapshot, TERM_SCENARIO};
+use simulation::{BUDGET_INTERVAL, DeveloperDecision, GRID_SCENARIO, Simulation, Snapshot};
 
 fn nation(id: u32) -> NationId {
     NationId::new(id).unwrap()
@@ -89,7 +89,7 @@ fn money(s: &Snapshot) -> u128 {
 
 #[test]
 fn money_is_conserved_every_tick_through_taxes_rent_debt_and_roads() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let opening = money(&sim.snapshot());
     order(
         &mut sim,
@@ -138,7 +138,7 @@ fn money_is_conserved_every_tick_through_taxes_rent_debt_and_roads() {
 
 #[test]
 fn a_month_pays_wages_withholds_tax_and_pays_upkeep() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let before = sim.snapshot();
     run_to(&mut sim, BUDGET_INTERVAL.get());
     let after = sim.snapshot();
@@ -152,7 +152,7 @@ fn a_month_pays_wages_withholds_tax_and_pays_upkeep() {
     assert_eq!(m.wages_paid, m.wages_due);
     assert_eq!(m.income_tax, m.wages_paid / 10);
     assert_eq!(m.rent, 0, "only opening homes, which are owner-occupied");
-    let roads = before.town(nation(1)).unwrap().gaps().count() as u64;
+    let roads = before.town(nation(1)).unwrap().streets().count() as u64;
     assert_eq!(m.upkeep_due, roads * 500);
     assert_eq!(m.upkeep_paid, m.upkeep_due);
     assert_eq!((m.interest_due, m.shortfall()), (0, 0));
@@ -188,7 +188,7 @@ fn a_month_pays_wages_withholds_tax_and_pays_upkeep() {
 
 #[test]
 fn tax_changes_follow_the_fee_schedule_rules() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let a = order(&mut sim, 1, tax(1, Tax::Income, 150_000));
     let b = order(&mut sim, 1, tax(1, Tax::Income, 200_000));
     let c = order(&mut sim, 1, tax(1, Tax::Property, 900_000));
@@ -236,7 +236,7 @@ fn tax_changes_follow_the_fee_schedule_rules() {
 
 #[test]
 fn borrowing_stays_under_the_ceiling_and_repayment_is_clamped() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let ceiling = sim.snapshot().debt_ceiling(nation(1)).unwrap();
     assert_eq!(ceiling, 10_000_000, "no tax revenue yet");
     let too_much = order(&mut sim, 1, borrow(1, ceiling + 1));
@@ -268,7 +268,7 @@ fn borrowing_stays_under_the_ceiling_and_repayment_is_clamped() {
 
 #[test]
 fn a_year_of_unpaid_obligations_ends_only_that_nations_term() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     order(&mut sim, 1, tax(1, Tax::Income, 0));
     order(&mut sim, 1, tax(1, Tax::Property, 0));
     let mut first_crisis = None;
@@ -321,20 +321,20 @@ fn a_year_of_unpaid_obligations_ends_only_that_nations_term() {
 
 #[test]
 fn budget_state_replays_from_a_checkpoint_and_old_saves_still_load() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     order(&mut sim, 1, borrow(1, 2_000_000));
     order(&mut sim, 1, tax(1, Tax::Income, 120_000));
     run_to(&mut sim, 5_000);
     let saved = sim.checkpoint().unwrap();
     let json = serde_json::to_string(&saved).unwrap();
     assert!(json.contains("\"budget\""));
-    let mut resumed = Simulation::from_checkpoint(TERM_SCENARIO, &saved).unwrap();
+    let mut resumed = Simulation::from_checkpoint(GRID_SCENARIO, &saved).unwrap();
     run_to(&mut sim, 7_000);
     run_to(&mut resumed, 7_000);
     assert_eq!(resumed.snapshot(), sim.snapshot());
     let tampered = json.replacen("\"debt_minor\":", "\"debt_minor\":1", 1);
     let forged: simulation::Checkpoint = serde_json::from_str(&tampered).unwrap();
-    assert!(Simulation::from_checkpoint(TERM_SCENARIO, &forged).is_err());
+    assert!(Simulation::from_checkpoint(GRID_SCENARIO, &forged).is_err());
     let plain = Simulation::new(42).checkpoint().unwrap();
     assert!(
         !serde_json::to_string(&plain)
@@ -345,26 +345,26 @@ fn budget_state_replays_from_a_checkpoint_and_old_saves_still_load() {
 
 #[test]
 fn invalid_budget_definitions_fail_at_load_time() {
-    let start = TERM_SCENARIO.find("# Every 30 days").unwrap();
-    let end = TERM_SCENARIO.find("[population]").unwrap();
-    let mut without = TERM_SCENARIO.to_string();
+    let start = GRID_SCENARIO.find("# Every 30 days").unwrap();
+    let end = GRID_SCENARIO.find("[population]").unwrap();
+    let mut without = GRID_SCENARIO.to_string();
     without.replace_range(start..end, "");
     for (text, reason) in [
         (without, "require a [budget] table"),
         (
-            TERM_SCENARIO.replacen("max_ppm = 400000", "max_ppm = 1000001", 1),
+            GRID_SCENARIO.replacen("max_ppm = 400000", "max_ppm = 1000001", 1),
             "at most 1000000",
         ),
         (
-            TERM_SCENARIO.replacen("crisis_months = 12", "crisis_months = 0", 1),
+            GRID_SCENARIO.replacen("crisis_months = 12", "crisis_months = 0", 1),
             "crisis_months must be positive",
         ),
         (
-            TERM_SCENARIO.replacen("initial_ppm = 100000", "initial_ppm = 500000", 1),
+            GRID_SCENARIO.replacen("initial_ppm = 100000", "initial_ppm = 500000", 1),
             "budget.income_tax: invalid range",
         ),
         (
-            TERM_SCENARIO.replacen(
+            GRID_SCENARIO.replacen(
                 "creditors_minor = 200000000",
                 "creditors_minor = 18446744073709551615",
                 1,

@@ -5,13 +5,14 @@ use crate::{
     camera::{Camera, Ray, Vec3},
     land::LandCache,
     models::{CATALOG, Catalog, Facing, Model},
+    roads::{Hop, Shape},
     terrain,
 };
 use game_core::{
     Tick,
     grid::{Area, CELL_METRES, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse, WorldPosition},
 };
-use simulation::{LandUse, Snapshot, Structure, StructureId, StructureState, WorldView};
+use simulation::{LandUse, Snapshot, Structure, StructureState, WorldView};
 
 /// Asset key. Independent of entity, nation and definition IDs.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -29,12 +30,17 @@ pub enum VisualKey {
         up: bool,
         east: bool,
     },
+    /// The ground of a lot. It reaches under the verge of the road beside it.
     Paving,
-    Crossing(u8),
+    Lawn,
+    /// From a front door to the road.
+    Path,
     Foundation,
     Frame,
     Scaffold,
     Apartment,
+    /// The pitched roof of a distant house.
+    Roof,
     /// A finished structure drawn with a building model. Its box is the model's
     /// bounds after the turn.
     Building {
@@ -47,9 +53,9 @@ pub enum VisualKey {
     TreeShadow,
     ContactShadow,
     Selection,
-    Road,
+    Road(Shape),
     /// A road under construction.
-    RoadWorks,
+    RoadWorks(Shape),
     Clinic,
     /// A workplace industry built.
     Factory,
@@ -63,60 +69,52 @@ pub enum VisualKey {
     LandValue(u8),
     /// The rectangle a map tool would change.
     Preview,
-    /// A car body on a lane. Moves with the presentation clock; `spacing`
-    /// is the gap in metres to the next car on the lane. The shader paints
-    /// each car by its place in the stream.
+    /// A car body in a stream. Moves with the presentation clock; `spacing`
+    /// is the gap in metres to the next car. The shader paints each car by its
+    /// place in the stream. Ambient only: it never reflects a simulated trip.
     Car {
-        lane: Lane,
+        hop: Hop,
         spacing: u8,
     },
     /// The glazed cabin riding on a car body.
     CarCabin {
-        lane: Lane,
+        hop: Hop,
         spacing: u8,
     },
     /// A walker on a sidewalk.
     Walker {
-        lane: Lane,
+        hop: Hop,
         spacing: u8,
     },
     /// The head riding on a walker.
     WalkerHead {
-        lane: Lane,
+        hop: Hop,
         spacing: u8,
     },
 }
 
-/// Direction of travel for cars and walkers. Ambient motion only: it never
-/// reflects a simulated trip.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum Lane {
-    East,
-    West,
-    South,
-    North,
-}
-
 impl VisualKey {
-    /// The material of a moving key, without its lane and spacing.
+    /// The key without what only the shader needs: its stream or road shape.
     pub fn material(self) -> Self {
-        let (lane, spacing) = (Lane::East, 0);
+        let (hop, spacing) = (Hop::EASTWARD, 0);
         match self {
-            Self::Car { .. } => Self::Car { lane, spacing },
-            Self::CarCabin { .. } => Self::CarCabin { lane, spacing },
-            Self::Walker { .. } => Self::Walker { lane, spacing },
-            Self::WalkerHead { .. } => Self::WalkerHead { lane, spacing },
+            Self::Car { .. } => Self::Car { hop, spacing },
+            Self::CarCabin { .. } => Self::CarCabin { hop, spacing },
+            Self::Walker { .. } => Self::Walker { hop, spacing },
+            Self::WalkerHead { .. } => Self::WalkerHead { hop, spacing },
+            Self::Road(_) => Self::Road(Shape::default()),
+            Self::RoadWorks(_) => Self::RoadWorks(Shape::default()),
             key => key,
         }
     }
 
-    /// Lane and gap of a moving key.
-    pub fn motion(self) -> Option<(Lane, u8)> {
+    /// Stream and gap of a moving key.
+    pub fn motion(self) -> Option<(Hop, u8)> {
         match self {
-            Self::Car { lane, spacing }
-            | Self::CarCabin { lane, spacing }
-            | Self::Walker { lane, spacing }
-            | Self::WalkerHead { lane, spacing } => Some((lane, spacing)),
+            Self::Car { hop, spacing }
+            | Self::CarCabin { hop, spacing }
+            | Self::Walker { hop, spacing }
+            | Self::WalkerHead { hop, spacing } => Some((hop, spacing)),
             _ => None,
         }
     }
@@ -293,7 +291,6 @@ impl ViewParams {
 const LOT: f32 = CELL_METRES as f32;
 const FOOTPRINT_HALF: f32 = 7.0;
 const FLOOR_HEIGHT: f32 = 3.0;
-const FLOORS: u64 = 5;
 const SLAB: f32 = 0.6;
 const WORKPLACE_FLOORS: u64 = 2;
 const SCAFFOLD_DEPTH: f32 = 0.8;
@@ -322,11 +319,20 @@ pub(crate) fn boxed(min: Vec3, max: Vec3, key: VisualKey, layer: Layer) -> Insta
     }
 }
 
+/// Floors a project will show. The crew tells a house from a tower.
+fn floors_planned(workers: u32) -> u64 {
+    match workers {
+        0..=4 => 2,
+        5..=15 => 5,
+        _ => 12,
+    }
+}
+
 /// Built floors, derived only from the view tick and project timestamps.
-pub fn floors_built(tick: Tick, started_at: Tick, finish_at: Tick) -> u64 {
+pub fn floors_built(tick: Tick, started_at: Tick, finish_at: Tick, floors: u64) -> u64 {
     let total = finish_at.get().saturating_sub(started_at.get()).max(1);
     let elapsed = tick.get().saturating_sub(started_at.get()).min(total);
-    (FLOORS * elapsed).div_ceil(total).clamp(1, FLOORS)
+    (floors * elapsed).div_ceil(total).clamp(1, floors)
 }
 
 /// Exposed floor slabs, columns and a stair core, with scaffold on the south
@@ -438,7 +444,7 @@ fn construction_far(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u64) -> f
     h + 1.2
 }
 
-/// Visual only: opening homes vary from 3 to 9 floors by cell, so the
+/// Visual only: opening offices vary from 2 to 8 floors by cell, so the
 /// skyline is stable across runs without any gameplay meaning.
 fn opening_floors(cell: Cell) -> u64 {
     let (x, z) = cell.coordinates();
@@ -446,23 +452,30 @@ fn opening_floors(cell: Cell) -> u64 {
     3 + u64::from(mixed % 7)
 }
 
-/// The models' glazed fronts must stay on the south and east faces the
-/// fixed camera sees: their backs are plain. Face a road on either side,
-/// south first. Otherwise a stable hash picks one.
-fn facing(plan: &LandUse, cell: Cell) -> Facing {
+/// Whether a road runs along each side of a lot, by facing: south, east,
+/// north, west.
+fn frontage(plan: &LandUse, cell: Cell) -> [bool; 4] {
     let (x, z) = cell.coordinates();
-    let road = |x: u32, z: u32| {
-        Cell::new(x, z).is_some_and(|c| matches!(plan.at(c), CellUse::Road | CellUse::RoadWorks))
+    let road = |x: Option<u32>, z: Option<u32>| {
+        let cell = x.zip(z).and_then(|(x, z)| Cell::new(x, z));
+        cell.is_some_and(|c| matches!(plan.at(c), CellUse::Road | CellUse::RoadWorks))
     };
-    if road(x, z + 1) {
-        Facing::SOUTH
-    } else if road(x + 1, z) {
-        Facing::EAST
-    } else if (x.wrapping_mul(31) ^ z.wrapping_mul(17)) & 4 == 0 {
-        Facing::SOUTH
-    } else {
-        Facing::EAST
-    }
+    [
+        road(Some(x), Some(z + 1)),
+        road(Some(x + 1), Some(z)),
+        road(Some(x), z.checked_sub(1)),
+        road(x.checked_sub(1), Some(z)),
+    ]
+}
+
+/// Fronts face the street. The sides the camera sees by default come first,
+/// because the backs of some models are plain. Off the street a stable hash
+/// picks one of those two.
+fn facing(roads: [bool; 4], cell: Cell) -> Facing {
+    let (x, z) = cell.coordinates();
+    let side = roads.iter().position(|&r| r);
+    let side = side.unwrap_or(((x.wrapping_mul(31) ^ z.wrapping_mul(17)) >> 2 & 1) as usize);
+    Facing(side as u8)
 }
 
 /// The building model a finished structure shows. None while it is being built
@@ -478,7 +491,8 @@ pub fn style(s: &Structure) -> Option<Model> {
             game_core::commands::Service::Clinic => Model::Clinic,
             game_core::commands::Service::Hospital => Model::Hospital,
         }),
-        StructureState::Completed { .. } => Some(Model::home(home_floors(s), s.cell)),
+        StructureState::Completed { slots, .. } => Some(Model::home(slots, s.cell)),
+        StructureState::Workplace { jobs: 0..=20 } => Some(Model::Shop),
         StructureState::Workplace { .. } => match opening_floors(s.cell) - 1 {
             2 | 3 => Some(Model::Arcade),
             4 | 5 => Some(Model::Exchange),
@@ -489,10 +503,14 @@ pub fn style(s: &Structure) -> Option<Model> {
     }
 }
 
-fn home_floors(s: &Structure) -> u64 {
-    match s.id {
-        StructureId::Opening(_) => opening_floors(s.cell),
-        StructureId::Request(_) => FLOORS,
+/// Floors of a plain block of homes, without a model.
+fn home_floors(slots: u32) -> u64 {
+    match slots {
+        0..=2 => 2,
+        3..=7 => 3,
+        8..=14 => 5,
+        15..=29 => 8,
+        _ => 14,
     }
 }
 
@@ -500,18 +518,31 @@ fn structures(
     view: &WorldView,
     plan: &LandUse,
     catalog: Option<&Catalog>,
-    chunk: usize,
-    detail: Detail,
+    ChunkView {
+        index: chunk,
+        detail,
+        trees,
+    }: ChunkView,
     scene: &mut Scene,
 ) {
     let instances = &mut scene.instances;
     for s in view.structures_in_chunk(chunk) {
         let (x, z) = cell_origin(s.cell);
-        if detail == Detail::Near {
-            crate::city::plaza(instances, x, z);
+        let roads = frontage(plan, s.cell);
+        let facing = facing(roads, s.cell);
+        let (cx, cz) = (x + LOT / 2.0, z + LOT / 2.0);
+        let garden = style(&s).is_some_and(Model::has_garden);
+        // Too small to see from where the woods merge into the land.
+        if trees {
+            crate::city::lot(instances, cx, cz, roads, garden);
+            if garden && roads[usize::from(facing.0)] {
+                crate::city::path(instances, cx, cz, facing);
+            }
+        }
+        if garden && detail == Detail::Near {
+            crate::city::garden(instances, s.cell, cx, cz, facing);
         }
         let start = instances.len();
-        let (cx, cz) = (x + LOT / 2.0, z + LOT / 2.0);
         let f = FOOTPRINT_HALF;
         let mut finished = |key, floors: u64| {
             let near = detail == Detail::Near;
@@ -526,7 +557,6 @@ fn structures(
                 crate::city::building(instances, s.cell, shell, near);
                 return h;
             };
-            let facing = facing(plan, s.cell);
             let mesh = catalog.mesh(model);
             let half = facing.extents(mesh.half);
             let mut stand = |[dx, dy, dz]: Vec3, half, key| {
@@ -546,7 +576,10 @@ fn structures(
                 );
                 stand([0.; 3], half, VisualKey::Building { model, facing });
             } else {
-                for (offset, half) in model.massing(mesh.half).into_iter().flatten() {
+                let blocks = model.massing(mesh.half).into_iter().flatten();
+                for (i, (offset, half)) in blocks.enumerate() {
+                    let roof = i == 1 && model.eaves().is_some();
+                    let key = if roof { VisualKey::Roof } else { key };
                     stand(facing.rotate(offset), facing.extents(half), key);
                 }
             }
@@ -556,9 +589,10 @@ fn structures(
             StructureState::UnderConstruction {
                 started_at,
                 finish_at,
-                ..
+                workers,
             } => {
-                let floors = floors_built(view.tick(), started_at, finish_at);
+                let planned = floors_planned(workers);
+                let floors = floors_built(view.tick(), started_at, finish_at, planned);
                 match detail {
                     Detail::Near => construction(instances, cx, cz, floors),
                     Detail::Far => construction_far(instances, cx, cz, floors),
@@ -579,7 +613,9 @@ fn structures(
                 };
                 finished(VisualKey::Clinic, floors)
             }
-            StructureState::Completed { .. } => finished(VisualKey::Apartment, home_floors(&s)),
+            StructureState::Completed { slots, .. } => {
+                finished(VisualKey::Apartment, home_floors(slots))
+            }
             StructureState::Workplace { .. } => {
                 finished(VisualKey::Workplace, opening_floors(s.cell) - 1)
             }
@@ -603,7 +639,10 @@ fn structures(
             cell: s.cell,
         });
         if detail == Detail::Near {
-            if matches!(s.state, StructureState::UnderConstruction { .. }) {
+            // Only taller buildings need a tower crane.
+            if let StructureState::UnderConstruction { workers, .. } = s.state
+                && floors_planned(workers) > 2
+            {
                 crate::city::crane(instances, cx, high, cz, top);
             }
             // The sun pass supplies the cast shadow. Only soften the joint
@@ -644,41 +683,32 @@ pub fn build_with(
         instances: Vec::new(),
         pickables: Vec::new(),
     };
-    for &ChunkView {
-        index: chunk,
-        detail,
-        trees,
-    } in &params.chunks
-    {
+    for &visible in &params.chunks {
+        let ChunkView {
+            index: chunk,
+            detail,
+            trees,
+        } = visible;
         let tiles = land.chunk(snapshot.map(), snapshot.nations(), chunk);
         scene.instances.extend_from_slice(tiles);
-        let show_value = land.land_value;
-        let plan = land.plan(snapshot.land_use(), snapshot.map(), chunk);
-        if show_value {
-            // The value map replaces zone tints; roads stay.
-            let roads = plan
-                .iter()
-                .filter(|i| matches!(i.key, VisualKey::Road | VisualKey::RoadWorks));
-            scene.instances.extend(roads);
+        // The value map replaces zone tints; roads stay.
+        let tints = land.zones && !land.land_value;
+        let plan = land.plan(snapshot, chunk);
+        let shown = plan.iter().filter(|i| tints || i.layer == Layer::Opaque);
+        scene.instances.extend(shown);
+        if land.land_value {
             let value = land.value(snapshot, chunk);
             scene.instances.extend_from_slice(value);
-        } else {
-            scene.instances.extend_from_slice(plan);
         }
         if detail == Detail::Near {
             // Busier blocks draw more traffic. Presentation only.
             let activity = view.structures_in_chunk(chunk).count();
-            crate::city::streets(&mut scene.instances, snapshot.land_use(), chunk, activity);
+            land.streams.refresh(snapshot.land_use());
+            let roads = land.plan(snapshot, chunk).to_vec();
+            crate::city::streets(&mut scene.instances, &roads, &land.streams, activity);
         }
         let first = scene.pickables.len();
-        structures(
-            &view,
-            snapshot.land_use(),
-            catalog,
-            chunk,
-            detail,
-            &mut scene,
-        );
+        structures(&view, snapshot.land_use(), catalog, visible, &mut scene);
         if trees {
             crate::woods::populate(
                 snapshot,
@@ -713,8 +743,8 @@ pub fn build_with(
 pub fn preview(scene: &mut Scene, area: Area) {
     let (x0, z0) = cell_origin(area.min());
     let (x1, z1) = cell_origin(area.max());
-    // Each draped rectangle uses the same grid as a chunk.
-    let span = LOT * CHUNK_SIDE as f32;
+    // Each draped rectangle fits the small corner of the shared grid.
+    let span = LOT * 3.0;
     let mut z = z0;
     while z <= z1 {
         let mut x = x0;
@@ -892,11 +922,11 @@ mod tests {
     #[test]
     fn construction_height_comes_from_ticks() {
         let t = |n| Tick::ZERO.checked_add(n).unwrap();
-        assert_eq!(floors_built(t(61), t(61), t(141)), 1);
-        assert_eq!(floors_built(t(100), t(61), t(141)), 3);
-        assert_eq!(floors_built(t(141), t(61), t(141)), FLOORS);
-        assert_eq!(floors_built(t(500), t(61), t(141)), FLOORS);
-        assert_eq!(floors_built(t(5), t(5), t(5)), 1);
+        assert_eq!(floors_built(t(61), t(61), t(141), 5), 1);
+        assert_eq!(floors_built(t(100), t(61), t(141), 5), 3);
+        assert_eq!(floors_built(t(141), t(61), t(141), 5), 5);
+        assert_eq!(floors_built(t(500), t(61), t(141), 5), 5);
+        assert_eq!(floors_built(t(5), t(5), t(5), 5), 1);
     }
 
     #[test]
@@ -936,12 +966,20 @@ mod tests {
             let [x, y, z] = tree.center;
             let cell = cell_at(x, z).unwrap();
             assert_eq!(terrain::height(x, z), y);
-            assert_eq!(
-                snapshot.land_use().at(cell),
-                game_core::grid::CellUse::Unzoned
-            );
-            assert!(snapshot.world_view().parcel(cell).occupant.is_none());
-            first.get_or_insert(cell);
+            let parcel = snapshot.world_view().parcel(cell);
+            if let Some(s) = parcel.occupant {
+                // Behind a house, clear of its walls.
+                assert!(style(&s).is_some_and(Model::has_garden));
+                let (dx, dz) = (x % LOT - 8., z % LOT - 8.);
+                assert!(dx.abs().max(dz.abs()) > 5., "{cell:?}");
+            } else if parcel.planned == CellUse::Road {
+                // On the sidewalk, off the carriageway.
+                let (dx, dz) = (x % LOT - 8., z % LOT - 8.);
+                assert!(dx.abs().max(dz.abs()) > 4.5, "{cell:?}");
+            } else {
+                assert_eq!(parcel.planned, CellUse::Unzoned);
+                first.get_or_insert(cell);
+            }
         }
         let selected = first.expect("wooded outskirts");
         let after = build(&snapshot, &mut cache, &params, Some(selected));
@@ -970,8 +1008,12 @@ mod tests {
                     | VisualKey::NoRoad
             )
         };
-        let road = |k| k == VisualKey::Road;
+        let road = |k| matches!(k, VisualKey::Road(_));
         let value = |k| matches!(k, VisualKey::LandValue(_));
+        // Zones show only while the player plans.
+        let plain = build(&snapshot, &mut cache, &params, None);
+        assert_eq!(count(&plain, zone), 0);
+        cache.zones = true;
         let zones = build(&snapshot, &mut cache, &params, None);
         assert!(count(&zones, zone) > 0);
         assert_eq!(count(&zones, value), 0);
@@ -1021,31 +1063,22 @@ mod tests {
             assert!(b.min[2] >= z && b.max[2] <= z + LOT, "{cell:?}");
             assert_eq!(i.half, facing.extents(catalog.mesh(model).half));
             assert!((b.min[1] - terrain::pad(x + 8.0, z + 8.0).1).abs() < 1e-3);
-            // The glazed front faces the camera, toward a road on that side.
+            // Every opening building stands on a street and fronts it.
             let front = facing.rotate([0.0, 0.0, 1.0]);
-            assert!(
-                front[0] >= 0.0 && front[2] >= 0.0,
-                "{cell:?} turns its back"
-            );
             let road = |dx: f32, dz: f32| {
                 cell_at(x + 8.0 + dx * LOT, z + 8.0 + dz * LOT)
                     .is_some_and(|c| matches!(plan.at(c), CellUse::Road | CellUse::RoadWorks))
             };
-            if road(0.0, 1.0) || road(1.0, 0.0) {
-                assert!(
-                    road(front[0], front[2]),
-                    "{cell:?} faces away from its road"
-                );
-            }
+            assert!(
+                road(front[0], front[2]),
+                "{cell:?} faces away from its road"
+            );
             facings.insert(facing);
             let pick = scene.pickables.iter().find(|p| p.cell == cell).unwrap();
             assert!(pick.bounds.max[1] >= b.max[1] && pick.bounds.min[1] <= b.min[1]);
         }
         assert_eq!(seen, Model::opening().collect());
-        assert_eq!(
-            facings.into_iter().collect::<Vec<_>>(),
-            [Facing::SOUTH, Facing::EAST]
-        );
+        assert_eq!(facings, (0..4).map(Facing).collect());
         let boxes = build_with(&snapshot, &mut cache, &near, None, None);
         assert!(
             !boxes
@@ -1077,7 +1110,7 @@ mod tests {
         use game_core::commands::{ActorId, Command, Request, Service, Zone};
         // Hospitals from the start, and industry that builds at the first use
         // of material.
-        let text = simulation::TERM_SCENARIO
+        let text = simulation::GRID_SCENARIO
             .replacen("unlocks = \"hospital\"\n", "", 1)
             .replacen(
                 "target_cover_months = 60",

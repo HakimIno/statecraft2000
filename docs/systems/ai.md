@@ -7,9 +7,9 @@ Rule-based governors for nations without a player
 | Concern | Rule |
 | --- | --- |
 | Ownership | The `ai` package owns no simulation state. A `Driver` holds the seats it governs and a count of admission refusals. `Driver::release` gives a seat to a player. |
-| Reads | `Static`, built from a snapshot's static parts: opening land use, town blocks, rule bounds, the milestones that unlock things and the scenario material price. Each month, `Snapshot::view_for(governor)`, the same `View` a remote governor receives. |
+| Reads | `Static`, built from a snapshot's static parts: the map, opening land use and town, rule bounds, the milestones that unlock things and the scenario material price. Each month, `Snapshot::view_for(governor)`, the same `View` a remote governor receives. |
 | Writes | None. It returns `Command`s that the driver submits through `Simulation::submit` under the governor's actor, for the next tick. |
-| Commands | `Borrow`, `Repay`, `SetTaxRate` (income only), `SetPermitFee`, `SetZone`, `SetRelocationGrant` and `BuildService`. They are validated like a player's and kept in history, so checkpoints replay them without the AI. |
+| Commands | `Borrow`, `Repay`, `SetTaxRate` (income only), `SetPermitFee`, `SetZone`, `BuildRoad`, `SetRelocationGrant` and `BuildService`. They are validated like a player's and kept in history, so checkpoints replay them without the AI. |
 | Events | None of its own. Its commands emit the usual facts and receipts. |
 | Cadence | After each step that closes a budget month, seats decide in nation order. |
 | Invariants | Stateless: the same static data and view give the same commands. Only the governor's own view carries a private section, so another actor's view yields nothing. |
@@ -29,15 +29,26 @@ one command a month:
 3. **Permit fee** goes down 2,000 while the housing developer waits
    `BelowMargin` with unmet households. It goes back up 2,000, at most to the
    opening fee, while the developer waits `NoDemand`.
-4. **Zoning:** for each developer waiting `NoEligibleSite`, zone the vacant
-   town block nearest the centre for its use. The order is housing, commerce,
-   then industry. Gap roads already surround every block.
+4. **Zoning:** for each developer waiting `NoEligibleSite`, zone the open patch
+   nearest the centre for its use. The order is housing, commerce, then
+   industry. In a [drawn town](world.md#opening-city) a patch is a 5 × 5 square
+   that nobody has zoned, with at least four free lots on a street. In a block
+   grid it is an empty block, which gap roads already surround.
 5. **Relocation grant**, once unlocked: up 1,000 with more than twelve months
    of cover and no deficit, back to its minimum below three months.
 6. **Hospital**, or a **clinic** while hospitals are locked or too costly, when there is no crisis, no public project and coverage below
    50%, and the treasury covers the building plus twelve months of obligations
-   and staff. It is placed on the first road-reached cell of the nearest
-   vacant block.
+   and staff. It takes the first road-reached lot of the nearest open patch
+   before developers are given theirs, or none would be left.
+7. **Side street** in a drawn town, when a developer or a service found no
+   patch, no public project is under way and the treasury covers the road plus
+   three months of obligations. It is the straight street of 5 to 9 cells nearest
+   the centre that leaves a finished one, is free from end to end, keeps two lots
+   clear of every other street and opens at least four lots.
+
+[Land](../../crates/ai/src/land.rs) works out patches and streets from the
+month's view, only when something needs them. It sees buildings that have since closed
+a way, so a blocked street does not stop the town from growing elsewhere.
 
 Developers check demand before looking for a site. `NoEligibleSite`
 therefore always means demand without land.
@@ -55,9 +66,10 @@ play nations 2–4 are AI governed, in the played session and in its baseline.
 `--spectate` adds nation 1 and `--no-ai` removes them all.
 
 With `term_2000.toml` all four nations finish the term with no crisis. They
-reach Town in 2004 or 2005 and City in 2009 or 2010, build two or three clinics
-and then a hospital, and pay the full grant by the end. Nation 1 ends with 23,531
-residents, against 11,887 without a governor.
+reach Town in 2004 or 2005 and City between 2010 and 2012, build two or three
+clinics and then a hospital, and pay the full grant by the end. Nation 1 ends
+with 26,780 residents, against 11,787 without a governor. The slowest monthly
+decision took 7.2 ms in three of four runs and 59 ms once.
 
 ## Tests
 
@@ -76,7 +88,9 @@ that each rule fires and holds:
 
 [Term tests](../../crates/ai/tests/term.rs) check that:
 
-- four AI nations finish with no rejection and build on land they zoned
+- four AI nations finish, build on land they zoned, still complete homes in the
+  last two years, keep more than half their residents covered, add streets
+  that never double up, and build taller near the centre than at the edges
 - two seeded runs match exactly
 - an ungoverned nation loses people to its rivals and ranks last
 - a mid-term checkpoint resumed with fresh drivers reaches the same end

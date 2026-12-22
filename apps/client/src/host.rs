@@ -451,7 +451,7 @@ mod tests {
             else {
                 panic!("expected construction before tick 141");
             };
-            let floors = scene::floors_built(snapshot.tick(), started_at, finish_at);
+            let floors = scene::floors_built(snapshot.tick(), started_at, finish_at, 5);
             assert!(floors >= last_floors, "progress never moves backwards");
             last_floors = floors;
         }
@@ -580,7 +580,7 @@ mod tests {
     fn map_tools_submit_governor_commands_and_report_receipts() {
         use crate::tools::Tool;
         use game_core::grid::{Cell, CellUse};
-        let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let make = || Simulation::from_toml(simulation::GRID_SCENARIO, None).unwrap();
         let mut live = Live::new(make, None).unwrap();
         let home = live.snapshot().nations()[0];
         let c = |x, z| Cell::new(x, z).unwrap();
@@ -661,7 +661,7 @@ mod tests {
     fn the_clinic_tool_starts_public_works_on_one_cell() {
         use crate::tools::Tool;
         use game_core::grid::Cell;
-        let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let make = || Simulation::from_toml(simulation::GRID_SCENARIO, None).unwrap();
         let mut live = Live::new(make, None).unwrap();
         let home = live.snapshot().nations()[0];
         let c = |x, z| Cell::new(x, z).unwrap();
@@ -715,7 +715,7 @@ mod tests {
     fn zone_tools_plan_shops_and_industry() {
         use crate::tools::Tool;
         use game_core::grid::{Cell, CellUse};
-        let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let make = || Simulation::from_toml(simulation::GRID_SCENARIO, None).unwrap();
         let mut live = Live::new(make, None).unwrap();
         let home = live.snapshot().nations()[0];
         let c = |x, z| Cell::new(x, z).unwrap();

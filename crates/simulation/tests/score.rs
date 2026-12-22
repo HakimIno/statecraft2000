@@ -3,7 +3,7 @@ use game_core::{
     commands::{ActorId, Command, Request, Tax},
     view::Component,
 };
-use simulation::{BUDGET_INTERVAL, Simulation, TERM_SCENARIO, TermReport, points};
+use simulation::{BUDGET_INTERVAL, GRID_SCENARIO, Simulation, TermReport, points};
 
 fn nation(id: u32) -> NationId {
     NationId::new(id).unwrap()
@@ -27,7 +27,7 @@ fn run_to(sim: &mut Simulation, tick: u64) {
 
 #[test]
 fn every_nation_opens_at_par_and_ties_rank_by_id() {
-    let s = Simulation::from_toml(TERM_SCENARIO, None)
+    let s = Simulation::from_toml(GRID_SCENARIO, None)
         .unwrap()
         .snapshot();
     let scores = s.scores().unwrap();
@@ -57,7 +57,7 @@ fn every_nation_opens_at_par_and_ties_rank_by_id() {
 
 #[test]
 fn the_first_month_matches_the_opening_estimate_and_scores_move_with_inputs() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     run_to(&mut sim, BUDGET_INTERVAL.get());
     let before = sim.snapshot().score(nation(1)).unwrap();
     assert!(before.income_ppm.abs_diff(500_000) <= 10_000, "{before:?}");
@@ -79,7 +79,7 @@ fn the_first_month_matches_the_opening_estimate_and_scores_move_with_inputs() {
 /// Homes and jobs reach full marks at three times the opening value.
 #[test]
 fn growth_earns_points_up_to_three_times_the_opening() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     run_to(&mut sim, 24 * BUDGET_INTERVAL.get());
     let s = sim.snapshot();
     let report = TermReport::new(&s).unwrap();
@@ -99,7 +99,7 @@ fn growth_earns_points_up_to_three_times_the_opening() {
 
 #[test]
 fn an_ended_term_ranks_last_with_no_index() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     for tax in [Tax::Income, Tax::Property] {
         order(
             &mut sim,
@@ -134,7 +134,7 @@ fn an_ended_term_ranks_last_with_no_index() {
 
 #[test]
 fn the_report_explains_each_nation_against_its_best_rival() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     // Nation 1 drops income tax, so it leads in income.
     order(
         &mut sim,

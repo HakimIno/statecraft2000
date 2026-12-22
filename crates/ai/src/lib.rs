@@ -3,6 +3,7 @@
 //! the view its nation's governor is shown. It returns ordinary commands that
 //! go through `Simulation::submit` like a player's. It keeps no memory.
 mod governor;
+mod land;
 
 pub use governor::decide;
 
@@ -10,16 +11,18 @@ use game_core::{
     NationId, Tick,
     calendar::TERM_END,
     commands::{ActorId, Command, Request, Service},
-    grid::Cell,
+    grid::{Cell, CellUse},
 };
 use simulation::{
-    BUDGET_INTERVAL, LandUse, ServiceTerms, Simulation, Snapshot, Unlock, milestones_needed,
+    BUDGET_INTERVAL, LandUse, ServiceTerms, Simulation, Snapshot, Town, Unlock, milestones_needed,
 };
 
-/// What the scenario says, independent of the tick: opening land, the town
-/// blocks left empty at the start and the rule bounds the governors use.
+/// What the scenario says, independent of the tick: opening land, the lots
+/// left empty at the start and the rule bounds the governors use.
 pub struct Static {
     opening: LandUse,
+    /// Only for its map and opening towns, which no tick changes.
+    places: Snapshot,
     nations: Vec<NationStatic>,
     fee: Option<Bounds>,
     income_tax: Option<Bounds>,
@@ -28,6 +31,8 @@ pub struct Static {
     hospital: Option<(ServiceTerms, usize)>,
     grant: Option<(Bounds, usize)>,
     zone_minor: Option<u64>,
+    /// Material units and wages per cell of road, with public works.
+    road: Option<(u32, u64)>,
     /// Material price without trade.
     price_minor: u64,
 }
@@ -35,8 +40,29 @@ pub struct Static {
 struct NationStatic {
     id: NationId,
     governor: Option<ActorId>,
-    /// Blocks with no opening structure or zone, nearest the town centre first.
-    blocks: Vec<(Cell, Cell)>,
+    centre: (u64, u64),
+    /// A block grid's empty blocks, nearest the town centre first. Empty for a
+    /// drawn town, which grows along its streets instead.
+    blocks: Vec<Patch>,
+}
+
+/// A rectangle one zoning command covers and the lots it is for.
+#[derive(Clone)]
+struct Patch {
+    min: Cell,
+    max: Cell,
+    lots: Vec<Cell>,
+}
+
+impl Patch {
+    /// Twice the distance between the centres, squared to stay integral, then
+    /// row-major.
+    fn distance(&self, centre: (u64, u64)) -> (u64, u32, u32) {
+        let ((x0, z0), (x1, z1)) = (self.min.coordinates(), self.max.coordinates());
+        let dx = (u64::from(x0 + x1)).abs_diff(2 * centre.0);
+        let dz = (u64::from(z0 + z1)).abs_diff(2 * centre.1);
+        (dx * dx + dz * dz, z0, x0)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -57,34 +83,30 @@ impl Static {
             .iter()
             .map(|&id| {
                 let n = snapshot.nation(id).expect("listed nation");
-                let mut blocks = Vec::new();
-                let mut centre = (0, 0);
-                if let Some(town) = snapshot.town(id) {
-                    centre = town.centre();
-                    blocks = town
-                        .blocks()
-                        .filter(|&(min, max)| {
-                            cells(min, max).all(|c| {
-                                let land = map.land(c);
-                                land.owner == id
-                                    && land.buildable
-                                    && town.at(c).is_none()
-                                    && opening.at(c) == game_core::grid::CellUse::Unzoned
-                            })
-                        })
-                        .collect();
-                }
-                // Twice the distance from each block's centre, to stay integral.
-                let key = |&(min, max): &(Cell, Cell)| {
-                    let ((x0, z0), (x1, z1)) = (min.coordinates(), max.coordinates());
-                    let dx = (u64::from(x0 + x1)).abs_diff(2 * centre.0);
-                    let dz = (u64::from(z0 + z1)).abs_diff(2 * centre.1);
-                    (dx * dx + dz * dz, z0, x0)
+                let town = snapshot.town(id);
+                let centre = town.map_or((0, 0), Town::centre);
+                let open = |c: Cell| {
+                    let land = map.land(c);
+                    land.owner == id
+                        && land.buildable
+                        && town.is_none_or(|t| t.at(c).is_none())
+                        && opening.at(c) == CellUse::Unzoned
                 };
-                blocks.sort_by_key(key);
+                let mut blocks: Vec<_> = town
+                    .into_iter()
+                    .flat_map(Town::blocks)
+                    .filter(|&(min, max)| cells(min, max).all(open))
+                    .map(|(min, max)| Patch {
+                        min,
+                        max,
+                        lots: cells(min, max).collect(),
+                    })
+                    .collect();
+                blocks.sort_by_key(|b| b.distance(centre));
                 NationStatic {
                     id,
                     governor: n.governor.map(ActorId),
+                    centre,
                     blocks,
                 }
             })
@@ -99,6 +121,7 @@ impl Static {
         let service = |s| snapshot.public_works_rules().and_then(|p| p.service(s));
         Self {
             opening,
+            places: snapshot.clone(),
             nations,
             fee: snapshot.permit_rules().map(bounds),
             income_tax: snapshot
@@ -110,6 +133,9 @@ impl Static {
                 .migration_rules()
                 .map(|m| (bounds(&m.grant), needed(Unlock::RelocationGrant))),
             zone_minor: snapshot.zoning_costs().map(|(_, zone)| zone),
+            road: snapshot
+                .public_works_rules()
+                .map(|p| (p.road_material_per_cell, p.road_wage_per_cell_minor)),
             price_minor: snapshot.material().price_minor,
         }
     }

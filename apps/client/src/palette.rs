@@ -1,6 +1,9 @@
 //! Placeholder material table. A missing entry falls back to a visible colour
 //! and never removes or reshapes geometry.
-use crate::scene::{Lane, VisualKey};
+use crate::{
+    roads::{Hop, Shape},
+    scene::VisualKey,
+};
 use std::collections::HashMap;
 
 pub type Rgba = [f32; 4];
@@ -59,9 +62,6 @@ impl Palette {
                 map.insert(VisualKey::Brace { up, east }, srgb(0xbe762e, 1.0));
             }
         }
-        for mask in 0..16 {
-            map.insert(VisualKey::Crossing(mask), srgb(0x71767c, 1.0));
-        }
         for model in crate::models::Model::ALL {
             for turn in 0..4 {
                 let facing = crate::models::Facing(turn);
@@ -71,6 +71,9 @@ impl Palette {
         }
         map.insert(VisualKey::Crane, srgb(0xe49f42, 1.0));
         map.insert(VisualKey::Paving, srgb(0xc7c5bb, 1.0));
+        map.insert(VisualKey::Lawn, srgb(0x6f8f4e, 1.0));
+        map.insert(VisualKey::Path, srgb(0xb9b2a2, 1.0));
+        map.insert(VisualKey::Roof, srgb(0xa9553a, 1.0));
         map.insert(VisualKey::Limestone, srgb(0xe4e2dc, 1.0));
         map.insert(VisualKey::Steel, srgb(0x485059, 1.0));
         map.insert(VisualKey::Balcony, srgb(0x566775, 1.0));
@@ -84,8 +87,8 @@ impl Palette {
         map.insert(VisualKey::TreeShadow, [0.008, 0.019, 0.022, 0.24]);
         map.insert(VisualKey::ContactShadow, [0.01, 0.018, 0.025, 0.34]);
         map.insert(VisualKey::Selection, srgb(0xf2f2ee, 1.0));
-        map.insert(VisualKey::Road, srgb(0x5d5f61, 1.0));
-        map.insert(VisualKey::RoadWorks, srgb(0xa3815a, 1.0));
+        map.insert(VisualKey::Road(Shape::default()), srgb(0x5d5f61, 1.0));
+        map.insert(VisualKey::RoadWorks(Shape::default()), srgb(0xa3815a, 1.0));
         map.insert(VisualKey::Clinic, srgb(0xf4f4f0, 1.0));
         map.insert(VisualKey::Residential, srgb(0xe0b84a, 0.17));
         map.insert(VisualKey::Commercial, srgb(0x4a8fe0, 0.17));
@@ -97,15 +100,15 @@ impl Palette {
         map.insert(VisualKey::Factory, srgb(0x8f6b5a, 1.0));
         map.insert(VisualKey::Preview, srgb(0xffffff, 0.4));
         // Base colours. The shader varies paint and clothing per mover.
-        let (lane, spacing) = (Lane::East, 0);
-        map.insert(VisualKey::Car { lane, spacing }, srgb(0xd8d6d0, 1.0));
-        map.insert(VisualKey::CarCabin { lane, spacing }, srgb(0x26323b, 1.0));
-        map.insert(VisualKey::Walker { lane, spacing }, srgb(0x8c8070, 1.0));
-        map.insert(VisualKey::WalkerHead { lane, spacing }, srgb(0xb08a6a, 1.0));
+        let (hop, spacing) = (Hop::EASTWARD, 0);
+        map.insert(VisualKey::Car { hop, spacing }, srgb(0xd8d6d0, 1.0));
+        map.insert(VisualKey::CarCabin { hop, spacing }, srgb(0x26323b, 1.0));
+        map.insert(VisualKey::Walker { hop, spacing }, srgb(0x8c8070, 1.0));
+        map.insert(VisualKey::WalkerHead { hop, spacing }, srgb(0xb08a6a, 1.0));
         Self(map)
     }
 
-    /// Lane and spacing describe motion, not material.
+    /// Streams and road shapes describe geometry, not material.
     pub fn resolve(&self, key: VisualKey) -> Rgba {
         self.0.get(&key.material()).copied().unwrap_or(FALLBACK)
     }
@@ -132,12 +135,18 @@ mod tests {
             buildable: true,
         };
         assert_eq!(full.resolve(unknown_nation), FALLBACK);
-        for (lane, spacing) in [(Lane::North, 90), (Lane::West, 20)] {
+        let shape = Shape {
+            arms: 7,
+            slants: 0,
+            country: true,
+        };
+        assert_ne!(full.resolve(VisualKey::Road(shape)), FALLBACK);
+        for (hop, spacing) in Hop::pair(3).into_iter().zip([90, 20]) {
             for key in [
-                VisualKey::Car { lane, spacing },
-                VisualKey::CarCabin { lane, spacing },
-                VisualKey::Walker { lane, spacing },
-                VisualKey::WalkerHead { lane, spacing },
+                VisualKey::Car { hop, spacing },
+                VisualKey::CarCabin { hop, spacing },
+                VisualKey::Walker { hop, spacing },
+                VisualKey::WalkerHead { hop, spacing },
             ] {
                 assert_ne!(full.resolve(key), FALLBACK, "{key:?}");
                 assert_eq!(empty.resolve(key), FALLBACK);

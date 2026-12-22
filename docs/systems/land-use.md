@@ -17,8 +17,8 @@ defines them. See [ADR 0016](../adr/0016-roads-and-zoning.md).
 
 A `[zoning]` table enables the layer. At load:
 
-- Every gap between the blocks of a town district becomes road on the nation's
-  own buildable land.
+- Every [street of the opening town](world.md#opening-city), drawn or a gap
+  between blocks, becomes road on the nation's own buildable land.
 - Each listed `[[zoning.residential]]` rectangle becomes residential, except
   where a road already runs.
 

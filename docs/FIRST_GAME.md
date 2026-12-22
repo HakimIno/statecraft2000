@@ -44,10 +44,12 @@ every actor going through `Simulation::submit`.
 | 18 | Growth engine | [ADR 0025](adr/0025-growth-engine.md). Commerce opens jobs ahead of workers within a vacancy allowance, and arrivals can fill vacant homes within a month. A nation that keeps zoning roughly doubles in a term; an idle one stays flat and asks for land. |
 | 19 | Location | [ADR 0026](adr/0026-land-value.md). Home lots are worth more near jobs and clinics and less beside industry. Value scales what developers expect, and they build on the best land first. The lot panel shows the value and why. |
 | 20 | Goals and rivals | [ADR 0027](adr/0027-goals-and-rivals.md). A score scale that does not run out, population milestones that unlock a hospital and a relocation grant, and households that move to the nation that lives best. An ungoverned nation loses people and ranks last; the map and panel show the moves. |
+| 21 | Real towns | [ADR 0029](adr/0029-drawn-towns.md). Each nation opens with a drawn town and three or four villages on winding roads. Land value decides whether houses, a row, apartments or a tower rise on a lot. AI governors add side streets. The client draws curved roads, houses with gardens, terraces and small shops. |
 
 Step 16 can start in parallel after step 11, when buildings, roads and zones
 have stable visual keys. Steps 17 to 20 were added on 21 December 2026 after a
-playtest found the city too static next to other city builders.
+playtest found the city too static next to other city builders. Step 21 was
+added on 22 December 2026 because every town looked like the same grid of blocks.
 
 ## Decisions
 
@@ -88,8 +90,15 @@ jobs grow too. The jobs score falls in every run, because the workforce ages
 while opening jobs stay fixed. A better player should win by zoning shops and
 industry and by keeping taxes low.
 
-Step 20 widens the gap: nobody governing scores 44 to 46, the AIs 54 to 68. No
-AI nation scores above par on income, because homes fill faster than
+Step 21 changes the towns, so figures from earlier steps no longer hold. Nobody
+governing scores 39 to 45, the AIs 60 to 65. Nation 2 ends lowest: it loses the
+most people to its rivals. A scripted player has not been run on the new towns.
+AI side streets are straight and short. Nothing replaces an opening house, so a
+town cannot grow denser where it is already built, and apartments ring the old
+houses.
+
+In step 20 nobody governing scored 44 to 46 and the AIs 54 to 68. No AI nation
+scored above par on income, because homes fill faster than
 jobs open, so fewer people work per household. A scripted player who adds land beats the AI in three nations but
 not in nation 4. Nation 3 opens with the most residents, so tripling it takes the
 most land, and its AI ends lowest. Most treasuries still end far above their
@@ -97,8 +106,8 @@ opening value, which earns nothing.
 
 Step 14's AI governors use fixed thresholds. They cut income tax steadily
 while the treasury is rich, so most nations dip to a few months of cover
-mid-term before raising it again, and nation 1 borrows briefly. Each clinic
-takes a whole empty block, and blocks run out only far beyond a term.
+mid-term before raising it again, and nation 1 borrows briefly. In a
+drawn town a clinic takes one lot, and the rest of its square is zoned later.
 
 Step 12B's clinic trades money for lives, but longer lives also add seniors
 and households, so departures for lack of housing rise. Clinic placement has

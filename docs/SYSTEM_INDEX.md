@@ -11,6 +11,7 @@ and source link when a system acquires implementation details worth documenting.
 | Storage and session restore | [Architect](agents/ARCHITECT.md), [Simulation](agents/SIMULATION.md) | [Persistence](systems/persistence.md), [data](contracts/DATA_SCHEMA.md) |
 | Session, stable IDs, tick phases | [Simulation](agents/SIMULATION.md) | [Implementation](systems/simulation.md), [order](contracts/SIMULATION_ORDER.md), [owners](contracts/STATE_OWNERSHIP.md) |
 | Map, land and scenario input | [Simulation](agents/SIMULATION.md) | [World](systems/world.md), [schema](contracts/DATA_SCHEMA.md) |
+| Drawn town plans, villages, sizes of homes | [Simulation](agents/SIMULATION.md), [Construction](agents/CONSTRUCTION.md) | [Drawn towns](adr/0029-drawn-towns.md), [opening city](systems/world.md#opening-city), [housing](systems/construction.md), [schema](contracts/DATA_SCHEMA.md) |
 | Roads, zones, reachable parcels | [Simulation](agents/SIMULATION.md), [Construction](agents/CONSTRUCTION.md) | [Roads and zones](systems/land-use.md), [commands](contracts/COMMANDS.md), [owners](contracts/STATE_OWNERSHIP.md) |
 | Accounts, resource flows, activity | [Economy](agents/ECONOMY.md) | [Accounting](contracts/STATE_OWNERSHIP.md) |
 | Taxes, monthly money cycle, debt, fiscal crisis | [Economy](agents/ECONOMY.md), [Policy](agents/POLICY.md) | [Budget](systems/budget.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
@@ -67,3 +68,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0026 • Land value: homes are worth more near jobs and clinics](adr/0026-land-value.md)
 - [0027 • Goals and rivals: a wider score, milestones and migration by living standard](adr/0027-goals-and-rivals.md)
 - [0028 • Our own interface toolkit instead of egui](adr/0028-own-interface.md)
+- [0029 • Drawn towns, and homes sized by land value](adr/0029-drawn-towns.md)

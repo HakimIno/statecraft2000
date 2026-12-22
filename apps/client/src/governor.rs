@@ -719,7 +719,7 @@ mod tests {
 
     #[test]
     fn demand_rows_follow_the_developers_in_plain_words() {
-        let mut sim = Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let mut sim = Simulation::from_toml(simulation::GRID_SCENARIO, None).unwrap();
         while sim.snapshot().tick().get() < 100 {
             sim.step().unwrap();
         }

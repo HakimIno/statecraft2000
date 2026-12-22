@@ -2,7 +2,7 @@ use game_core::{
     NationId,
     commands::{ActorId, Command, Fact, Rejection, Request, Sector},
 };
-use simulation::{BUDGET_INTERVAL, DeveloperDecision, Simulation, Snapshot, TERM_SCENARIO};
+use simulation::{BUDGET_INTERVAL, DeveloperDecision, GRID_SCENARIO, Simulation, Snapshot};
 
 fn nation(id: u32) -> NationId {
     NationId::new(id).unwrap()
@@ -44,7 +44,7 @@ fn money(s: &Snapshot) -> u128 {
 
 /// Nation 1 opens with `units` of stock instead of 1,600.
 fn with_stock(units: u32) -> String {
-    TERM_SCENARIO.replacen(
+    GRID_SCENARIO.replacen(
         "stock = { material = \"construction_material\", units = 1600 }",
         &format!("stock = {{ material = \"construction_material\", units = {units} }}"),
         1,
@@ -109,7 +109,7 @@ fn a_nation_without_stock_imports_from_the_cheapest_neighbour() {
 
 #[test]
 fn nothing_is_built_when_the_whole_map_lacks_material() {
-    let mut text = TERM_SCENARIO.to_string();
+    let mut text = GRID_SCENARIO.to_string();
     for units in [1600, 1500, 1800, 1300] {
         text = text.replacen(
             &format!("stock = {{ material = \"construction_material\", units = {units} }}"),
@@ -241,14 +241,14 @@ fn invalid_trade_definitions_fail_at_load_time() {
         ),
     ];
     for (from, to, expect) in cases {
-        let text = TERM_SCENARIO.replacen(from, to, 1);
-        assert_ne!(text, TERM_SCENARIO, "{from}");
+        let text = GRID_SCENARIO.replacen(from, to, 1);
+        assert_ne!(text, GRID_SCENARIO, "{from}");
         let err = Simulation::from_toml(&text, None).err().unwrap();
         assert!(err.contains(expect), "{from}: {err}");
     }
-    let start = TERM_SCENARIO.find("# Firms build").unwrap();
-    let end = TERM_SCENARIO.find("# Each nation posts").unwrap();
-    let mut text = TERM_SCENARIO.to_string();
+    let start = GRID_SCENARIO.find("# Firms build").unwrap();
+    let end = GRID_SCENARIO.find("# Each nation posts").unwrap();
+    let mut text = GRID_SCENARIO.to_string();
     text.replace_range(start..end, "");
     let err = Simulation::from_toml(&text, None).err().unwrap();
     assert!(err.contains("trade requires"), "{err}");

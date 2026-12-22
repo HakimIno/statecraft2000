@@ -2,9 +2,13 @@ use ai::{Driver, finish_term, run_term};
 use game_core::{
     calendar::TERM_END,
     commands::{ActorId, Rejection},
-    grid::CellUse,
+    grid::{Cell, CellUse},
 };
 use simulation::{Simulation, TERM_SCENARIO};
+
+fn cell(x: u32, z: u32) -> Cell {
+    Cell::new(x, z).unwrap()
+}
 
 /// Applied and rejected receipts of every AI request.
 fn outcomes(sim: &Simulation, driver: &Driver) -> (u64, Vec<Rejection>) {
@@ -18,6 +22,29 @@ fn outcomes(sim: &Simulation, driver: &Driver) -> (u64, Vec<Rejection>) {
         }
     }
     (applied, rejected)
+}
+
+/// Step 21: what a term adds is tall near the centre and low at the edges,
+/// however much the town has grown.
+fn assert_new_homes_thin_out(s: &simulation::Snapshot, id: game_core::NationId) {
+    let (cx, cz) = s.town(id).unwrap().centre();
+    // Up to 18 cells (290 m) from the centre, and beyond 30 cells (480 m).
+    let (mut inner, mut outer) = (Vec::new(), Vec::new());
+    for b in s.nation(id).unwrap().buildings.iter() {
+        let (x, z) = b.cell.coordinates();
+        let away = u64::from(x).abs_diff(cx).pow(2) + u64::from(z).abs_diff(cz).pow(2);
+        if away < 18 * 18 {
+            inner.push(b.slots);
+        } else if away >= 30 * 30 {
+            outer.push(b.slots);
+        }
+    }
+    let mean = |v: &[u32]| v.iter().sum::<u32>() as usize / v.len();
+    let (n, near, far) = (id.get(), mean(&inner), mean(&outer));
+    assert!(inner.len() > 10 && outer.len() > 50, "nation {n}");
+    assert!(near > 2 * far, "nation {n}: {near} homes near, {far} far");
+    let blocks = outer.iter().filter(|&&slots| slots >= 20).count();
+    assert!(blocks * 20 < outer.len(), "nation {n}: {blocks} blocks far");
 }
 
 #[test]
@@ -47,6 +74,34 @@ fn four_ai_nations_finish_the_term_and_build_on_land_they_zoned() {
             "nation {} built only on opening zones",
             id.get()
         );
+        // Homes and services still find lots late in the term: a town that
+        // fills its streets adds more.
+        let late = TERM_END.get() - 2 * 3_650;
+        let built = n.buildings.iter().map(|b| b.completed_at.get());
+        assert!(
+            built.max() > Some(late),
+            "nation {} ran out of land",
+            id.get()
+        );
+        assert!(n.coverage_ppm() > 500_000, "nation {}", id.get());
+    }
+    for &id in s.nations() {
+        assert_new_homes_thin_out(&s, id);
+    }
+    let road = |x, z| s.land_use().at(cell(x, z)) == CellUse::Road;
+    let streets = |plan: &simulation::LandUse| {
+        let cells = (0..1_000).flat_map(|z| (0..1_000).map(move |x| (x, z)));
+        cells
+            .filter(|&(x, z)| plan.at(cell(x, z)) == CellUse::Road)
+            .count()
+    };
+    assert!(streets(s.land_use()) > streets(&opening));
+    // New streets never double up into a paved square.
+    for (x, z) in (0..999).flat_map(|z| (0..999).map(move |x| (x, z))) {
+        assert!(
+            !(road(x, z) && road(x + 1, z) && road(x, z + 1) && road(x + 1, z + 1)),
+            "paved square at ({x}, {z})"
+        );
     }
 }
 
@@ -71,13 +126,24 @@ fn zoning_nations_double_while_an_idle_one_waits_for_land() {
     }
 
     let mut idle = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let home = opening.nations()[0];
+    let zoned = |x, z| opening.opening_land_use().at(cell(x, z)) == CellUse::Residential;
+    let lots = (0..500).flat_map(|z| (0..500).map(move |x| (x, z)));
+    let lots = lots.filter(|&(x, z)| zoned(x, z)).count();
     while idle.snapshot().tick() < TERM_END {
         idle.step().unwrap();
     }
     let s = idle.snapshot();
-    let home = s.nations()[0];
-    let (before, after) = (opening.nation(home).unwrap(), s.nation(home).unwrap());
-    assert!(after.residents.abs_diff(before.residents) * 20 < before.residents);
+    let after = s.nation(home).unwrap();
+    // Every home it added stands in its opening zone.
+    assert!(!after.buildings.is_empty() && after.buildings.len() <= lots);
+    assert!(
+        after
+            .buildings
+            .iter()
+            .all(|b| opening.opening_land_use().at(b.cell) == CellUse::Residential)
+    );
+    assert!(after.residents * 3 < 4 * opening.nation(home).unwrap().residents);
     assert!(s.demand(home).unwrap().homes > 100);
     assert_eq!(
         s.developer_decision(home),

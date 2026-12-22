@@ -19,6 +19,7 @@ mod portraits;
 mod profile;
 mod render;
 mod review;
+mod roads;
 mod saves;
 mod scene;
 mod shadows;
@@ -861,7 +862,9 @@ impl App {
         {
             self.camera.look_at(focus_point(cell));
         }
-        let rebuilt = self.review.set_view(ViewParams::from_camera(&self.camera));
+        // Zones show while the player plans with a map tool.
+        let tinted = self.review.set_zones(self.tool.is_some());
+        let rebuilt = self.review.set_view(ViewParams::from_camera(&self.camera)) || tinted;
         let Some(gfx) = &mut self.gfx else { return };
         if scene || rebuilt {
             gfx.renderer

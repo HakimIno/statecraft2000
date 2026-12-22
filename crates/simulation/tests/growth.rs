@@ -5,7 +5,7 @@ use game_core::{
     commands::{Fact, Rejection, Sector},
     grid::CellUse,
 };
-use simulation::{DeveloperDecision, Simulation, TERM_SCENARIO};
+use simulation::{DeveloperDecision, GRID_SCENARIO, Simulation};
 use std::collections::BTreeSet;
 
 fn home() -> NationId {
@@ -20,7 +20,7 @@ fn run_to(sim: &mut Simulation, tick: u64) {
 
 #[test]
 fn the_developer_starts_up_to_its_limit_on_distinct_zoned_lots() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     run_to(&mut sim, 100);
     let s = sim.snapshot();
     let n = s.nation(home()).unwrap();
@@ -50,8 +50,8 @@ fn the_developer_starts_up_to_its_limit_on_distinct_zoned_lots() {
 
 #[test]
 fn slots_under_way_count_against_demand() {
-    let text = TERM_SCENARIO.replacen("max_projects = 4", "max_projects = 16", 1);
-    assert_ne!(text, TERM_SCENARIO);
+    let text = GRID_SCENARIO.replacen("max_projects = 4", "max_projects = 16", 1);
+    assert_ne!(text, GRID_SCENARIO);
     let mut sim = Simulation::from_toml(&text, None).unwrap();
     let unmet = sim.snapshot().nation(home()).unwrap().unmet_households();
     assert_eq!(unmet, 200);
@@ -70,7 +70,7 @@ fn slots_under_way_count_against_demand() {
 
 #[test]
 fn projects_complete_once_each_in_request_order() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let opening = sim.snapshot().nation(home()).unwrap().housing_slots;
     let mut completed = Vec::new();
     while sim.snapshot().tick().get() < 1_400 {
@@ -94,7 +94,7 @@ fn projects_complete_once_each_in_request_order() {
 
 #[test]
 fn several_workplaces_run_at_once_and_jobs_under_way_count_against_demand() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     run_to(&mut sim, 400);
     let s = sim.snapshot();
     let n = s.nation(home()).unwrap();
@@ -114,11 +114,11 @@ fn several_workplaces_run_at_once_and_jobs_under_way_count_against_demand() {
 
 #[test]
 fn a_checkpoint_with_several_projects_resumes_exactly() {
-    let mut control = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut control = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     run_to(&mut control, 300);
     assert!(control.snapshot().nation(home()).unwrap().projects.len() > 1);
     let saved = control.checkpoint().unwrap();
-    let mut resumed = Simulation::from_checkpoint(TERM_SCENARIO, &saved).unwrap();
+    let mut resumed = Simulation::from_checkpoint(GRID_SCENARIO, &saved).unwrap();
     run_to(&mut control, 1_500);
     run_to(&mut resumed, 1_500);
     assert_eq!(resumed.snapshot(), control.snapshot());
@@ -131,8 +131,8 @@ fn project_limits_are_validated_at_load() {
         ("max_projects = 4", "max_projects = 17"),
         ("max_projects = 2", "max_projects = 0"),
     ] {
-        let text = TERM_SCENARIO.replacen(from, to, 1);
-        assert_ne!(text, TERM_SCENARIO);
+        let text = GRID_SCENARIO.replacen(from, to, 1);
+        assert_ne!(text, GRID_SCENARIO);
         let err = Simulation::from_toml(&text, None).err().unwrap();
         assert!(err.contains("max_projects"), "{err}");
     }
@@ -140,7 +140,7 @@ fn project_limits_are_validated_at_load() {
 
 #[test]
 fn published_demand_is_what_the_developers_read() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let opening = sim.snapshot().demand(home()).unwrap();
     assert_eq!(opening.homes, 200);
     run_to(&mut sim, 100);
@@ -182,11 +182,11 @@ fn published_demand_is_what_the_developers_read() {
 #[test]
 fn commerce_opens_jobs_for_migrants_within_its_vacancy_allowance() {
     let five_years = 5 * 3653;
-    let strict = TERM_SCENARIO.replacen("vacancy_ppm = 30000", "vacancy_ppm = 0", 1);
-    assert_ne!(strict, TERM_SCENARIO);
+    let strict = GRID_SCENARIO.replacen("vacancy_ppm = 30000", "vacancy_ppm = 0", 1);
+    assert_ne!(strict, GRID_SCENARIO);
     let mut sims = [
         Simulation::from_toml(&strict, None).unwrap(),
-        Simulation::from_toml(TERM_SCENARIO, None).unwrap(),
+        Simulation::from_toml(GRID_SCENARIO, None).unwrap(),
     ];
     for sim in &mut sims {
         run_to(sim, five_years);
@@ -223,12 +223,12 @@ fn growth_rates_are_validated_at_load() {
         ),
     ];
     for (from, to, reason) in cases {
-        let text = TERM_SCENARIO.replacen(from, to, 1);
-        assert_ne!(text, TERM_SCENARIO);
+        let text = GRID_SCENARIO.replacen(from, to, 1);
+        assert_ne!(text, GRID_SCENARIO);
         let err = Simulation::from_toml(&text, None).err().unwrap();
         assert!(err.contains(reason), "{err}");
     }
     // All the room within a month is allowed.
-    let text = TERM_SCENARIO.replacen("immigration_ppm = 6000000", "immigration_ppm = 12000000", 1);
+    let text = GRID_SCENARIO.replacen("immigration_ppm = 6000000", "immigration_ppm = 12000000", 1);
     assert!(Simulation::from_toml(&text, None).is_ok());
 }

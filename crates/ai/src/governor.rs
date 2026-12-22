@@ -1,13 +1,11 @@
 //! The decision rules. One difficulty, in priority order. Money thresholds
 //! are months of obligations: last month's interest, upkeep and staff due.
-use crate::{Static, cells};
+use crate::{Patch, Static, cells, land::Land};
 use game_core::{
     NationId,
     commands::{Command, Rejection, Service, Tax, Zone},
-    grid::{Cell, CellUse},
-    view::{DeveloperView, LandRow, View},
+    view::{DeveloperView, View},
 };
-use std::collections::BTreeSet;
 
 /// Two points of a rate in parts per million.
 const TAX_UP_PPM: u64 = 20_000;
@@ -125,28 +123,77 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
         }
     }
 
-    // Developers with demand but no land get the nearest empty block.
-    let land = Land::new(rules, view, nation);
-    let mut taken = BTreeSet::new();
+    let land = Land::new(rules, view, home);
     let business = p.business.unwrap_or_default();
     let needs = [
         (p.developer, Zone::Residential),
         (business[1], Zone::Commercial),
         (business[0], Zone::Industrial),
     ];
+    let waits = |d| d == Some(DeveloperView::Wait(Rejection::NoEligibleSite));
+    // A hospital, or a clinic, when coverage is low and the treasury can carry
+    // it. It picks its lot before developers do, or none would ever be left.
+    let mut service = None;
+    if let (Some(b), Some(pb)) = (n.budget, p.budget)
+        && b.crisis_months == 0
+        && !p.public_works_busy
+        && n.coverage_ppm < CLINIC_TARGET_PPM
+        && n.residents > 0
+    {
+        let price = n.material_price_minor.unwrap_or(rules.price_minor);
+        let hospital = rules
+            .hospital
+            .filter(|&(_, needed)| n.milestones.len() >= needed)
+            .map(|(terms, _)| (Service::Hospital, terms));
+        let affordable = hospital
+            .into_iter()
+            .chain(rules.clinic.map(|terms| (Service::Clinic, terms)))
+            .find(|(_, t)| {
+                let build = u64::from(t.material_units)
+                    .saturating_mul(price)
+                    .saturating_add(t.wage_minor);
+                let carry = (pb.obligations_due_minor + t.staff_minor).saturating_mul(KEEP_MONTHS);
+                cash >= build.saturating_add(carry)
+            });
+        service = affordable.map(|(s, _)| s);
+    }
+
+    // Open land, nearest the centre first.
+    let mut patches = if service.is_some() || needs.iter().any(|n| waits(n.0)) {
+        land.open()
+    } else {
+        Vec::new()
+    };
+    let mut needs_street = false;
+    let mut service_order = None;
+    if let Some(service) = service {
+        let site = patches.iter().enumerate().find_map(|(i, p)| {
+            let cell = p.lots.iter().copied().find(|&c| land.reachable(c))?;
+            Some((i, cell))
+        });
+        if let Some((i, cell)) = site {
+            patches.remove(i);
+            service_order = Some(Command::BuildService {
+                nation,
+                service,
+                cell,
+            });
+        } else {
+            needs_street = true;
+        }
+    }
+
+    // Developers with demand but no land get the nearest open patch.
     if let Some(cost) = rules.zone_minor {
         for (decision, zone) in needs {
-            if decision != Some(DeveloperView::Wait(Rejection::NoEligibleSite)) || cash < cost {
+            if !waits(decision) || cash < cost {
                 continue;
             }
-            let Some(&(min, max)) = home
-                .blocks
-                .iter()
-                .find(|b| !taken.contains(&b.0.coordinates()) && land.vacant(**b))
-            else {
+            if patches.is_empty() {
+                needs_street = true;
                 break;
-            };
-            taken.insert(min.coordinates());
+            }
+            let Patch { min, max, .. } = patches.remove(0);
             out.push(Command::SetZone {
                 nation,
                 min,
@@ -182,87 +229,23 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
         }
     }
 
-    // A hospital, or a clinic, when coverage is low and the treasury can carry it.
-    if let (Some(b), Some(pb)) = (n.budget, p.budget)
-        && b.crisis_months == 0
-        && !p.public_works_busy
-        && n.coverage_ppm < CLINIC_TARGET_PPM
-        && n.residents > 0
+    if let Some(order) = service_order {
+        out.push(order);
+        return out;
+    }
+
+    // A side street when no open lot is left on the streets there are.
+    if let (true, Some((units, wage)), false) = (needs_street, rules.road, p.public_works_busy)
+        && let Some(area) = land.side_street()
     {
+        let (min, max) = (area.min(), area.max());
         let price = n.material_price_minor.unwrap_or(rules.price_minor);
-        let hospital = rules
-            .hospital
-            .filter(|&(_, needed)| n.milestones.len() >= needed)
-            .map(|(terms, _)| (Service::Hospital, terms));
-        let affordable = hospital
-            .into_iter()
-            .chain(rules.clinic.map(|terms| (Service::Clinic, terms)))
-            .find(|(_, t)| {
-                let build = u64::from(t.material_units)
-                    .saturating_mul(price)
-                    .saturating_add(t.wage_minor);
-                let carry = (pb.obligations_due_minor + t.staff_minor).saturating_mul(KEEP_MONTHS);
-                cash >= build.saturating_add(carry)
-            });
-        if let Some((service, _)) = affordable
-            && let Some(cell) = home
-                .blocks
-                .iter()
-                .filter(|b| !taken.contains(&b.0.coordinates()) && land.vacant(**b))
-                .find_map(|&(min, max)| cells(min, max).find(|&c| land.reachable(c)))
-        {
-            out.push(Command::BuildService {
-                nation,
-                service,
-                cell,
-            });
+        let length = cells(min, max).count() as u64;
+        let cost = length * (u64::from(units) * price + wage);
+        let due = p.budget.map_or(0, |b| b.obligations_due_minor);
+        if cash >= cost.saturating_add(due.saturating_mul(LOW_COVER_MONTHS)) {
+            out.push(Command::BuildRoad { nation, min, max });
         }
     }
     out
-}
-
-/// Current land use and occupied cells of one nation, from its view.
-struct Land<'a> {
-    opening: &'a simulation::LandUse,
-    rows: &'a [LandRow],
-    occupied: BTreeSet<(u32, u32)>,
-}
-
-impl<'a> Land<'a> {
-    fn new(rules: &'a Static, view: &'a View, nation: NationId) -> Self {
-        Self {
-            opening: &rules.opening,
-            rows: &view.land,
-            occupied: view
-                .structures
-                .iter()
-                .filter(|s| s.owner == nation)
-                .map(|s| s.cell.coordinates())
-                .collect(),
-        }
-    }
-
-    fn at(&self, cell: Cell) -> CellUse {
-        let (x, z) = cell.coordinates();
-        self.rows
-            .binary_search_by_key(&z, |r| r.z)
-            .ok()
-            .and_then(|i| {
-                self.rows[i]
-                    .runs
-                    .iter()
-                    .find(|r| (r.x..r.x + r.len).contains(&x))
-            })
-            .map_or_else(|| self.opening.at(cell), |r| r.kind)
-    }
-
-    /// Unzoned and unbuilt throughout. Opening structures were excluded statically.
-    fn vacant(&self, (min, max): (Cell, Cell)) -> bool {
-        cells(min, max)
-            .all(|c| self.at(c) == CellUse::Unzoned && !self.occupied.contains(&c.coordinates()))
-    }
-
-    fn reachable(&self, cell: Cell) -> bool {
-        cell.neighbours().any(|c| self.at(c) == CellUse::Road)
-    }
 }

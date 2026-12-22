@@ -1,4 +1,4 @@
-use crate::{Escrow, Nation, Simulation, developer::Site, economy::Funding};
+use crate::{Escrow, HousingType, Nation, Simulation, developer::Site, economy::Funding};
 use game_core::{
     NationId, Tick,
     commands::{ActorId, Fact, Rejection, RequestId},
@@ -26,6 +26,7 @@ pub(super) struct HousingPlan {
     pub margin_minor: u64,
     funding: Funding,
     finish_at: Tick,
+    building: HousingType,
 }
 
 impl crate::Scenario {
@@ -97,34 +98,35 @@ impl Simulation {
         // Demand comes first, so a missing site means demand without land.
         let site = site.ok_or(Rejection::NoEligibleSite)?;
         self.scenario.check_site(i, n, site.cell)?;
+        // Land value decides what stands on the lot and what each home fetches.
+        let value = self.scenario.land_value(i, n, site.cell).value_ppm;
+        let building = rules.type_at(value);
         // A funded project may draw workers away from regular jobs when the rules allow it.
         let free = if rules.hires_from_jobs {
             n.workers - n.employment().construction
         } else {
             n.employment().available
         };
-        if free < rules.workers {
+        if free < building.workers {
             return Err(Rejection::InsufficientWorkers);
         }
         n.housing_slots
-            .checked_add(rules.slots)
+            .checked_add(building.slots)
             .ok_or(Rejection::Overflow)?;
-        let quote = self.quote_material(i, rules.material_units)?;
-        let funding = Funding::plan(n, rules, quote)?;
-        // Land value scales what each home is expected to fetch.
-        let value = self.scenario.land_value(i, n, site.cell).value_ppm;
-        let expected = (u128::from(demand.min(rules.slots))
-            * u128::from(rules.expected_per_slot_minor)
+        let quote = self.quote_material(i, building.material_units)?;
+        let funding = Funding::plan(n, rules, &building, quote)?;
+        let expected = (u128::from(demand.min(building.slots))
+            * u128::from(building.expected_per_slot_minor)
             * u128::from(value)
             / 1_000_000)
             .min(u64::MAX.into()) as u64;
         let margin_minor = expected
             .checked_sub(funding.total)
-            .and_then(|m| m.checked_sub(site.risk_minor))
-            .filter(|m| *m >= rules.minimum_margin_minor)
+            .and_then(|m| m.checked_sub(rules.share(site.risk_minor, building.slots)))
+            .filter(|m| *m >= rules.share(rules.minimum_margin_minor, building.slots))
             .ok_or(Rejection::BelowMargin)?;
         let finish_at = start
-            .checked_add(rules.duration_ticks)
+            .checked_add(building.duration_ticks)
             .ok_or(Rejection::Overflow)?;
         finish_at
             .checked_add(rules.cooldown_ticks)
@@ -134,6 +136,7 @@ impl Simulation {
             margin_minor,
             funding,
             finish_at,
+            building,
         })
     }
 
@@ -147,20 +150,18 @@ impl Simulation {
         let i = self.developer_slot(id.actor, nation)?;
         let site = self.current_site(i).filter(|s| s.cell == cell);
         let HousingPlan {
-            funding, finish_at, ..
+            funding,
+            finish_at,
+            building,
+            ..
         } = self.housing_plan(i, tick, site.as_ref())?;
-        let rules = self
-            .scenario
-            .housing
-            .as_ref()
-            .ok_or(Rejection::Unauthorized)?;
         let project = Project {
             id,
             cell,
             started_at: tick,
             finish_at,
-            slots: rules.slots,
-            workers: rules.workers,
+            slots: building.slots,
+            workers: building.workers,
             escrow: funding.escrow,
             fee_minor: funding.fee,
             materials_minor: funding.materials,

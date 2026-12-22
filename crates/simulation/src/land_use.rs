@@ -150,8 +150,21 @@ pub(crate) fn zone_index(kind: CellUse) -> Option<usize> {
 }
 
 impl ZoningRules {
-    /// The gaps between town blocks become roads. Listed rectangles become
-    /// residential except where a road already runs.
+    /// Whether an opening rectangle of `nation` covers the cell.
+    pub fn zones_at_opening(&self, nation: NationId, cell: Cell) -> bool {
+        let (x, z) = cell.coordinates();
+        [&self.residential, &self.commercial, &self.industrial]
+            .into_iter()
+            .flatten()
+            .any(|zone| {
+                zone.nation_id == nation.get()
+                    && (zone.min[0]..zone.end[0]).contains(&x)
+                    && (zone.min[1]..zone.end[1]).contains(&z)
+            })
+    }
+
+    /// Town streets and the gaps between town blocks become roads. Listed
+    /// rectangles take their zone except where a road already runs.
     pub fn validate(
         &mut self,
         nations: &[Nation; 4],
@@ -169,7 +182,7 @@ impl ZoningRules {
         }
         let mut opening = LandUse::default();
         for (i, town) in towns.iter().enumerate() {
-            for cell in town.gaps() {
+            for cell in town.streets() {
                 if map.land(cell)
                     == (Land {
                         owner: nations[i].id,

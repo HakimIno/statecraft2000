@@ -3,7 +3,7 @@ use game_core::{
     commands::{ActorId, Command, Fact, Rejection, Request, Work, Zone},
     grid::{Cell, CellUse},
 };
-use simulation::{DeveloperDecision, Simulation, Snapshot, TERM_SCENARIO};
+use simulation::{DeveloperDecision, GRID_SCENARIO, Simulation, Snapshot};
 
 fn cell(x: u32, z: u32) -> Cell {
     Cell::new(x, z).unwrap()
@@ -58,7 +58,7 @@ fn run_to(sim: &mut Simulation, tick: u64) {
 }
 
 fn lowered() -> Simulation {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     order(
         &mut sim,
         governor(),
@@ -82,13 +82,13 @@ fn usable(s: &Snapshot) -> Vec<(u32, u32)> {
 
 #[test]
 fn the_opening_plan_turns_town_gaps_into_roads_and_zones_one_block() {
-    let s = Simulation::from_toml(TERM_SCENARIO, None)
+    let s = Simulation::from_toml(GRID_SCENARIO, None)
         .unwrap()
         .snapshot();
     let view = s.world_view();
     let town = s.town(home()).unwrap();
-    assert!(town.gaps().all(|c| s.land_use().at(c) == CellUse::Road));
-    assert_eq!(town.gaps().count(), 8 * 40 + 8 * 40 - 8 * 8);
+    assert!(town.streets().all(|c| s.land_use().at(c) == CellUse::Road));
+    assert_eq!(town.streets().count(), 8 * 40 + 8 * 40 - 8 * 8);
     // A residential block of 4 × 4 lots: the 12 edge lots touch a road.
     let lots = usable(&s);
     assert_eq!(lots.len(), 12, "{lots:?}");
@@ -122,7 +122,7 @@ fn developers_build_only_on_reachable_zoned_lots_and_stop_when_they_run_out() {
         Some(DeveloperDecision::Wait(Rejection::NoEligibleSite))
     );
     // The first site is the usable lot nearest the town centre, then row-major.
-    let opening = Simulation::from_toml(TERM_SCENARIO, None)
+    let opening = Simulation::from_toml(GRID_SCENARIO, None)
         .unwrap()
         .snapshot();
     let (cx, cz) = opening.town(home()).unwrap().centre();
@@ -210,7 +210,7 @@ fn a_new_road_opens_a_zoned_area_that_no_road_reached() {
 
 #[test]
 fn refused_map_commands_change_nothing() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     run_to(&mut sim, 5);
     let foreign = Command::BuildRoad {
         nation: home(),
@@ -275,7 +275,7 @@ fn map_changes_replay_from_a_checkpoint_and_tampering_is_detected() {
     let saved = sim.checkpoint().unwrap();
     let json = serde_json::to_string(&saved).unwrap();
     assert!(json.contains("\"land\""));
-    let mut resumed = Simulation::from_checkpoint(TERM_SCENARIO, &saved).unwrap();
+    let mut resumed = Simulation::from_checkpoint(GRID_SCENARIO, &saved).unwrap();
     run_to(&mut sim, 6_000);
     run_to(&mut resumed, 6_000);
     assert_eq!(resumed.snapshot(), sim.snapshot());
@@ -287,7 +287,7 @@ fn map_changes_replay_from_a_checkpoint_and_tampering_is_detected() {
 
     let tampered = json.replacen("\"Road\"", "\"Residential\"", 1);
     let forged: simulation::Checkpoint = serde_json::from_str(&tampered).unwrap();
-    assert!(Simulation::from_checkpoint(TERM_SCENARIO, &forged).is_err());
+    assert!(Simulation::from_checkpoint(GRID_SCENARIO, &forged).is_err());
 
     // Without map changes the field is omitted, so earlier saves still load.
     let plain = Simulation::new(42).checkpoint().unwrap();
@@ -296,16 +296,16 @@ fn map_changes_replay_from_a_checkpoint_and_tampering_is_detected() {
 
 #[test]
 fn invalid_zoning_definitions_fail_at_load_time() {
-    let with_area = TERM_SCENARIO.replacen(
+    let with_area = GRID_SCENARIO.replacen(
         "actor = 201\n",
         "actor = 201\nsite_area = { min = [40, 60], end = [140, 160], risk_minor = 1000 }\n",
         1,
     );
-    let foreign = TERM_SCENARIO.replacen("min = [575, 100]", "min = [475, 100]", 1);
-    let free = TERM_SCENARIO.replacen("zone_minor = 5000", "zone_minor = 0", 1);
-    let start = TERM_SCENARIO.find("[town]").unwrap();
-    let end = TERM_SCENARIO.find("# Every 30 days").unwrap();
-    let mut no_town = TERM_SCENARIO.to_string();
+    let foreign = GRID_SCENARIO.replacen("min = [575, 100]", "min = [475, 100]", 1);
+    let free = GRID_SCENARIO.replacen("zone_minor = 5000", "zone_minor = 0", 1);
+    let start = GRID_SCENARIO.find("[town]").unwrap();
+    let end = GRID_SCENARIO.find("# Every 30 days").unwrap();
+    let mut no_town = GRID_SCENARIO.to_string();
     no_town.replace_range(start..end, "");
     for (text, reason) in [
         (with_area, "cannot list sites"),

@@ -76,7 +76,12 @@ developers build on the best land first. V shows a land value map.
 [milestones](systems/goals.md) unlock a hospital and a relocation grant.
 Households move to the nation that lives best, so a neglected nation loses
 people to its rivals. The panel shows goals and compares every nation, and the
-map draws who moved where. Views are at protocol 12 and saves at ruleset 3.
+map draws who moved where. Views are at protocol 12.
+**Step 21 (real towns) is awaiting review.** Each nation of `term_2000.toml` opens
+with a [drawn town and villages](adr/0029-drawn-towns.md) on winding roads, and
+land value decides whether houses, rows, apartments or towers are built. AI
+governors add side streets. The client draws curved roads and small houses with
+gardens. Saves are at ruleset 4.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

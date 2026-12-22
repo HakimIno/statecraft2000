@@ -22,7 +22,9 @@ submits a gameplay command or emits a gameplay event.
   Ruleset 2 stores lists of housing and workplace projects
   ([ADR 0024](../adr/0024-growth-loop.md)). Ruleset 3 adds milestones, the
   relocation grant and a year of moves between nations
-  ([ADR 0027](../adr/0027-goals-and-rivals.md)). Older saves are refused.
+  ([ADR 0027](../adr/0027-goals-and-rivals.md)). Ruleset 4 marks homes sized
+  by land value and drawn towns ([ADR 0029](../adr/0029-drawn-towns.md)); the
+  file format is the same. Older saves are refused.
 
 ## Restoring
 

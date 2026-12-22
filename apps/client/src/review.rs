@@ -62,6 +62,16 @@ impl Review {
         }
     }
 
+    /// Show or hide zone tints. Returns whether the scene was rebuilt.
+    pub fn set_zones(&mut self, on: bool) -> bool {
+        let changed = on != self.land.zones;
+        if changed {
+            self.land.zones = on;
+            self.rebuild();
+        }
+        changed
+    }
+
     pub fn set_plan(&mut self, plan: Option<Area>) {
         if plan != self.plan {
             self.plan = plan;
@@ -379,7 +389,8 @@ mod tests {
         overview.settle();
         review.set_view(ViewParams::from_camera(&overview));
         assert_eq!(review.params().chunks.len(), 625);
-        // About one land box per chunk plus one box per structure: no box per cell.
+        // About one land box per chunk, one per road cell and up to two per
+        // structure: nothing per open cell.
         let snapshot = review.snapshot();
         let structures: usize = snapshot
             .nations()
@@ -387,8 +398,12 @@ mod tests {
             .map(|&n| snapshot.town(n).unwrap().len() + 1)
             .sum();
         assert!(structures > 1_900);
+        let roads = snapshot.nations().iter();
+        let roads: usize = roads
+            .map(|&n| snapshot.town(n).unwrap().streets().count())
+            .sum();
         assert!(
-            review.scene().instances.len() < 1_300 + structures,
+            review.scene().instances.len() < 1_300 + roads + 2 * structures,
             "{}",
             review.scene().instances.len()
         );

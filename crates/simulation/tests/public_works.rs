@@ -3,7 +3,7 @@ use game_core::{
     commands::{ActorId, Command, Fact, Rejection, Request, Service, Work, Zone},
     grid::{Cell, CellUse},
 };
-use simulation::{BUDGET_INTERVAL, Simulation, Snapshot, StructureState, TERM_SCENARIO};
+use simulation::{BUDGET_INTERVAL, GRID_SCENARIO, Simulation, Snapshot, StructureState};
 
 fn cell(x: u32, z: u32) -> Cell {
     Cell::new(x, z).unwrap()
@@ -81,7 +81,7 @@ const SITE: (u32, u32) = (71, 120);
 
 #[test]
 fn a_clinic_is_funded_built_staffed_and_serves_residents() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let opening = money(&sim.snapshot());
     let before = sim.snapshot().nation(home()).unwrap().clone();
     let c = order(&mut sim, clinic(SITE.0, SITE.1));
@@ -159,8 +159,8 @@ fn a_clinic_is_funded_built_staffed_and_serves_residents() {
 
 #[test]
 fn clinics_lower_deaths_and_stop_serving_in_a_crisis() {
-    let mut plain = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
-    let mut served = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut plain = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
+    let mut served = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     order(&mut served, clinic(SITE.0, SITE.1));
     let end = 3653 * 3;
     run_to(&mut plain, end);
@@ -186,7 +186,7 @@ fn clinics_lower_deaths_and_stop_serving_in_a_crisis() {
 
 #[test]
 fn clinic_sites_must_be_vacant_reachable_and_owned() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let road = order(
         &mut sim,
         Command::BuildRoad {
@@ -250,9 +250,9 @@ fn clinic_sites_must_be_vacant_reachable_and_owned() {
 
 #[test]
 fn the_developer_never_builds_on_a_clinic_lot() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     // The zoned block's nearest lot to the town, taken by a clinic.
-    let mut probe = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut probe = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     order(
         &mut probe,
         Command::SetPermitFee {
@@ -290,13 +290,13 @@ fn the_developer_never_builds_on_a_clinic_lot() {
 
 #[test]
 fn public_works_replay_from_a_checkpoint() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     order(&mut sim, clinic(SITE.0, SITE.1));
     run_to(&mut sim, 1_000);
     let saved = sim.checkpoint().unwrap();
     let json = serde_json::to_string(&saved).unwrap();
     assert!(json.contains("\"public_project\""));
-    let mut resumed = Simulation::from_checkpoint(TERM_SCENARIO, &saved).unwrap();
+    let mut resumed = Simulation::from_checkpoint(GRID_SCENARIO, &saved).unwrap();
     run_to(&mut sim, 2_500);
     run_to(&mut resumed, 2_500);
     assert_eq!(resumed.snapshot(), sim.snapshot());
@@ -305,7 +305,7 @@ fn public_works_replay_from_a_checkpoint() {
     assert!(json.contains("\"clinics\""));
     let tampered = json.replacen("\"capacity\":3000", "\"capacity\":30000", 1);
     let forged: simulation::Checkpoint = serde_json::from_str(&tampered).unwrap();
-    assert!(Simulation::from_checkpoint(TERM_SCENARIO, &forged).is_err());
+    assert!(Simulation::from_checkpoint(GRID_SCENARIO, &forged).is_err());
 }
 
 #[test]
@@ -324,13 +324,13 @@ fn invalid_public_works_fail_at_load_time() {
         ),
     ];
     for (from, to, expect) in cases {
-        let text = TERM_SCENARIO.replacen(from, to, 1);
+        let text = GRID_SCENARIO.replacen(from, to, 1);
         let err = Simulation::from_toml(&text, None).err().unwrap();
         assert!(err.contains(expect), "{err}");
     }
-    let start = TERM_SCENARIO.find("# Developers build only").unwrap();
-    let end = TERM_SCENARIO.find("# Opening homes").unwrap();
-    let mut without_zoning = TERM_SCENARIO.to_string();
+    let start = GRID_SCENARIO.find("# Developers build only").unwrap();
+    let end = GRID_SCENARIO.find("# Opening homes").unwrap();
+    let mut without_zoning = GRID_SCENARIO.to_string();
     without_zoning.replace_range(start..end, "");
     let err = Simulation::from_toml(&without_zoning, None).err().unwrap();
     assert!(err.contains("requires"), "{err}");

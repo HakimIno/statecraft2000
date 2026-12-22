@@ -5,7 +5,7 @@ use game_core::{
     commands::{ActorId, Command, Request, Sector},
     grid::{Cell, CellUse},
 };
-use simulation::{Simulation, Snapshot, TERM_SCENARIO};
+use simulation::{GRID_SCENARIO, Simulation, Snapshot};
 
 fn cell(x: u32, z: u32) -> Cell {
     Cell::new(x, z).unwrap()
@@ -32,7 +32,7 @@ fn run_to(sim: &mut Simulation, tick: u64) {
 }
 
 fn without_land_value() -> String {
-    let mut text = TERM_SCENARIO.to_string();
+    let mut text = GRID_SCENARIO.to_string();
     let start = text.find("# Homes are worth more").unwrap();
     let end = text.find("# Every 30 days").unwrap();
     text.replace_range(start..end, "");
@@ -53,7 +53,7 @@ fn eligible(s: &Snapshot) -> Vec<Cell> {
 
 #[test]
 fn value_rises_with_jobs_within_reach() {
-    let s = Simulation::from_toml(TERM_SCENARIO, None)
+    let s = Simulation::from_toml(GRID_SCENARIO, None)
         .unwrap()
         .snapshot();
     let rules = s.land_value_rules().unwrap();
@@ -75,9 +75,42 @@ fn value_rises_with_jobs_within_reach() {
     assert!(plain.land_value(cell(80, 100)).is_none());
 }
 
+/// With `jobs_full_ppm` a growing nation needs more jobs nearby for the whole
+/// bonus, so new jobs elsewhere make a lot cheaper instead of dearer.
+#[test]
+fn the_jobs_bonus_can_follow_the_share_of_all_jobs() {
+    let share = "jobs_for_full = 6000\njobs_full_ppm = 900000";
+    let text = GRID_SCENARIO.replacen("jobs_for_full = 6000", share, 1);
+    let mut plain = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
+    let mut shared = Simulation::from_toml(&text, None).unwrap();
+    let edge = cell(80, 150);
+    let before = shared.snapshot();
+    let bonus = |s: &Snapshot| {
+        let v = s.land_value(edge).unwrap();
+        assert!(!v.clinic && !v.industry);
+        (v.jobs, v.value_ppm - s.land_value_rules().unwrap().base_ppm)
+    };
+    for sim in [&mut plain, &mut shared] {
+        run_to(sim, 3 * 3653);
+    }
+    let after = shared.snapshot();
+    let rules = after.land_value_rules().unwrap();
+    for s in [&before, &after] {
+        let total = u64::from(s.nation(home()).unwrap().jobs);
+        let full = (total * 900_000 / 1_000_000).max(6_000);
+        let (jobs, ppm) = bonus(s);
+        assert_eq!(ppm, rules.jobs_ppm * u64::from(jobs).min(full) / full);
+    }
+    assert!(after.nation(home()).unwrap().jobs > before.nation(home()).unwrap().jobs);
+    // Without the share the same jobs nearby are worth more.
+    let (jobs, ppm) = bonus(&plain.snapshot());
+    assert_eq!(ppm, rules.jobs_ppm * u64::from(jobs.min(6_000)) / 6_000);
+    assert!(bonus(&after).1 * u64::from(jobs) < ppm * u64::from(bonus(&after).0));
+}
+
 #[test]
 fn a_clinic_adds_its_bonus_within_its_radius() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let (near, far) = (cell(75, 100), cell(71, 150));
     let before = sim.snapshot();
     order(
@@ -104,7 +137,7 @@ fn a_clinic_adds_its_bonus_within_its_radius() {
 
 #[test]
 fn industry_next_door_takes_off_its_penalty() {
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
+    let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     run_to(&mut sim, 3 * 3653);
     let s = sim.snapshot();
     let rules = s.land_value_rules().unwrap();
@@ -162,8 +195,8 @@ fn industry_next_door_takes_off_its_penalty() {
 fn the_developer_starts_on_the_most_valuable_lot() {
     // Raise the cap above the jobs near the centre, so lots in the opening
     // block differ.
-    let text = TERM_SCENARIO.replacen("jobs_for_full = 6000", "jobs_for_full = 7000", 1);
-    assert_ne!(text, TERM_SCENARIO);
+    let text = GRID_SCENARIO.replacen("jobs_for_full = 6000", "jobs_for_full = 7000", 1);
+    assert_ne!(text, GRID_SCENARIO);
     let mut sim = Simulation::from_toml(&text, None).unwrap();
     let s = sim.snapshot();
     let lots = eligible(&s);
@@ -192,7 +225,7 @@ fn good_land_pays_a_fee_that_stalls_ordinary_land() {
         fee_minor: 22_000,
     };
     let mut sims = [
-        Simulation::from_toml(TERM_SCENARIO, None).unwrap(),
+        Simulation::from_toml(GRID_SCENARIO, None).unwrap(),
         Simulation::from_toml(&without_land_value(), None).unwrap(),
     ];
     let mut started = [0; 2];
@@ -213,12 +246,16 @@ fn invalid_land_value_rules_fail_at_load() {
         ("jobs_radius_cells = 60", "jobs_radius_cells = 0"),
         ("clinic_radius_cells = 25", "clinic_radius_cells = 121"),
         ("jobs_for_full = 6000", "jobs_for_full = 0"),
+        (
+            "jobs_for_full = 6000",
+            "jobs_for_full = 6000\njobs_full_ppm = 1000001",
+        ),
         ("industry_ppm = 250000", "industry_ppm = 900000"),
         ("jobs_ppm = 300000", "jobs_ppm = 3300000"),
     ];
     for (from, to) in cases {
-        let text = TERM_SCENARIO.replacen(from, to, 1);
-        assert_ne!(text, TERM_SCENARIO, "{from}");
+        let text = GRID_SCENARIO.replacen(from, to, 1);
+        assert_ne!(text, GRID_SCENARIO, "{from}");
         let err = Simulation::from_toml(&text, None).err().unwrap();
         assert!(err.contains("land_value"), "{to}: {err}");
     }

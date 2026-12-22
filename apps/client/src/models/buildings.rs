@@ -7,8 +7,8 @@ use std::f32::consts::FRAC_PI_2;
 pub(super) type Finish = (u32, f32);
 /// Tinted like the kit walls but with modelled windows on all sides.
 pub(super) const PLASTER: f32 = 3.;
-const ACCENT: f32 = 4.;
-const ROOF: f32 = 5.;
+pub(super) const ACCENT: f32 = 4.;
+pub(super) const ROOF: f32 = 5.;
 pub(super) const STUCCO: f32 = 6.;
 /// Concrete detail in the finish's own colour, the same on every lot.
 pub(super) const PAINTED: f32 = 8.;

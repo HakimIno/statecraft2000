@@ -256,6 +256,16 @@ fn debug_overlay_counts_shadow_passes_at_street_scale() {
     // The sky and six colour batches, plus three box casters. The isolated
     // parcel has no models. The town has all opening styles and their casters.
     assert_eq!(draws(&camera), 10);
+    let snapshot = Simulation::from_toml(simulation::TERM_SCENARIO, None)
+        .unwrap()
+        .snapshot();
+    let mut land = LandCache::default();
+    let mut draws = |camera: &Camera| {
+        let params = ViewParams::from_camera(camera);
+        let scene = scene::build(&snapshot, &mut land, &params, None);
+        let (_, batches) = render::gpu_instances(&scene, &Palette::placeholder());
+        batches.draw_calls(camera)
+    };
     camera = Camera::new(
         crate::focus_point(Cell::new(88, 93).unwrap()),
         75.,

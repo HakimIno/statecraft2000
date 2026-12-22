@@ -5,6 +5,7 @@ use crate::camera::Vec3;
 use std::sync::LazyLock;
 
 mod buildings;
+mod homes;
 mod kit;
 mod services;
 
@@ -28,10 +29,21 @@ pub enum Model {
     Factory,
     Clinic,
     Hospital,
+    /// Houses for one or two households.
+    Cottage,
+    Bungalow,
+    Pair,
+    /// Rows as wide as the lot, for a few households.
+    Terrace,
+    TownHouses,
+    /// A small shop with a home above it.
+    Shop,
+    /// Fourteen floors, for the dearest land.
+    Tower,
 }
 
 impl Model {
-    pub const ALL: [Model; 14] = [
+    pub const ALL: [Model; 21] = [
         Self::LowRise,
         Self::MidRise,
         Self::Villas,
@@ -46,23 +58,37 @@ impl Model {
         Self::Factory,
         Self::Clinic,
         Self::Hospital,
+        Self::Cottage,
+        Self::Bungalow,
+        Self::Pair,
+        Self::Terrace,
+        Self::TownHouses,
+        Self::Shop,
+        Self::Tower,
     ];
 
-    /// Mix styles within each height band, including new five-floor projects.
-    pub fn home(floors: u64, cell: game_core::grid::Cell) -> Self {
+    /// The building for this many households. Styles of one size mix along a
+    /// street.
+    pub fn home(slots: u32, cell: game_core::grid::Cell) -> Self {
         let (x, z) = cell.coordinates();
         let hash = x.wrapping_mul(0x9e3779b9) ^ z.wrapping_mul(0x85ebca6b);
-        let variant = (hash >> 8) % 4;
-        match (floors <= 5, variant) {
-            (true, 0) => Self::LowRise,
-            (true, 1) => Self::Mansard,
-            (true, 2) => Self::Garden,
-            (true, _) => Self::Villas,
-            (false, 0) => Self::MidRise,
-            (false, 1) => Self::Crescent,
-            (false, 2) => Self::TwinTower,
-            (false, _) => Self::Lofts,
-        }
+        let styles: &[Self] = match slots {
+            0..=1 => &[Self::Cottage, Self::Bungalow],
+            2 => &[Self::Pair],
+            3..=7 => &[Self::Terrace, Self::TownHouses],
+            8..=14 => &[Self::LowRise, Self::Mansard, Self::Garden, Self::Villas],
+            15..=29 => &[Self::MidRise, Self::Crescent, Self::TwinTower, Self::Lofts],
+            _ => &[Self::Tower],
+        };
+        styles[(hash >> 8) as usize % styles.len()]
+    }
+
+    /// Homes on a lawn. Everything else stands on paving.
+    pub fn has_garden(self) -> bool {
+        matches!(
+            self,
+            Self::Cottage | Self::Bungalow | Self::Pair | Self::Terrace | Self::Villas
+        )
     }
 
     fn load(self) -> Result<ModelMesh, String> {
@@ -85,20 +111,50 @@ impl Model {
             Self::Factory => services::factory(),
             Self::Clinic => services::clinic(),
             Self::Hospital => services::hospital(),
+            Self::Cottage => homes::cottage(),
+            Self::Bungalow => homes::bungalow(),
+            Self::Pair => homes::pair(),
+            Self::Terrace => homes::terrace(),
+            Self::TownHouses => homes::town_houses(),
+            Self::Shop => homes::shop(),
+            Self::Tower => homes::tower(),
         }
     }
 
-    /// Styles the opening towns show. Works, clinics and hospitals come later.
+    /// Styles the opening towns show. Works, clinics and hospitals come later,
+    /// like the homes only developers build.
     #[cfg(test)]
     pub fn opening() -> impl Iterator<Item = Model> {
-        Self::ALL
-            .into_iter()
-            .filter(|m| !matches!(m, Self::Factory | Self::Clinic | Self::Hospital))
+        Self::ALL.into_iter().filter(|m| {
+            !matches!(
+                m,
+                Self::Factory | Self::Clinic | Self::Hospital | Self::Pair | Self::Tower
+            )
+        })
+    }
+
+    /// Height of the eaves under a pitched roof, in metres.
+    pub fn eaves(self) -> Option<f32> {
+        match self {
+            Self::Bungalow => Some(3.2),
+            Self::Cottage | Self::Pair => Some(5.6),
+            Self::Terrace => Some(6.),
+            _ => None,
+        }
     }
 
     /// Boxes that stand for the model from afar, as centres and half extents in
-    /// model space. Together they reach the model's bounds in height.
+    /// model space. Together they reach the model's bounds in height. The
+    /// second box of a model with eaves is its roof.
     pub fn massing(self, half: Vec3) -> [Option<(Vec3, Vec3)>; 2] {
+        if let Some(eaves) = self.eaves() {
+            let [w, h, d] = half;
+            let rise = h - eaves * 0.5;
+            return [
+                Some(([0., eaves * 0.5 - h, 0.], [w * 0.85, eaves * 0.5, d * 0.7])),
+                Some(([0., h - rise, 0.], [w * 0.72, rise, d * 0.38])),
+            ];
+        }
         let blocks = match self {
             Self::Factory => services::FACTORY_MASSING,
             Self::Clinic => services::CLINIC_MASSING,
@@ -121,6 +177,7 @@ pub struct Facing(pub u8);
 
 impl Facing {
     pub const SOUTH: Facing = Facing(0);
+    #[cfg(test)]
     pub const EAST: Facing = Facing(1);
 
     /// Rotate a model-space offset into world space, as `turn` in WGSL does.
@@ -407,9 +464,17 @@ mod tests {
                 let [x, _, z] = Facing(facing).extents(mesh.half);
                 assert!(x <= 8.0 && z <= 8.0, "{model:?} leaves its 16 m lot");
             }
-            let min_height = if model == Model::Arcade {
+            let min_height = if matches!(model, Model::Arcade | Model::Shop | Model::Bungalow) {
                 6.
-            } else if matches!(model, Model::Villas | Model::Clinic) {
+            } else if matches!(
+                model,
+                Model::Villas
+                    | Model::Clinic
+                    | Model::Cottage
+                    | Model::Pair
+                    | Model::Terrace
+                    | Model::TownHouses
+            ) {
                 9.
             } else {
                 12.
@@ -448,22 +513,27 @@ mod tests {
     }
 
     #[test]
-    fn each_height_band_mixes_styles_within_the_same_block() {
+    fn each_size_of_home_has_its_own_mix_of_styles() {
         use game_core::grid::Cell;
         use std::collections::BTreeSet;
-        let styles = |floors| {
+        let styles = |slots| {
             (75..79)
-                .flat_map(|x| {
-                    (100..104).map(move |z| Model::home(floors, Cell::new(x, z).unwrap()))
-                })
+                .flat_map(|x| (100..104).map(move |z| Model::home(slots, Cell::new(x, z).unwrap())))
                 .collect::<BTreeSet<_>>()
         };
+        assert_eq!(styles(1), BTreeSet::from([Model::Cottage, Model::Bungalow]));
+        assert_eq!(styles(2), BTreeSet::from([Model::Pair]));
         assert_eq!(
-            styles(5),
+            styles(4),
+            BTreeSet::from([Model::Terrace, Model::TownHouses])
+        );
+        assert_eq!(styles(40), BTreeSet::from([Model::Tower]));
+        assert_eq!(
+            styles(10),
             BTreeSet::from([Model::LowRise, Model::Villas, Model::Garden, Model::Mansard])
         );
         assert_eq!(
-            styles(6),
+            styles(20),
             BTreeSet::from([
                 Model::MidRise,
                 Model::Crescent,

@@ -24,8 +24,25 @@ assigned territory. Lists may be empty. Check buildability at proposal time.
 Project quantities, duration, cooldown, wage, expected proceeds per slot and
 minimum margin are positive. Reject overflowing costs or gross estimates.
 
-The optional `[town]` table places the [opening city](../systems/world.md#opening-city).
-It sets positive `home_slots`, `workplace_jobs` and `block_cells`, and one
+In `[housing]`, the optional `[[housing.types]]` list gives the buildings that
+[land value](../systems/construction.md#employment-and-investment) calls for. It
+needs `[land_value]`. Each entry has `min_value_ppm`, `slots`, `material_units`,
+`workers`, `duration_ticks` and `expected_per_slot_minor`. The first minimum is
+zero and they rise along the list. Quantities are positive and their products
+must not overflow.
+
+The optional `[town]` table places the [opening city](../systems/world.md#opening-city),
+from either districts or plans.
+
+`[[town.plans]]` gives one drawn plan per nation: `nation_id`, `streets` and
+`places`. A street is a list of `[x, z]` corner cells on the nation's buildable
+land, with at most 4,096 street cells per nation. A place has a `centre`, `homes`
+as `[households, buildings]` and `works` as `[jobs, buildings]`, each with
+positive sizes listed largest first. The first place is the town and its centre is the
+nation's. All places together must hold exactly the nation's `housing_slots` and
+`jobs` and fit beside the streets.
+
+A block grid sets positive `home_slots`, `workplace_jobs` and `block_cells`, and one
 `[[town.districts]]` rectangle per nation. Each nation's `housing_slots` and
 `jobs` must be multiples of the unit sizes, and its district must hold that
 many owned, buildable lots. A developer site cannot be an opening lot.
@@ -97,7 +114,8 @@ then bounded at the maximum price. See [prices and trade](../systems/business.md
 The optional `[land_value]` table needs `[zoning]` and `[housing]`. It gives
 `base_ppm`, `jobs_ppm`, `clinic_ppm` and `industry_ppm`; `jobs_radius_cells`,
 `clinic_radius_cells` and `industry_radius_cells` from 1 to 120; and a
-positive `jobs_for_full`. Base plus both bonuses is at most 4,000,000, and the
+positive `jobs_for_full`. `jobs_full_ppm`, zero by default, is at most
+1,000,000. Base plus both bonuses is at most 4,000,000, and the
 industry penalty at most the base. See [land value](../systems/land-value.md).
 
 The optional `[zoning]` table enables [roads and zones](../systems/land-use.md).
@@ -105,7 +123,7 @@ It needs a `[town]` with structures for every nation and forbids developer
 `sites` and `site_area`. `road_cell_minor` and `zone_minor` are positive;
 `risk_minor` applies to every zoned parcel. Each `[[zoning.residential]]`
 entry gives a `nation_id` and an end-exclusive `min`/`end` rectangle wholly
-on that nation's land. Town gaps become road; the rectangles become
+on that nation's land. Drawn streets or town gaps become road; the rectangles become
 residential except where road runs.
 
 - Supply four unique positive 32-bit nation IDs. Input order is immaterial.

@@ -9,6 +9,16 @@ available. A project needs that many available workers, or with
 households minus completed slots, floored at zero. These counts reflect each
 commit immediately and are read at every economic evaluation.
 
+With a `[[housing.types]]` list the site's [land value](land-value.md) picks
+the building: the last type whose minimum the value reaches. It sets the homes,
+material, crew, duration and expected proceeds per home of that project. The
+`[housing]` keys describe the standard building. The permit fee, the site's risk
+and the minimum margin are quoted for it and scale with the number of homes, so
+a pair of houses pays a tenth of the fee of 20 apartments. Without the list
+every project is the standard building. `Snapshot::housing_at(cell)` reports
+what a lot calls for now. A project keeps the type it started with
+([ADR 0029](../adr/0029-drawn-towns.md)).
+
 Every 20 ticks a [developer](../../crates/simulation/src/developer.rs) compares
 its permitted sites with waiting. It may hold up to `max_projects` live
 projects, one by default, and proposes at most one per evaluation
@@ -56,6 +66,9 @@ nations settle in request ID order after commands and before economic decisions.
 records actual output at material plus labor cost. Its permit fee is a transfer
 to government. The building adds capacity once and keeps its site occupied.
 No new residents, rent, sale proceeds or recurring payroll are generated.
+
+[Town plan tests](../../crates/simulation/tests/town_plans.rs) check the size of
+projects by land value.
 
 The [scenario tests](../../crates/simulation/tests/housing.rs) compare two
 runs, reconcile every tick and verify that stale quotes, ineligible land,

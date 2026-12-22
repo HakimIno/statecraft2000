@@ -26,42 +26,55 @@ struct View {
     name: &'static str,
     cell: (u32, u32),
     half_height: f32,
-    /// The riverside town instead of the policy fixture.
-    town: bool,
+    /// Instead of the policy fixture.
+    scenario: Option<&'static str>,
 }
 
-const VIEWS: [View; 5] = [
+const VIEWS: [View; 7] = [
     View {
         name: "close-up",
         cell: (100, 100),
         half_height: 28.0,
-        town: false,
+        scenario: None,
     },
     View {
         name: "district",
         cell: (100, 100),
         half_height: 250.0,
-        town: false,
+        scenario: None,
     },
     View {
         name: "border 312",
         cell: (500, 500),
         half_height: 450.0,
-        town: false,
+        scenario: None,
     },
     View {
         name: "whole map",
         cell: (500, 500),
         // Replaced by the framing that fits all four corners.
         half_height: 0.0,
-        town: false,
+        scenario: None,
     },
     // The widest near-detail view over the densest opening town.
     View {
         name: "town",
         cell: (77, 477),
         half_height: 175.0,
-        town: true,
+        scenario: Some(crate::RIVERSIDE),
+    },
+    // The played term: the middle of nation 1's drawn town and all of it.
+    View {
+        name: "term centre",
+        cell: (86, 90),
+        half_height: 90.0,
+        scenario: Some(simulation::TERM_SCENARIO),
+    },
+    View {
+        name: "term town",
+        cell: (80, 98),
+        half_height: 420.0,
+        scenario: Some(simulation::TERM_SCENARIO),
     },
 ];
 
@@ -129,9 +142,9 @@ pub fn run(
     );
     for view in VIEWS {
         let cell = Cell::new(view.cell.0, view.cell.1).ok_or("view outside map")?;
-        let mut live = if view.town {
+        let mut live = if let Some(text) = view.scenario {
             Live::new(
-                || Simulation::from_toml(crate::RIVERSIDE, None).expect("bundled scenario"),
+                || Simulation::from_toml(text, None).expect("bundled scenario"),
                 None,
             )?
         } else {

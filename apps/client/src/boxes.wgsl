@@ -174,50 +174,103 @@ fn ground_at(p: vec2<f32>) -> f32 {
     return e + (1.-f.x)*(d-e) + (1.-f.y)*(b-e);
 }
 
-// Movers use kinds 40 to 55: four groups of four lanes. Groups are car
-// bodies, walkers, car cabins and walker heads. A lane is east, west,
-// south or north.
-fn is_mover(kind: u32) -> bool { return kind >= 40u && kind <= 55u; }
-fn mover_group(kind: u32) -> u32 { return (kind - 40u) / 4u; }
-fn is_walker(kind: u32) -> bool { return (mover_group(kind) & 1u) == 1u; }
+// The sides of a road cell: west, east, north, south.
+fn side(k: u32) -> vec2<f32> {
+    let s = select(-1., 1., (k & 1u) == 1u);
+    return select(vec2(s, 0.), vec2(0., s), k >= 2u);
+}
+
+struct Course {
+    at: vec2<f32>,  // metres from the cell centre
+    way: vec2<f32>, // unit direction of travel
+};
+
+// The middle line of a road from side `a` to side `b` at `t` in 0..1. It
+// crosses a side squarely, or at 45 degrees where the road slants, so it joins
+// the next cell without a corner. Matches `roads::Shape` and `roads::Hop`.
+fn course(a: vec2<f32>, b: vec2<f32>, slant_a: bool, slant_b: bool, t: f32) -> Course {
+    let turn = normalize(b - a);
+    let reach = select(4.4, 16./3., dot(a, b) < -0.5);
+    let p0 = a*8.;
+    let p3 = b*8.;
+    let p1 = p0 + reach*select(-a, turn, slant_a);
+    let p2 = p3 - reach*select(b, turn, slant_b);
+    let s = 1. - t;
+    return Course(s*s*s*p0 + 3.*s*s*t*p1 + 3.*s*t*t*p2 + t*t*t*p3,
+                  normalize(s*s*(p1-p0) + 2.*s*t*(p2-p1) + t*t*(p3-p2)));
+}
+
+// Movers use kinds 40 to 43 in the low byte: car bodies, walkers, car cabins
+// and walker heads. The high bits are a `roads::Hop`.
+fn is_mover(kind: u32) -> bool { return (kind & 255u) >= 40u && (kind & 255u) <= 43u; }
+fn is_walker(kind: u32) -> bool { return (kind & 1u) == 1u; }
 
 struct Mover {
-    shift: f32,   // metres along the lane from the cell centre
+    t: f32,       // the way through the cell, 0 to 1
     id: f32,      // stable index of the car or walker in its stream
     shown: bool,
 };
 
-// Cars and walkers flow along conveyor lanes shared by every cell on the
-// same line, so a mover crosses cells without a seam. Each cell draws the
-// one whose place falls inside it. Ambient only: no simulated trips.
+// Cars and walkers of a stream keep their distance and take the same time for
+// every cell. A cell's place in the stream delays it, so a mover leaves one
+// cell as it enters the next. Ambient only: no simulated trips.
 fn mover(v: VertexIn) -> Mover {
-    let lane = v.kind & 3u;
-    let along_x = lane < 2u;
-    let sign = select(-1., 1., (lane & 1u) == 0u);
-    let speed = select(select(9.5, 7.5, lane >= 2u), 1.3, is_walker(v.kind));
-    let along = select(v.center.z, v.center.x, along_x);
-    let across = select(v.center.x, v.center.z, along_x);
-    let start = floor(along / 16.) * 16.;
-    let gap = max(v.contact, 16.);
-    let stream = lane + select(0u, 4u, is_walker(v.kind));
-    let x = sign * g.forward.w * speed + hash(vec2(floor(across), f32(stream))) * gap;
-    let place = start + (x - start) - gap * floor((x - start) / gap);
-    return Mover(place - (start + 8.), round((x - place) / gap), place < start + 16.);
+    let hop = v.kind >> 8u;
+    let speed = select(8.5, 1.3, is_walker(v.kind));
+    let gap = max(v.contact, 16.) / 16.;
+    let stream = f32((hop >> 20u) & 15u) + select(0., 16., is_walker(v.kind));
+    let x = g.forward.w*speed/16. + hash(vec2(stream, 3.))*gap - f32((hop >> 8u) & 4095u);
+    let id = floor(x / gap);
+    let t = x - id*gap;
+    return Mover(t, id, t < 1.);
 }
 
-fn solid_position(v: VertexIn) -> vec3<f32> {
-    var p = v.center + v.position * v.half_size;
+struct Placed {
+    pos: vec3<f32>,
+    normal: vec3<f32>,
+};
+
+fn mover_position(v: VertexIn) -> Placed {
+    let m = mover(v);
+    let hop = v.kind >> 8u;
+    let c = course(side(hop & 3u), side((hop >> 2u) & 3u),
+                   (hop & 16u) != 0u, (hop & 32u) != 0u, m.t);
+    let right = vec2(-c.way.y, c.way.x);
+    // Where a stream begins or ends its movers grow and shrink out of sight.
+    let start = select(1., smoothstep(0., 0.4, m.t), (hop & 64u) != 0u);
+    let end = select(1., smoothstep(0., 0.4, 1. - m.t), (hop & 128u) != 0u);
+    let size = start * end;
+    let lane = select(1.95, 4.75, is_walker(v.kind));
+    let middle = v.center.xz + c.at + right*lane;
+    var local = v.position * v.half_size * size;
+    if (v.kind & 255u) == 42u { local.x -= 0.3*size; }
+    let xz = middle + c.way*local.x + right*local.z;
+    let y = ground_at(middle) + v.center.y*size + local.y;
+    let n = c.way*v.normal.x + right*v.normal.z;
+    let hidden = !m.shown || size < 0.05;
+    return Placed(select(vec3(xz.x, y, xz.y), vec3(v.center.x, -1e4, v.center.z), hidden),
+                  vec3(n.x, v.normal.y, n.y));
+}
+
+fn solid_position(v: VertexIn) -> Placed {
+    if is_mover(v.kind) { return mover_position(v); }
+    var q = v.position * v.half_size;
+    var n = v.normal;
     if v.kind >= 8u && v.kind <= 11u {
         let t = select(v.position.z,v.position.x,v.kind>=10u);
-        p.y += select(-0.8,0.8,(v.kind & 1u)==1u)*t;
+        q.y += select(-0.8,0.8,(v.kind & 1u)==1u)*t;
     }
-    if is_mover(v.kind) {
-        let m = mover(v);
-        if (v.kind & 3u) < 2u { p.x += m.shift; } else { p.z += m.shift; }
-        p.y += ground_at(p.xz);
-        if !m.shown { p = vec3(v.center.x, -1e4, v.center.z); }
+    if v.kind == 16u {
+        // A distant roof: the top closes to a ridge along the longer side.
+        let across = v.half_size.x < v.half_size.z;
+        if v.position.y > 0. {
+            if across { q.x = 0.; } else { q.z = 0.; }
+        }
+        let half = select(v.half_size.z, v.half_size.x, across);
+        if across && abs(n.x) > 0.5 { n = normalize(vec3(n.x*v.half_size.y*2., half, 0.)); }
+        if !across && abs(n.z) > 0.5 { n = normalize(vec3(0., half, n.z*v.half_size.y*2.)); }
     }
-    return p;
+    return Placed(v.center + q, n);
 }
 
 const PAINTS = array<vec3<f32>, 8>(
@@ -229,18 +282,20 @@ const SHIRTS = array<vec3<f32>, 6>(
 
 @vertex
 fn vs_caster(v: VertexIn) -> @builtin(position) vec4<f32> {
-    return sun_clip(solid_position(v));
+    return sun_clip(solid_position(v).pos);
 }
 
 @vertex
 fn vs_main(v: VertexIn) -> VertexOut {
-    var out = vertex(v, solid_position(v), v.normal);
-    if v.kind == 5u || v.kind == 6u { out.contact = hash(v.center.xz); }
+    let placed = solid_position(v);
+    var out = vertex(v, placed.pos, placed.normal);
+    if v.kind == 5u || v.kind == 6u || v.kind == 16u { out.contact = hash(v.center.xz); }
     if is_mover(v.kind) {
         out.contact = 0.;
-        if !missing(v.color) && mover_group(v.kind) < 2u {
-            let pick = hash(vec2(mover(v).id, f32(v.kind) + floor(select(v.center.x, v.center.z, (v.kind & 3u) < 2u))));
-            if mover_group(v.kind) == 0u {
+        let group = (v.kind & 255u) - 40u;
+        if !missing(v.color) && group < 2u {
+            let pick = hash(vec2(mover(v).id, f32((v.kind >> 28u) + 16u*group)));
+            if group == 0u {
                 out.color = vec4(PAINTS[u32(pick * 7.99)], 1.);
             } else {
                 out.color = vec4(SHIRTS[u32(pick * 5.99)], 1.);
@@ -265,6 +320,11 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     let y = i.local.y + i.size.y;
     var occlusion = mix(1., clamp(0.60 + y*0.13,0.60,1.),select(i.contact,1.,shell));
     var c = i.color.rgb;
+    if i.kind == 16u {
+        // The same tiles as the model's roof.
+        if i.contact < 0.35 { c = vec3(0.11,0.16,0.19); }
+        occlusion = 1.;
+    }
     if shell {
         let seed = i.contact;
         let detail = 1. - smoothstep(0.45, 2., scale_at(i.world));
@@ -565,46 +625,126 @@ fn landscape(i: VertexOut) -> vec3<f32> {
     return c;
 }
 
+struct Track {
+    d: f32,    // metres from the middle line
+    u: f32,    // metres along it
+    out: f32,  // metres from the cell centre along the nearest arm of a junction
+};
+
+fn track(p: vec2<f32>, arms: u32, slants: u32) -> Track {
+    let count = countOneBits(arms);
+    let row = arms & 3u;
+    let column = arms >> 2u;
+    if arms == 3u { return Track(abs(p.y), p.x, 0.); }
+    if arms == 12u { return Track(abs(p.x), p.y, 0.); }
+    if count == 2u {
+        let a = side(row - 1u);
+        let b = side(column + 1u);
+        var best = Track(100., 0., 0.);
+        var last = a*8.;
+        for (var i = 1; i <= 8; i++) {
+            let next = course(a, b, (slants & 1u) != 0u, (slants & 2u) != 0u, f32(i)/8.).at;
+            let leg = next - last;
+            let t = clamp(dot(p - last, leg)/dot(leg, leg), 0., 1.);
+            let d = distance(p, last + leg*t);
+            if d < best.d { best = Track(d, (f32(i) - 1. + t)*1.55, 0.); }
+            last = next;
+        }
+        return best;
+    }
+    // A dead end widens to turn round. Junctions round off their corners.
+    var d = select(100., length(p) - 2., count < 2u);
+    var near = 100.;
+    var out = 0.;
+    for (var k = 0u; k < 4u; k++) {
+        if ((arms >> k) & 1u) == 0u { continue; }
+        let along = dot(p, side(k));
+        let arm = distance(p, side(k)*max(along, 0.));
+        let h = clamp(0.5 + 0.5*(d - arm)/2.2, 0., 1.);
+        d = mix(d, arm, h) - 2.2*h*(1. - h);
+        if arm < near { near = arm; out = along; }
+    }
+    return Track(d, out, select(0., out, count > 2u));
+}
+
+const TAR: f32 = 3.9;
+const KERB: f32 = 5.6;
+
+fn road(i: VertexOut) -> vec4<f32> {
+    let pos = i.world.xz;
+    let p = i.local.xz;
+    let works = i.kind >= 192u;
+    let bits = select(i.kind - 64u, (i.kind - 192u) | 64u, works);
+    let country = (bits & 64u) != 0u;
+    let scale = scale_at(i.world);
+    let k = track(p, bits & 15u, (bits >> 4u) & 3u);
+    let blur = max(scale*0.8, 0.06);
+    let half = select(KERB, TAR + 0.75, country);
+    let alpha = 1. - smoothstep(half - blur, half + blur, k.d);
+    let tile = fract(pos * 0.63);
+    let near = 1. - smoothstep(0.08, 0.35, scale);
+    let seam = select(0., 0.16*near, min(tile.x,tile.y) < 0.023);
+    let concrete = vec3(0.445,0.442,0.418)*(1. - seam);
+    var tar = vec3(0.145,0.155,0.165)*(0.91+0.16*noise(pos*0.44));
+    if works {
+        tar = vec3(0.30,0.205,0.115)*(0.75+0.5*noise(pos*0.9));
+        let c = tar*(0.88+0.22*noise(pos*3.));
+        return vec4(air(c*light(normalize(i.normal),i.world),i.world), alpha);
+    }
+    let gravel = vec3(0.32,0.29,0.22)*(0.8+0.4*noise(pos*1.7));
+    let white = vec3(0.74,0.72,0.64);
+    let arms = countOneBits(bits & 15u);
+    if arms > 2u {
+        // Crossings, on the way of the people on the sidewalk.
+        if !country && abs(k.out - 4.9) < 0.95 && k.d < 3.5 {
+            let across = select(pos.x, pos.y, abs(p.x) > abs(p.y));
+            tar = mix(tar, white, near*step(0.5, fract(across)));
+        }
+    } else if arms == 2u {
+        let dash = step(fract(k.u/5.333), 0.45);
+        let line = 1. - smoothstep(0.07, 0.07 + blur, k.d);
+        tar = mix(tar, white, line*dash*(1. - smoothstep(0.15, 0.7, scale))*0.85);
+        if country {
+            let edge = 1. - smoothstep(0.06, 0.06 + blur, abs(k.d - 3.45));
+            tar = mix(tar, white, edge*(1. - smoothstep(0.15, 0.7, scale))*0.7);
+        }
+    }
+    let border = select(concrete, gravel, country);
+    var c = mix(tar, border, smoothstep(TAR - blur, TAR + blur, k.d));
+    c *= 1. - 0.45*near*(1. - smoothstep(0.1, 0.22, abs(k.d - TAR)));
+    c *= 0.88+0.22*noise(pos*3.);
+    return vec4(air(c*light(normalize(i.normal),i.world),i.world), alpha);
+}
+
+// The ground of a lot: paving, lawn or a drive.
+fn lot(i: VertexOut) -> vec4<f32> {
+    let pos = i.world.xz;
+    let scale = scale_at(i.world);
+    var c = vec3(0.445,0.442,0.418)*0.80;
+    if i.kind == 14u {
+        let blades = (noise(pos*2.6)-0.5)*(1. - smoothstep(0.1,0.7,scale));
+        c = mix(vec3(0.115,0.205,0.052), vec3(0.20,0.275,0.085), noise(pos*0.09));
+        c *= 0.9 + 0.5*blades + 0.12*noise(pos*0.5);
+    } else if i.kind == 15u {
+        c = vec3(0.40,0.375,0.32)*(0.85+0.2*noise(pos*2.));
+    } else {
+        let tile = fract(pos*0.63);
+        if min(tile.x,tile.y) < 0.023 { c *= 1. - 0.16*(1. - smoothstep(0.08,0.35,scale)); }
+        c *= 0.88+0.22*noise(pos*3.);
+    }
+    return vec4(air(c*light(normalize(i.normal),i.world),i.world), 1.);
+}
+
 @fragment
 fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
-    if (i.kind == 0u || i.kind == 4u) && any(abs(i.local.xz) > i.size.xz) { discard; }
+    let ground = i.kind == 7u || i.kind == 14u || i.kind == 15u;
+    if (i.kind == 0u || i.kind == 4u || ground) && any(abs(i.local.xz) > i.size.xz) { discard; }
     if missing(i.color) { return i.color; }
     if i.kind == 1u || i.kind == 2u {
         return vec4(air(landscape(i),i.world),1.);
     }
-    if i.kind == 3u || i.kind == 7u || i.kind >= 16u {
-        let pos = i.world.xz;
-        let uv = select(i.local.zx,i.local.xz,i.size.x >= i.size.z);
-        let d = abs(uv.y);
-        let tile = fract(pos * 0.63);
-        let seam = min(tile.x,tile.y)<0.023;
-        let concrete = vec3(0.445,0.442,0.418)*select(1.,0.84,seam);
-        let tar = vec3(0.145,0.155,0.165)*(0.91+0.16*noise(pos*0.44));
-        let white = vec3(0.74,0.72,0.64);
-        var c = select(tar,concrete,d>5.4);
-        if i.kind == 7u {
-            c = concrete*0.82;
-            let edge = max(abs(uv.x),abs(uv.y));
-            c *= 0.61+0.39*smoothstep(5.4,7.9,edge);
-        } else if i.kind >= 16u {
-            let mask = i.kind-16u;
-            let q = abs(i.local.xz);
-            let x = (mask & select(1u,2u,i.local.x>0.))!=0u;
-            let z = (mask & select(4u,8u,i.local.z>0.))!=0u;
-            c = concrete;
-            if (q.x<5.4 || x) && (q.y<5.4 || z) && min(q.x,q.y)<5.4 {
-                c=tar;
-                if (x && abs(q.x-6.6)<0.9 && q.y<4.7 && fract(pos.y)>0.54) ||
-                   (z && abs(q.y-6.6)<0.9 && q.x<4.7 && fract(pos.x)>0.54) {c=white;}
-            }
-        } else {
-            if abs(d-5.4)<0.16 {c*=0.51;}
-            if abs(d-4.92)<0.074 || (abs(d-2.53)<0.068 && fract(uv.x/6.)<0.45) { c=white; }
-            if abs(d-0.122)<0.066 { c=vec3(0.71,0.51,0.18); }
-        }
-        c *= 0.88+0.22*noise(pos*3.);
-        return vec4(air(c*light(normalize(i.normal),i.world),i.world),1.);
-    }
+    if ground { return lot(i); }
+    if i.kind >= 64u { return road(i); }
     if i.kind == 13u {
         let edge = abs(i.local.xz)-i.size.xz+1.5;
         let d = length(max(edge,vec2(0.)))+min(max(edge.x,edge.y),0.);

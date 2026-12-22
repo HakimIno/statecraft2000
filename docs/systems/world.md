@@ -39,12 +39,25 @@ See [border and resume coverage](../../crates/simulation/tests/world_view.rs).
 ## Opening city
 
 [The town generator](../../crates/simulation/src/town.rs) turns each nation's
-opening `housing_slots` and `jobs` into homes of 10 slots and workplaces of
-50 jobs. It fills the nation's district row by row in 4 × 4 blocks with
-one-cell gaps between blocks, homes first. The fixture districts span 40 × 40
-cells next to each developer's sites, and the towns use 392 to 572 lots.
-The layout is immutable scenario data, shared by every snapshot and rebuilt
-from the scenario text on restore. See [ADR 0013](../adr/0013-opening-city.md).
+opening `housing_slots` and `jobs` into structures, from one of two layouts:
+
+- **A drawn plan** ([ADR 0029](../adr/0029-drawn-towns.md)), as in
+  `term_2000.toml`. The scenario lists streets as corner cells and places: a
+  town, then its villages. A slanting leg becomes a staircase of cells that
+  share sides. Each place in turn takes the lots beside a street that are nearest its
+  centre, with distance blurred by up to a quarter so that sizes mix. Its
+  largest buildings go in the middle, and workplaces thin out toward four
+  fifths of the way. Opening zones stay empty, and so does one lot in nine.
+- **A block grid** ([ADR 0013](../adr/0013-opening-city.md)), as in
+  `four_nations.toml`. Homes of 10 slots and workplaces of 50 jobs fill the
+  nation's district row by row in 4 × 4 blocks with one-cell gaps between
+  blocks, homes first. The fixture districts span 40 × 40 cells next to each
+  developer's sites, and the towns use 392 to 572 lots.
+
+Both are fixed functions of the cell and never use the session seed.
+`town.is_street(cell)` covers drawn streets and gaps alike. The layout is
+immutable scenario data, shared by every snapshot and rebuilt from the scenario
+text on restore.
 `snapshot.town(nation)` lists the structures. Slots and jobs reconcile with the
 nation totals, and built housing adds to them.
 

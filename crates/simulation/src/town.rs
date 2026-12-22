@@ -6,15 +6,45 @@ use game_core::{
     grid::{CELLS_PER_SIDE, Cell},
 };
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Eq, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TownRules {
+    /// A block grid: one size of home and workplace on square blocks.
+    #[serde(default)]
     home_slots: u32,
+    #[serde(default)]
     workplace_jobs: u32,
+    #[serde(default)]
     block_cells: u32,
-    districts: [District; 4],
+    #[serde(default)]
+    districts: Vec<District>,
+    /// Drawn streets with a town and villages. Instead of districts.
+    #[serde(default)]
+    plans: Vec<Plan>,
+}
+
+#[derive(Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Plan {
+    nation_id: u32,
+    /// Centre lines as corner cells. Every leg becomes a run of cells that
+    /// share sides, so a slanting leg is a staircase.
+    streets: Vec<Vec<[u32; 2]>>,
+    /// The town first, then its villages. Each fills the lots along the
+    /// streets nearest its centre.
+    places: Vec<Place>,
+}
+
+#[derive(Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Place {
+    centre: [u32; 2],
+    /// `[households, buildings]`, largest first.
+    homes: Vec<[u32; 2]>,
+    /// `[jobs, buildings]`, largest first.
+    works: Vec<[u32; 2]>,
 }
 
 #[derive(Debug, Eq, PartialEq, Deserialize)]
@@ -52,6 +82,9 @@ pub struct Town {
     chunks: BTreeMap<usize, BTreeMap<usize, usize>>,
     /// District bounds and block size, for the gaps kept open between blocks.
     layout: Option<([u32; 2], [u32; 2], u32)>,
+    /// Drawn streets as `(z, x)`, and the town's centre.
+    streets: BTreeSet<(u32, u32)>,
+    heart: Option<[u32; 2]>,
 }
 
 impl Town {
@@ -82,25 +115,26 @@ impl Town {
             .map(|&index| &self.structures[index])
     }
 
-    /// A cell in the one-cell gaps between the district's blocks. Gaps stay
-    /// open for future roads, so development areas skip them.
-    pub fn is_gap(&self, cell: Cell) -> bool {
-        let Some(([x0, z0], [x1, z1], block)) = self.layout else {
-            return false;
-        };
+    /// A drawn street or a one-cell gap between the district's blocks. Both
+    /// stay open for roads, so development areas skip them.
+    pub fn is_street(&self, cell: Cell) -> bool {
         let (x, z) = cell.coordinates();
+        let Some(([x0, z0], [x1, z1], block)) = self.layout else {
+            return self.streets.contains(&(z, x));
+        };
         (x0..x1).contains(&x)
             && (z0..z1).contains(&z)
             && ((x - x0) % (block + 1) == block || (z - z0) % (block + 1) == block)
     }
 
-    /// Every gap cell of the district, row-major.
-    pub fn gaps(&self) -> impl Iterator<Item = Cell> + '_ {
+    /// Every street cell, row-major.
+    pub fn streets(&self) -> impl Iterator<Item = Cell> + '_ {
         let ([x0, z0], [x1, z1], _) = self.layout.unwrap_or_default();
         (z0..z1)
             .flat_map(move |z| (x0..x1).map(move |x| (x, z)))
+            .chain(self.streets.iter().map(|&(z, x)| (x, z)))
             .filter_map(|(x, z)| Cell::new(x, z))
-            .filter(|&c| self.is_gap(c))
+            .filter(|&c| self.is_street(c))
     }
 
     /// Every block of the district as inclusive corners, row-major.
@@ -116,8 +150,12 @@ impl Town {
             })
     }
 
-    /// Mean cell of the opening structures, rounded down. Zero for no town.
+    /// The drawn town centre, else the mean cell of the opening structures,
+    /// rounded down. Zero for no town.
     pub fn centre(&self) -> (u64, u64) {
+        if let Some([x, z]) = self.heart {
+            return (x.into(), z.into());
+        }
         let (sx, sz) = self.structures.iter().fold((0_u64, 0_u64), |(sx, sz), o| {
             let (x, z) = o.cell.coordinates();
             (sx + u64::from(x), sz + u64::from(z))
@@ -160,14 +198,21 @@ impl TownRules {
         rules: Option<&mut Self>,
         nations: &[Nation; 4],
         map: &WorldMap,
+        zoned: impl Fn(NationId, Cell) -> bool,
     ) -> Result<[Town; 4], String> {
         let Some(rules) = rules else {
             return Ok(Default::default());
         };
+        if !rules.plans.is_empty() {
+            return rules.draw(nations, map, zoned);
+        }
         if rules.home_slots == 0 || rules.workplace_jobs == 0 || rules.block_cells == 0 {
             return Err("town: home_slots, workplace_jobs and block_cells must be positive".into());
         }
         rules.districts.sort_by_key(|d| d.nation_id);
+        if rules.districts.len() != nations.len() {
+            return Err("town: expected exactly one district per nation".into());
+        }
         let mut towns: [Town; 4] = Default::default();
         for (i, (d, n)) in rules.districts.iter().zip(nations).enumerate() {
             if d.nation_id != n.id.get() {
@@ -237,11 +282,184 @@ impl TownRules {
         }
         Ok(towns)
     }
+
+    /// Streets, a town and villages per nation. A lot shares a side with a
+    /// street. Lots inside an opening zone are left for developers.
+    fn draw(
+        &mut self,
+        nations: &[Nation; 4],
+        map: &WorldMap,
+        zoned: impl Fn(NationId, Cell) -> bool,
+    ) -> Result<[Town; 4], String> {
+        if !self.districts.is_empty()
+            || self.home_slots + self.workplace_jobs + self.block_cells > 0
+        {
+            return Err("town: give either districts or plans".into());
+        }
+        self.plans.sort_by_key(|p| p.nation_id);
+        if self.plans.len() != nations.len()
+            || self
+                .plans
+                .iter()
+                .zip(nations)
+                .any(|(p, n)| p.nation_id != n.id.get())
+        {
+            return Err("town: expected exactly one plan per nation".into());
+        }
+        let mut towns: [Town; 4] = Default::default();
+        for (i, ((plan, n), town)) in self.plans.iter().zip(nations).zip(&mut towns).enumerate() {
+            let fail = |reason: String| format!("town.plans[{i}]: {reason}");
+            let owned = |cell: Cell| {
+                map.land(cell)
+                    == crate::Land {
+                        owner: n.id,
+                        buildable: true,
+                    }
+            };
+            for street in &plan.streets {
+                for leg in street.windows(2) {
+                    for (x, z) in line(leg[0], leg[1]) {
+                        if !Cell::new(x, z).is_some_and(owned) {
+                            return Err(fail(format!(
+                                "street at ({x}, {z}) is not on the nation's buildable land"
+                            )));
+                        }
+                        town.streets.insert((z, x));
+                    }
+                }
+            }
+            if town.streets.len() > MAX_STREET_CELLS {
+                return Err(fail(format!("over {MAX_STREET_CELLS} street cells")));
+            }
+            let total = |of: fn(&Place) -> &Vec<[u32; 2]>| -> u64 {
+                let sizes = plan.places.iter().flat_map(of);
+                sizes.map(|&[a, b]| u64::from(a) * u64::from(b)).sum()
+            };
+            for (name, listed, nation) in [
+                ("housing_slots", total(|p| &p.homes), n.housing_slots),
+                ("jobs", total(|p| &p.works), n.jobs),
+            ] {
+                if listed != u64::from(nation) {
+                    return Err(fail(format!("places hold {listed} {name}, not {nation}")));
+                }
+            }
+            town.heart = plan.places.first().map(|p| p.centre);
+            let mut lots: BTreeSet<(u32, u32)> = town
+                .streets()
+                .flat_map(|c| c.neighbours())
+                .filter(|&c| !town.is_street(c) && owned(c) && !zoned(n.id, c))
+                .map(|c| {
+                    let (x, z) = c.coordinates();
+                    (z, x)
+                })
+                .collect();
+            for (k, place) in plan.places.iter().enumerate() {
+                let fail = |reason: String| fail(format!("places[{k}]: {reason}"));
+                let uses = place.uses().map_err(fail)?;
+                let mut near: Vec<_> = lots
+                    .iter()
+                    // Some lots stay open, for parks and later building.
+                    .filter(|&&(z, x)| !scatter(x, z).is_multiple_of(9))
+                    .map(|&(z, x)| (place.distance(x, z), z, x))
+                    .collect();
+                near.sort_unstable();
+                if near.len() < uses.len() {
+                    let (have, need) = (near.len(), uses.len());
+                    return Err(fail(format!("room for {have} lots, {need} needed")));
+                }
+                for ((_, z, x), use_) in near.into_iter().zip(uses) {
+                    lots.remove(&(z, x));
+                    town.push(Opening {
+                        id: OpeningId {
+                            nation: n.id,
+                            index: town.structures.len() as u32,
+                        },
+                        cell: Cell::new(x, z).expect("lot on the map"),
+                        use_,
+                    });
+                }
+            }
+        }
+        Ok(towns)
+    }
+}
+
+/// Bounds the work of one plan: streets of 64 km.
+const MAX_STREET_CELLS: usize = 4096;
+
+impl Place {
+    /// What stands on the place's lots, from the centre outward. Workplaces
+    /// crowd the centre and thin out toward four fifths of the way. Homes fill
+    /// the other lots, the largest first.
+    fn uses(&self) -> Result<Vec<Use>, String> {
+        let sizes = |list: &[[u32; 2]], name: &str| -> Result<Vec<u32>, String> {
+            if list.iter().flatten().any(|&n| n == 0) || !list.is_sorted_by(|a, b| a[0] > b[0]) {
+                return Err(format!("{name}: expected positive sizes, largest first"));
+            }
+            Ok(list
+                .iter()
+                .flat_map(|&[size, count]| std::iter::repeat_n(size, count as usize))
+                .collect())
+        };
+        let (homes, works) = (sizes(&self.homes, "homes")?, sizes(&self.works, "works")?);
+        let lots = homes.len() + works.len();
+        let mut out = Vec::with_capacity(lots);
+        let mut homes = homes.into_iter().map(|slots| Use::Housing { slots });
+        let shops = works.len();
+        for (j, jobs) in works.into_iter().enumerate() {
+            let at = lots * 4 * j * j / (5 * shops * shops);
+            while out.len() < at {
+                let Some(home) = homes.next() else { break };
+                out.push(home);
+            }
+            out.push(Use::Work { jobs });
+        }
+        out.extend(homes);
+        Ok(out)
+    }
+
+    /// Squared distance to the centre, blurred by up to a quarter so that
+    /// sizes mix instead of forming rings.
+    fn distance(&self, x: u32, z: u32) -> u64 {
+        let [cx, cz] = self.centre;
+        let d = u64::from(x.abs_diff(cx)).pow(2) + u64::from(z.abs_diff(cz)).pow(2);
+        d * u64::from(96 + (scatter(x, z) >> 8) % 64)
+    }
+}
+
+/// A fixed pattern over the map. It never depends on the session seed.
+fn scatter(x: u32, z: u32) -> u32 {
+    let a = x.wrapping_mul(0x9e37_79b1) ^ z.wrapping_mul(0x85eb_ca77);
+    let b = (a ^ (a >> 15)).wrapping_mul(0x2c1b_3c6d);
+    b ^ (b >> 13)
+}
+
+/// Cells from `a` to `b`, each sharing a side with the last. Steps along the
+/// two axes are spread evenly over the leg.
+fn line(a: [u32; 2], b: [u32; 2]) -> impl Iterator<Item = (u32, u32)> {
+    let [dx, dz] = [0, 1].map(|k| u64::from(a[k].abs_diff(b[k])));
+    let step = move |k: usize, i: u64| {
+        let i = i as u32;
+        if b[k] >= a[k] { a[k] + i } else { a[k] - i }
+    };
+    let mut at = Some((0, 0));
+    std::iter::from_fn(move || {
+        let (ix, iz) = at?;
+        at = if (ix, iz) == (dx, dz) {
+            None
+        } else if iz == dz || (ix < dx && (2 * ix + 1) * dz < (2 * iz + 1) * dx) {
+            Some((ix + 1, iz))
+        } else {
+            Some((ix, iz + 1))
+        };
+        Some((step(0, ix), step(1, iz)))
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{DEFAULT_SCENARIO, Simulation, Use};
+    use super::line;
+    use crate::{DEFAULT_SCENARIO, Simulation, TERM_SCENARIO, Use};
     use game_core::grid::Cell;
 
     #[test]
@@ -267,18 +485,18 @@ mod tests {
         assert_eq!(cells, [(60, 80), (61, 80), (62, 80), (63, 80), (65, 80)]);
         for gap in [(64, 80), (60, 84), (99, 119)] {
             let cell = Cell::new(gap.0, gap.1).unwrap();
-            assert!(first.at(cell).is_none() && first.is_gap(cell), "{gap:?}");
+            assert!(first.at(cell).is_none() && first.is_street(cell), "{gap:?}");
         }
-        assert!(!first.is_gap(Cell::new(60, 80).unwrap()));
+        assert!(!first.is_street(Cell::new(60, 80).unwrap()));
         assert!(
-            !first.is_gap(Cell::new(104, 84).unwrap()),
+            !first.is_street(Cell::new(104, 84).unwrap()),
             "outside the district"
         );
         assert!(
             first.at(Cell::new(98, 118).unwrap()).is_none(),
             "unused lot"
         );
-        assert!(!first.is_gap(Cell::new(98, 118).unwrap()));
+        assert!(!first.is_street(Cell::new(98, 118).unwrap()));
     }
 
     #[test]
@@ -345,6 +563,105 @@ mod tests {
             let err = load(edit).err().unwrap_or_default();
             assert!(err.contains(reason), "{edit:?}: {err}");
         }
+    }
+
+    #[test]
+    fn a_slanting_leg_is_an_even_staircase_from_corner_to_corner() {
+        let cells: Vec<_> = line([10, 10], [14, 12]).collect();
+        assert_eq!(cells.first(), Some(&(10, 10)));
+        assert_eq!(cells.last(), Some(&(14, 12)));
+        assert_eq!(cells.len(), 7);
+        for (a, b) in [([10, 10], [14, 12]), ([30, 5], [3, 40]), ([7, 7], [7, 2])] {
+            let cells: Vec<_> = line(a, b).collect();
+            let steps = a[0].abs_diff(b[0]) + a[1].abs_diff(b[1]);
+            assert_eq!(cells.len() as u32, steps + 1);
+            for w in cells.windows(2) {
+                assert_eq!(w[0].0.abs_diff(w[1].0) + w[0].1.abs_diff(w[1].1), 1);
+            }
+            // No cell strays a whole cell from the drawn line.
+            let [dx, dz] = [0, 1].map(|k| f64::from(b[k]) - f64::from(a[k]));
+            for (x, z) in cells {
+                let (px, pz) = (
+                    f64::from(x) - f64::from(a[0]),
+                    f64::from(z) - f64::from(a[1]),
+                );
+                assert!((px * dz - pz * dx).abs() / dx.hypot(dz) < 1.0, "({x}, {z})");
+            }
+        }
+        assert_eq!(line([4, 4], [4, 4]).count(), 1);
+    }
+
+    /// Edits the first match after `from`, which names a part of the plan.
+    fn edited(from: &str, old: &str, new: &str) -> Result<Simulation, String> {
+        let at = TERM_SCENARIO.find(from).expect(from);
+        let at = at + TERM_SCENARIO[at..].find(old).expect(old);
+        let mut text = TERM_SCENARIO.to_string();
+        text.replace_range(at..at + old.len(), new);
+        Simulation::from_toml(&text, None)
+    }
+
+    #[test]
+    fn invalid_plans_are_rejected_before_the_session_starts() {
+        for (from, old, new, reason) in [
+            (
+                "[[town.plans]]",
+                "nation_id = 1",
+                "nation_id = 9",
+                "one plan per nation",
+            ),
+            (
+                "[[town.plans]]",
+                "nation_id = 1",
+                "nation_id = 2",
+                "one plan per nation",
+            ),
+            (
+                "streets = [",
+                "    [[",
+                "    [[80, 495], [81, 495]],\n    [[",
+                "buildable land",
+            ),
+            (
+                "streets = [",
+                "    [[",
+                "    [[80, 98], [580, 98]],\n    [[",
+                "buildable land",
+            ),
+            (
+                "streets = [",
+                "    [[",
+                "    [[80, 98], [1000, 98]],\n    [[",
+                "buildable land",
+            ),
+            (
+                "places = [",
+                "homes = [[20, ",
+                "homes = [[21, ",
+                "housing_slots, not 3800",
+            ),
+            (
+                "places = [",
+                "works = [[100, ",
+                "works = [[101, ",
+                "jobs, not 6800",
+            ),
+            ("places = [", ", [1, ", ", [30, ", "housing_slots, not 3800"),
+            (
+                "[town]",
+                "[town]",
+                "[town]\nhome_slots = 10",
+                "either districts or plans",
+            ),
+        ] {
+            let err = edited(from, old, new).err().unwrap_or_default();
+            assert!(err.contains(reason), "{new}: {err}");
+        }
+        // Sizes out of order, with the same total.
+        let at = TERM_SCENARIO.find("works = [[15, 4]]").expect("a village");
+        let mut text = TERM_SCENARIO.to_string();
+        text.replace_range(at..at + 17, "works = [[15, 2], [15, 2]]");
+        let err = Simulation::from_toml(&text, None).err().unwrap();
+        assert!(err.contains("largest first"), "{err}");
     }
 
     #[test]
