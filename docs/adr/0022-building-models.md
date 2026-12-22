@@ -32,16 +32,22 @@ camera's 0.03–0.4 m per pixel near detail, those textures would add little.
   colour holds across detail levels. Interior walls, floors and fake interiors
   sit behind glass that is drawn opaque, so they are dropped. An unknown
   material draws in the magenta fallback colour.
-- Build six additional designs from local geometry once in the same catalog.
+- Build the additional home and workplace designs, and the factory, clinic and
+  hospital, from local geometry once in the same catalog.
   Reuse the loader's centring, material classes, bounds and instancing path.
   This adds silhouettes without extra files, dependencies or per-tick mesh work.
 - Choose homes by visual height band and a stable cell hash, and workplaces
-  by height band and sector. Keep the glazed fronts toward the camera. Prefer
+  by height band and sector. A clinic and a hospital each have one design.
+  Keep the glazed fronts toward the camera. Prefer
   a road on the south, then one on the east, else use a stable hash.
   Centre the model's bounds in the lot on a plinth that fills the slope.
 - Draw models only at near detail, with one instanced draw and one shadow
   caster per occupied model batch. At far detail a building is one block with the model's
-  bounds, so height and footprint do not jump at the switch.
+  bounds, so height and footprint do not jump at the switch. The factory and
+  the clinic are two blocks, a low body and a chimney or sign tower, since one
+  block as tall as the chimney would read as an apartment tower.
+- Give factories, clinics and hospitals a painted class that keeps its own
+  colour on every lot, so players can find them among tinted homes and shops.
 
 Model, facing and dimensions are visual keys. They never feed back into a
 footprint, capacity, pick result, tick or save. Picking still resolves to the

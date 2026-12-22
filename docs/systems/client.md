@@ -184,7 +184,7 @@ material made and used, and how many months the stock covers. With trade it
 adds units imported and exported and the other nations' posted prices. The
 material price row and the tool hint use the nation's posted price. Commercial
 zones tint blue and industrial zones purple. Commercial firms use a two-storey arcade
-and industrial ones use low brown sheds.
+and industrial ones a gabled hall with silos and a striped chimney.
 
 ## Public works
 
@@ -192,8 +192,8 @@ With `[public_works]` the panel shows the treasury's current project with its
 progress, the number of clinics and the share of residents covered. The map
 tools add **Clinic** and, once unlocked, **Hospital**: a click submits
 `BuildService` for that cell. The hint lists costs, durations and monthly staff.
-Road works draw as brown slabs, clinics as low white blocks and hospitals as tall
-ones.
+Road works draw as brown slabs. Clinics are low white buildings and hospitals
+white towers with a rooftop helipad, both under a white cross on teal.
 
 ## Goals and rivals
 
@@ -221,10 +221,13 @@ as a translucent yellow tint, remeshed only for chunks whose land use changed.
 ## Building models
 
 The [catalog](../../apps/client/src/models.rs) loads two Downtown City GLBs
-and builds [six original meshes](../../apps/client/src/models/buildings.rs)
+and builds original meshes for [homes and
+workplaces](../../apps/client/src/models/buildings.rs) and for
+[factories, clinics and hospitals](../../apps/client/src/models/services.rs)
 once at startup ([ADR 0022](../adr/0022-building-models.md)). It skips textures
 and interiors behind opaque glass. The shader varies plaster, roof tiles,
-timber, glass and blinds by location. Moving the camera or restoring a
+timber, glass and blinds by location, but factories, clinics and hospitals
+keep one paint everywhere. Moving the camera or restoring a
 snapshot preserves the choice.
 
 | Structure | Near detail |
@@ -233,11 +236,14 @@ snapshot preserves the choice.
 | Homes in the upper band | Mid-rise GLB, rounded balconies with a rooftop pergola or two staggered wings |
 | Opening workplaces | Shopfront arcades, glazed offices with vertical fins or individually sized blocks |
 | New commercial workplaces | Shopfront arcade |
+| New industrial workplaces | Factory hall with a chimney and silos |
+| Clinics and hospitals | Two-storey clinic, or a ward tower with a helipad |
 
 The front faces south toward a road there, else east toward a road there,
 else south or east by cell. A plinth levels the centred mesh over sloping
 terrain. Each occupied model batch draws once per pass. Distant models use
-one block with matching bounds and wall tint. If the catalog fails to load,
+one block with matching bounds and wall tint, or two where a chimney or a
+sign tower stands above a low building. If the catalog fails to load,
 the client warns and uses detailed boxes. Missing materials draw magenta.
 
 To review housing and commerce at street scale, run from the repository root.
@@ -275,6 +281,26 @@ covers 200 ticks in four views. It times the host step (played and baseline
 sessions), scene rebuild and render with the panel, waiting for the GPU each
 frame. It measures the small policy fixture, not the loaded
 [headless benchmark](../PHASE_6_5.md).
+
+### Building models
+
+On 22 December 2026 the profile compared this build with `main` at `c997aa2`
+on the same machine and settings as below, three runs each. These are the
+fastest of the three.
+
+| View | Draws | `main` p50 / p95 (ms) | Service models p50 / p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Close-up | 38 | 21.53 / 24.59 | 21.34 / 24.44 |
+| District | 38 | 13.08 / 21.49 | 13.28 / 28.24 |
+| Border | 16 | 7.27 / 13.10 | 5.87 / 11.20 |
+| Whole map | 13 | 4.59 / 6.47 | 4.67 / 7.53 |
+| Town | 42 | 23.37 / 27.12 | 23.21 / 31.04 |
+
+Whichever build ran second in a pair was slower in most views, so the
+differences are noise. The catalog adds 1.6 MiB of GPU memory. None of these
+views holds a factory, clinic or hospital, so the cost of drawing them is not
+measured. The two near views at street level miss 60 frames per second on
+this GPU in both builds.
 
 ### Valley terrain
 
@@ -361,7 +387,9 @@ For step 16A the model tests load both GLBs, check generated triangle winding,
 materials, dropped interiors and lot fit for every facing. A street view of
 the opening city places all eight styles inside their lots on the pads,
 facing south or east and toward a road on those sides. It checks that heights
-match the distant blocks and verifies the fallback without a catalog.
+match the distant blocks and verifies the fallback without a catalog. Another
+scene builds a factory, a clinic and a hospital through governor commands and
+checks their models up close and their blocks from afar.
 For step 15B the [menu tests](../../apps/client/src/menu.rs) list the nations,
 towns and empty slots, keep the menu usable after a bad slot, and play a whole
 term through the start screen: nation 3 at 2×, a save, a load and 4× to the

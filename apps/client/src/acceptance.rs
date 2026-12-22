@@ -254,7 +254,7 @@ fn debug_overlay_counts_shadow_passes_at_street_scale() {
         batches.draw_calls(camera)
     };
     // The sky and six colour batches, plus three box casters. The isolated
-    // parcel has no models. The town has all styles and their casters.
+    // parcel has no models. The town has all opening styles and their casters.
     assert_eq!(draws(&camera), 10);
     camera = Camera::new(
         crate::focus_point(Cell::new(88, 93).unwrap()),
@@ -264,7 +264,7 @@ fn debug_overlay_counts_shadow_passes_at_street_scale() {
     );
     assert_eq!(
         draws(&camera),
-        10 + 2 * crate::models::Model::ALL.len() as u32
+        10 + 2 * crate::models::Model::opening().count() as u32
     );
     camera.overview();
     camera.settle();

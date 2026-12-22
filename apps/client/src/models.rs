@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 mod buildings;
 mod kit;
+mod services;
 
 /// Visual model key. Independent of entity, structure and definition IDs.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, PartialOrd, Ord)]
@@ -23,10 +24,14 @@ pub enum Model {
     Mansard,
     Lofts,
     Exchange,
+    /// Industrial works with a chimney and silos.
+    Factory,
+    Clinic,
+    Hospital,
 }
 
 impl Model {
-    pub const ALL: [Model; 11] = [
+    pub const ALL: [Model; 14] = [
         Self::LowRise,
         Self::MidRise,
         Self::Villas,
@@ -38,6 +43,9 @@ impl Model {
         Self::Mansard,
         Self::Lofts,
         Self::Exchange,
+        Self::Factory,
+        Self::Clinic,
+        Self::Hospital,
     ];
 
     /// Mix styles within each height band, including new five-floor projects.
@@ -74,7 +82,35 @@ impl Model {
             Self::Mansard => kit::mansard(),
             Self::Lofts => kit::lofts(),
             Self::Exchange => kit::exchange(),
+            Self::Factory => services::factory(),
+            Self::Clinic => services::clinic(),
+            Self::Hospital => services::hospital(),
         }
+    }
+
+    /// Styles the opening towns show. Works, clinics and hospitals come later.
+    #[cfg(test)]
+    pub fn opening() -> impl Iterator<Item = Model> {
+        Self::ALL
+            .into_iter()
+            .filter(|m| !matches!(m, Self::Factory | Self::Clinic | Self::Hospital))
+    }
+
+    /// Boxes that stand for the model from afar, as centres and half extents in
+    /// model space. Together they reach the model's bounds in height.
+    pub fn massing(self, half: Vec3) -> [Option<(Vec3, Vec3)>; 2] {
+        let blocks = match self {
+            Self::Factory => services::FACTORY_MASSING,
+            Self::Clinic => services::CLINIC_MASSING,
+            _ => return [Some(([0.; 3], half)), None],
+        };
+        blocks.map(|(low, high)| {
+            let middle = |a: usize| (low[a] + high[a]) * 0.5;
+            Some((
+                [middle(0), middle(1) - half[1], middle(2)],
+                [0, 1, 2].map(|a| (high[a] - low[a]) * 0.5),
+            ))
+        })
     }
 }
 
@@ -318,7 +354,11 @@ fn centred(mut vertices: Vec<ModelVertex>, indices: Vec<u16>) -> Result<ModelMes
     for v in vertices.iter().filter(|v| {
         matches!(
             v.color[3],
-            WALL | MODULAR_BRICK | buildings::PLASTER | buildings::STUCCO | GLASS
+            WALL | MODULAR_BRICK
+                | buildings::PLASTER
+                | buildings::STUCCO
+                | buildings::PAINTED
+                | GLASS
         )
     }) {
         for a in 0..3 {
@@ -369,7 +409,7 @@ mod tests {
             }
             let min_height = if model == Model::Arcade {
                 6.
-            } else if model == Model::Villas {
+            } else if matches!(model, Model::Villas | Model::Clinic) {
                 9.
             } else {
                 12.
@@ -386,7 +426,7 @@ mod tests {
             assert!(mesh.vertices.iter().any(|v| v.color[3] == GLASS));
             assert!(mesh.vertices.iter().any(|v| matches!(
                 v.color[3],
-                WALL | MODULAR_BRICK | buildings::PLASTER | buildings::STUCCO
+                WALL | MODULAR_BRICK | buildings::PLASTER | buildings::STUCCO | buildings::PAINTED
             )));
             if kit {
                 continue;

@@ -295,7 +295,6 @@ const FOOTPRINT_HALF: f32 = 7.0;
 const FLOOR_HEIGHT: f32 = 3.0;
 const FLOORS: u64 = 5;
 const SLAB: f32 = 0.6;
-const WORKPLACE_HALF: f32 = 7.0;
 const WORKPLACE_FLOORS: u64 = 2;
 const SCAFFOLD_DEPTH: f32 = 0.8;
 const OUTLINE: f32 = 0.35;
@@ -497,26 +496,29 @@ fn structures(
                 return h;
             };
             let facing = facing(plan, s.cell);
-            let half = facing.extents(catalog.mesh(model).half);
-            let center = [cx, half[1], cz];
-            let key = if near {
-                // A plinth fills the slope under the model's level base.
+            let mesh = catalog.mesh(model);
+            let half = facing.extents(mesh.half);
+            let mut stand = |[dx, dy, dz]: Vec3, half, key| {
                 instances.push(Instance {
-                    center: [cx, 0.01, cz],
-                    half: [half[0], 0.01, half[2]],
-                    key: VisualKey::Foundation,
+                    center: [cx + dx, mesh.half[1] + dy, cz + dz],
+                    half,
+                    key,
                     layer: Layer::Opaque,
                 });
-                VisualKey::Building { model, facing }
-            } else {
-                key
             };
-            instances.push(Instance {
-                center,
-                half,
-                key,
-                layer: Layer::Opaque,
-            });
+            if near {
+                // A plinth fills the slope under the model's level base.
+                stand(
+                    [0., 0.01 - half[1], 0.],
+                    [half[0], 0.01, half[2]],
+                    VisualKey::Foundation,
+                );
+                stand([0.; 3], half, VisualKey::Building { model, facing });
+            } else {
+                for (offset, half) in model.massing(mesh.half).into_iter().flatten() {
+                    stand(facing.rotate(offset), facing.extents(half), key);
+                }
+            }
             2. * half[1]
         };
         let top = match s.state {
@@ -534,29 +536,13 @@ fn structures(
             StructureState::Firm {
                 sector: game_core::commands::Sector::Industry,
                 ..
-            } => {
-                let h = 1.5 * FLOOR_HEIGHT;
-                instances.push(boxed(
-                    [cx - f, 0.0, cz - f],
-                    [cx + f, h, cz + f],
-                    VisualKey::Factory,
-                    Layer::Opaque,
-                ));
-                h
-            }
+            } => finished(Some(Model::Factory), VisualKey::Factory, 2),
             StructureState::Clinic { service, .. } => {
-                let floors = match service {
-                    game_core::commands::Service::Clinic => 2.0,
-                    game_core::commands::Service::Hospital => 6.0,
+                let (style, floors) = match service {
+                    game_core::commands::Service::Clinic => (Model::Clinic, 2),
+                    game_core::commands::Service::Hospital => (Model::Hospital, 6),
                 };
-                let (w, h) = (WORKPLACE_HALF, floors * FLOOR_HEIGHT);
-                instances.push(boxed(
-                    [cx - w, 0.0, cz - w],
-                    [cx + w, h, cz + w],
-                    VisualKey::Clinic,
-                    Layer::Opaque,
-                ));
-                h
+                finished(Some(style), VisualKey::Clinic, floors)
             }
             StructureState::Completed { .. } => {
                 let floors = match s.id {
@@ -983,6 +969,16 @@ mod tests {
         assert_eq!(count(&values, road), count(&zones, road));
     }
 
+    /// The same view with every chunk at far detail.
+    fn from_afar(near: &ViewParams) -> ViewParams {
+        let mut far = near.clone();
+        far.detail = Detail::Far;
+        for chunk in &mut far.chunks {
+            chunk.detail = Detail::Far;
+        }
+        far
+    }
+
     #[test]
     fn finished_buildings_use_models_inside_their_lots_facing_the_street() {
         let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
@@ -1032,7 +1028,7 @@ mod tests {
             let pick = scene.pickables.iter().find(|p| p.cell == cell).unwrap();
             assert!(pick.bounds.max[1] >= b.max[1] && pick.bounds.min[1] <= b.min[1]);
         }
-        assert_eq!(seen, Model::ALL.into_iter().collect());
+        assert_eq!(seen, Model::opening().collect());
         assert_eq!(
             facings.into_iter().collect::<Vec<_>>(),
             [Facing::SOUTH, Facing::EAST]
@@ -1046,10 +1042,7 @@ mod tests {
         );
         assert_eq!(boxes.pickables.len(), scene.pickables.len());
         // From afar each model is one block with the model's height.
-        let far = ViewParams {
-            detail: Detail::Far,
-            ..near
-        };
+        let far = from_afar(&near);
         let blocks = build_with(&snapshot, &mut cache, &far, None, Some(&catalog));
         let top = |s: &Scene, cell| {
             s.pickables
@@ -1062,6 +1055,106 @@ mod tests {
             if matches!(i.key, VisualKey::Building { .. }) {
                 let cell = cell_at(i.center[0], i.center[2]).unwrap();
                 assert!((top(&blocks, cell) - top(&scene, cell)).abs() < 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn works_clinics_and_hospitals_have_their_own_models() {
+        use game_core::commands::{ActorId, Command, Request, Service, Zone};
+        // Hospitals from the start, and industry that builds at the first use
+        // of material.
+        let text = simulation::TERM_SCENARIO
+            .replacen("unlocks = \"hospital\"\n", "", 1)
+            .replacen(
+                "target_cover_months = 60",
+                "target_cover_months = 100000",
+                1,
+            );
+        let mut sim = simulation::Simulation::from_toml(&text, None).unwrap();
+        let nation = sim.snapshot().nations()[0];
+        let governor = ActorId(sim.snapshot().nation(nation).unwrap().governor.unwrap());
+        let cell = |x, z| Cell::new(x, z).unwrap();
+        let build = |service, cell| Command::BuildService {
+            nation,
+            service,
+            cell,
+        };
+        let (clinic, hospital) = (cell(90, 110), cell(92, 110));
+        let orders = [
+            (
+                1,
+                Command::SetZone {
+                    nation,
+                    min: cell(60, 110),
+                    max: cell(68, 113),
+                    zone: Zone::Industrial,
+                },
+            ),
+            (2, build(Service::Clinic, clinic)),
+            (1_900, build(Service::Hospital, hospital)),
+        ];
+        for (tick, command) in orders {
+            while sim.snapshot().tick().get() + 1 < tick {
+                sim.step().unwrap();
+            }
+            let request = Request {
+                sequence: sim.next_sequence(governor).unwrap(),
+                execute_at: sim.snapshot().tick().next().unwrap(),
+                command,
+            };
+            sim.submit(governor, request).unwrap();
+        }
+        while sim.snapshot().tick().get() < 5_600 {
+            sim.step().unwrap();
+        }
+        let s = sim.snapshot();
+        let works: Vec<_> = s
+            .nation(nation)
+            .unwrap()
+            .workplaces
+            .iter()
+            .filter(|w| w.sector == game_core::commands::Sector::Industry)
+            .map(|w| w.cell)
+            .collect();
+        assert!(!works.is_empty());
+
+        let catalog = crate::models::Catalog::load().unwrap();
+        let mut cache = LandCache::default();
+        let camera = Camera::new(terrain::point(76. * LOT, 110. * LOT), 135.0, 1600, 900);
+        let near = ViewParams::from_camera(&camera);
+        let far = from_afar(&near);
+        let scenes = [near, far].map(|v| build_with(&s, &mut cache, &v, None, Some(&catalog)));
+        let on = |scene: &Scene, cell| -> Vec<Instance> {
+            scene
+                .instances
+                .iter()
+                .filter(|i| cell_at(i.center[0], i.center[2]) == Some(cell))
+                .copied()
+                .collect()
+        };
+        for (cell, expected, key, blocks) in [
+            (works[0], Model::Factory, VisualKey::Factory, 2),
+            (clinic, Model::Clinic, VisualKey::Clinic, 2),
+            (hospital, Model::Hospital, VisualKey::Clinic, 1),
+        ] {
+            let model = |i: &&Instance| matches!(i.key, VisualKey::Building { .. });
+            let near = on(&scenes[0], cell);
+            let shown: Vec<_> = near.iter().filter(model).collect();
+            assert_eq!(shown.len(), 1, "{expected:?}");
+            assert!(matches!(shown[0].key, VisualKey::Building { model, .. } if model == expected));
+            // From afar plain blocks take its place, inside its bounds and as tall.
+            let far = on(&scenes[1], cell);
+            let far: Vec<_> = far.iter().filter(|i| i.key == key).map(Aabb::of).collect();
+            assert_eq!(far.len(), blocks, "{expected:?}");
+            let (whole, bounds) = (
+                far.into_iter().reduce(Aabb::union).unwrap(),
+                Aabb::of(shown[0]),
+            );
+            assert!((whole.max[1] - bounds.max[1]).abs() < 0.01, "{expected:?}");
+            for a in [0, 2] {
+                assert!(whole.min[a] >= bounds.min[a] - 0.01, "{expected:?}");
+                assert!(whole.max[a] <= bounds.max[a] + 0.01, "{expected:?}");
             }
         }
     }

@@ -131,7 +131,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::TreeShadow => 4,
             VisualKey::ContactShadow => 13,
             VisualKey::Apartment => 5,
-            VisualKey::Workplace | VisualKey::Factory | VisualKey::Clinic => 6,
+            VisualKey::Workplace => 6,
             // Quarter turns for the model shader.
             VisualKey::Building { facing, .. } => u32::from(facing.0 % 4),
             _ => 0,

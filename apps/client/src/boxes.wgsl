@@ -307,7 +307,7 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
 struct ModelIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    @location(7) shade: vec4<f32>, // linear rgb, surface: 0 plain, 1 kit wall, 2 glass, 3 plaster, 4 trim, 5 tile, 6 stucco, 7 modular brick
+    @location(7) shade: vec4<f32>, // linear rgb, surface: 0 plain, 1 kit wall, 2 glass, 3 plaster, 4 trim, 5 tile, 6 stucco, 7 modular brick, 8 painted
     @location(8) uv_layer: vec3<f32>,
     @location(9) tangent: vec4<f32>,
     @location(2) center: vec3<f32>,
@@ -430,6 +430,8 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
     } else if surface == 5u {
         if i.seed < 0.35 { c = vec3(0.11,0.16,0.19); }
         c *= 0.82 + 0.32*noise(i.local.xz*4.);
+    } else if surface == 8u {
+        c *= 0.42+base.rgb*2.55;
     } else if layer >= 0 {
         c = mix(c,base.rgb*1.6,0.64);
     }

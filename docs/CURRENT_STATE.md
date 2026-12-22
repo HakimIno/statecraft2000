@@ -59,9 +59,10 @@ and plays the term at 1×, 2× or 4×, saving to and loading from three slots. T
 loopback host can seat AI governors until clients claim their nations, at
 protocol 10. **Step 16 (art and feel) has started.** A [perspective orbit
 camera](adr/0023-perspective-camera.md) with sky, haze and ambient traffic is
-awaiting review. **Step 17 (growth loop) is awaiting review.** Developers run
-several [projects at once](adr/0024-growth-loop.md), and in `term_2000.toml`
-zoned land on a road fills within minutes while demand lasts. The panel shows
+awaiting review, and factories, clinics and hospitals have their own
+[models](adr/0022-building-models.md). **Step 17 (growth loop) is awaiting
+review.** Developers run several [projects at once](adr/0024-growth-loop.md),
+and in `term_2000.toml` zoned land on a road fills within minutes while demand lasts. The panel shows
 demand per zone with plain reasons, and red lots that no road reaches. Views
 are at protocol 11 and saves at ruleset 2. **Step 18 (growth engine) is
 awaiting review.** Commerce opens jobs [ahead of workers](adr/0025-growth-engine.md)

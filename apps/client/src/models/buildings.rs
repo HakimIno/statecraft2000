@@ -4,31 +4,33 @@ use super::{GLASS, ModelMesh, ModelVertex, PLAIN, centred, srgb};
 use crate::camera::{Vec3, cross, normalize, sub};
 use std::f32::consts::FRAC_PI_2;
 
-type Finish = (u32, f32);
+pub(super) type Finish = (u32, f32);
 /// Tinted like the kit walls but with modelled windows on all sides.
 pub(super) const PLASTER: f32 = 3.;
 const ACCENT: f32 = 4.;
 const ROOF: f32 = 5.;
 pub(super) const STUCCO: f32 = 6.;
+/// Concrete detail in the finish's own colour, the same on every lot.
+pub(super) const PAINTED: f32 = 8.;
 const OFFICE_WALL: Finish = (0xffffff, STUCCO);
 const WALL: Finish = (0xffffff, PLASTER);
-const IVORY: Finish = (0xeee8d9, PLAIN);
-const METAL: Finish = (0x414e54, PLAIN);
-const DECK: Finish = (0x858887, PLAIN);
+pub(super) const IVORY: Finish = (0xeee8d9, PLAIN);
+pub(super) const METAL: Finish = (0x414e54, PLAIN);
+pub(super) const DECK: Finish = (0x858887, PLAIN);
 const WOOD: Finish = (0xad6946, ACCENT);
 const TILE: Finish = (0xba6040, ROOF);
 const LEAVES: Finish = (0x72904c, PLAIN);
-const PANE: Finish = (0x49748a, GLASS);
+pub(super) const PANE: Finish = (0x49748a, GLASS);
 const SEA: Finish = (0x39757c, PLAIN);
 
 #[derive(Default)]
-struct Building {
+pub(super) struct Building {
     vertices: Vec<ModelVertex>,
     indices: Vec<u16>,
 }
 
 impl Building {
-    fn finish(self) -> Result<ModelMesh, String> {
+    pub(super) fn finish(self) -> Result<ModelMesh, String> {
         if self.vertices.len() > u16::MAX as usize + 1 {
             return Err("building exceeds index limit".into());
         }
@@ -42,8 +44,9 @@ impl Building {
         let end = start + points.len();
         // Project concrete in local metres, keeping the same texel density
         // on vertical facades, roof decks and recessed side walls.
-        let textured =
-            matches!(class, PLASTER | STUCCO) || (hex, class) == DECK || (hex, class) == IVORY;
+        let textured = matches!(class, PLASTER | STUCCO | PAINTED)
+            || (hex, class) == DECK
+            || (hex, class) == IVORY;
         let layer = if textured { 0. } else { -1. };
         let axis = if normal[0].abs() > 0.8 {
             [0., 0., 1.]
@@ -74,7 +77,7 @@ impl Building {
     }
 
     /// Join two convex outlines in matching order. Caps face away from the slab.
-    fn loft(&mut self, bottom: &[Vec3], top: &[Vec3], finish: Finish) {
+    pub(super) fn loft(&mut self, bottom: &[Vec3], top: &[Vec3], finish: Finish) {
         for i in 0..bottom.len() {
             let j = (i + 1) % bottom.len();
             self.face(&[bottom[i], top[i], top[j], bottom[j]], finish);
@@ -83,7 +86,7 @@ impl Building {
         self.face(&top.iter().copied().rev().collect::<Vec<_>>(), finish);
     }
 
-    fn block(&mut self, [x, y, z]: Vec3, [w, h, d]: Vec3, finish: Finish) {
+    pub(super) fn block(&mut self, [x, y, z]: Vec3, [w, h, d]: Vec3, finish: Finish) {
         let outline = |y| {
             [[1., 1.], [-1., 1.], [-1., -1.], [1., -1.]]
                 .map(|[a, b]| [x + a * w * 0.5, y, z + b * d * 0.5])
@@ -146,7 +149,7 @@ impl Building {
         self.block([x, 0.09, z + 0.72], [3.65, 0.18, 1.54], DECK);
     }
 
-    fn planter(&mut self, x: f32, y: f32, z: f32) {
+    pub(super) fn planter(&mut self, x: f32, y: f32, z: f32) {
         self.block([x, y + 0.24, z], [2.6, 0.48, 0.68], IVORY);
         for (dx, h) in [(-0.8, 0.46), (0., 0.66), (0.8, 0.5)] {
             let corners = [[1., 1.], [-1., 1.], [-1., -1.], [1., -1.]];
@@ -156,7 +159,7 @@ impl Building {
         }
     }
 
-    fn vents(&mut self, x: f32, y: f32, z: f32) {
+    pub(super) fn vents(&mut self, x: f32, y: f32, z: f32) {
         for i in [-1., 1.] {
             let x = x + i * 0.85;
             self.block([x, y + 0.42, z], [1.45, 0.84, 1.55], IVORY);
