@@ -202,9 +202,7 @@ pub fn crane(out: &mut Vec<Instance>, [cx, base, cz]: [f32; 3], top: f32, planne
 }
 
 /// A street light at a point, reaching over the road: `turn` is the way there.
-pub fn street_light(out: &mut Vec<Instance>, at: [f32; 2], turn: f32) {
-    let [x, z] = at;
-    let y = terrain::height(x, z);
+pub fn street_light(out: &mut Vec<Instance>, [x, y, z]: [f32; 3], turn: f32) {
     let start = out.len();
     block(out, [x, y + 2.85, z], [0.073, 2.85, 0.073], K::Steel);
     block(out, [x, y + 5.7, z + 0.74], [0.08, 0.07, 0.82], K::Steel);
@@ -214,7 +212,7 @@ pub fn street_light(out: &mut Vec<Instance>, at: [f32; 2], turn: f32) {
         [0.17, 0.10, 0.42],
         K::Limestone,
     );
-    crate::scene::turn(&mut out[start..], Plot { at, turn });
+    crate::scene::turn(&mut out[start..], Plot { at: [x, z], turn });
 }
 
 /// The gap between walkers in a stream, in metres. Busier chunks are denser.
@@ -231,21 +229,30 @@ pub fn streets(out: &mut Piece, roads: &Roads, activity: usize, country: impl Fn
     let busy = traffic::busy(activity);
     let local = roads.local(out.view().index);
     for &(cell, passage) in &local.passages {
-        out.traffic.push(traffic::Slot {
-            passage,
-            country: country(cell),
-            busy,
-        });
+        for outer in [false, true] {
+            if !outer || passage.hop.is_wide() {
+                out.traffic.push(traffic::Slot {
+                    passage,
+                    country: country(cell),
+                    busy,
+                    outer,
+                });
+            }
+        }
         if passage.sidewalk {
             out.walkers.push(Walker {
                 hop: passage.hop,
                 spacing,
+                deck: 0,
             });
         }
     }
     for post in &local.posts {
         match post.what {
-            Furniture::Light => street_light(&mut out.instances, post.at, post.turn),
+            Furniture::Light => {
+                let at = terrain::point(post.at[0], post.at[1]);
+                street_light(&mut out.instances, at, post.turn);
+            }
             Furniture::Tree => {
                 let h = 4.6 + (post.own % 7) as f32 * 0.25;
                 out.instances.push(Instance {

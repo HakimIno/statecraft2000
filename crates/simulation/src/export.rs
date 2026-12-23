@@ -227,7 +227,7 @@ fn nation_view(
                 }
             }),
             business: p.business.map(|d| d.map(|d| d.map(developer_view))),
-            public_works_busy: n.public_project.is_some(),
+            public_works_busy: !n.public_projects.is_empty(),
             grant: n.relocation_grant.as_ref().map(rate_view),
         }),
     }

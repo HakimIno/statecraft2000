@@ -99,7 +99,7 @@ pub struct Nation {
     #[serde(skip)]
     pub budget: Option<Budget>,
     #[serde(skip)]
-    pub public_project: Option<PublicProject>,
+    pub public_projects: Vec<PublicProject>,
     #[serde(skip)]
     pub clinics: Vec<Clinic>,
     /// Live workplace projects in request order. At most `business.max_projects`.
@@ -255,6 +255,12 @@ impl Scenario {
         if let Some(works) = &def.public_works {
             if def.zoning.is_none() || def.budget.is_none() {
                 return Err("public_works requires [zoning] and [budget]".into());
+            }
+            let upkeep = def.budget.as_ref().and_then(|b| b.bridge_upkeep_minor);
+            if works.bridges.is_some() != upkeep.is_some() {
+                return Err(
+                    "public_works.bridges and budget.bridge_upkeep_minor go together".into(),
+                );
             }
             works.validate(price)?;
         }

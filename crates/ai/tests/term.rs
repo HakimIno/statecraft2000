@@ -88,11 +88,11 @@ fn four_ai_nations_finish_the_term_and_build_on_land_they_zoned() {
     for &id in s.nations() {
         assert_new_homes_thin_out(&s, id);
     }
-    let road = |x, z| s.land_use().at(cell(x, z)) == CellUse::Road;
+    let road = |x, z| s.land_use().at(cell(x, z)).road().is_some();
     let streets = |plan: &simulation::LandUse| {
         let cells = (0..1_000).flat_map(|z| (0..1_000).map(move |x| (x, z)));
         cells
-            .filter(|&(x, z)| plan.at(cell(x, z)) == CellUse::Road)
+            .filter(|&(x, z)| plan.at(cell(x, z)).road().is_some())
             .count()
     };
     assert!(streets(s.land_use()) > streets(&opening));

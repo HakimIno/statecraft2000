@@ -124,10 +124,20 @@ pub struct GrantSummary {
     pub paid_last_month: u64,
 }
 
-/// The treasury's current project and the clinics it runs.
+/// One order for the public crews.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorkSummary {
+    pub name: String,
+    /// Ticks since the crew got to it. `None` while it waits its turn.
+    pub elapsed: Option<u64>,
+    pub duration: u64,
+    pub finish_at: Tick,
+}
+
+/// What the treasury builds and the clinics it runs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorksSummary {
-    pub project: Option<(String, u64, u64)>,
+    pub projects: Vec<WorkSummary>,
     pub clinics: usize,
     pub hospitals: usize,
     pub coverage_ppm: u64,
@@ -284,13 +294,16 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
         },
         economy: economy_summary(snapshot, nation),
         works: snapshot.public_works_rules().map(|_| WorksSummary {
-            project: n.public_project.map(|p| {
-                (
-                    crate::ui::work_name(p.work),
-                    tick.get().saturating_sub(p.started_at.get()),
-                    p.finish_at.get() - p.started_at.get(),
-                )
-            }),
+            projects: n
+                .public_projects
+                .iter()
+                .map(|p| WorkSummary {
+                    name: crate::ui::work_name(p.work),
+                    elapsed: tick.get().checked_sub(p.started_at.get()),
+                    duration: p.finish_at.get() - p.started_at.get(),
+                    finish_at: p.finish_at,
+                })
+                .collect(),
             clinics: count(n, Service::Clinic),
             hospitals: count(n, Service::Hospital),
             coverage_ppm: n.coverage_ppm(),
@@ -534,6 +547,11 @@ pub fn rejection_text(reason: Rejection) -> &'static str {
         Rejection::FiscalCrisis => t!("reason.crisis"),
         Rejection::TermEnded => t!("reason.term_ended"),
         Rejection::Locked => t!("reason.locked"),
+        Rejection::QueueFull => t!("reason.queue_full"),
+        Rejection::CutsOff => t!("reason.cuts_off"),
+        Rejection::TooClose => t!("reason.too_close"),
+        Rejection::NoLanding => t!("reason.no_landing"),
+        Rejection::BridgeTooLong => t!("reason.bridge_long"),
     }
 }
 
@@ -713,5 +731,11 @@ mod tests {
         assert_eq!(s.decision, None);
         assert_eq!(zone_status(Kind::Homes, None).0, "Not evaluated yet.");
         assert!(summarize(&snapshot, NationId::new(99).unwrap()).is_none());
+    }
+
+    #[test]
+    fn the_longest_bridge_is_named_as_it_is() {
+        let longest = simulation::LONGEST_BRIDGE.to_string();
+        assert!(rejection_text(Rejection::BridgeTooLong).contains(&longest));
     }
 }

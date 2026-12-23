@@ -119,13 +119,13 @@ says why.
 | Top right | Menu button, and below it warnings. A click on one opens the page that deals with it. |
 | Left | Tabs for the pages Treasury, Housing, Economy, People, Works, Rivals and Records, and the open page beside them. Works and Rivals need their scenario tables and Records a live session. |
 | Bottom left | Pause, speed, and the date over the progress through the term. The milestones lie above while no page is open. |
-| Bottom centre | Map tools and the land value map. A level in each zone tile shows demand. A card above gives the cost, terms and demand of the tool in hand or under the pointer. |
+| Bottom centre | Map tools and the land value map. A level in each zone tile shows demand. A card above gives the cost, terms and demand of the tool in hand or under the pointer, and the three widths of a road. While a road is drawn it shrinks to the widths, and a label beside the pointer gives length, bridge, time and price, or why the road cannot be. |
 | Bottom right | The selected lot. It and a page can be open together. |
 
 Answers to orders appear for a few seconds below the bar. Every figure and
 pictogram explains itself under a resting pointer.
 
-Esc closes one thing at a time: the menu, the open page, the tool and selection.
+Esc closes one thing at a time: the menu, a road being drawn, the open page, the tool and selection.
 With nothing open it opens the game menu. H hides the interface and F3 shows
 measurements. Tab moves between controls and Enter presses them. A figure
 beside a slider can be typed.
@@ -204,6 +204,16 @@ cells are road. The client works out the rest in this order:
 | [surface](../../apps/client/src/roads/surface.rs) | Legs, rounded kerbs and turning places, listed for every cell they touch |
 | [streams](../../apps/client/src/roads/streams.rs) | Who follows whom, for cars and walkers |
 | [plots](../../apps/client/src/roads/plots.rs) | Where the lots beside a road lie and which way they face |
+| [bridges](../../apps/client/src/roads/bridges.rs) | How high a road over water lies, from shore to shore |
+
+A road is as wide as its order says: a lane without a middle line, a street of two lanes or an
+avenue of four. Where the width changes, the road grows over 16 m.
+
+**Bridges** ([ADR 0040](../adr/0040-bridges.md)) rise from one shore and come down on the
+other. Their road is flat pieces of about 4 m, painted by the same shader. Near a shore the
+paint also goes on over the ground, because a bank slopes and a bridge is level across.
+[Bridgework](../../apps/client/src/bridgework.rs) adds slab, rails, piers and lamps, and two
+steel arches from 90 m of water. Cars and walkers take their height from the bridge.
 
 Each cell that a road touches is one small draped patch. The shader paints tar, sidewalk,
 kerb, lanes, crossings and stop lines on it from the listed shapes. A road
@@ -299,11 +309,11 @@ or a market hall, and industrial ones brick works or a steel-clad hall with tank
 
 ## Public works
 
-With `[public_works]` the Works page shows the treasury's current project with its
-progress, the number of clinics and the share of residents covered. The map
+With `[public_works]` the Works page shows the orders of both public crews with the
+progress of the one under way, the number of clinics and the share of residents covered. The map
 tools add **Clinic** and, once unlocked, **Hospital**: a click submits
 `BuildService` for that cell. The hint lists costs, durations and monthly staff.
-Road works draw as brown slabs. Clinics are low white buildings and hospitals
+Road works draw as bare earth, and a bridge under construction as bare concrete. Clinics are low white buildings and hospitals
 white towers with a rooftop helipad.
 
 ## Goals and rivals
@@ -322,15 +332,34 @@ in view. The People page sets the relocation grant once it is unlocked.
 ## Map tools
 
 In a live session with a `[zoning]` scenario, the bar at the bottom
-offers Select, Road, Zone homes, Zone shops, Zone industry, Unzone and,
-with public works, Clinic and Hospital. With a tool active, a left drag
+offers Select, Road, Remove road, Zone homes, Zone shops, Zone industry, Unzone and,
+with public works, Clinic and Hospital. With a zone tool active, a left drag
 previews a rectangle and its release submits one governor command; arrows
-still pan and Esc returns to Select. Roads follow the longer side of the drag,
-one cell wide. Select, Road, Clinic and Hospital take the road or lot drawn under the
+still pan and Esc returns to Select. Select, Road, Clinic and Hospital take the road or lot drawn under the
 pointer, and zones take squares of the map. The request list shows each command and its receipt, such as
 `a new road must touch an existing road`. Zones
 draw as translucent tints while a tool is in hand. Roads and zones are remeshed only for
 chunks near a change of land use.
+
+**Drawing roads** ([drafting](../../apps/client/src/drafting.rs),
+[ADR 0039](../adr/0039-roads-of-any-course.md)):
+
+| Gesture | What it does |
+| --- | --- |
+| Drag | A straight road at any angle, ordered on release |
+| Click, click, … | Points of a smooth curve |
+| Click the last point again, Enter, or click on a road | Orders the road |
+| Right click or Backspace | Takes the last point back. With none left, puts the tool away |
+| Esc | Drops the drawing, then the tool |
+
+The preview is the road as it would lie: green where it is new, amber where a road gets
+wider, red where it cannot be, with the reason in the label. An order that would be refused is
+not sent, and the points stay. A path along roads that are there follows them round every bend, for
+widening and removal. One that begins or ends on a bridge takes the whole bridge. Over water a road
+becomes a bridge by itself. An order that is given while paused runs one tick, so that it shows.
+
+`--draw street 81,135:73,145` opens a capture with a road being drawn, and `--order` gives an order at
+the start of a live one.
 
 ## Building models
 
@@ -696,7 +725,12 @@ For step 21 the [road tests](../../apps/client/src/roads.rs) check that a stairc
 cells becomes a smooth road, that corners are round, that every
 stream hands its cars on to the next cell, that lots face their road and nearly all keep
 clear of roads and other lots, that a point belongs to the road or lot seen there, and
-that a new road changes only the chunks near it. The
+that a new road changes only the chunks near it. [Drafting tests](../../apps/client/src/drafting.rs)
+check drags at any angle, curves through every point, ends at other roads, widening, removal and
+colours, and [mouse tests](../../apps/client/src/main.rs) draw roads by pressing, moving and
+releasing without a window. [Bridge tests](../../apps/client/src/roads/bridges.rs) check that both ends
+meet the ground, that the road clears the water, that no car jumps between two cells and
+that every point is painted once. The
 [traffic tests](../../apps/client/src/traffic.rs) follow every vehicle on the roads of
 `term_2000.toml` from one frame to the next.
 For step 15B the [menu tests](../../apps/client/src/menu.rs) check the one city on

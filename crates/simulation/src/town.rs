@@ -4,6 +4,7 @@ use crate::{Nation, WorldMap};
 use game_core::{
     NationId,
     grid::{CELLS_PER_SIDE, Cell},
+    road::line,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -434,31 +435,8 @@ fn scatter(x: u32, z: u32) -> u32 {
     b ^ (b >> 13)
 }
 
-/// Cells from `a` to `b`, each sharing a side with the last. Steps along the
-/// two axes are spread evenly over the leg.
-fn line(a: [u32; 2], b: [u32; 2]) -> impl Iterator<Item = (u32, u32)> {
-    let [dx, dz] = [0, 1].map(|k| u64::from(a[k].abs_diff(b[k])));
-    let step = move |k: usize, i: u64| {
-        let i = i as u32;
-        if b[k] >= a[k] { a[k] + i } else { a[k] - i }
-    };
-    let mut at = Some((0, 0));
-    std::iter::from_fn(move || {
-        let (ix, iz) = at?;
-        at = if (ix, iz) == (dx, dz) {
-            None
-        } else if iz == dz || (ix < dx && (2 * ix + 1) * dz < (2 * iz + 1) * dx) {
-            Some((ix + 1, iz))
-        } else {
-            Some((ix, iz + 1))
-        };
-        Some((step(0, ix), step(1, iz)))
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::line;
     use crate::{DEFAULT_SCENARIO, Simulation, TERM_SCENARIO, Use};
     use game_core::grid::Cell;
 
@@ -563,32 +541,6 @@ mod tests {
             let err = load(edit).err().unwrap_or_default();
             assert!(err.contains(reason), "{edit:?}: {err}");
         }
-    }
-
-    #[test]
-    fn a_slanting_leg_is_an_even_staircase_from_corner_to_corner() {
-        let cells: Vec<_> = line([10, 10], [14, 12]).collect();
-        assert_eq!(cells.first(), Some(&(10, 10)));
-        assert_eq!(cells.last(), Some(&(14, 12)));
-        assert_eq!(cells.len(), 7);
-        for (a, b) in [([10, 10], [14, 12]), ([30, 5], [3, 40]), ([7, 7], [7, 2])] {
-            let cells: Vec<_> = line(a, b).collect();
-            let steps = a[0].abs_diff(b[0]) + a[1].abs_diff(b[1]);
-            assert_eq!(cells.len() as u32, steps + 1);
-            for w in cells.windows(2) {
-                assert_eq!(w[0].0.abs_diff(w[1].0) + w[0].1.abs_diff(w[1].1), 1);
-            }
-            // No cell strays a whole cell from the drawn line.
-            let [dx, dz] = [0, 1].map(|k| f64::from(b[k]) - f64::from(a[k]));
-            for (x, z) in cells {
-                let (px, pz) = (
-                    f64::from(x) - f64::from(a[0]),
-                    f64::from(z) - f64::from(a[1]),
-                );
-                assert!((px * dz - pz * dx).abs() / dx.hypot(dz) < 1.0, "({x}, {z})");
-            }
-        }
-        assert_eq!(line([4, 4], [4, 4]).count(), 1);
     }
 
     /// Edits the first match after `from`, which names a part of the plan.

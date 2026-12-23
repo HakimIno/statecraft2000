@@ -5,6 +5,7 @@ use game_core::{
     NationId, Tick,
     commands::{Fact, Rejection, RequestId, Zone},
     grid::{Area, CELLS_PER_CHUNK, CELLS_PER_SIDE, Cell, CellUse},
+    road::{RoadKind, RoadPath},
     view::{LandRow, LandRun},
 };
 use serde::Deserialize;
@@ -13,8 +14,8 @@ use std::{
     sync::Arc,
 };
 
-/// Bound the work of one command. A road of 256 cells crosses four km.
-pub const MAX_ROAD_CELLS: u64 = 256;
+/// Bound the work of one command.
+pub const MAX_ROAD_CELLS: u64 = RoadPath::LONGEST as u64;
 pub const MAX_ZONE_CELLS: u64 = 4096;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -55,11 +56,11 @@ impl LandUse {
         Arc::make_mut(entry).0[offset] = kind;
     }
 
-    /// A side touches a road on the owner's land.
+    /// A side touches a road on the owner's land. Nobody lives off a bridge.
     pub fn reachable(&self, map: &WorldMap, cell: Cell) -> bool {
         let owner = map.land(cell).owner;
         cell.neighbours()
-            .any(|n| self.at(n) == CellUse::Road && map.land(n).owner == owner)
+            .any(|n| self.at(n).road().is_some() && map.land(n).owner == owner && !map.is_water(n))
     }
 
     /// Rows that differ from `opening`, by Z, each as runs of equal use.
@@ -145,7 +146,9 @@ pub(crate) fn zone_index(kind: CellUse) -> Option<usize> {
         CellUse::Residential => Some(0),
         CellUse::Commercial => Some(1),
         CellUse::Industrial => Some(2),
-        CellUse::Unzoned | CellUse::Road | CellUse::RoadWorks => None,
+        CellUse::Unzoned | CellUse::Road(_) | CellUse::RoadWorks(_) | CellUse::Widening { .. } => {
+            None
+        }
     }
 }
 
@@ -189,7 +192,7 @@ impl ZoningRules {
                         buildable: true,
                     })
                 {
-                    opening.set(cell, CellUse::Road);
+                    opening.set(cell, CellUse::Road(RoadKind::Street));
                 }
             }
             self.centres[i] = town.centre();
@@ -215,7 +218,7 @@ impl ZoningRules {
                                 zone.nation_id
                             ));
                         }
-                        if opening.at(cell) != CellUse::Road {
+                        if !opening.at(cell).is_paved() {
                             opening.set(cell, kind);
                         }
                     }
@@ -255,9 +258,10 @@ impl Simulation {
         let opening = self.land_use.clone();
         for (&chunk, data) in opening.chunks.iter() {
             for (offset, &kind) in data.0.iter().enumerate() {
-                if kind == CellUse::Road {
-                    let owner = self.scenario.map.land(cell_of(chunk, offset)).owner;
-                    self.road_cells[self.scenario.map.slot(owner)] += 1;
+                if let Some(kind) = kind.road() {
+                    let cell = cell_of(chunk, offset);
+                    let owner = self.scenario.map.land(cell).owner;
+                    *self.road_count(self.scenario.map.slot(owner), cell, kind) += 1;
                 }
             }
         }
@@ -308,86 +312,6 @@ impl Simulation {
             .map(|&(_, _, z, x)| Cell::new(x, z).expect("indexed cell"))
     }
 
-    pub(super) fn build_road(
-        &mut self,
-        tick: Tick,
-        id: RequestId,
-        nation: NationId,
-        area: Area,
-    ) -> Result<(), Rejection> {
-        let i = self.governor_slot(id.actor, nation)?;
-        let rules = self
-            .scenario
-            .zoning
-            .as_ref()
-            .ok_or(Rejection::Unauthorized)?;
-        if area.cells_len() > MAX_ROAD_CELLS {
-            return Err(Rejection::InvalidArea);
-        }
-        let n = &self.nations[i];
-        let map = &self.scenario.map;
-        let (mut new, mut connected) = (0_u32, false);
-        for cell in area.cells() {
-            if map.land(cell)
-                != (Land {
-                    owner: nation,
-                    buildable: true,
-                })
-            {
-                return Err(Rejection::NoEligibleSite);
-            }
-            if self.land_use.at(cell) == CellUse::Road {
-                connected = true;
-                continue;
-            }
-            if self.land_use.at(cell) == CellUse::RoadWorks
-                || self.scenario.towns[i].at(cell).is_some()
-                || !n.vacant(cell)
-            {
-                return Err(Rejection::Occupied);
-            }
-            new += 1;
-        }
-        if new == 0 {
-            return Err(Rejection::Unchanged);
-        }
-        connected = connected
-            || area
-                .ring()
-                .any(|c| self.land_use.at(c) == CellUse::Road && map.land(c).owner == nation);
-        if !connected {
-            return Err(Rejection::NotConnected);
-        }
-        // With public works a road is a treasury project with a build time.
-        if self.scenario.public_works.is_some() {
-            return self.start_road_works(tick, id, i, area, new);
-        }
-        // Bounded at load: MAX_ROAD_CELLS times the cell price cannot overflow.
-        let amount_minor = rules.road_cell_minor * u64::from(new);
-        let payment = AdministrationPayment::plan(n, amount_minor)?;
-
-        payment.commit(&mut Arc::make_mut(&mut self.nations)[i]);
-        for cell in area.cells() {
-            self.land_use.set(cell, CellUse::Road);
-        }
-        self.road_cells[i] += new;
-        for cell in area.cells().chain(area.ring()) {
-            self.refresh_candidate(cell);
-        }
-        self.emit(tick, id, nation, Fact::AdministrationPaid { amount_minor });
-        self.emit(
-            tick,
-            id,
-            nation,
-            Fact::RoadBuilt {
-                min: area.min(),
-                max: area.max(),
-                cells: new,
-            },
-        );
-        Ok(())
-    }
-
     pub(super) fn set_zone(
         &mut self,
         tick: Tick,
@@ -423,7 +347,7 @@ impl Simulation {
                 return Err(Rejection::NoEligibleSite);
             }
             let now = self.land_use.at(cell);
-            if !is_road(now) && now != target {
+            if !now.is_paved() && now != target {
                 changed += 1;
             }
         }
@@ -435,7 +359,7 @@ impl Simulation {
 
         payment.commit(&mut Arc::make_mut(&mut self.nations)[i]);
         for cell in area.cells() {
-            if !is_road(self.land_use.at(cell)) {
+            if !self.land_use.at(cell).is_paved() {
                 self.land_use.set(cell, target);
                 self.refresh_candidate(cell);
             }
@@ -454,11 +378,6 @@ impl Simulation {
         );
         Ok(())
     }
-}
-
-/// Built or under construction. Zoning skips both.
-fn is_road(kind: CellUse) -> bool {
-    matches!(kind, CellUse::Road | CellUse::RoadWorks)
 }
 
 fn cell_of(chunk: usize, offset: usize) -> Cell {

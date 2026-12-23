@@ -1,18 +1,23 @@
 //! Roads as they look. Presentation only: the simulation knows which cells
 //! are road and nothing about curves, lanes or the lots that face them.
 //! [ADR 0037](../../../docs/adr/0037-roads-that-run-smoothly.md) tells why.
+mod bridges;
 mod net;
 mod plots;
 mod streams;
 mod surface;
 
 use crate::{land::chunk_origin, models::Country};
-use game_core::grid::{CHUNK_COUNT, CHUNK_SIDE, Cell, CellUse};
+pub use bridges::{Bridge, Span};
+use game_core::{
+    grid::{CHUNK_COUNT, CHUNK_SIDE, Cell, CellUse},
+    road::RoadKind,
+};
 use net::{Net, Strand};
 use simulation::{LandChunk, Snapshot};
 use std::{collections::HashMap, sync::Arc};
 pub use streams::{Hop, Passage};
-pub use surface::{Patch, Shape};
+pub use surface::{Patch, Shape, nearest};
 
 /// East and south in metres.
 pub type V2 = [f32; 2];
@@ -25,34 +30,149 @@ fn distance(a: V2, b: V2) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// What kind of road it is. The numbers are shared with the shader.
+/// What lies beside the tar of a road, and what goes on there.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub enum Class {
-    /// Two lanes and sidewalks.
+pub enum Setting {
+    /// Sidewalks.
     #[default]
-    Street = 0,
-    /// Two lanes and gravel shoulders, between places.
-    Country = 1,
+    Town,
+    /// Gravel shoulders, between places.
+    Country,
     /// Under construction.
-    Works = 2,
+    Works,
+    /// Open, with the ground beside it dug up for a wider road.
+    Widening(RoadKind),
+    /// Only drawn on the map by the player.
+    Plan(Look),
+}
+
+/// How a planned piece of road shows.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Look {
+    New,
+    /// It changes a road that is there.
+    Change,
+    Refused,
+}
+
+/// How wide a road is and where it runs.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct Class {
+    pub kind: RoadKind,
+    pub setting: Setting,
+    /// Over water.
+    pub bridge: bool,
 }
 
 impl Class {
-    /// Metres from the middle to the edge of the tar.
-    pub fn tar(self) -> f32 {
-        3.9
+    /// Two lanes and sidewalks.
+    pub const STREET: Self = Self::town(RoadKind::Street);
+
+    pub const fn town(kind: RoadKind) -> Self {
+        Self {
+            kind,
+            setting: Setting::Town,
+            bridge: false,
+        }
     }
 
-    /// The sidewalk or the shoulder beyond it.
+    /// Metres from the middle to the edge of the tar.
+    pub fn tar(self) -> f32 {
+        match self.kind {
+            RoadKind::Lane => 2.6,
+            RoadKind::Street => 3.9,
+            RoadKind::Avenue => 6.6,
+        }
+    }
+
+    /// The sidewalk or the shoulder beyond it. All of an avenue fits between
+    /// the lots on its two sides.
     pub fn border(self) -> f32 {
-        match self {
-            Self::Street => 1.7,
-            Self::Country | Self::Works => 0.75,
+        match (self.setting, self.kind) {
+            (Setting::Widening(to), _) => {
+                let to = Self::town(to);
+                to.tar() + to.border() - self.tar()
+            }
+            // A bridge has footways wherever it stands.
+            (Setting::Country | Setting::Works, _) if !self.bridge => 0.75,
+            (_, RoadKind::Lane) => 1.0,
+            (_, RoadKind::Street) => 1.7,
+            (_, RoadKind::Avenue) => 1.9,
         }
     }
 
     pub fn carries_traffic(self) -> bool {
-        self != Self::Works
+        !matches!(self.setting, Setting::Works | Setting::Plan(_))
+    }
+
+    pub fn has_sidewalk(self) -> bool {
+        self.setting == Setting::Town
+    }
+
+    pub fn is_plan(self) -> bool {
+        matches!(self.setting, Setting::Plan(_))
+    }
+
+    /// The number that tells the shader: the setting, eight for each step in
+    /// width, and more for a bridge.
+    fn number(self) -> f32 {
+        let setting = match self.setting {
+            Setting::Town => 0,
+            Setting::Country => 1,
+            Setting::Works => 2,
+            Setting::Widening(_) => 3,
+            Setting::Plan(look) => surface::FIRST_PLAN + look as u32,
+        };
+        (setting + 8 * self.kind as u32 + 32 * u32::from(self.bridge)) as f32
+    }
+}
+
+/// Half of the tar and the width of the border, where a piece of road begins
+/// and where it ends. A road grows wider or narrower along its way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bed {
+    pub class: Class,
+    pub tar: [f32; 2],
+    pub border: [f32; 2],
+}
+
+impl Bed {
+    /// Metres on both sides of a change over which the width follows.
+    const TAPER: f32 = 16.0;
+
+    /// One for each road that follows another. `marks` are the metres where
+    /// they begin, and where the last one ends.
+    pub fn along(classes: &[Class], marks: &[f32]) -> Vec<Self> {
+        let changes: Vec<usize> = (1..classes.len())
+            .filter(|&i| classes[i] != classes[i - 1])
+            .collect();
+        let at = |i: usize, mark: f32, width: fn(Class) -> f32| {
+            let far = |&&c: &&usize| (marks[c] - mark).abs();
+            let nearest = changes.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
+            let Some(&c) = nearest.filter(|c| far(c) < Self::TAPER) else {
+                return width(classes[i]);
+            };
+            let [a, b] = [classes[c - 1], classes[c]];
+            // A bridge keeps its width from shore to shore.
+            if classes[i].bridge {
+                return width(classes[i]);
+            }
+            if let Some(bridge) = [a, b].into_iter().find(|c| c.bridge) {
+                let own = width(classes[i]);
+                let near = 1.0 - far(&&c) / Self::TAPER;
+                return own + (width(bridge) - own) * near;
+            }
+            let t = 0.5 + (mark - marks[c]) / (2.0 * Self::TAPER);
+            width(a) + (width(b) - width(a)) * t
+        };
+        let ends = |i: usize, width: fn(Class) -> f32| [i, i + 1].map(|m| at(i, marks[m], width));
+        (0..classes.len())
+            .map(|i| Self {
+                class: classes[i],
+                tar: ends(i, Class::tar),
+                border: ends(i, Class::border),
+            })
+            .collect()
     }
 }
 
@@ -130,21 +250,33 @@ impl Posts {
     const END: f32 = 9.0;
 
     /// Plant one road. `gap` tells how far it is to the nearest junction.
-    fn stand(&mut self, net: &Net, strand: &Strand, gap: impl Fn(f32) -> f32) {
+    fn stand(&mut self, net: &Net, strand: &Strand, beds: &[Bed], gap: impl Fn(f32) -> f32) {
         let start = net.nodes[strand.ends[0].0 as usize].cell.coordinates();
         let line = start.0.wrapping_mul(0x9e37_79b9) ^ start.1.wrapping_mul(0x85eb_ca6b);
         let line = line ^ u32::from(strand.ends[0].1) << 7;
         let long = strand.length();
-        let mut legs = strand.line.windows(2).peekable();
+        let mut legs = strand.line.windows(2).zip(beds).peekable();
         let mut place = |what, along: f32, side: f32, own: u32| {
-            while legs.peek().is_some_and(|l| l[1].along < along) {
+            while legs.peek().is_some_and(|(l, _)| l[1].along < along) {
                 legs.next();
             }
-            let Some(&&[a, b]) = legs.peek().and_then(|l| l.first_chunk::<2>()).as_ref() else {
+            let Some(&(&[a, b], bed)) = legs
+                .peek()
+                .and_then(|(l, bed)| Some((l.first_chunk::<2>()?, bed)))
+                .as_ref()
+            else {
                 return;
             };
-            let class = net.nodes[b.node as usize].class;
-            if class != Class::Street || along < Self::END || long - along < Self::END {
+            // A bridge brings its own.
+            if !bed.class.has_sidewalk()
+                || bed.class.bridge
+                || along < Self::END
+                || long - along < Self::END
+            {
+                return;
+            }
+            // There is no room for trees beside a lane.
+            if what == Furniture::Tree && bed.class.kind == RoadKind::Lane {
                 return;
             }
             if gap(along) < Self::CLEAR {
@@ -156,7 +288,13 @@ impl Posts {
             let way = [(b.at[0] - a.at[0]) / d, (b.at[1] - a.at[1]) / d];
             let out = [-way[1] * side, way[0] * side];
             // Trees leave room to walk, and lights stand nearer to the kerb.
-            let off = class.tar() + if what == Furniture::Tree { 1.45 } else { 0.9 };
+            let border = bed.border[0] + (bed.border[1] - bed.border[0]) * t;
+            let off = if what == Furniture::Tree {
+                1.45
+            } else {
+                border.min(1.8) * 0.53
+            };
+            let off = bed.tar[0] + (bed.tar[1] - bed.tar[0]) * t + off;
             self.0.push(Post {
                 what,
                 at: [at[0] + out[0] * off, at[1] + out[1] * off],
@@ -196,9 +334,12 @@ pub struct Local {
     pub patches: Vec<Patch>,
     pub shapes: Vec<Shape>,
     pub posts: Vec<Post>,
+    /// Bridges that reach into the chunk, and their roads in it.
+    pub bridges: Vec<Arc<Bridge>>,
+    pub spans: Vec<Span>,
     plots: HashMap<usize, Plot>,
-    /// Where the road passes in each of its cells.
-    middles: HashMap<usize, V2>,
+    /// Where the road passes in each of its cells, and whether over water.
+    middles: HashMap<usize, (V2, bool)>,
 }
 
 /// Roads that lie near each other, such as those of one town, and what follows
@@ -208,7 +349,8 @@ struct Group {
     surface: Vec<(Cell, Vec<Shape>)>,
     passages: Vec<(Cell, Passage)>,
     posts: Vec<Post>,
-    middles: Vec<(Cell, V2)>,
+    bridges: Vec<Arc<Bridge>>,
+    middles: Vec<(Cell, (V2, bool))>,
     lots: Vec<(Cell, Plot)>,
 }
 
@@ -216,12 +358,12 @@ impl Group {
     fn new(cells: Vec<(Cell, Class)>, left: impl Fn(Cell) -> bool) -> Self {
         let net = Net::new(&cells);
         let mut posts = Posts::default();
-        let surface = surface::paint(&net, left, &mut posts);
+        let (surface, bridges) = surface::paint(&net, left, &mut posts);
         let surface = surface.into_iter().map(|((z, x), shapes)| {
             let cell = Cell::new(x, z).expect("shapes lie on the map");
             (cell, shapes)
         });
-        let mut passages: Vec<_> = streams::trace(&net).into_iter().collect();
+        let mut passages: Vec<_> = streams::trace(&net, &bridges).into_iter().collect();
         passages.sort_unstable_by_key(|&(node, _)| node);
         let passages = passages.into_iter().flat_map(|(node, own)| {
             let cell = net.nodes[node as usize].cell;
@@ -241,7 +383,10 @@ impl Group {
             surface: surface.collect(),
             passages: passages.collect(),
             posts: posts.0,
-            middles: net.nodes.iter().map(|n| (n.cell, n.hub)).collect(),
+            bridges: bridges.into_iter().map(Arc::new).collect(),
+            middles: (net.nodes.iter())
+                .map(|n| (n.cell, (n.hub, n.class.bridge)))
+                .collect(),
             lots,
             cells,
         }
@@ -385,6 +530,18 @@ impl Roads {
                     .posts
                     .push(post);
             }
+            for bridge in &group.bridges {
+                let place = |[x, z]: V2| crate::scene::cell_at(x, z).map(chunk);
+                let mut near: Vec<usize> = bridge.line.iter().filter_map(|r| place(r.at)).collect();
+                near.sort_unstable();
+                near.dedup();
+                for i in near {
+                    let local = &mut locals[i];
+                    let here = |_: &Shape, at: V2| place(at) == Some(i);
+                    local.spans.extend(bridge.spans(&mut local.shapes, here));
+                    local.bridges.push(bridge.clone());
+                }
+            }
             for &(cell, middle) in &group.middles {
                 let (chunk, offset) = cell.chunk_address();
                 locals[chunk].middles.insert(offset, middle);
@@ -443,10 +600,56 @@ impl Roads {
         } else {
             near(&|c| {
                 let (chunk, offset) = c.chunk_address();
-                self.locals[chunk].middles.get(&offset).copied()
+                Some(self.locals[chunk].middles.get(&offset)?.0)
             })
         };
         shown.or(Some(own))
+    }
+
+    pub fn has(&self, cell: Cell) -> bool {
+        let (chunk, offset) = cell.chunk_address();
+        self.locals[chunk].middles.contains_key(&offset)
+    }
+
+    pub fn is_bridge(&self, cell: Cell) -> bool {
+        let (chunk, offset) = cell.chunk_address();
+        let there = self.locals[chunk].middles.get(&offset);
+        there.is_some_and(|m| m.1)
+    }
+
+    /// Planned roads as they would join the ones that are there. The patches
+    /// and the spans of bridges count from the first shape.
+    pub fn planned(&self, marks: &[(Cell, Class)]) -> (Vec<Patch>, Vec<Span>, Vec<Shape>) {
+        /// Cells of the roads around that still shape the new one.
+        const NEAR: u32 = 6;
+        let own = net::Index::new(marks.iter().map(|m| m.0));
+        let near = |cell: Cell| {
+            let (x, z) = cell.coordinates();
+            own.get(cell).is_none()
+                && marks.iter().any(|m| {
+                    let (mx, mz) = m.0.coordinates();
+                    x.abs_diff(mx).max(z.abs_diff(mz)) <= NEAR
+                })
+        };
+        let mut cells = marks.to_vec();
+        cells.extend(self.cells.iter().copied().filter(|c| near(c.0)));
+        cells.sort_unstable_by_key(|c| row_first(c.0));
+        let (surface, bridges) =
+            surface::paint(&Net::new(&cells), |_| false, &mut Posts::default());
+        let (mut patches, mut shapes) = (Vec::new(), Vec::new());
+        for ((z, x), own) in surface {
+            let first = shapes.len() as u32;
+            shapes.extend(own.into_iter().filter(Shape::is_plan));
+            let count = shapes.len() as u32 - first;
+            if count > 0 {
+                let cell = Cell::new(x, z).expect("shapes lie on the map");
+                patches.push(Patch { cell, first, count });
+            }
+        }
+        let own = |shape: &Shape, _: V2| shape.is_plan();
+        let spans = bridges.iter().flat_map(|b| b.spans(&mut shapes, own));
+        let spans = spans.collect();
+        (patches, spans, shapes)
     }
 
     /// The lots beside roads in other chunks, up to two cells from this one.
@@ -468,11 +671,11 @@ impl Roads {
             return true;
         };
         let Patch { first, count, .. } = local.patches[at];
-        // The widest border is a good enough margin for all of them.
-        let edge = Class::Street.border() + room;
+        // The border of a street is a good enough margin for a narrow one.
+        let edge = |s: &Shape| s.border().max(Class::STREET.border()) + room;
         local.shapes[first as usize..(first + count) as usize]
             .iter()
-            .all(|s| s.edge([x, z]) > edge)
+            .all(|s| s.edge([x, z]) > edge(s))
     }
 }
 
@@ -491,13 +694,20 @@ fn classify(snapshot: &Snapshot) -> Vec<(Cell, Class)> {
         };
         let (ox, oz) = chunk_origin(chunk);
         for i in 0..CHUNK_SIDE * CHUNK_SIDE {
-            let class = match data.at(i as usize) {
-                CellUse::Road => Class::Country,
-                CellUse::RoadWorks => Class::Works,
+            let (kind, setting) = match data.at(i as usize) {
+                CellUse::Road(kind) => (kind, Setting::Country),
+                CellUse::RoadWorks(kind) => (kind, Setting::Works),
+                CellUse::Widening { from, to } => (from, Setting::Widening(to)),
                 _ => continue,
             };
             let cell = Cell::new(ox + i % CHUNK_SIDE, oz + i / CHUNK_SIDE);
-            cells.push((cell.expect("chunk inside map"), class));
+            let cell = cell.expect("chunk inside map");
+            let class = Class {
+                kind,
+                setting,
+                bridge: snapshot.map().is_water(cell),
+            };
+            cells.push((cell, class));
         }
     }
     let index = net::Index::new(cells.iter().map(|c| c.0));
@@ -520,10 +730,15 @@ fn classify(snapshot: &Snapshot) -> Vec<(Cell, Class)> {
     let wide = spread(built.clone());
     let bare = spread(wide.iter().map(|w| !w).collect());
     for (i, (_, class)) in cells.iter_mut().enumerate() {
-        if *class == Class::Country && (built[i] || !bare[i]) {
-            *class = Class::Street;
+        if class.setting == Setting::Country && (built[i] || !bare[i]) {
+            class.setting = Setting::Town;
         }
     }
+    let places: Vec<Cell> = cells.iter().map(|c| c.0).collect();
+    bridges::settle(&mut cells, |i| {
+        let near = (0..4_u8).filter_map(|a| index.get(net::neighbour(places[i], a)?));
+        near.map(|n| n as usize).collect()
+    });
     cells
 }
 
@@ -538,7 +753,7 @@ fn is_country(snapshot: &Snapshot, cell: Cell) -> bool {
         .all(|c| {
             let empty = town.is_none_or(|t| t.at(c).is_none());
             let plan = snapshot.land_use().at(c);
-            empty && matches!(plan, CellUse::Unzoned | CellUse::Road | CellUse::RoadWorks)
+            empty && (plan == CellUse::Unzoned || plan.is_paved())
         })
 }
 
@@ -597,7 +812,7 @@ mod tests {
         assert!(sharpest < 18.0, "{sharpest}");
         // One step to the side for every one ahead is a straight slant.
         let stairs = (100..130).flat_map(|i| [(i, i), (i + 1, i)]);
-        let net = Net::new(&cells(stairs, Class::Street));
+        let net = Net::new(&cells(stairs, Class::STREET));
         let [strand] = &net.strands[..] else {
             panic!("one road");
         };
@@ -606,11 +821,48 @@ mod tests {
     }
 
     #[test]
+    fn a_road_grows_wider_little_by_little() {
+        let avenue = Class::town(RoadKind::Avenue);
+        let classes: Vec<_> = (0..12)
+            .map(|i| if i < 5 { Class::STREET } else { avenue })
+            .collect();
+        let marks: Vec<f32> = (0..=12).map(|i| i as f32 * 5.0).collect();
+        let beds = Bed::along(&classes, &marks);
+        for [a, b] in beds.array_windows() {
+            assert_eq!(a.tar[1], b.tar[0]);
+            assert!(b.tar[1] - b.tar[0] < 0.5, "{b:?}");
+        }
+        assert_eq!(beds[0].tar[0], Class::STREET.tar());
+        assert_eq!(beds[11].tar[1], avenue.tar());
+        assert_eq!(beds[5].tar[0], (Class::STREET.tar() + avenue.tar()) * 0.5);
+    }
+
+    #[test]
+    fn a_road_out_of_the_corner_of_a_step_makes_one_junction() {
+        // A staircase, and a road east from one of its inner corners.
+        let steps = (0..12).flat_map(|i| [(40 + i, 40 + i), (40 + i, 41 + i)]);
+        let east = (47..60).map(|x| (x, 46));
+        let net = Net::new(&cells(steps.chain(east), Class::STREET));
+        let junctions = net.nodes.iter().filter(|n| n.degree() > 2);
+        assert_eq!(junctions.count(), 1);
+        assert_eq!(net.strands.len(), 3, "no ring round the step");
+        for node in &net.nodes {
+            for (_, next) in node.arms() {
+                let back = net.nodes[next as usize].arms();
+                assert!(
+                    back.into_iter()
+                        .any(|(_, n)| net.nodes[n as usize].cell == node.cell)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn corners_of_a_crossing_are_round_and_its_middle_is_all_tar() {
         let both = (90..=110)
             .flat_map(|i| [(i, 100), (100, i)])
             .collect::<std::collections::BTreeSet<_>>();
-        let roads = Roads::of(&cells(both, Class::Street));
+        let roads = Roads::of(&cells(both, Class::STREET));
         let [x, z] = net::middle(Cell::new(100, 100).unwrap());
         assert!((tar(&roads, [x, z]) + 3.9).abs() < 0.05);
         for (sx, sz) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
@@ -703,12 +955,12 @@ mod tests {
         let mut roads = Roads::default();
         roads.refresh(&s);
         let land = s.land_use();
-        let is_road = |c| matches!(land.at(c), CellUse::Road | CellUse::RoadWorks);
+        let is_road = |c| land.at(c).is_paved();
         let mut moved = 0;
         for (cell, class) in classify(&s) {
-            assert!(is_road(cell) && class != Class::Works);
+            assert!(is_road(cell) && class.carries_traffic());
             let (chunk, offset) = cell.chunk_address();
-            let [x, z] = roads.locals[chunk].middles[&offset];
+            let ([x, z], _) = roads.locals[chunk].middles[&offset];
             assert_eq!(roads.cell_at(x, z), Some(cell));
             moved += usize::from(crate::scene::cell_at(x, z) != Some(cell));
             for lot in (0..4).filter_map(|a| net::neighbour(cell, a)) {
@@ -743,7 +995,11 @@ mod tests {
         assert_eq!(same(&before, &roads.locals), 0, "nothing was built");
         let far = Cell::new(700, 700).unwrap();
         assert!(list.iter().all(|&(c, _)| c != far));
-        list.push((far, Class::Works));
+        let works = Class {
+            setting: Setting::Works,
+            ..Class::STREET
+        };
+        list.push((far, works));
         list.sort_by_key(|&(c, _)| (c.chunk_address().0, c.chunk_address().1));
         roads.build(list, |_| false);
         assert!((1..=2).contains(&same(&before, &roads.locals)));

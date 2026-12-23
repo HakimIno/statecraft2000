@@ -28,7 +28,7 @@ impl Employment {
 impl Nation {
     pub fn employment(&self) -> Employment {
         let reserved = self.projects.iter().map(|p| p.workers).sum::<u32>()
-            + self.public_project.map_or(0, |p| p.workers)
+            + self.public_crews()
             + self
                 .business_projects
                 .iter()

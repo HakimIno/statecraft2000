@@ -42,7 +42,10 @@ fn money(s: &Snapshot) -> u128 {
                 b.employers_minor,
                 b.creditors_minor,
                 n.projects.iter().map(|p| p.escrow.wages_minor).sum::<u64>(),
-                n.public_project.map_or(0, |p| p.escrow.wages_minor),
+                n.public_projects
+                    .iter()
+                    .map(|p| p.escrow.wages_minor)
+                    .sum::<u64>(),
                 n.business_projects
                     .iter()
                     .map(|p| p.escrow.wages_minor)

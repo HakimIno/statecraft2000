@@ -8,8 +8,9 @@ use crate::{
     tools,
 };
 use game_core::{
-    commands::{Fact, Sector, Service, Tax, Work, Zone},
+    commands::{Command, Fact, Rejection, Sector, Service, Tax, Work, Zone},
     grid::{Area, Cell},
+    road::{RoadKind, RoadPath},
     view::Component,
 };
 use simulation::Unlock;
@@ -44,6 +45,7 @@ pub fn fact_text(fact: &Fact) -> String {
             }
         }
         Fact::RoadBuilt { cells, .. } => t!("event.road_built", n = cells),
+        Fact::RoadRemoved { cells } => t!("event.road_removed", n = cells),
         Fact::WorkplaceStarted {
             sector, finish_at, ..
         } => match sector {
@@ -113,20 +115,23 @@ fn active(what: &str, value: String) -> String {
 }
 
 /// One line for the list of orders.
-pub fn command_text(command: &game_core::commands::Command) -> String {
-    use game_core::commands::Command;
-    let area = |min: Cell, max: Cell| {
-        let ((x1, z1), (x2, z2)) = (min.coordinates(), max.coordinates());
-        let cells = Area::spanning(min, max).cells_len();
+pub fn command_text(command: &Command) -> String {
+    let between = |[a, b]: [Cell; 2], cells: u64| {
+        let ((x1, z1), (x2, z2)) = (a.coordinates(), b.coordinates());
         t!("order.area", x1 = x1, z1 = z1, x2 = x2, z2 = z2, n = cells)
     };
+    let area = |min: Cell, max: Cell| between([min, max], Area::spanning(min, max).cells_len());
+    let along = |path: &RoadPath| between(path.ends(), path.length().into());
     match *command {
         Command::SetPermitFee { fee_minor, .. } => t!("order.fee", amount = fee_minor),
         Command::ProposeHousing { cell, .. } => {
             let (x, z) = cell.coordinates();
             t!("order.homes", x = x, z = z)
         }
-        Command::BuildRoad { min, max, .. } => t!("order.road", area = area(min, max)),
+        Command::BuildRoad { path, kind, .. } => {
+            t!("order.road", road = road_name(kind), area = along(&path))
+        }
+        Command::RemoveRoad { path, .. } => t!("order.remove_road", area = along(&path)),
         Command::SetTaxRate { tax, rate_ppm, .. } => {
             t!("order.tax", tax = tax_name(tax), rate = percent(rate_ppm))
         }
@@ -155,6 +160,16 @@ pub fn command_text(command: &game_core::commands::Command) -> String {
     }
 }
 
+/// An order that cannot be, and why.
+pub fn refusal_text(command: &Command, reason: Rejection) -> String {
+    let answer = t!("answer.refused", why = governor::rejection_text(reason));
+    t!(
+        "records.line",
+        order = command_text(command),
+        answer = answer
+    )
+}
+
 /// An order and what became of it.
 pub fn request_text(r: &PlayerRequest) -> String {
     let answer = match r.status {
@@ -164,7 +179,7 @@ pub fn request_text(r: &PlayerRequest) -> String {
             date = r.resolved_at.map_or_else(String::new, date)
         ),
         Status::Refused(reason) | Status::Rejected(reason) => {
-            t!("answer.refused", why = governor::rejection_text(reason))
+            return refusal_text(&r.command, reason);
         }
     };
     t!(
@@ -204,7 +219,9 @@ pub fn goal_name(name: &str) -> &str {
 
 pub fn work_name(work: Work) -> String {
     match work {
-        Work::Road { min, max } => t!("works.road", n = Area::spanning(min, max).cells_len()),
+        Work::Road { kind, cells, .. } => {
+            t!("works.road", road = road_name(kind), n = cells)
+        }
         Work::Service { service, cell } => {
             let (x, z) = cell.coordinates();
             match service {
@@ -215,10 +232,19 @@ pub fn work_name(work: Work) -> String {
     }
 }
 
+pub fn road_name(kind: RoadKind) -> &'static str {
+    match kind {
+        RoadKind::Lane => t!("road.lane"),
+        RoadKind::Street => t!("road.street"),
+        RoadKind::Avenue => t!("road.avenue"),
+    }
+}
+
 pub fn tool_name(tool: tools::Tool) -> &'static str {
     use tools::Tool;
     match tool {
-        Tool::Road => t!("tool.road"),
+        Tool::Road(kind) => road_name(kind),
+        Tool::RemoveRoad => t!("tool.remove_road"),
         Tool::Zone => t!("tool.homes"),
         Tool::ZoneShops => t!("tool.shops"),
         Tool::ZoneIndustry => t!("tool.industry"),
@@ -284,7 +310,7 @@ pub fn place(n: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_core::{NationId, commands::Command};
+    use game_core::NationId;
 
     #[test]
     fn ranks_read_naturally() {
@@ -298,12 +324,12 @@ mod tests {
         let c = |x, z| Cell::new(x, z).unwrap();
         let road = Command::BuildRoad {
             nation: NationId::new(1).unwrap(),
-            min: c(10, 10),
-            max: c(10, 30),
+            path: RoadPath::straight(c(10, 10), c(10, 30)).unwrap(),
+            kind: RoadKind::Lane,
         };
-        assert_eq!(command_text(&road), "Road (10, 10)–(10, 30), 21 cells");
+        assert_eq!(command_text(&road), "Lane (10, 10)–(10, 30), 21 cells");
         lang::with(Lang::Thai, || {
-            assert_eq!(command_text(&road), "สร้างถนน (10, 10)–(10, 30) รวม 21 ช่อง");
+            assert_eq!(command_text(&road), "สร้างซอย (10, 10)–(10, 30) รวม 21 ช่อง");
             assert_eq!(goal_name("City"), "นคร");
             assert_eq!(goal_name("Unheard of"), "Unheard of");
         });

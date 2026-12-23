@@ -2,9 +2,11 @@
 //! and a perspective view that orbits, tilts and moves smoothly.
 #[cfg(test)]
 mod acceptance;
+mod bridgework;
 mod camera;
 mod city;
 mod companies;
+mod drafting;
 mod format;
 mod governor;
 mod grounds;
@@ -35,13 +37,14 @@ mod warnings;
 mod woods;
 
 use camera::Camera;
-use game_core::{NationId, grid::Cell};
+use drafting::{Click, Draft, Order, Point};
+use game_core::{NationId, commands::Command, grid::Cell, road::RoadKind};
 use host::{AiSeats, FeeChange, Live};
 use lang::Lang;
 use menu::Menu;
 use palette::Palette;
 use render::{Quality, Renderer};
-use review::Review;
+use review::{Plan, Review};
 use scene::ViewParams;
 use simulation::{Simulation, Snapshot};
 use std::{
@@ -65,7 +68,9 @@ use winit::{
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile]\n\
+[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile]\n\
+ROAD is lane, street, avenue or remove, and POINTS are cells such as 70.5,119:75,126. \
+--order gives the order at the start of a live capture, --draw shows it being drawn.\n\
 Without a development flag the client opens the start screen.";
 const HOME_HALF_HEIGHT: f32 = 28.0;
 /// The dense riverside town, for review and the client profile.
@@ -108,6 +113,35 @@ const MOVEMENT_KEYS: [KeyCode; 16] = [
     KeyCode::NumpadSubtract,
 ];
 
+/// A road tool and the points it is given, in metres.
+type Course = (Tool, Vec<[f32; 2]>);
+
+fn course(tool: &str, points: &str) -> Result<Course, Box<dyn Error>> {
+    let tool = match tool {
+        "lane" => Tool::Road(RoadKind::Lane),
+        "street" => Tool::Road(RoadKind::Street),
+        "avenue" => Tool::Road(RoadKind::Avenue),
+        "remove" => Tool::RemoveRoad,
+        _ => return Err(format!("no road {tool}").into()),
+    };
+    let point = |text: &str| -> Result<[f32; 2], Box<dyn Error>> {
+        let (x, z) = text.split_once(',').ok_or("a point must be X,Z")?;
+        let middle = |v: &str| v.parse::<f32>().map(|v| (v + 0.5) * 16.0);
+        Ok([middle(x)?, middle(z)?])
+    };
+    let points = points.split(':').map(point).collect::<Result<_, _>>()?;
+    Ok((tool, points))
+}
+
+/// The order that such points make.
+fn drawn(review: &Review, nation: NationId, (tool, points): &Course) -> Option<Order> {
+    let mut draft = Draft::default();
+    for &at in points {
+        draft.click(Point::new(review.roads(), at)?);
+    }
+    draft.order(*tool, nation, review.roads(), None)
+}
+
 struct Options {
     /// Scenario text. The policy fixture unless `--scenario` names a file.
     scenario: String,
@@ -126,6 +160,10 @@ struct Options {
     page: Option<ui::Page>,
     /// Open with the land value map shown.
     land_value: bool,
+    /// Roads that the player orders before a live capture, and one that shows
+    /// as it is being drawn.
+    orders: Vec<Course>,
+    draw: Option<Course>,
     no_assets: bool,
     profile: bool,
     size: (u32, u32),
@@ -151,6 +189,8 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         panel: false,
         page: None,
         land_value: false,
+        orders: Vec::new(),
+        draw: None,
         no_assets: false,
         profile: false,
         size: (1600, 900),
@@ -233,6 +273,11 @@ fn parse() -> Result<Options, Box<dyn Error>> {
                 options.page = Some(page);
             }
             "--land-value" => options.land_value = true,
+            "--order" => {
+                let order = course(&next("road")?, &next("points")?)?;
+                options.orders.push(order);
+            }
+            "--draw" => options.draw = Some(course(&next("road")?, &next("points")?)?),
             "--no-assets" => options.no_assets = true,
             "--profile" => options.profile = true,
             "--capture" => options.capture = Some(next("capture directory")?.into()),
@@ -328,15 +373,34 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     review.set_land_value(options.land_value);
     match options.capture {
-        Some(dir) => capture_all(
-            review,
-            live,
-            &options.holds,
-            camera,
-            &dir,
-            options.panel.then(|| ui::Panel::on(options.page)),
-            options.no_assets,
-        ),
+        Some(dir) => {
+            let mut live = live;
+            for order in &options.orders {
+                let live = live.as_mut().ok_or("--order needs --live")?;
+                let order = drawn(&review, live.player(), order).ok_or("no such road")?;
+                order
+                    .plan(review.snapshot())
+                    .outcome
+                    .map_err(|why| format!("--order: {}", governor::rejection_text(why)))?;
+                // Each order sees the ones before it.
+                live.submit(order.command())?;
+                live.set_paused(true);
+                if let Some((snapshot, _)) = live.nudge()? {
+                    review.replace_current(snapshot);
+                }
+                live.set_paused(false);
+            }
+            capture_all(
+                review,
+                live,
+                &options.holds,
+                camera,
+                &dir,
+                options.panel.then(|| ui::Panel::on(options.page)),
+                options.draw,
+                options.no_assets,
+            )
+        }
         None => {
             let event_loop = EventLoop::new()?;
             event_loop.set_control_flow(ControlFlow::Wait);
@@ -419,6 +483,7 @@ fn capture_start(
 /// Same camera, selection, lighting and scale for every capture.
 /// A live session is paced in 50 ms frames to each held tick. With a panel
 /// the interface is drawn too.
+#[allow(clippy::too_many_arguments)]
 fn capture_all(
     mut review: Review,
     mut live: Option<Live>,
@@ -426,6 +491,7 @@ fn capture_all(
     mut camera: Camera,
     dir: &std::path::Path,
     mut panel: Option<ui::Panel>,
+    draw: Option<Course>,
     no_assets: bool,
 ) -> Result<(), Box<dyn Error>> {
     // Captures never ease: they draw where the camera is heading.
@@ -468,6 +534,15 @@ fn capture_all(
         } else {
             review.show(index);
         }
+        let mut pointer = (0.0, 0.0);
+        if let Some(course) = &draw
+            && let Some(nation) = home_nation(review.snapshot(), live.as_ref())
+        {
+            review.set_zones(true);
+            review.set_plan(drawn(&review, nation, course).map(Plan::Road));
+            let &[x, z] = course.1.last().expect("a course has a point");
+            pointer = camera.project(terrain::point(x, z));
+        }
         renderer.upload(&device, &queue, review.scene(), &palette);
         let data = PanelData::new(review.snapshot(), live.as_ref());
         let debug = ui::DebugStats {
@@ -484,7 +559,8 @@ fn capture_all(
             &review,
             live.as_ref(),
             false,
-            None,
+            draw.as_ref().map(|d| d.0),
+            pointer,
             debug,
             None,
             &overlay_data,
@@ -569,6 +645,19 @@ fn map_overlay(snapshot: &Snapshot, camera: &Camera, player: Option<NationId>) -
     overlay
 }
 
+/// What the road being drawn would take, once it leaves its first cell.
+fn sketch(review: &Review, pointer: (f32, f32)) -> Option<ui::Sketch> {
+    let (order, plan) = review.planned_road()?;
+    (order.path.length() > 1).then(|| ui::Sketch {
+        at: pointer.into(),
+        metres: order.metres(),
+        bridge: plan.bridge_metres,
+        cost_minor: plan.cost_minor,
+        ticks: plan.ticks,
+        refused: plan.outcome.err(),
+    })
+}
+
 /// The live player's nation, or the first nation in review mode.
 fn home_nation(snapshot: &Snapshot, live: Option<&Live>) -> Option<NationId> {
     live.map(Live::player)
@@ -601,6 +690,7 @@ impl PanelData {
         live: Option<&'a Live>,
         following: bool,
         tool: Option<Tool>,
+        pointer: (f32, f32),
         debug: ui::DebugStats,
         menu: Option<&'a Menu>,
         overlay: &'a ui::MapOverlay,
@@ -615,6 +705,7 @@ impl PanelData {
                 requests: l.requests(),
                 recent: &l.events()[l.events().len().saturating_sub(8)..],
                 tool,
+                sketch: sketch(review, pointer),
                 zoning_costs: review.snapshot().zoning_costs(),
                 land_value: review
                     .snapshot()
@@ -625,6 +716,10 @@ impl PanelData {
                     let home = self.home.unwrap_or(s.nations()[0]);
                     (w, s.material_price(home))
                 }),
+                road_upkeep: review
+                    .snapshot()
+                    .budget_rules()
+                    .map(|b| b.road_upkeep_minor),
             }),
             summary: self.summary.as_ref(),
             rules: review.snapshot().permit_rules(),
@@ -702,13 +797,32 @@ impl Gfx {
     }
 }
 
-/// A held left button: where it went down, the last pointer position and
+/// A held button: where it went down, the last pointer position and
 /// whether it has moved far enough to count as a drag instead of a click.
 #[derive(Clone, Copy)]
 struct Press {
     start: (f32, f32),
     last: (f32, f32),
     dragging: bool,
+}
+
+impl Press {
+    fn new(at: (f32, f32)) -> Self {
+        Self {
+            start: at,
+            last: at,
+            dragging: false,
+        }
+    }
+
+    fn to(self, now: (f32, f32)) -> Self {
+        let far = (now.0 - self.start.0).hypot(now.1 - self.start.1);
+        Self {
+            last: now,
+            dragging: self.dragging || far > DRAG_THRESHOLD,
+            ..self
+        }
+    }
 }
 
 struct App {
@@ -730,14 +844,16 @@ struct App {
     last_draw: Option<Instant>,
     /// Active map tool. A left drag then plans an area instead of panning.
     tool: Option<Tool>,
+    /// The points of a road that is being drawn.
+    draft: Draft,
     /// Present in the game frame. Without a live session the start screen shows.
     menu: Option<Menu>,
     /// Set by the Quit button; the event loop exits after the frame.
     quit: bool,
     /// Movement keys held down.
     held: HashSet<KeyCode>,
-    /// A held middle or right button rotates and tilts from this pointer position.
-    orbit: Option<(f32, f32)>,
+    /// A held middle or right button rotates and tilts.
+    orbit: Option<Press>,
     /// Wall time of the previous camera step while the view moves.
     last_move: Option<Instant>,
     /// Edge scrolling needs the pointer over a focused window.
@@ -772,6 +888,7 @@ impl App {
             debug: ui::DebugStats::default(),
             last_draw: None,
             tool: None,
+            draft: Draft::default(),
             menu,
             quit: false,
             held: HashSet::new(),
@@ -876,6 +993,9 @@ impl App {
             self.camera.clear_of(|x, z| scene::roof_at(pickables, x, z));
             self.last_move = Some(now);
             self.refresh(false, false);
+            if self.tool.is_some_and(Tool::is_road) {
+                self.show_plan();
+            }
         } else {
             self.last_move = None;
         }
@@ -940,10 +1060,16 @@ impl App {
             .last_frame
             .map_or(Duration::ZERO, |previous| now - previous);
         self.last_frame = Some(now);
-        let Some((snapshot, first)) = live.frame(elapsed)? else {
-            return Ok(());
-        };
-        for event in &live.events()[first..] {
+        if let Some((snapshot, first)) = live.frame(elapsed)? {
+            self.advanced(snapshot, first);
+        }
+        Ok(())
+    }
+
+    /// The live session went on, with new events from `first`.
+    fn advanced(&mut self, snapshot: Snapshot, first: usize) {
+        let events = self.live.as_ref().map_or(&[][..], Live::events);
+        for event in &events[first..] {
             println!(
                 "[Tick {:04}] nation {} {:?}",
                 event.tick.get(),
@@ -953,7 +1079,6 @@ impl App {
         }
         self.review.replace_current(snapshot);
         self.refresh(true, false);
-        Ok(())
     }
 
     fn toggle_pause(&mut self) {
@@ -1009,12 +1134,11 @@ impl App {
         );
         self.review.replace_current(live.snapshot());
         self.review.select(None);
-        self.review.set_plan(None);
+        self.take(None);
         self.live = Some(live);
         self.panel.restart();
         self.last_frame = None;
         self.follow = false;
-        self.tool = None;
         self.changed(true);
     }
 
@@ -1026,11 +1150,10 @@ impl App {
         self.review.replace_current(menu.opening().clone());
         self.camera.go_home(focus_point(town), TOWN_HALF_HEIGHT);
         self.review.select(None);
-        self.review.set_plan(None);
+        self.take(None);
         self.live = None;
         self.panel.restart();
         self.follow = false;
-        self.tool = None;
         self.changed(true);
     }
 
@@ -1083,6 +1206,7 @@ impl App {
             debug,
             last_draw,
             tool,
+            cursor,
             menu,
             ..
         } = self;
@@ -1129,6 +1253,7 @@ impl App {
             live.as_ref(),
             *follow,
             *tool,
+            *cursor,
             *debug,
             menu.as_ref(),
             &overlay_data,
@@ -1165,33 +1290,30 @@ impl App {
             match action {
                 ui::Action::TogglePause => self.toggle_pause(),
                 ui::Action::SubmitTax(tax, rate_ppm) => {
-                    self.submit_governor(|nation| game_core::commands::Command::SetTaxRate {
+                    self.submit_governor(|nation| Command::SetTaxRate {
                         nation,
                         tax,
                         rate_ppm,
                     })
                 }
-                ui::Action::SubmitGrant(grant_minor) => self.submit_governor(|nation| {
-                    game_core::commands::Command::SetRelocationGrant {
+                ui::Action::SubmitGrant(grant_minor) => {
+                    self.submit_governor(|nation| Command::SetRelocationGrant {
                         nation,
                         grant_minor,
-                    }
-                }),
+                    })
+                }
                 ui::Action::Borrow(amount_minor) => {
-                    self.submit_governor(|nation| game_core::commands::Command::Borrow {
+                    self.submit_governor(|nation| Command::Borrow {
                         nation,
                         amount_minor,
                     })
                 }
-                ui::Action::Repay(amount_minor) => {
-                    self.submit_governor(|nation| game_core::commands::Command::Repay {
-                        nation,
-                        amount_minor,
-                    })
-                }
+                ui::Action::Repay(amount_minor) => self.submit_governor(|nation| Command::Repay {
+                    nation,
+                    amount_minor,
+                }),
                 ui::Action::SetTool(tool) => {
-                    self.tool = tool;
-                    self.review.set_plan(None);
+                    self.take(tool);
                     self.changed(false);
                 }
                 ui::Action::ToggleFollow => self.toggle_follow(),
@@ -1266,18 +1388,200 @@ impl App {
         Some(tool.area(start, end))
     }
 
-    fn submit_plan(&mut self, tool: Tool, area: tools::Area) {
-        self.submit_governor(|nation| tool.command(nation, area));
+    /// Take up a map tool, or put it away. A road that is being drawn may
+    /// still change its width.
+    fn take(&mut self, tool: Option<Tool>) {
+        let road = |t: Option<Tool>| matches!(t, Some(Tool::Road(_)));
+        if !road(self.tool) || !road(tool) {
+            self.draft.clear();
+        }
+        self.tool = tool;
+        self.show_plan();
+    }
+
+    /// Where a road would go through at a window position.
+    fn point(&self, (x, y): (f32, f32)) -> Option<Point> {
+        let [x, _, z] = self.camera.ground_point(x, y)?;
+        Point::new(self.review.roads(), [x, z])
+    }
+
+    /// The pointer, unless the interface lies under it.
+    fn pointer(&self) -> Option<Point> {
+        let covered = self.gfx.as_ref().is_some_and(|g| g.ui.covers_pointer());
+        let shown = self.pointer_inside && !covered;
+        shown.then(|| self.point(self.cursor)).flatten()
+    }
+
+    /// The road from the points so far to the pointer, or along a drag.
+    fn order(&self, tool: Tool, press: Option<Press>) -> Option<Order> {
+        let mut draft = self.draft.clone();
+        if draft.is_empty()
+            && let Some(press) = press.filter(|p| p.dragging)
+        {
+            draft.click(self.point(press.start)?);
+        }
+        let nation = self.live.as_ref()?.player();
+        draft.order(tool, nation, self.review.roads(), self.pointer())
+    }
+
+    /// Show on the map what the tool in hand would do.
+    fn show_plan(&mut self) {
+        let plan = match self.tool {
+            None => None,
+            Some(tool) if tool.is_road() => {
+                let order = self.order(tool, self.press);
+                // Longer than one order may be. What fitted last stays.
+                if order.is_none() && !self.draft.is_empty() {
+                    return;
+                }
+                order.map(Plan::Road)
+            }
+            Some(tool) => {
+                let area = self.press.and_then(|p| self.planned(p, tool));
+                area.map(Plan::Area)
+            }
+        };
+        if self.review.set_plan(plan) {
+            self.refresh(true, false);
+        }
+    }
+
+    /// The left button came up with a road tool in hand: the end of a drag, or
+    /// one more point.
+    fn draw_road(&mut self, tool: Tool, press: Press) {
+        let (Some(point), Some(order)) = (self.pointer(), self.order(tool, Some(press))) else {
+            return;
+        };
+        if self.draft.is_empty() && press.dragging {
+            self.give(order);
+            return;
+        }
+        let before = self.draft.clone();
+        if self.draft.click(point) == Click::Done {
+            self.draft.clear();
+            // Something is in the way: the player may go on from there.
+            if !self.give(order) && before.len() > 1 {
+                self.draft = before;
+            }
+        }
+    }
+
+    /// Order the road, unless the simulation would refuse it now. Then say why.
+    fn give(&mut self, order: Order) -> bool {
+        let command = order.command();
+        match order.plan(self.review.snapshot()).outcome {
+            Ok(()) => {
+                self.submit_plan(|_| Some(command));
+                true
+            }
+            Err(reason) => {
+                self.panel.refuse(&command, reason);
+                false
+            }
+        }
+    }
+
+    /// Finish the road at its last point.
+    fn finish_road(&mut self) {
+        let Some(tool) = self.tool.filter(|_| self.draft.len() > 1) else {
+            return;
+        };
+        let Some(nation) = self.live.as_ref().map(Live::player) else {
+            return;
+        };
+        let roads = self.review.roads();
+        if let Some(order) = self.draft.order(tool, nation, roads, None)
+            && self.give(order)
+        {
+            self.draft.clear();
+        }
+    }
+
+    /// Submit an order on the map. It shows at once, even while paused.
+    fn submit_plan(&mut self, make: impl FnOnce(NationId) -> Option<Command>) {
+        let Some(command) = self.live.as_ref().and_then(|l| make(l.player())) else {
+            return;
+        };
+        self.submit_governor(|_| command);
+        match self.live.as_mut().map(Live::nudge) {
+            Some(Ok(Some((snapshot, first)))) => self.advanced(snapshot, first),
+            Some(Err(e)) => eprintln!("client: {e}"),
+            _ => {}
+        }
     }
 
     /// Submit a command for the player's nation and report the admission.
-    fn submit_governor(&mut self, make: impl FnOnce(NationId) -> game_core::commands::Command) {
+    fn submit_governor(&mut self, make: impl FnOnce(NationId) -> Command) {
         let Some(live) = &mut self.live else { return };
         let command = make(live.player());
         match live.submit(command) {
             Ok(status) => println!("{command:?}: {status:?}"),
             Err(e) => eprintln!("client: {e}"),
         }
+    }
+
+    fn moved(&mut self, now: (f32, f32)) {
+        self.cursor = now;
+        self.pointer_inside = true;
+        if let Some(press) = self.orbit {
+            let (last, press) = (press.last, press.to(now));
+            self.orbit = Some(press);
+            if press.dragging {
+                self.follow = false;
+                self.camera
+                    .orbit(-(now.0 - last.0) * DRAG_TURN, (now.1 - last.1) * DRAG_TILT);
+                self.changed(false);
+            }
+        } else if self.edge() != (0.0, 0.0) && self.last_move.is_none() {
+            self.changed(false);
+        }
+        let last = self.press.map(|p| p.last);
+        self.press = self.press.map(|p| p.to(now));
+        if self.tool.is_some() {
+            self.show_plan();
+        } else if let (Some(press), Some(last)) = (self.press, last)
+            && press.dragging
+        {
+            self.follow = false;
+            self.camera.pan(last, now);
+            self.changed(false);
+        }
+    }
+
+    /// The left button came up: a tool does its work, or a click selects.
+    fn left_up(&mut self) {
+        let press = self.press.take();
+        if let (Some(press), Some(tool)) = (press, self.tool) {
+            if tool.is_road() {
+                self.draw_road(tool, press);
+            } else if let Some(area) = self.planned(press, tool) {
+                self.submit_plan(|nation| tool.command(nation, area));
+            }
+            self.show_plan();
+            self.refresh(true, false);
+        } else if press.is_some_and(|p| !p.dragging) {
+            let (x, y) = self.cursor;
+            let ray = self.camera.ray(x, y);
+            let ground = self.camera.ground_point(x, y);
+            let cell = scene::pick(self.review.scene(), self.review.roads(), &ray, ground);
+            self.review.select(cell);
+            self.changed(true);
+        }
+    }
+
+    /// A right click that turned nothing takes back a point, then the tool.
+    fn right_up(&mut self) {
+        let clicked = self.orbit.take().is_some_and(|p| !p.dragging);
+        if !clicked || self.tool.is_none() {
+            return;
+        }
+        if self.draft.is_empty() {
+            self.take(None);
+        } else {
+            self.draft.undo();
+            self.show_plan();
+        }
+        self.changed(false);
     }
 
     fn key(&mut self, key: KeyCode) {
@@ -1327,8 +1631,7 @@ impl App {
             }
             KeyCode::KeyH => {
                 self.panel.hidden = !self.panel.hidden;
-                self.tool = None;
-                self.review.set_plan(None);
+                self.take(None);
                 self.changed(true);
             }
             KeyCode::Space => self.toggle_pause(),
@@ -1339,7 +1642,20 @@ impl App {
                 self.camera.overview();
                 self.changed(false);
             }
+            KeyCode::Enter | KeyCode::NumpadEnter => {
+                self.finish_road();
+                self.show_plan();
+                self.changed(false);
+            }
+            KeyCode::Backspace => {
+                self.draft.undo();
+                self.show_plan();
+            }
             KeyCode::Escape if self.panel.menu => self.toggle_pause(),
+            KeyCode::Escape if !self.draft.is_empty() => {
+                self.draft.clear();
+                self.show_plan();
+            }
             KeyCode::Escape if self.panel.page.take().is_some() => self.changed(false),
             KeyCode::Escape
                 if self.menu.is_some()
@@ -1350,8 +1666,7 @@ impl App {
             }
             KeyCode::Escape => {
                 self.follow = false;
-                self.tool = None;
-                self.review.set_plan(None);
+                self.take(None);
                 self.review.select(None);
                 self.changed(true);
             }
@@ -1451,7 +1766,10 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::CursorEntered { .. } => self.pointer_inside = true,
-            WindowEvent::CursorLeft { .. } => self.pointer_inside = false,
+            WindowEvent::CursorLeft { .. } => {
+                self.pointer_inside = false;
+                self.show_plan();
+            }
             WindowEvent::RedrawRequested => {
                 self.move_camera();
                 self.advance_clock();
@@ -1467,74 +1785,20 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let now = (position.x as f32, position.y as f32);
-                self.cursor = now;
-                self.pointer_inside = true;
-                if let Some(last) = self.orbit {
-                    self.follow = false;
-                    self.camera
-                        .orbit(-(now.0 - last.0) * DRAG_TURN, (now.1 - last.1) * DRAG_TILT);
-                    self.orbit = Some(now);
-                    self.changed(false);
-                } else if self.edge() != (0.0, 0.0) && self.last_move.is_none() {
-                    self.changed(false);
-                }
-                if let (Some(press), Some(tool)) = (self.press, self.tool) {
-                    if let Some(area) = self.planned(press, tool) {
-                        self.review.set_plan(Some(area));
-                        self.refresh(true, false);
-                    }
-                } else if let Some(press) = self.press {
-                    let (sx, sy) = press.start;
-                    if press.dragging || (now.0 - sx).hypot(now.1 - sy) > DRAG_THRESHOLD {
-                        self.follow = false;
-                        self.camera.pan(press.last, now);
-                        self.press = Some(Press {
-                            last: now,
-                            dragging: true,
-                            ..press
-                        });
-                        self.changed(false);
-                    }
-                }
+                self.moved((position.x as f32, position.y as f32));
             }
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } => match state {
-                ElementState::Pressed => {
-                    self.press = Some(Press {
-                        start: self.cursor,
-                        last: self.cursor,
-                        dragging: false,
-                    })
-                }
-                ElementState::Released => {
-                    let press = self.press.take();
-                    if let (Some(press), Some(tool)) = (press, self.tool) {
-                        self.review.set_plan(None);
-                        if let Some(area) = self.planned(press, tool) {
-                            self.submit_plan(tool, area);
-                        }
-                        self.refresh(true, false);
-                    } else if press.is_some_and(|p| !p.dragging) {
-                        let (x, y) = self.cursor;
-                        let ray = self.camera.ray(x, y);
-                        let ground = self.camera.ground_point(x, y);
-                        let cell =
-                            scene::pick(self.review.scene(), self.review.roads(), &ray, ground);
-                        self.review.select(cell);
-                        self.changed(true);
+            WindowEvent::MouseInput { state, button, .. } => {
+                let pressed = state == ElementState::Pressed;
+                match button {
+                    MouseButton::Left if pressed => self.press = Some(Press::new(self.cursor)),
+                    MouseButton::Left => self.left_up(),
+                    MouseButton::Middle | MouseButton::Right if pressed => {
+                        self.orbit = Some(Press::new(self.cursor));
                     }
+                    MouseButton::Middle => self.orbit = None,
+                    MouseButton::Right => self.right_up(),
+                    _ => {}
                 }
-            },
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Middle | MouseButton::Right,
-                ..
-            } => {
-                self.orbit = (state == ElementState::Pressed).then_some(self.cursor);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let lines = match delta {
@@ -1564,5 +1828,120 @@ impl ApplicationHandler for App {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use game_core::{
+        commands::Rejection,
+        grid::CellUse,
+        road::RoadKind::{Avenue, Street},
+    };
+    use host::Status;
+
+    /// A term on the grid town without a window, looking at its southern edge.
+    fn app() -> App {
+        let make = || Simulation::from_toml(simulation::GRID_SCENARIO, None).unwrap();
+        let live = Live::new(make, None).unwrap();
+        let focus = focus_point(Cell::new(74, 122).unwrap());
+        let mut camera = Camera::new(focus, 150.0, 1600, 900);
+        camera.settle();
+        let params = ViewParams::from_camera(&camera);
+        let review = Review::new(vec![live.snapshot()], params, None);
+        App::new(review, camera, Palette::empty(), Some(live), None)
+    }
+
+    impl App {
+        fn hover(&mut self, x: u32, z: u32) {
+            let at = self.camera.project(focus_point(Cell::new(x, z).unwrap()));
+            self.moved(at);
+        }
+
+        fn click(&mut self, x: u32, z: u32) {
+            self.hover(x, z);
+            self.press = Some(Press::new(self.cursor));
+            self.left_up();
+        }
+
+        fn use_at(&self, x: u32, z: u32) -> CellUse {
+            let live = self.live.as_ref().unwrap();
+            live.snapshot().land_use().at(Cell::new(x, z).unwrap())
+        }
+
+        fn statuses(&self) -> Vec<Status> {
+            let requests = self.live.as_ref().unwrap().requests();
+            requests.iter().map(|r| r.status).collect()
+        }
+    }
+
+    #[test]
+    fn roads_are_drawn_with_the_mouse() {
+        let mut app = app();
+        // Paused, an order still shows at once.
+        app.live.as_mut().unwrap().set_paused(true);
+        app.take(Some(Tool::Road(Street)));
+        app.hover(71, 119);
+        assert!(app.review.planned_road().is_none(), "no point is given yet");
+        assert!(
+            !app.review.scene().plan.is_empty(),
+            "it shows where it starts"
+        );
+        // A drag is one straight road.
+        app.press = Some(Press::new(app.cursor));
+        app.hover(71, 125);
+        app.hover(71, 128);
+        assert!(
+            app.review.planned_road().is_some(),
+            "a drag shows its price"
+        );
+        app.left_up();
+        assert_eq!(app.use_at(71, 128), CellUse::RoadWorks(Street));
+        assert!(app.draft.is_empty());
+        // Clicks go on from there, and a right click takes one back.
+        app.click(71, 128);
+        app.click(76, 128);
+        app.click(60, 140);
+        app.orbit = Some(Press::new(app.cursor));
+        app.right_up();
+        app.hover(79, 126);
+        let (order, plan) = app.review.planned_road().expect("a road to answer for");
+        assert_eq!(plan.outcome, Ok(()));
+        assert!(order.metres() > 100);
+        // Another width keeps the points.
+        app.take(Some(Tool::Road(Avenue)));
+        app.click(79, 126);
+        app.click(79, 126);
+        assert_eq!(app.use_at(79, 126), CellUse::RoadWorks(Avenue));
+        assert_eq!(app.statuses(), [Status::Applied; 2]);
+        assert!(app.review.planned_road().is_none());
+        // A right click with nothing drawn puts the tool away.
+        app.orbit = Some(Press::new(app.cursor));
+        app.right_up();
+        assert_eq!(app.tool, None);
+        assert!(app.review.scene().plan.is_empty());
+    }
+
+    #[test]
+    fn a_road_that_cannot_be_is_not_ordered_and_can_be_mended() {
+        let mut app = app();
+        app.take(Some(Tool::Road(Street)));
+        app.click(71, 130);
+        app.click(75, 130);
+        app.click(75, 130);
+        assert_eq!(app.statuses(), []);
+        assert_eq!(app.draft.len(), 2, "the points stay");
+        let (_, plan) = app.review.planned_road().unwrap();
+        assert_eq!(plan.outcome, Err(Rejection::NotConnected));
+        app.key(KeyCode::Escape);
+        assert!(app.draft.is_empty() && app.tool.is_some());
+        // Enter builds it once it can be.
+        app.click(71, 119);
+        app.click(71, 124);
+        app.click(75, 126);
+        app.key(KeyCode::Enter);
+        assert_eq!(app.statuses().len(), 1);
+        assert!(app.draft.is_empty());
     }
 }

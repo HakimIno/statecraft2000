@@ -7,6 +7,7 @@ use crate::{governor::Kind, tools::Tool};
 pub enum Icon {
     Select,
     Road,
+    RemoveRoad,
     Homes,
     Shops,
     Industry,
@@ -33,9 +34,10 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 24] = [
+    pub const ALL: [Icon; 25] = [
         Icon::Select,
         Icon::Road,
+        Icon::RemoveRoad,
         Icon::Homes,
         Icon::Shops,
         Icon::Industry,
@@ -66,6 +68,11 @@ impl Icon {
             Icon::Road => {
                 "M9 3 H15 L20.5 21 H3.5 Z M11.5 5 H12.5 L12.7 8 H11.3 Z \
                  M11.1 10.5 H12.9 L13.2 14 H10.8 Z M10.6 16.5 H13.4 L13.7 20 H10.3 Z"
+            }
+            Icon::RemoveRoad => {
+                "M8 3 H12 L10.6 21 H2.5 Z M13.4 3 H15 L16.4 9.4 H12.9 Z \
+                 M13.6 12.6 L15 11.2 L17.6 13.8 L20.2 11.2 L21.6 12.6 L19 15.2 L21.6 17.8 \
+                 L20.2 19.2 L17.6 16.6 L15 19.2 L13.6 17.8 L16.2 15.2 Z"
             }
             Icon::Homes => "M12 3 L22 11.5 H19 V21 H14 V14.5 H10 V21 H5 V11.5 H2 Z",
             Icon::Shops => {
@@ -151,7 +158,8 @@ impl Icon {
 impl From<Tool> for Icon {
     fn from(tool: Tool) -> Self {
         match tool {
-            Tool::Road => Icon::Road,
+            Tool::Road(_) => Icon::Road,
+            Tool::RemoveRoad => Icon::RemoveRoad,
             Tool::Zone => Icon::Homes,
             Tool::ZoneShops => Icon::Shops,
             Tool::ZoneIndustry => Icon::Industry,

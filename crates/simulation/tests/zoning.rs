@@ -2,6 +2,7 @@ use game_core::{
     NationId, Tick,
     commands::{ActorId, Command, Fact, Rejection, Request, Work, Zone},
     grid::{Cell, CellUse},
+    road::{RoadKind, RoadPath},
 };
 use simulation::{DeveloperDecision, GRID_SCENARIO, Simulation, Snapshot};
 
@@ -30,11 +31,13 @@ fn order(sim: &mut Simulation, actor: ActorId, command: Command) -> u64 {
     sequence
 }
 
-fn road(min: Cell, max: Cell) -> Command {
+const STREET: RoadKind = RoadKind::Street;
+
+fn road(a: Cell, b: Cell) -> Command {
     Command::BuildRoad {
         nation: home(),
-        min,
-        max,
+        path: RoadPath::straight(a, b).unwrap(),
+        kind: STREET,
     }
 }
 
@@ -87,7 +90,10 @@ fn the_opening_plan_turns_town_gaps_into_roads_and_zones_one_block() {
         .snapshot();
     let view = s.world_view();
     let town = s.town(home()).unwrap();
-    assert!(town.streets().all(|c| s.land_use().at(c) == CellUse::Road));
+    assert!(
+        town.streets()
+            .all(|c| s.land_use().at(c) == CellUse::Road(STREET))
+    );
     assert_eq!(town.streets().count(), 8 * 40 + 8 * 40 - 8 * 8);
     // A residential block of 4 × 4 lots: the 12 edge lots touch a road.
     let lots = usable(&s);
@@ -163,8 +169,9 @@ fn a_new_road_opens_a_zoned_area_that_no_road_reached() {
     assert_eq!(outcome(&sim, r), Ok(()));
     let started = sim.snapshot().tick().get();
     let work = Work::Road {
-        min: cell(70, 120),
-        max: cell(70, 134),
+        path: RoadPath::straight(cell(70, 120), cell(70, 134)).unwrap(),
+        kind: STREET,
+        cells: 15,
     };
     let facts: Vec<_> = sim.events().iter().map(|e| e.fact).collect();
     assert_eq!(
@@ -182,11 +189,11 @@ fn a_new_road_opens_a_zoned_area_that_no_road_reached() {
         s.nation(home()).unwrap().treasury_minor,
         before - 15 * price - 60_000
     );
-    assert_eq!(s.land_use().at(cell(70, 127)), CellUse::RoadWorks);
+    assert_eq!(s.land_use().at(cell(70, 127)), CellUse::RoadWorks(STREET));
     run_to(&mut sim, started + 299);
     assert_eq!(
         sim.snapshot().land_use().at(cell(70, 127)),
-        CellUse::RoadWorks
+        CellUse::RoadWorks(STREET)
     );
     sim.step().unwrap();
     let facts: Vec<_> = sim.events().iter().map(|e| e.fact).collect();
@@ -194,7 +201,10 @@ fn a_new_road_opens_a_zoned_area_that_no_road_reached() {
         work,
         wages_paid_minor: 60_000
     }));
-    assert_eq!(sim.snapshot().land_use().at(cell(70, 127)), CellUse::Road);
+    assert_eq!(
+        sim.snapshot().land_use().at(cell(70, 127)),
+        CellUse::Road(STREET)
+    );
     run_to(&mut sim, 3_500);
     let n = sim.snapshot();
     let first = n
@@ -212,17 +222,11 @@ fn a_new_road_opens_a_zoned_area_that_no_road_reached() {
 fn refused_map_commands_change_nothing() {
     let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     run_to(&mut sim, 5);
-    let foreign = Command::BuildRoad {
-        nation: home(),
-        min: cell(600, 120),
-        max: cell(600, 125),
-    };
+    let foreign = road(cell(600, 120), cell(600, 125));
     let cases = [
         (road(cell(70, 140), cell(70, 145)), Rejection::NotConnected),
         (road(cell(70, 119), cell(72, 119)), Rejection::Unchanged),
         (road(cell(60, 79), cell(61, 80)), Rejection::Occupied),
-        (road(cell(70, 120), cell(70, 376)), Rejection::InvalidArea),
-        (road(cell(71, 120), cell(70, 120)), Rejection::InvalidArea),
         (foreign, Rejection::NoEligibleSite),
         (
             zone(cell(75, 100), cell(78, 103), Zone::Residential),
@@ -285,7 +289,7 @@ fn map_changes_replay_from_a_checkpoint_and_tampering_is_detected() {
     assert_eq!(rows.len(), 15);
     assert_eq!(rows[10].runs.len(), 2, "zone run then road run at z = 130");
 
-    let tampered = json.replacen("\"Road\"", "\"Residential\"", 1);
+    let tampered = json.replacen("{\"Road\":\"Street\"}", "\"Residential\"", 1);
     let forged: simulation::Checkpoint = serde_json::from_str(&tampered).unwrap();
     assert!(Simulation::from_checkpoint(GRID_SCENARIO, &forged).is_err());
 

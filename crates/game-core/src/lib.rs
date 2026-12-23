@@ -5,6 +5,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 pub mod calendar;
 pub mod commands;
 pub mod grid;
+pub mod road;
 pub mod view;
 
 /// Scenario identity, independent of runtime storage order.

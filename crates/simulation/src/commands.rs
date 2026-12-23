@@ -78,6 +78,7 @@ impl Simulation {
         match request.command {
             Command::SetPermitFee { nation, .. }
             | Command::BuildRoad { nation, .. }
+            | Command::RemoveRoad { nation, .. }
             | Command::SetZone { nation, .. }
             | Command::SetTaxRate { nation, .. }
             | Command::Borrow { nation, .. }
@@ -191,9 +192,10 @@ impl Simulation {
                     cell,
                     sector,
                 } => self.start_workplace(tick, id, nation, cell, sector),
-                Command::BuildRoad { nation, min, max } => Area::new(min, max)
-                    .ok_or(Rejection::InvalidArea)
-                    .and_then(|area| self.build_road(tick, id, nation, area)),
+                Command::BuildRoad { nation, path, kind } => {
+                    self.build_road(tick, id, nation, path, kind)
+                }
+                Command::RemoveRoad { nation, path } => self.remove_road(tick, id, nation, path),
                 Command::SetZone {
                     nation,
                     min,

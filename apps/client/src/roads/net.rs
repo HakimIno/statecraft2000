@@ -146,6 +146,7 @@ impl Net {
                 hub: middle(cell),
             })
             .collect();
+        open_squares(&mut nodes);
         smooth(&mut nodes);
         let ways: Vec<_> = (0..nodes.len()).map(|i| through(&nodes, i)).collect();
         for (node, way) in nodes.iter_mut().zip(ways) {
@@ -167,6 +168,39 @@ impl Net {
     /// Control points of the line from one side of a cell to another.
     pub fn control(&self, node: u32, from: u8, to: u8) -> [V2; 3] {
         control(&self.nodes, node, from, to)
+    }
+}
+
+/// Four road cells in a square are where a road starts in the corner of a
+/// slanting one, a step of its staircase. It leaves by one side of the step, or
+/// there would be a ring round nothing.
+fn open_squares(nodes: &mut [Node]) {
+    let link = |nodes: &[Node], a: u32, b: u32| nodes[a as usize].next.contains(&Some(b));
+    for a in 0..nodes.len() as u32 {
+        let [_, Some(b), _, Some(d)] = nodes[a as usize].next else {
+            continue;
+        };
+        let Some(c) = nodes[b as usize].next[usize::from(SOUTH)] else {
+            continue;
+        };
+        let ring = [a, b, c, d];
+        if !link(nodes, c, d) {
+            continue;
+        }
+        // Opposite the step's outer corner, where only the staircase passes.
+        let quiet = (0..4).find(|&i| nodes[ring[i] as usize].degree() == 2);
+        let at = quiet.map_or(0, |i| i + 2);
+        let [own, one, other] = [0, 1, 3].map(|k| ring[(at + k) % 4]);
+        // Straight on where it can.
+        let straight = {
+            let node = &nodes[own as usize];
+            node.next[usize::from(node.arm_to(one) ^ 1)].is_some()
+        };
+        let cut = if straight { other } else { one };
+        for (from, to) in [(own, cut), (cut, own)] {
+            let arm = nodes[from as usize].arm_to(to);
+            nodes[from as usize].next[usize::from(arm)] = None;
+        }
     }
 }
 

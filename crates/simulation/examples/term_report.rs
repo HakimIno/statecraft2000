@@ -130,7 +130,8 @@ fn main() {
             break;
         }
         let n = s.nation(home).unwrap();
-        if ordered < clinics && n.public_project.is_none() && n.clinics.len() == ordered as usize {
+        if ordered < clinics && n.public_projects.is_empty() && n.clinics.len() == ordered as usize
+        {
             let request = Request {
                 sequence: sim.next_sequence(governor).unwrap(),
                 execute_at: s.tick().next().unwrap(),

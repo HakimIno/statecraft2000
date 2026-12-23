@@ -86,6 +86,9 @@ impl Palette {
         map.insert(VisualKey::Scaffold, srgb(0xd96637, 1.0));
         map.insert(VisualKey::Apartment, srgb(0xd8c8b0, 1.0));
         map.insert(VisualKey::Workplace, srgb(0x9aa7b4, 1.0));
+        for (steel, hex) in [(false, 0xc4c0b6), (true, 0xeceff0)] {
+            map.insert(VisualKey::Bridge { steel, slope: 0 }, srgb(hex, 1.0));
+        }
         map.insert(VisualKey::Palm, srgb(0x5a7837, 1.0));
         map.insert(VisualKey::Tree, srgb(0x50753a, 1.0));
         map.insert(VisualKey::ContactShadow, [0.01, 0.018, 0.025, 0.34]);

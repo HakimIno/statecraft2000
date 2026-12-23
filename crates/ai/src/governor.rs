@@ -1,9 +1,10 @@
 //! The decision rules. One difficulty, in priority order. Money thresholds
 //! are months of obligations: last month's interest, upkeep and staff due.
-use crate::{Patch, Static, cells, land::Land};
+use crate::{Patch, Static, land::Land};
 use game_core::{
     NationId,
     commands::{Command, Rejection, Service, Tax, Zone},
+    road::RoadKind,
     view::{DeveloperView, View},
 };
 
@@ -236,15 +237,18 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
 
     // A side street when no open lot is left on the streets there are.
     if let (true, Some((units, wage)), false) = (needs_street, rules.road, p.public_works_busy)
-        && let Some(area) = land.side_street()
+        && let Some(path) = land.side_street()
     {
-        let (min, max) = (area.min(), area.max());
         let price = n.material_price_minor.unwrap_or(rules.price_minor);
-        let length = cells(min, max).count() as u64;
+        let length = u64::from(path.length());
         let cost = length * (u64::from(units) * price + wage);
         let due = p.budget.map_or(0, |b| b.obligations_due_minor);
         if cash >= cost.saturating_add(due.saturating_mul(LOW_COVER_MONTHS)) {
-            out.push(Command::BuildRoad { nation, min, max });
+            out.push(Command::BuildRoad {
+                nation,
+                path,
+                kind: RoadKind::Street,
+            });
         }
     }
     out

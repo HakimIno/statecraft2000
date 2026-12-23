@@ -12,6 +12,7 @@ use crate::{
     scene::ViewParams,
     tools::Tool,
 };
+use game_core::{grid::Cell, road::RoadKind};
 use simulation::Simulation;
 use std::time::Duration;
 
@@ -26,6 +27,7 @@ struct Game {
     menu: Menu,
     size: [u32; 2],
     tool: Option<Tool>,
+    pointer: (f32, f32),
 }
 
 impl Game {
@@ -42,6 +44,7 @@ impl Game {
             menu: Menu::new(simulation::TERM_SCENARIO, "no-such-directory".into()).unwrap(),
             size: SIZE,
             tool: None,
+            pointer: (0.0, 0.0),
         };
         game.settle();
         game
@@ -62,6 +65,7 @@ impl Game {
             Some(&self.live),
             false,
             self.tool,
+            self.pointer,
             DebugStats::default(),
             Some(&self.menu),
             &overlay,
@@ -147,14 +151,28 @@ fn the_toolbar_offers_every_unlocked_tool() {
     let mut g = Game::new();
     for tool in Tool::ALL {
         let control = id(("tool", icons::Icon::from(tool)));
-        if tool == Tool::Hospital {
+        if matches!(tool, Tool::Road(kind) if kind != RoadKind::Street) {
+            // The other widths are on the card of the road tool.
+        } else if tool == Tool::Hospital {
             assert_eq!(g.ui.find(control), None, "locked until a milestone");
         } else {
             assert_eq!(g.click(control), [Action::SetTool(Some(tool))]);
         }
     }
-    g.tool = Some(Tool::Road);
+    g.tool = Some(Tool::Road(RoadKind::Street));
+    g.ui.aim([640.0, 300.0]);
     g.settle();
+    for kind in RoadKind::ALL {
+        let road = Some(Tool::Road(kind));
+        assert_eq!(g.click(id(("width", kind))), [Action::SetTool(road)]);
+    }
+    // The tile keeps the width that was chosen last.
+    g.tool = Some(Tool::Road(RoadKind::Avenue));
+    g.settle();
+    g.tool = None;
+    let tile = id(("tool", icons::Icon::Road));
+    let avenue = Some(Tool::Road(RoadKind::Avenue));
+    assert_eq!(g.click(tile), [Action::SetTool(avenue)]);
     let select = id(("tool", icons::Icon::Select));
     assert_eq!(g.click(select), [Action::SetTool(None)]);
     assert_eq!(g.click(id("land value")), [Action::ToggleLandValue]);
@@ -266,6 +284,55 @@ fn a_tools_card_keeps_off_an_open_page() {
             for b in &sheets[..i] {
                 let shared = a.meet(*b);
                 assert!(shared.w * shared.h < 1.0, "{tool:?}: {a:?} covers {b:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_road_being_drawn_says_what_it_takes_beside_the_pointer() {
+    use crate::{drafting::Order, lang::t, review::Plan};
+    use game_core::road::RoadPath;
+    let mut g = Game::new();
+    g.tool = Some(Tool::Road(RoadKind::Street));
+    g.settle();
+    assert_eq!(g.ui.loose(), []);
+    let town = g.menu.cards()[0].town;
+    let (x, z) = town.coordinates();
+    let cell = |x, z| Cell::new(x, z).unwrap();
+    // Through the middle of town, where buildings stand, and into the lake.
+    let paths = [(town, cell(x + 3, z + 7)), (cell(73, 145), cell(73, 150))];
+    for (i, (from, to)) in paths.into_iter().enumerate() {
+        let order = Order {
+            nation: g.live.player(),
+            path: RoadPath::straight(from, to).unwrap(),
+            kind: Some(RoadKind::Street),
+            started: true,
+        };
+        g.review.set_plan(Some(Plan::Road(order)));
+        let plan = &g.review.planned_road().unwrap().1;
+        assert!(plan.outcome.is_err());
+        let bridge = plan.bridge_metres;
+        assert_eq!(bridge > 0, i == 1);
+        for lang in Lang::ALL.into_iter().rev() {
+            lang::set(lang);
+            // At the corners of the window the label stays inside it.
+            for pointer in [(640.0, 300.0), (1279.0, 1.0), (1.0, 300.0)] {
+                g.pointer = pointer;
+                g.settle();
+                let label = g.ui.loose();
+                let over = t!("sketch.bridge", n = bridge);
+                let says = label.iter().any(|l| l.1 == over);
+                assert_eq!(says, i == 1, "{label:?}");
+                assert!(label.len() >= 2 + i, "and why it cannot be: {label:?}");
+                for (k, (r, text)) in label.iter().enumerate() {
+                    assert!(r.x >= 0.0 && r.right() <= 1280.0, "{text:?} at {r:?}");
+                    assert!(r.y >= 0.0 && r.bottom() <= 720.0, "{text:?} at {r:?}");
+                    for (other, _) in &label[..k] {
+                        let shared = r.meet(*other);
+                        assert!(shared.w <= 0.0 || shared.h <= 2.0, "{label:?}");
+                    }
+                }
             }
         }
     }

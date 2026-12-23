@@ -34,16 +34,19 @@ struct Leg {
     share: f32,
     /// Metres from it to the edge of the tar.
     tar: f32,
+    /// Nobody's front door is on a bridge.
+    bridge: bool,
 }
 
 impl Leg {
-    fn new(a: V2, b: V2, tar: f32) -> Self {
+    fn new(a: V2, b: V2, tar: f32, bridge: bool) -> Self {
         let way = [b[0] - a[0], b[1] - a[1]];
         Self {
             from: a,
             way,
             share: 1.0 / (way[0] * way[0] + way[1] * way[1]).max(1e-9),
             tar,
+            bridge,
         }
     }
 
@@ -72,7 +75,7 @@ impl Lot {
     /// it is.
     fn face(&mut self) -> (V2, f32) {
         let mut best = ([0.0; 2], f32::INFINITY);
-        for leg in &self.legs {
+        for leg in self.legs.iter().filter(|l| !l.bridge) {
             let now = leg.reach(self.at);
             if now.1 < best.1 {
                 best = now;
@@ -153,19 +156,20 @@ pub fn lay_out(net: &Net) -> Vec<(Cell, Plot)> {
     for strand in &net.strands {
         for leg in strand.line.windows(2) {
             let node = leg[1].node as usize;
-            let tar = net.nodes[node].class.tar();
-            legs[node].push(Leg::new(leg[0].at, leg[1].at, tar));
+            let class = net.nodes[node].class;
+            legs[node].push(Leg::new(leg[0].at, leg[1].at, class.tar(), class.bridge));
         }
     }
     // Where a road ends it widens.
     for (node, legs) in net.nodes.iter().zip(&mut legs) {
         if node.degree() == 1 {
-            legs.push(Leg::new(node.hub, node.hub, bulb(node.class)));
+            legs.push(Leg::new(node.hub, node.hub, bulb(node.class), false));
         }
     }
     let mut cells: Vec<Cell> = net
         .nodes
         .iter()
+        .filter(|n| !n.class.bridge)
         .flat_map(|n| (WEST..=SOUTH).filter_map(|a| neighbour(n.cell, a)))
         .filter(|&c| roads.get(c).is_none())
         .collect();
@@ -197,7 +201,7 @@ pub fn lay_out(net: &Net) -> Vec<(Cell, Plot)> {
             near: after(&index, around(cell), i),
         })
         // A road of one cell has no line to face.
-        .filter(|l| !l.legs.is_empty())
+        .filter(|l| l.legs.iter().any(|leg| !leg.bridge))
         .collect();
     if lots.len() < cells.len() {
         // Rare enough to number the neighbours again from the cells.

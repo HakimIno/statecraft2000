@@ -3,16 +3,17 @@
 //! building tools at the bottom, and warnings and the selected lot on the right.
 use super::{
     Action, DebugStats, LiveState, MapFlow, MapLabel, MapOverlay, Notice, Panel, PanelInput,
+    Sketch,
     icons::Icon,
     kit::{Align, CORNER, Rect, Ui, id},
     pages::Page,
     sheet::{self, Column, Head, MARGIN, icon_button},
     theme::{self, Color, Style},
-    words::{goal_name, locked_text, place, request_text, tool_name, unlock_name},
+    words::{goal_name, locked_text, place, request_text, road_name, tool_name, unlock_name},
 };
 use crate::{
     format::{days, grouped, long_date, signed},
-    governor::{Access, Kind, NationSummary, Tone, ZoneDemand},
+    governor::{Access, Kind, NationSummary, Tone, ZoneDemand, rejection_text},
     host::Status,
     lang::t,
     models::{Country, Model},
@@ -20,7 +21,7 @@ use crate::{
     tools::Tool,
     warnings::Warning,
 };
-use game_core::{calendar::TERM_END, commands::Service};
+use game_core::{calendar::TERM_END, commands::Service, road::RoadKind};
 use simulation::points;
 
 /// Space around every part.
@@ -38,10 +39,12 @@ const PAGE: f32 = 326.0;
 const LOT: f32 = 288.0;
 /// The goals and the clock below them.
 const CORNERED: f32 = 296.0;
-const TILE: [f32; 2] = [64.0, 84.0];
-const PITCH: f32 = 66.0;
-const GROUP_GAP: f32 = 10.0;
+const TILE: [f32; 2] = [59.0, 84.0];
+const PITCH: f32 = 61.0;
+const GROUP_GAP: f32 = 9.0;
 const TOOLBAR: f32 = 100.0;
+/// The buttons for the widths of a road.
+const WIDTHS: f32 = 46.0;
 /// A demand level is full at this many buildings' worth.
 const FULL_DEMAND: f32 = 5.0;
 /// Seconds a message stays.
@@ -127,11 +130,14 @@ impl Panel {
         let mut out = Vec::new();
         map_overlay(ui, input.overlay);
         if let (Some(s), false) = (input.summary, self.hidden) {
-            let tools = input
-                .live
-                .as_ref()
-                .filter(|_| input.report.is_none())
-                .and_then(|live| Tools::new(ui, s, live));
+            let playing = input.live.as_ref().filter(|_| input.report.is_none());
+            if let Some(Tool::Road(kind)) = playing.and_then(|l| l.tool) {
+                self.road = kind;
+            }
+            if let Some(sketch) = playing.and_then(|l| l.sketch.as_ref()) {
+                sketch_label(ui, sketch);
+            }
+            let tools = playing.and_then(|live| Tools::new(ui, s, live, self.road));
             let taken = tools.as_ref().map(|t| t.area);
             self.open_page(ui, input, s, taken, &mut out);
             self.tabs(ui, input);
@@ -650,7 +656,8 @@ fn clock(ui: &mut Ui, input: &PanelInput, s: &NationSummary, out: &mut Vec<Actio
 
 fn tool_note(tool: Tool) -> &'static str {
     match tool {
-        Tool::Road => t!("tool.road_note"),
+        Tool::Road(_) => t!("tool.road_note"),
+        Tool::RemoveRoad => t!("tool.remove_road_note"),
         Tool::Zone => t!("tool.homes_note"),
         Tool::ZoneShops => t!("tool.shops_note"),
         Tool::ZoneIndustry => t!("tool.industry_note"),
@@ -675,15 +682,24 @@ pub fn tool_cost(tool: Tool, live: &LiveState) -> Option<String> {
         ))
     };
     match tool {
-        Tool::Road => Some(match live.works {
-            Some((w, price)) => t!(
-                "tool.road_cost",
-                cost = price * u64::from(w.road_material_per_cell) + w.road_wage_per_cell_minor,
-                time = days(w.road_ticks_per_cell)
-            ),
-            None => t!("tool.cell_cost", cost = road),
-        }),
-        Tool::Zone | Tool::ZoneShops | Tool::ZoneIndustry | Tool::Unzone => {
+        Tool::Road(kind) => {
+            let build = match live.works {
+                Some((w, price)) => {
+                    let c = w.roads.of(kind);
+                    t!(
+                        "tool.road_cost",
+                        cost = price * u64::from(c.material_units) + c.wage_minor,
+                        time = days(c.ticks)
+                    )
+                }
+                None => t!("tool.cell_cost", cost = road),
+            };
+            Some(match live.road_upkeep {
+                Some(u) => t!("tool.road_upkeep", build = build, upkeep = u.of(kind)),
+                None => build,
+            })
+        }
+        Tool::RemoveRoad | Tool::Zone | Tool::ZoneShops | Tool::ZoneIndustry | Tool::Unzone => {
             Some(t!("tool.zone_cost", cost = zone))
         }
         Tool::Clinic => service(Service::Clinic),
@@ -709,6 +725,8 @@ struct Card {
     note: String,
     /// What developers want of a zone, and what they are doing.
     demand: Option<(Color, String, Color, &'static str)>,
+    /// The width of the road, to choose from.
+    width: Option<RoadKind>,
 }
 
 /// The building tools: groups of tiles, each named. Zones show their demand.
@@ -727,15 +745,17 @@ fn access(tool: Option<Tool>, s: &NationSummary, live: &LiveState) -> Access {
 }
 
 impl Tools {
-    fn new(ui: &Ui, s: &NationSummary, live: &LiveState) -> Option<Self> {
+    /// `road` is the width that the road tool starts with.
+    fn new(ui: &Ui, s: &NationSummary, live: &LiveState, road: RoadKind) -> Option<Self> {
         live.zoning_costs?;
         let all: [&[Option<Tool>]; 4] = [
             &[None],
-            &[Some(Tool::Road), Some(Tool::Unzone)],
+            &[Some(Tool::Road(road)), Some(Tool::RemoveRoad)],
             &[
                 Some(Tool::Zone),
                 Some(Tool::ZoneShops),
                 Some(Tool::ZoneIndustry),
+                Some(Tool::Unzone),
             ],
             &[Some(Tool::Clinic), Some(Tool::Hospital)],
         ];
@@ -751,7 +771,9 @@ impl Tools {
         let extra = live.land_value.map_or(0.0, |_| GROUP_GAP + PITCH);
         let w = tiles as f32 * PITCH + (groups.len() - 1) as f32 * GROUP_GAP + extra + 14.0;
         let window = ui.window();
-        let area = Rect::new(window.cx() - w / 2.0, window.h - EDGE - TOOLBAR, w, TOOLBAR);
+        // In the middle, but clear of the clock.
+        let x = (window.cx() - w / 2.0).max(2.0 * EDGE + CORNERED);
+        let area = Rect::new(x, window.h - EDGE - TOOLBAR, w, TOOLBAR);
         Some(Self { groups, area })
     }
 
@@ -821,13 +843,14 @@ impl Tools {
                         cost: t!("clock.key", key = "V"),
                         note: t!("tool.value_note").into(),
                         demand: None,
+                        width: None,
                     });
                 }
             }
         });
         let mut top = area.y - 6.0;
         if let Some(card) = card {
-            top = card.show(ui, area.cx(), top, left) - 6.0;
+            top = card.show(ui, area.cx(), top, left, out) - 6.0;
         }
         if let Some((rules, true)) = live.land_value {
             value_legend(ui, rules, area.cx(), top);
@@ -840,6 +863,8 @@ fn tile_name(tool: Option<Tool>) -> &'static str {
     match tool {
         None => t!("tool.select"),
         Some(Tool::Unzone) => t!("tool.unzone_tile"),
+        Some(Tool::Road(_)) => t!("tool.road"),
+        Some(Tool::RemoveRoad) => t!("tool.remove_road_tile"),
         Some(tool) => zone(Some(tool)).map_or_else(|| tool_name(tool), Kind::label),
     }
 }
@@ -848,13 +873,13 @@ fn tile_name(tool: Option<Tool>) -> &'static str {
 fn tile_picture(tool: Tool, country: Country) -> Option<Picture> {
     let own = country.style();
     match tool {
-        Tool::Road => Some(Picture::Road),
+        Tool::Road(kind) => Some(Picture::Road(kind)),
         Tool::Zone => Some(Picture::Building(own.block)),
         Tool::ZoneShops => Some(Picture::Building(own.shop)),
         Tool::ZoneIndustry => Some(Picture::Building(Model::Factory)),
         Tool::Clinic => Some(Picture::Building(Model::Clinic)),
         Tool::Hospital => Some(Picture::Building(Model::Hospital)),
-        Tool::Unzone => None,
+        Tool::Unzone | Tool::RemoveRoad => None,
     }
 }
 
@@ -871,13 +896,22 @@ fn tool_card(
             cost: String::new(),
             note: t!("tool.select_note").into(),
             demand: None,
+            width: None,
         };
     };
+    // The label beside the pointer has the figures while a road is drawn.
+    let drawing = live.sketch.is_some();
     Card {
-        picture: tile_picture(tool, country),
+        picture: tile_picture(tool, country).filter(|_| !drawing),
         name: tool_name(tool).into(),
-        cost: tool_cost(tool, live).unwrap_or_default(),
-        note: tool_note(tool).into(),
+        cost: tool_cost(tool, live)
+            .filter(|_| !drawing)
+            .unwrap_or_default(),
+        note: if drawing {
+            t!("tool.drawing_note").into()
+        } else {
+            tool_note(tool).into()
+        },
         demand: demand.map(|z| {
             let mut text = match z.kind {
                 Kind::Homes => t!("demand.homes", n = z.wanted),
@@ -888,12 +922,16 @@ fn tool_card(
             }
             (theme::zone(z.kind), text, theme::tone(z.tone), z.status)
         }),
+        width: match tool {
+            Tool::Road(kind) => Some(kind),
+            _ => None,
+        },
     }
 }
 
 impl Card {
     /// Draws upward from `bottom`, right of `left`. Returns the top edge.
-    fn show(&self, ui: &mut Ui, cx: f32, bottom: f32, left: f32) -> f32 {
+    fn show(&self, ui: &mut Ui, cx: f32, bottom: f32, left: f32, out: &mut Vec<Action>) -> f32 {
         const PAD: f32 = 14.0;
         // Longer sentences go on a second line.
         const TEXT: f32 = 340.0;
@@ -925,6 +963,10 @@ impl Card {
             w = w.max(ui.width(figure, wanted) + 14.0);
             h += 42.0;
             lines += status.len() - 1;
+        }
+        if self.width.is_some() {
+            w = w.max(TEXT);
+            h += WIDTHS + 15.0;
         }
         let (w, h) = (w + side + 2.0 * PAD, h + NEXT * lines as f32);
         let x = (cx - w / 2.0).max(left);
@@ -963,8 +1005,107 @@ impl Card {
                     ui.line(Align::Left, x, y, body, *tone, line);
                 }
             }
+            if let Some(chosen) = self.width {
+                let row = Rect::new(x, r.bottom() - PAD - WIDTHS, r.right() - PAD - x, WIDTHS);
+                if let Some(kind) = widths(ui, row, chosen) {
+                    out.push(Action::SetTool(Some(Tool::Road(kind))));
+                }
+            }
         });
         r.y
+    }
+}
+
+/// The three widths of road side by side, each as it looks from above.
+/// Returns the one that was clicked.
+fn widths(ui: &mut Ui, row: Rect, chosen: RoadKind) -> Option<RoadKind> {
+    const GAP: f32 = 6.0;
+    let w = (row.w - 2.0 * GAP) / 3.0;
+    let mut clicked = None;
+    for (i, kind) in RoadKind::ALL.into_iter().enumerate() {
+        let r = Rect::new(row.x + i as f32 * (w + GAP), row.y, w, row.h);
+        let hit = ui.hit(id(("width", kind)), r, true);
+        ui.face(r, CORNER, hit, kind == chosen);
+        let (thick, lines) = match kind {
+            RoadKind::Lane => (6.0, 0),
+            RoadKind::Street => (10.0, 1),
+            RoadKind::Avenue => (17.0, 3),
+        };
+        let road = Rect::around(r.cx(), r.y + 17.0, w - 24.0, thick);
+        ui.pill(road, 2.0, theme::TAR);
+        for line in 1..=lines {
+            let y = road.y + thick * line as f32 / (lines + 1) as f32;
+            // The line in the middle of an avenue is whole.
+            if lines == 3 && line == 2 {
+                ui.fill(Rect::around(r.cx(), y, road.w - 6.0, 1.2), theme::WHITE);
+                continue;
+            }
+            for k in 0..5 {
+                let x = road.x + road.w * (k as f32 + 0.5) / 5.0;
+                ui.fill(Rect::around(x, y, road.w / 11.0, 1.2), theme::WHITE);
+            }
+        }
+        let ink = theme::on_face(kind == chosen);
+        let y = r.bottom() - 10.0;
+        ui.line(Align::Centre, r.cx(), y, theme::SMALL, ink, road_name(kind));
+        if hit.clicked {
+            clicked = Some(kind);
+        }
+    }
+    clicked
+}
+
+/// Length, price and time of the road being drawn, or why it cannot be.
+fn sketch_label(ui: &mut Ui, sketch: &Sketch) {
+    if ui.covers_pointer() {
+        return;
+    }
+    const PAD: f32 = 12.0;
+    let figure = theme::FIGURE;
+    let long = t!("sketch.length", n = sketch.metres);
+    let cost = grouped(sketch.cost_minor);
+    let first = t!("sketch.first", length = long, time = days(sketch.ticks));
+    let bridge = (sketch.bridge > 0).then(|| t!("sketch.bridge", n = sketch.bridge));
+    let refused = sketch.refused.map(rejection_text);
+    let priced = sketch.cost_minor > 0;
+    let mut w = ui.width(figure, &first);
+    let mut h = 30.0;
+    if let Some(bridge) = &bridge {
+        w = w.max(ui.width(theme::BODY, bridge));
+        h += 18.0;
+    }
+    if priced {
+        w = w.max(ui.width(figure, &cost) + 21.0);
+        h += 20.0;
+    }
+    let why = refused.map_or(Vec::new(), |why| ui.wrap(theme::BODY, 220.0, why));
+    for line in &why {
+        w = w.max(ui.width(theme::BODY, line));
+        h += 18.0;
+    }
+    let w = w + 2.0 * PAD;
+    let window = ui.window();
+    let [x, y] = ui.point(sketch.at);
+    // Up and to the right of the pointer, where it hides least of the road.
+    let x = (x + 18.0).min(window.w - w - EDGE).max(EDGE);
+    let y = (y - h - 16.0).min(window.h - h - EDGE).max(TOP);
+    let r = Rect::new(x, y, w, h);
+    ui.panel(r, CORNER);
+    let (x, mut y) = (r.x + PAD, r.y + 15.0);
+    ui.line(Align::Left, x, y, figure, theme::WHITE, &first);
+    if let Some(bridge) = &bridge {
+        y += 18.0;
+        ui.line(Align::Left, x, y, theme::BODY, theme::MUTED, bridge);
+    }
+    if priced {
+        y += 20.0;
+        ui.icon(Icon::Coins, x + 7.0, y, 14.0, theme::WHITE);
+        ui.line(Align::Left, x + 21.0, y, figure, theme::FIGURES, &cost);
+    }
+    y += 1.0;
+    for line in &why {
+        y += 18.0;
+        ui.line(Align::Left, x, y, theme::BODY, theme::BAD, line);
     }
 }
 
@@ -989,7 +1130,7 @@ impl Tile<'_> {
         let middle = r.y + 33.0;
         if let Some(p) = self.picture {
             // It rises to the pointer.
-            let size = 62.0 + 5.0 * hit.warm;
+            let size = 57.0 + 5.0 * hit.warm;
             ui.picture(p, Rect::around(x, middle, size, size), self.locked);
         } else {
             let mark = theme::WHITE.mix(theme::INK, lit);

@@ -4,6 +4,7 @@ use crate::format::{date, progress};
 use crate::governor::{Kind, rejection_text, zone_status};
 use crate::lang::{self, Lang, t};
 use crate::portraits::Picture;
+use crate::ui::road_name;
 use game_core::{
     NationId, Tick,
     commands::{Rejection, Sector, Service},
@@ -20,8 +21,7 @@ pub fn picture(snapshot: &Snapshot, cell: Cell) -> Option<Picture> {
             Some(Picture::Site)
         }
         (Some(s), _) => crate::companies::look(&s).map(|l| Picture::Building(l.model)),
-        (None, CellUse::Road | CellUse::RoadWorks) => Some(Picture::Road),
-        (None, _) => None,
+        (None, plan) => plan.planned_road().map(Picture::Road),
     }
 }
 
@@ -41,30 +41,39 @@ pub fn lot(snapshot: &Snapshot, cell: Cell) -> Lot {
     let owner = parcel.land.owner;
     let mut facts = match parcel.occupant {
         Some(s) => structure(&s, view.tick()),
-        None if matches!(parcel.planned, CellUse::Road | CellUse::RoadWorks) => Vec::new(),
+        None if parcel.planned.is_paved() => Vec::new(),
         None => vec![t!("lot.vacant").into()],
     };
     match snapshot.map().ground(cell) {
         Ground::Open => {}
+        Ground::Water if parcel.planned.is_paved() => facts.push(t!("lot.bridge").into()),
         // Nothing is vacant about water or a mountainside.
         Ground::Water => facts = vec![t!("lot.water").into()],
         Ground::Steep => facts = vec![t!("lot.steep").into()],
         Ground::Reserved => facts.push(t!("lot.protected").into()),
     }
     let (zone, kind) = match parcel.planned {
-        CellUse::Road => (Some(t!("lot.road")), None),
-        CellUse::RoadWorks => (Some(t!("lot.road_works")), None),
         CellUse::Residential => (Some(t!("lot.homes_zone")), Some(Kind::Homes)),
         CellUse::Commercial => (Some(t!("lot.shops_zone")), Some(Kind::Shops)),
         CellUse::Industrial => (Some(t!("lot.industry_zone")), Some(Kind::Industry)),
-        CellUse::Unzoned => (None, None),
+        CellUse::Unzoned | CellUse::Road(_) | CellUse::RoadWorks(_) | CellUse::Widening { .. } => {
+            (None, None)
+        }
     };
     if let Some(zone) = zone {
-        facts.push(if kind.is_some() && !parcel.reachable {
-            t!("lot.no_road", zone = zone)
-        } else {
+        facts.push(if parcel.reachable {
             zone.into()
+        } else {
+            t!("lot.no_road", zone = zone)
         });
+    }
+    match parcel.planned {
+        CellUse::Road(kind) => facts.push(road_name(kind).into()),
+        CellUse::RoadWorks(kind) => facts.push(t!("road.works", road = road_name(kind))),
+        CellUse::Widening { to, .. } => {
+            facts.push(t!("road.widening", road = road_name(to)));
+        }
+        _ => {}
     }
     // Where homes could go, say what they would be worth and why.
     if parcel.land.buildable
@@ -170,8 +179,13 @@ fn technical(snapshot: &Snapshot, cell: Cell) -> String {
         }
     );
     match parcel.planned {
-        CellUse::Road => text.push_str(" | road"),
-        CellUse::RoadWorks => text.push_str(" | road under construction"),
+        CellUse::Road(kind) => text.push_str(&format!(" | road, {kind:?}")),
+        CellUse::RoadWorks(kind) => {
+            text.push_str(&format!(" | road under construction, {kind:?}"));
+        }
+        CellUse::Widening { from, to } => {
+            text.push_str(&format!(" | road, {from:?} widened to {to:?}"));
+        }
         CellUse::Residential if parcel.reachable => text.push_str(" | zoned for homes"),
         CellUse::Residential => text.push_str(" | zoned for homes, no road"),
         CellUse::Commercial if parcel.reachable => text.push_str(" | zoned for shops"),
@@ -277,7 +291,7 @@ mod tests {
         }
         // A street suits none.
         let street = lot(&s, Cell::new(80, 98).unwrap()).facts;
-        assert_eq!(street, ["Road"]);
+        assert_eq!(street, ["Two-lane street"]);
         // Nor does what nobody can build on, which says why instead.
         for (x, z, why) in [
             (2, 2, "Water"),

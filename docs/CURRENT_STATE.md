@@ -97,7 +97,12 @@ Roads now [run smoothly](adr/0037-roads-that-run-smoothly.md) and lots turn to f
 them, as presentation only, also awaiting review.
 The four equal squares gave way to [a world with seas](adr/0038-a-world-with-seas.md): a
 mainland, a peninsula, a chain of islands and one small island, with rivers, lakes and
-mountains that the rules respect. Nothing crosses water yet. Also awaiting review.
+mountains that the rules respect. Also awaiting review.
+Governors now draw [roads of any course](adr/0039-roads-of-any-course.md) in three widths,
+see what they cost before they order them, widen and remove them, and queue up to eight
+orders. A road over up to 192 m of water becomes a [bridge](adr/0040-bridges.md). AI governors
+build no bridges yet. Views are at protocol 13 and saves at ruleset 5. Also awaiting
+review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

@@ -7,30 +7,33 @@ scenario has a `[public_works]` table, which needs `[zoning]` and `[budget]`.
 
 | | |
 | --- | --- |
-| Owner | Construction for the public project and clinics. World for road works cells. |
-| Reads | Territory, land use, opening lots, buildings, both projects, workers, material stock, treasury, crisis count. |
-| Writes | The public project, clinics, treasury, supplier, stock, households (wages at completion), land use, road cell counts, the developer's candidate index. |
+| Owner | Construction for the public projects and clinics. World for road works cells. |
+| Reads | Territory, land use, opening lots, buildings, all projects, workers, material stock, treasury, crisis count. |
+| Writes | The public projects, clinics, treasury, supplier, stock, households (wages at completion), land use, road cell counts, the developer's candidate index. |
 | Commands | `BuildRoad` becomes a project. `BuildService` builds a clinic or a hospital. |
 | Facts | `WorksStarted`, then `WorksCompleted` at the due tick. |
 | Cadence | Start at command execution. Completion every tick after housing, in request ID order. |
-| Invariant | One public project per nation. Its cells and crew stay reserved until it finishes. The map's money total never changes. |
+| Invariant | Each crew works on one order at a time. The cells of all its orders stay reserved, and it stays hired, until the last one finishes. The map's money total never changes. |
 | Failure | A refused command changes nothing and emits nothing. |
 
 ## Projects
 
-A nation has one public project at a time, separate from its developer. At
-start the treasury pays the supplier for the materials and moves wages into
-escrow. The stock gives up the units. A crew of `workers` is reserved, drawn
+A nation has two public crews, separate from its developers: one for roads, one for
+clinics and hospitals. Each takes up to eight orders and works on them in turn. When an
+order is given the treasury pays the supplier for the materials and moves wages into
+escrow, and the stock gives up the units. A crew of `workers` is reserved while it has orders, drawn
 from regular jobs if needed, as for funded housing. No permit fee or
 administration cost applies. At the due tick the wages go to households.
 
 | Work | Cost | Duration |
 | --- | --- | --- |
-| Road | Per new cell: `road_material_per_cell` units at the material price plus `road_wage_per_cell_minor` | `road_ticks_per_cell` per new cell |
+| Road | Per new or widened cell, by width: `material_units` at the material price plus `wage_minor` | `ticks` per such cell |
+| Bridge | The same from `bridges` for each cell over water | The same |
 | Clinic or hospital | Its `material_units` at the material price plus its `wage_minor` | Its `duration_ticks` |
 
-`BuildRoad` keeps its step 11 checks, then reserves the new cells as
+`BuildRoad` runs its [checks](land-use.md#commands), then reserves the new cells as
 `RoadWorks`. Works cells cannot be zoned, built on or used to reach a lot.
+A wider order over cells that still wait for the crew replaces them there.
 They become road at completion, which adds them to road upkeep and re-checks
 the lots beside them. Without `[public_works]`, roads are still built at
 once for `road_cell_minor` per cell.
@@ -43,7 +46,7 @@ developer then skips it.
 A hospital needs a `hospital` table. A [milestone](goals.md) may lock it.
 
 Refusals are checked in this order: authority, `Locked`, site
-(`NoEligibleSite`, `Occupied`, `NotConnected`), then `AlreadyPending`,
+(`NoEligibleSite`, `Occupied`, `NotConnected`), then `QueueFull`,
 `InsufficientWorkers`, `InsufficientMaterials` and `InsufficientFunds`.
 
 ## Clinics and hospitals
@@ -76,11 +79,11 @@ million instead of 87 million.
 - a clinic's funding, crew, escrow, completion, staff and coverage, with money
   conserved every tick
 - lower deaths with a clinic, and no coverage in a crisis
-- site refusals, one project at a time, and zoning skipping road works
+- site refusals, and zoning skipping road works
 - the developer avoiding a clinic lot
 - checkpoint replay with tamper detection
 - invalid definitions
 
 [Goal tests](../../crates/simulation/tests/goals.rs) cover the hospital.
 [Zoning tests](../../crates/simulation/tests/zoning.rs) cover a road's start,
-reserved cells and completion.
+reserved cells and completion, and [road tests](../../crates/simulation/tests/roads.rs) both queues.

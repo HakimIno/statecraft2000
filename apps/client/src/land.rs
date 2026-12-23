@@ -149,7 +149,10 @@ fn plan_instances(snapshot: &Snapshot, data: &LandChunk, chunk: usize) -> Arc<[I
             let cell = Cell::new(ox + (offset % SIDE) as u32, oz + (offset / SIDE) as u32)
                 .expect("chunk inside map");
             let zone = match data.at(offset) {
-                CellUse::Unzoned | CellUse::Road | CellUse::RoadWorks => return None,
+                CellUse::Unzoned
+                | CellUse::Road(_)
+                | CellUse::RoadWorks(_)
+                | CellUse::Widening { .. } => return None,
                 CellUse::Residential => VisualKey::Residential,
                 CellUse::Commercial => VisualKey::Commercial,
                 CellUse::Industrial => VisualKey::Industrial,
@@ -482,8 +485,12 @@ mod tests {
             execute_at: game_core::Tick::ZERO.next().unwrap(),
             command: game_core::commands::Command::BuildRoad {
                 nation: NationId::new(1).unwrap(),
-                min: Cell::new(70, 120).unwrap(),
-                max: Cell::new(70, 125).unwrap(),
+                path: game_core::road::RoadPath::straight(
+                    Cell::new(70, 120).unwrap(),
+                    Cell::new(70, 125).unwrap(),
+                )
+                .unwrap(),
+                kind: game_core::road::RoadKind::Street,
             },
         };
         sim.submit(governor, request).unwrap();

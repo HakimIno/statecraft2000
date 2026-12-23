@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 /// 2: nations hold lists of housing and workplace projects.
 /// 3: milestones, migration between nations and hospitals.
 /// 4: drawn towns and homes sized by land value.
-const RULESET: u32 = 4;
+/// 5: roads of any course and three widths, and public works that queue.
+const RULESET: u32 = 5;
 /// Bound work induced by a file's tick counter in the replay-validated v1 format.
 pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 
@@ -55,8 +56,8 @@ struct SavedNation {
     /// Absent unless the scenario has a budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     budget: Option<Budget>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    public_project: Option<PublicProject>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    public_projects: Vec<PublicProject>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     clinics: Vec<Clinic>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -103,7 +104,7 @@ impl From<&Nation> for SavedNation {
                 demography,
             }),
             budget: n.budget,
-            public_project: n.public_project,
+            public_projects: n.public_projects.clone(),
             clinics: n.clinics.clone(),
             business_projects: n.business_projects.clone(),
             workplaces: n.workplaces.to_vec(),

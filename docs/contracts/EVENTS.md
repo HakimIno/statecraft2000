@@ -9,12 +9,12 @@ describes current state at a completed tick.
 | Economy | Transfer posted, materials consumed | Transaction or project ID, accounts or inventory, amounts and units |
 | Construction | Project started, housing completed | Project, parcel, developer, building ID when available |
 | Population | Employment or unmet housing changed | Nation or district, before and after counts |
-| World | Road built, zone changed | Nation, inclusive corners, cells changed, after `AdministrationPaid` |
+| World | Road built, road removed, zone changed | Path or inclusive corners, cells changed, after `AdministrationPaid` |
 | Budget | Tax rate scheduled and activated, borrowed, repaid | Tax, old and new rate, effective tick; amount and resulting debt |
 | Migration | Relocation grant scheduled and activated | Old and new grant, effective tick |
 | Trade | Material imported | Selling nation, units and amount, after the project's start fact |
 | Firms | Workplace started, workplace completed | Cell and sector; fee, materials, wages held, crew and due tick; jobs and wages paid |
-| Public works | Works started, works completed | Road corners or the clinic or hospital cell; materials, wages held, crew and due tick; wages paid |
+| Public works | Works started, works completed | Path, width and cells of a road, or the clinic or hospital cell; materials, wages held, crew and due tick; wages paid |
 
 The monthly budget emits no facts, because facts carry a request ID. Its
 lines are in each nation's `budget.last_month`. Moves between nations and

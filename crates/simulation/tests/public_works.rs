@@ -2,6 +2,7 @@ use game_core::{
     NationId,
     commands::{ActorId, Command, Fact, Rejection, Request, Service, Work, Zone},
     grid::{Cell, CellUse},
+    road::{RoadKind, RoadPath},
 };
 use simulation::{BUDGET_INTERVAL, GRID_SCENARIO, Simulation, Snapshot, StructureState};
 
@@ -63,7 +64,10 @@ fn money(s: &Snapshot) -> u128 {
                 b.employers_minor,
                 b.creditors_minor,
                 n.projects.iter().map(|p| p.escrow.wages_minor).sum::<u64>(),
-                n.public_project.map_or(0, |p| p.escrow.wages_minor),
+                n.public_projects
+                    .iter()
+                    .map(|p| p.escrow.wages_minor)
+                    .sum::<u64>(),
                 n.business_projects
                     .iter()
                     .map(|p| p.escrow.wages_minor)
@@ -113,11 +117,6 @@ fn a_clinic_is_funded_built_staffed_and_serves_residents() {
         parcel.occupant.map(|o| o.state),
         Some(StructureState::UnderConstruction { .. })
     ));
-    // One public project at a time.
-    let second = order(&mut sim, clinic(SITE.0 + 1, SITE.1));
-    sim.step().unwrap();
-    assert_eq!(outcome(&sim, second), Err(Rejection::AlreadyPending));
-
     let mut households_before = 0;
     while sim.snapshot().tick().get() < started + 1800 + 2 * BUDGET_INTERVAL.get() {
         sim.step().unwrap();
@@ -134,7 +133,7 @@ fn a_clinic_is_funded_built_staffed_and_serves_residents() {
     }
     let s = sim.snapshot();
     let n = s.nation(home()).unwrap();
-    assert!(n.public_project.is_none());
+    assert!(n.public_projects.is_empty());
     assert_eq!(n.clinics.len(), 1);
     assert_eq!(
         n.employment().construction,
@@ -191,16 +190,12 @@ fn clinic_sites_must_be_vacant_reachable_and_owned() {
         &mut sim,
         Command::BuildRoad {
             nation: home(),
-            min: cell(70, 120),
-            max: cell(70, 124),
+            path: RoadPath::straight(cell(70, 120), cell(70, 124)).unwrap(),
+            kind: RoadKind::Street,
         },
     );
     sim.step().unwrap();
     assert_eq!(outcome(&sim, road), Ok(()));
-    // The road crew holds the only public project slot until it finishes.
-    let busy = order(&mut sim, clinic(SITE.0, SITE.1));
-    sim.step().unwrap();
-    assert_eq!(outcome(&sim, busy), Err(Rejection::AlreadyPending));
     // Zoning skips cells under road works.
     let rezone = order(
         &mut sim,
@@ -215,10 +210,13 @@ fn clinic_sites_must_be_vacant_reachable_and_owned() {
     assert_eq!(outcome(&sim, rezone), Err(Rejection::Unchanged));
     assert_eq!(
         sim.snapshot().land_use().at(cell(70, 122)),
-        CellUse::RoadWorks
+        CellUse::RoadWorks(RoadKind::Street)
     );
     run_to(&mut sim, 200);
-    assert_eq!(sim.snapshot().land_use().at(cell(70, 122)), CellUse::Road);
+    assert_eq!(
+        sim.snapshot().land_use().at(cell(70, 122)),
+        CellUse::Road(RoadKind::Street)
+    );
     let town = sim
         .snapshot()
         .town(home())
@@ -244,7 +242,7 @@ fn clinic_sites_must_be_vacant_reachable_and_owned() {
             after.nation(home()).unwrap().treasury_minor,
             before.nation(home()).unwrap().treasury_minor
         );
-        assert!(after.nation(home()).unwrap().public_project.is_none());
+        assert!(after.nation(home()).unwrap().public_projects.is_empty());
     }
 }
 
@@ -295,7 +293,7 @@ fn public_works_replay_from_a_checkpoint() {
     run_to(&mut sim, 1_000);
     let saved = sim.checkpoint().unwrap();
     let json = serde_json::to_string(&saved).unwrap();
-    assert!(json.contains("\"public_project\""));
+    assert!(json.contains("\"public_projects\""));
     let mut resumed = Simulation::from_checkpoint(GRID_SCENARIO, &saved).unwrap();
     run_to(&mut sim, 2_500);
     run_to(&mut resumed, 2_500);
@@ -318,9 +316,14 @@ fn invalid_public_works_fail_at_load_time() {
             "at most",
         ),
         (
-            "road_wage_per_cell_minor = 4000",
-            "road_wage_per_cell_minor = 18446744073709551615",
+            "wage_minor = 9000, ticks = 40",
+            "wage_minor = 18446744073709551615, ticks = 40",
             "overflow",
+        ),
+        (
+            "wage_minor = 2000, ticks = 10",
+            "wage_minor = 2000, ticks = 0",
+            "positive",
         ),
     ];
     for (from, to, expect) in cases {

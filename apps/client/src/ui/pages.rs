@@ -19,7 +19,7 @@ use crate::{
     portraits::Picture,
     tools,
 };
-use game_core::{Tick, commands::Tax, view::Component};
+use game_core::{Tick, commands::Tax, road::RoadKind, view::Component};
 use simulation::{DeveloperDecision, points};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -538,16 +538,24 @@ fn economy(c: &mut Column, s: &NationSummary) {
 
 fn works(c: &mut Column, input: &PanelInput, s: &NationSummary) {
     let Some(w) = &s.works else { return };
-    match &w.project {
-        Some((label, elapsed, duration)) => {
-            c.ribbon(theme::RIBBON, t!("works.busy"));
-            let progress = progress(*elapsed, *duration);
-            let done = *elapsed as f32 / (*duration).max(1) as f32;
-            c.meter(label, &progress, done, None, theme::LEVEL);
+    if w.projects.is_empty() {
+        c.ribbon(theme::RIBBON, t!("works.free"));
+        c.remark(t!("works.pick"));
+    } else {
+        c.ribbon(theme::RIBBON, t!("works.busy"));
+    }
+    for p in &w.projects {
+        if let Some(elapsed) = p.elapsed {
+            let done = elapsed as f32 / p.duration.max(1) as f32;
+            let progress = progress(elapsed, p.duration);
+            c.meter(&p.name, &progress, done, None, theme::LEVEL);
         }
-        None => {
-            c.ribbon(theme::RIBBON, t!("works.free"));
-            c.remark(t!("works.pick"));
+    }
+    let waiting = || w.projects.iter().filter(|p| p.elapsed.is_none());
+    if waiting().next().is_some() {
+        c.heading(t!("works.waiting"));
+        for p in waiting() {
+            c.row(&p.name, t!("works.due", date = date(p.finish_at)));
         }
     }
     c.heading(t!("works.health"));
@@ -574,7 +582,9 @@ fn works(c: &mut Column, input: &PanelInput, s: &NationSummary) {
     let Some(live) = &input.live else { return };
     c.heading(t!("works.costs"));
     for tool in [
-        tools::Tool::Road,
+        tools::Tool::Road(RoadKind::Lane),
+        tools::Tool::Road(RoadKind::Street),
+        tools::Tool::Road(RoadKind::Avenue),
         tools::Tool::Clinic,
         tools::Tool::Hospital,
     ] {

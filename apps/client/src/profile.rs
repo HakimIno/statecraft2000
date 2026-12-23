@@ -203,6 +203,7 @@ pub fn run(
                 Some(&live),
                 false,
                 None,
+                (0.0, 0.0),
                 ui::DebugStats::default(),
                 None,
                 &map_overlay,

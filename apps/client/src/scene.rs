@@ -6,7 +6,7 @@ use crate::{
     companies::{self, Look, Paint},
     land::{self, LandCache, Neighbourhood},
     models::{CATALOG, Catalog, Country, Model, Pose, Use},
-    roads::{Hop, Local, Patch, Plot, Shape},
+    roads::{Hop, Local, Patch, Plot, Shape, Span},
     terrain,
     traffic::{Driven, Slot},
 };
@@ -58,6 +58,12 @@ pub enum VisualKey {
         colour: u32,
     },
     Workplace,
+    /// A concrete or steel part of a [bridge](crate::bridgework). It climbs
+    /// along its length by its slope over [`Self::SLOPE`].
+    Bridge {
+        steel: bool,
+        slope: i16,
+    },
     Tree,
     Palm,
     ContactShadow,
@@ -103,6 +109,8 @@ pub enum Face {
 }
 
 impl VisualKey {
+    pub const SLOPE: f32 = 8192.0;
+
     /// The key without what only the shader needs, such as its colours.
     pub fn material(self) -> Self {
         match self {
@@ -117,6 +125,7 @@ impl VisualKey {
                 face: Face::Plain,
                 colour: 0,
             },
+            Self::Bridge { steel, .. } => Self::Bridge { steel, slope: 0 },
             key => key,
         }
     }
@@ -371,6 +380,11 @@ pub struct Scene {
     pub instances: Vec<Instance>,
     /// The surface of the roads, and what the patches of it consist of.
     pub roads: Vec<Patch>,
+    /// The surface on bridges.
+    pub spans: Vec<Span>,
+    /// The same of roads that the player is drawing.
+    pub plan: Vec<Patch>,
+    pub plan_spans: Vec<Span>,
     pub shapes: Vec<Shape>,
     pub walkers: Vec<Walker>,
     /// Where vehicles may be.
@@ -387,6 +401,9 @@ impl Scene {
             tick: Tick::ZERO,
             instances,
             roads: Vec::new(),
+            spans: Vec::new(),
+            plan: Vec::new(),
+            plan_spans: Vec::new(),
             shapes: Vec::new(),
             walkers: Vec::new(),
             traffic: Vec::new(),
@@ -403,6 +420,9 @@ pub struct Walker {
     pub hop: Hop,
     /// Metres from one to the next.
     pub spacing: u8,
+    /// Which of the scene's shapes holds what else the shader must know on a
+    /// bridge. Matches `Walk` in `boxes.wgsl`.
+    pub deck: u32,
 }
 
 fn cell_origin(cell: Cell) -> (f32, f32) {
@@ -874,6 +894,10 @@ fn piece(
         let country = |cell| Country::of(snapshot.map().land(cell).owner);
         crate::city::streets(&mut out, &land.roads, activity, country);
     }
+    for bridge in &land.roads.local(chunk).bridges {
+        let here = |[x, z]: [f32; 2]| cell_at(x, z).is_some_and(|c| c.chunk_address().0 == chunk);
+        crate::bridgework::build(&mut out.instances, bridge, detail, here);
+    }
     let standing: Vec<_> = out.made_from.standing.iter().map(|(s, _)| *s).collect();
     let (view, selected) = (out.made_from.view, out.made_from.selected);
     structures(
@@ -960,6 +984,9 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         tick,
         instances: Vec::with_capacity(pieces().map(|p| p.instances.len()).sum::<usize>() + 4),
         roads: Vec::new(),
+        spans: Vec::new(),
+        plan: Vec::new(),
+        plan_spans: Vec::new(),
         shapes: Vec::new(),
         walkers: Vec::new(),
         traffic: Vec::new(),
@@ -969,13 +996,23 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
     for p in pieces() {
         let start = scene.instances.len();
         scene.instances.extend_from_slice(&p.instances);
-        scene.walkers.extend_from_slice(&p.walkers);
+        for walker in &p.walkers {
+            scene.walkers.push(Walker {
+                deck: scene.shapes.len() as u32,
+                ..*walker
+            });
+            scene.shapes.extend(Shape::deck(&walker.hop));
+        }
         if let [.., Some(own), _, _, _, _] = &p.made_from.roads {
             let first = scene.shapes.len() as u32;
             scene.shapes.extend_from_slice(&own.shapes);
             scene.roads.extend(own.patches.iter().map(|p| Patch {
                 first: p.first + first,
                 ..*p
+            }));
+            scene.spans.extend(own.spans.iter().map(|s| Span {
+                first: s.first + first,
+                ..*s
             }));
         }
         scene.traffic.extend_from_slice(&p.traffic);
@@ -1038,9 +1075,33 @@ pub fn build_with(
     join(snapshot.tick(), land, params, selected)
 }
 
+/// What a map tool is about to change, as the map shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shown {
+    Area(Area),
+    Road(Vec<(Cell, crate::roads::Class)>),
+}
+
 /// Outline and tint the cells a map tool is about to change. A single lot shows
 /// as it lies beside its road.
-pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, area: Area) {
+pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, plan: &Shown) {
+    let area = match plan {
+        Shown::Area(area) => *area,
+        Shown::Road(marks) => {
+            let (patches, spans, shapes) = roads.planned(marks);
+            let first = scene.shapes.len() as u32;
+            scene.plan.extend(patches.iter().map(|p| Patch {
+                first: p.first + first,
+                ..*p
+            }));
+            scene.plan_spans.extend(spans.iter().map(|s| Span {
+                first: s.first + first,
+                ..*s
+            }));
+            scene.shapes.extend(shapes);
+            return;
+        }
+    };
     let start = scene.instances.len();
     let (x0, z0) = cell_origin(area.min());
     let (x1, z1) = cell_origin(area.max());
@@ -1247,7 +1308,7 @@ mod tests {
     fn preview_tiles_a_long_road_without_exceeding_the_mesh() {
         let mut scene = Scene::of(vec![], vec![]);
         let area = Area::new(Cell::new(5, 30).unwrap(), Cell::new(205, 30).unwrap()).unwrap();
-        preview(&mut scene, &Default::default(), area);
+        preview(&mut scene, &Default::default(), &Shown::Area(area));
         let mut next = 5.0 * LOT;
         for patch in scene.instances {
             let b = Aabb::of(&patch);

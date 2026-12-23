@@ -213,6 +213,11 @@ impl WorldMap {
         self.chunks[chunk].ground[offset]
     }
 
+    /// Only a bridge can stand here.
+    pub fn is_water(&self, cell: Cell) -> bool {
+        self.ground(cell) == Ground::Water
+    }
+
     /// Position in the nation table of a validated owner.
     pub(crate) fn slot(&self, owner: NationId) -> usize {
         self.ids

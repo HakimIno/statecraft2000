@@ -143,7 +143,7 @@ pub fn fill(
         let country = Country::of(land.owner);
         let model = match plan.at(cell) {
             CellUse::Unzoned => choose(country, street, around[i], [x, z]),
-            CellUse::Road | CellUse::RoadWorks => None,
+            plan if plan.is_paved() => None,
             // A zoned lot by a street waits for a builder. Most stay bare, so
             // the zone still shows.
             _ => (street && (x + 2 * z).is_multiple_of(5)).then_some(Model::BuildingPlot),
@@ -347,7 +347,7 @@ mod tests {
         for (&(x, z), (_, model)) in &lots {
             let cell = Cell::new(x, z).unwrap();
             let plan = snapshot.land_use().at(cell);
-            assert!(!matches!(plan, CellUse::Road | CellUse::RoadWorks));
+            assert!(!plan.is_paved());
             let free = plan == CellUse::Unzoned;
             assert!(
                 free || *model == Model::BuildingPlot,

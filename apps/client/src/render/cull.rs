@@ -122,10 +122,10 @@ fn bounds(kind: Kind, b: &GpuBox) -> Bounds {
     if let Kind::Model(..) | Kind::Cube = kind {
         let turn = (b.kind >> 16) as f32 / 65536.0 * std::f32::consts::TAU;
         // Slanting braces reach out of their box.
-        let h = if matches!(b.kind & 255, 8..=11) {
-            h + 0.8
-        } else {
-            h
+        let h = match b.kind & 255 {
+            8..=11 => h + 0.8,
+            super::SLOPING => h + b.contact.abs() * d,
+            _ => h,
         };
         return Bounds {
             center: b.center,
@@ -147,8 +147,9 @@ fn bounds(kind: Kind, b: &GpuBox) -> Bounds {
         Kind::Person => {
             let (x, z) = (x + b.color[0] * 0.5, z + b.color[1] * 0.5);
             Bounds {
-                center: [x, terrain::height(x, z), z],
-                half: [16.0, 6.0, 16.0],
+                // Up to the road of a bridge.
+                center: [x, terrain::height(x, z) + 3.0, z],
+                half: [16.0, 9.0, 16.0],
             }
         }
         _ => Bounds {

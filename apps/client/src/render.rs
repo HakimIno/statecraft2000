@@ -29,8 +29,14 @@ const PERSON: u32 = 42;
 const WALKER: u32 = 41;
 /// Patches of the road.
 const ROAD: u32 = 64;
+/// The road on a piece of a bridge.
+const DECK: u32 = 65;
+/// Boxes that climb along their length.
+const SLOPING: u32 = 17;
 /// The road lies this far above the ground.
 const ROAD_TOP: f32 = 0.06;
+/// A planned road lies over those that are there.
+const PLAN_TOP: f32 = 0.14;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Reversed depth: zero is infinitely far.
 const FAR_DEPTH: f32 = 0.0;
@@ -107,20 +113,25 @@ fn quantized(turn: f32) -> u32 {
     (share * 65536.0).round() as u32 & 0xffff
 }
 
-/// The road through a cell in place of a box. The shader finds who is there.
+/// The road through a cell in place of a box: its curve, and half of its tar at
+/// both ends. The shader finds who is there.
 fn walker(w: &crate::scene::Walker, skin: Rgba) -> GpuBox {
     let [a, p, b] = w.hop.line;
     let hop = &w.hop;
     let bits = u32::from(hop.starts) | u32::from(hop.ends) << 1;
+    let deck = hop.deck.is_some();
     GpuBox {
-        center: [a[0], 0.0, a[1]],
+        center: [a[0], hop.tar[0], a[1]],
         contact: f32::from(w.spacing),
         half: [p[0] - a[0], hop.start, p[1] - a[1]],
         color: match skin {
             FALLBACK => FALLBACK,
-            _ => [b[0] - a[0], b[1] - a[1], hop.length, 1.0],
+            _ => {
+                let last = if deck { w.deck as f32 } else { hop.tar[1] };
+                [b[0] - a[0], b[1] - a[1], hop.length, last]
+            }
         },
-        kind: WALKER | bits << 8 | u32::from(hop.stream) << 16,
+        kind: WALKER | bits << 8 | u32::from(deck) << 10 | u32::from(hop.stream) << 16,
     }
 }
 
@@ -143,6 +154,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             | VisualKey::Frame
             | VisualKey::Scaffold
             | VisualKey::Apartment => 1.0,
+            VisualKey::Bridge { slope, .. } => f32::from(slope) / VisualKey::SLOPE,
             // People who stay carry the way they look.
             VisualKey::Person { turn, .. } => f32::from(turn) * std::f32::consts::TAU / 256.0,
             _ => 0.0,
@@ -176,6 +188,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::ContactShadow => 13,
             VisualKey::Apartment => 5,
             VisualKey::Workplace => 6,
+            VisualKey::Bridge { .. } => SLOPING,
             VisualKey::Distant { face, .. } => match face {
                 Face::Homes => 5,
                 Face::Work => 6,
@@ -215,13 +228,13 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
     let skin = palette.resolve(VisualKey::Walker);
     groups[7].extend(scene.walkers.iter().map(|w| walker(w, skin)));
     let paint = palette.resolve(VisualKey::Road);
-    groups[8].extend(scene.roads.iter().map(|p| {
+    let patch = |p: &crate::roads::Patch, top: f32| {
         let (x, z) = p.cell.coordinates();
         let place = |v: u32| v as f32 * 16.0 + 8.0;
         GpuBox {
-            center: [place(x), ROAD_TOP * 0.5, place(z)],
+            center: [place(x), top * 0.5, place(z)],
             contact: 0.0,
-            half: [8.0, ROAD_TOP * 0.5, 8.0],
+            half: [8.0, top * 0.5, 8.0],
             // The shapes of the patch in place of a colour.
             color: match paint {
                 FALLBACK => FALLBACK,
@@ -229,7 +242,21 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             },
             kind: ROAD,
         }
-    }));
+    };
+    let span = |s: &crate::roads::Span, top: f32| GpuBox {
+        center: [s.middle[0], s.middle[1] + top, s.middle[2]],
+        contact: s.slope,
+        half: [s.half[0], 0.0, s.half[1]],
+        color: match paint {
+            FALLBACK => FALLBACK,
+            _ => [s.first as f32, 0.0, 0.0, 1.0],
+        },
+        kind: DECK | quantized(s.turn) << 16,
+    };
+    groups[8].extend(scene.roads.iter().map(|p| patch(p, ROAD_TOP)));
+    groups[8].extend(scene.spans.iter().map(|s| span(s, ROAD_TOP)));
+    groups[9].extend(scene.plan.iter().map(|p| patch(p, PLAN_TOP)));
+    groups[9].extend(scene.plan_spans.iter().map(|s| span(s, PLAN_TOP)));
     let mut out = Vec::with_capacity(scene.instances.len());
     let models = meshes
         .into_iter()
@@ -544,7 +571,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
