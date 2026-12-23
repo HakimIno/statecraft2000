@@ -26,7 +26,7 @@ impl Work<'_> {
             _ => outline::oval(w, d, 1.9, 28),
         };
         let y = self.hall(&o, 0.0) + 0.4;
-        self.m.belt(&o, 0.45, y - 0.4, y, self.trim);
+        self.m.belt(&o, 0.45, y - 0.18, y, self.trim);
         let high = self.floors() * self.storey();
         // The top rises toward one side.
         let slant = if kind == 2 { 0.0 } else { w.min(d) * 0.42 };
@@ -172,7 +172,7 @@ impl Work<'_> {
             // Eaves with light under them, and a mark on every side.
             self.m
                 .belt(&b, 0.55, y + high - 0.5, y + high + 0.15, self.trim);
-            self.m.belt(&b, 0.3, y + high - 0.75, y + high - 0.5, GOLD);
+            self.m.belt(&b, 0.3, y + high - 0.75, y + high - 0.44, GOLD);
             self.m.sheet(&b, y + high + 0.1, true, DECK);
             y += high;
         }
@@ -182,7 +182,7 @@ impl Work<'_> {
             let high = [5.0, 4.0, 3.0][k];
             self.m.wall(&o, y, y + high, self.trim.skin(Skin::Fins));
             self.m.belt(&o, 0.35, y + high - 0.35, y + high, self.trim);
-            self.m.belt(&o, 0.2, y + high - 0.55, y + high - 0.35, GOLD);
+            self.m.belt(&o, 0.2, y + high - 0.55, y + high - 0.29, GOLD);
             self.m.sheet(&o, y + high, true, DECK);
             y += high;
         }
@@ -341,7 +341,8 @@ impl Work<'_> {
         let (wide, high, deep) = (2.9, 2.9, 4.1);
         self.terrace_on(&foot, y, &[outline::rect(self.w * 0.8, self.d * 0.7)]);
         let shafts = if self.w > 25.0 { 3 } else { 2 };
-        let apart = (self.w - 7.0) / shafts as f32;
+        // Rooms of two shafts never touch.
+        let apart = ((self.w - 7.0) / shafts as f32).max(6.4);
         for s in 0..shafts {
             let x = (s as f32 - (shafts - 1) as f32 * 0.5) * apart;
             // One shaft ends higher than the next.
@@ -367,7 +368,7 @@ impl Work<'_> {
                     let x = x + sx * (wide * 0.5 + 0.06 + push * 0.4);
                     let z = sz * (deep * 0.5 + 0.12 + push);
                     // They hang a little out of line, as if each came alone.
-                    let up = at + high * 0.5 + [0.0, 0.28][(h as usize / 3) % 2];
+                    let up = at + high * 0.5 + [0.0, 0.2][(h as usize / 3) % 2];
                     let half = [wide * 0.5 - 0.08, high * 0.5 - 0.14, deep * 0.5];
                     let skin = if h == 5 { self.trim } else { self.wall };
                     self.m.block([x, up, z], half, 0.0, true, skin);

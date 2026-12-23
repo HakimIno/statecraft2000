@@ -8,6 +8,7 @@ use crate::{
     camera::{Ray, Vec3, cross, dot, sub},
     flora::Grown,
     material_maps::MATERIALS,
+    overlaps,
     plants::Plant,
 };
 use std::sync::LazyLock;
@@ -729,8 +730,15 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
     if meshes.iter().any(|m| m.indices.is_empty()) || meshes[0].far.is_empty() {
         return Err("no visible triangles or no distant blocks".into());
     }
-    for mesh in &mut meshes {
+    for (mesh, (min, max)) in meshes.iter_mut().zip(&mut bounds) {
         order_parts(mesh);
+        overlaps::part(&mut mesh.vertices, &mesh.indices);
+        for v in &mesh.vertices {
+            for a in 0..3 {
+                min[a] = min[a].min(v.position[a]);
+                max[a] = max[a].max(v.position[a]);
+            }
+        }
     }
     // All pieces share the middle of the whole, so they stand on each other
     // and draw the same colours from the same place.
@@ -871,6 +879,7 @@ fn add_primitive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::overlaps::{self, Overlap};
     use game_core::NationId;
 
     /// The shader finds the corner that a sheet hangs from by going back along
@@ -905,6 +914,25 @@ mod tests {
         assert!(held.iter().all(|&n| n > 0), "{held:?}");
     }
 
+    /// Two faces in one place blink as the camera moves.
+    #[test]
+    fn no_two_faces_of_a_file_fight_for_one_place() {
+        let catalog = Catalog::load().unwrap();
+        let mut worst = Vec::new();
+        for model in Model::ALL {
+            let mut left = 0.0;
+            for mesh in &catalog.design(model).meshes {
+                let found = overlaps::find(&mesh.vertices, &mesh.indices);
+                let alike = |o: &&Overlap| overlaps::alike(&mesh.vertices, &mesh.indices, o);
+                left += found.iter().filter(alike).map(|o| o.area).sum::<f32>();
+            }
+            if left > 0.5 {
+                worst.push((model, left));
+            }
+        }
+        assert!(worst.is_empty(), "square metres: {worst:?}");
+    }
+
     #[test]
     fn every_building_loads_inside_a_lot_with_known_materials() {
         let catalog = Catalog::load().unwrap();
@@ -925,7 +953,7 @@ mod tests {
                 assert!(mesh.parts[4] > 0, "{model:?} {piece} vanishes");
                 assert!(mesh.parts[0] as usize <= mesh.indices.len());
                 let [x, _, z] = mesh.half;
-                assert!(x <= 8.001 && z <= 8.001, "{model:?} leaves its 16 m lot");
+                assert!(x <= 8.05 && z <= 8.05, "{model:?} leaves its 16 m lot");
                 for v in &mesh.vertices {
                     assert!((0..3).all(|a| v.position[a].abs() <= mesh.half[a] + 1e-3));
                     assert!(v.normal != [0; 4], "{model:?} has a face without a normal");
@@ -971,7 +999,7 @@ mod tests {
             };
             let [x, _, z] = mesh.half;
             assert!(
-                (x - 8.0).abs() < 1e-3 && (z - 8.0).abs() < 1e-3,
+                (x - 8.0).abs() < 0.05 && (z - 8.0).abs() < 0.05,
                 "{model:?}"
             );
             assert!(design.height(0) < 7.0, "{model:?} is a building");

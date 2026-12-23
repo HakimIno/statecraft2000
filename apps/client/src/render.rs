@@ -45,6 +45,10 @@ const PLAN_TOP: f32 = 0.14;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Reversed depth: zero is infinitely far.
 const FAR_DEPTH: f32 = 0.0;
+/// Seconds after which a frame has nothing to do with the last one.
+const CUT: f32 = 0.5;
+/// Seconds in which the exposure comes most of the way to what a view wants.
+const ADAPT: f32 = 0.8;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -81,6 +85,9 @@ struct Globals {
     up: [f32; 4],
     forward: [f32; 4],
     cascades: [Cascade; CASCADES],
+    last_view_proj: [[f32; 4]; 4],
+    /// How much of the new frame counts, and how far exposure moves.
+    memory: [f32; 4],
 }
 
 /// Which mesh a building is drawn with.
@@ -686,6 +693,8 @@ pub struct Renderer {
     /// Seconds of presentation time for ambient animation. Never gameplay.
     clock: f32,
     weather: f32,
+    /// The view of the last frame, and its seconds of wind and water.
+    last: Option<([[f32; 4]; 4], f32)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -976,7 +985,13 @@ impl Renderer {
             room: capacity,
             clock: 0.0,
             weather: 0.0,
+            last: None,
         }
+    }
+
+    /// Draw the next frame as if it were the first.
+    pub fn forget(&mut self) {
+        self.last = None;
     }
 
     /// Presentation seconds: of people and traffic, which stop with the game,
@@ -1282,8 +1297,25 @@ impl Renderer {
         let view = camera.shader_view();
         let focus = camera.focus();
         let cascades = shadows::fit(camera, self.shadows.size);
+        let resized = self.frame.fit(device, camera.viewport(), &self.shadows);
+        let view_proj = camera.view_proj();
+        // A cut, such as a picture of another time, remembers nothing.
+        let past = self.last.take().filter(|&(_, at)| {
+            let seconds = self.weather - at;
+            sky && !resized && (0.0..CUT).contains(&seconds)
+        });
+        let memory = match past {
+            Some((_, at)) if self.weather > at => {
+                [0.0, 1.0 - (-(self.weather - at) / ADAPT).exp(), 0.0, 0.0]
+            }
+            Some(_) => [0.0, 1.0, 0.0, 0.0],
+            None => [1.0, 1.0, 0.0, 0.0],
+        };
+        if sky {
+            self.last = Some((view_proj, self.weather));
+        }
         let globals = Globals {
-            view_proj: camera.view_proj(),
+            view_proj,
             sun: [sun[0], sun[1], sun[2], 2.15],
             sky: [0.52, 0.62, 0.78, camera.pixel_angle()],
             ground: [0.40, 0.365, 0.31, self.weather],
@@ -1303,12 +1335,13 @@ impl Renderer {
                 self.clock,
             ],
             cascades,
+            last_view_proj: past.map_or(view_proj, |p| p.0),
+            memory,
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         self.shadows.write(queue, &cascades);
         self.traffic.drive(device, queue, camera, self.clock);
         self.crowd.walk(device, queue, camera, self.clock);
-        self.frame.fit(device, camera.viewport(), &self.shadows);
         self.timing.begin();
         self.shown.find(&self.solids, camera, &cascades);
         if self.shown.boxes.len() > self.room {
@@ -1401,7 +1434,8 @@ impl Renderer {
             pass.draw_indexed(0..self.grid.count, 0, b.terrain..b.overlays);
             pass.draw_indexed(0..3 * 3 * 6, 0, b.overlays..self.total);
         }
-        self.frame.finish(&mut encoder, target, !sky, &self.timing);
+        self.frame
+            .finish(&mut encoder, &self.bind_group, target, !sky, &self.timing);
         self.timing.finish(&mut encoder);
         queue.submit([encoder.finish()]);
     }
@@ -1449,6 +1483,18 @@ pub const CAPTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormS
 /// Render one frame offscreen and return tightly packed RGBA rows. `overlay`
 /// may draw over the scene, also through a view without sRGB conversion.
 pub fn capture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &mut Renderer,
+    camera: &Camera,
+    overlay: impl FnOnce(&wgpu::Texture),
+) -> Result<Vec<u8>, String> {
+    renderer.forget();
+    capture_next(device, queue, renderer, camera, overlay)
+}
+
+/// The same for a frame that follows the last one.
+pub fn capture_next(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     renderer: &mut Renderer,

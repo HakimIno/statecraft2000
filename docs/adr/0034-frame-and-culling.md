@@ -42,7 +42,8 @@ All of it is presentation. The simulation, its rules and saves are unchanged.
 - **Culling on the graphics card.** All work and waiting outside the passes is 2 to 5 ms
   of a frame in the profile, and culling on the processor can be tested without a card.
 - **Smoothing over several frames** instead of 4× MSAA. It smears thin rails and
-  leaves in motion.
+  leaves in motion. [ADR 0048](0048-a-picture-that-stays-still.md) later added it on top of
+  MSAA.
 - **Removing three nations from the simulation.** They cost next to nothing, and
   trade, goals and rivals need them.
 

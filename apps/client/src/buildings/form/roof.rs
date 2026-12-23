@@ -151,7 +151,7 @@ impl Work<'_> {
                 self.m
                     .block([x, y + 0.95, z], [2.7, 0.38, 0.42], 0.0, true, ZINC);
                 self.m
-                    .block([x + 2.35, y + 0.4, z], [0.4, 0.4, 0.42], 0.0, false, ZINC);
+                    .block([x + 2.35, y + 0.4, z], [0.4, 0.4, 0.39], 0.0, false, ZINC);
                 for side in [-1.6, 0.2] {
                     self.m
                         .block([x + side, y + 0.3, z], [0.06, 0.3, 0.4], 0.0, false, GREY);
@@ -359,7 +359,7 @@ impl Work<'_> {
             1 if wide > 13.0 => {
                 let small = outline::grown(o, -2.2);
                 self.m.roof(o, y, 1.1, DECK, self.trim);
-                self.m.belt(o, 0.1, y - 0.12, y + 0.06, WHITE);
+                self.m.belt(o, 0.12, y + 0.02, y + 0.2, WHITE);
                 self.m.wall(&small, y, y + 5.0, self.trim.skin(Skin::Lobby));
                 let eaves = outline::grown(o, -0.9);
                 self.m.sheet(&eaves, y + 5.0, false, PALE.open(140));
@@ -430,7 +430,7 @@ impl Work<'_> {
                 for (dx, half) in [
                     (-0.26, [0.07, 0.4]),
                     (0.26, [0.07, 0.4]),
-                    (0.0, [0.26, 0.07]),
+                    (0.0, [0.19, 0.07]),
                 ] {
                     let mark = outline::rect(half[0] * 2.0 * r, half[1] * 2.0 * r);
                     self.m

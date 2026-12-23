@@ -20,6 +20,7 @@ mod lang;
 mod material_maps;
 mod menu;
 mod models;
+mod overlaps;
 mod pacer;
 mod palette;
 mod parade;
@@ -74,7 +75,7 @@ use winit::{
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--forms | --panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings | --pan]]\n\
+[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--forms | --panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
 ROAD is lane, street, avenue or remove, and POINTS are cells such as 70.5,119:75,126. \
 --order gives the order at the start of a live capture, --draw shows it being drawn.\n\
 Without a development flag the client opens the start screen.";
@@ -178,6 +179,8 @@ struct Options {
     buildings: bool,
     /// Profile a moving camera instead.
     pan: bool,
+    /// Measure how much the picture blinks instead.
+    steady: bool,
     /// Capture every form of large building instead of a town.
     forms: bool,
     size: (u32, u32),
@@ -210,6 +213,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         profile: false,
         buildings: false,
         pan: false,
+        steady: false,
         forms: false,
         size: (1600, 900),
         menu: false,
@@ -301,6 +305,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             "--profile" => options.profile = true,
             "--buildings" => options.buildings = true,
             "--pan" => options.pan = true,
+            "--steady" => options.steady = true,
             "--forms" => options.forms = true,
             "--capture" => options.capture = Some(next("capture directory")?.into()),
             "--clock" => {
@@ -372,6 +377,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     if options.profile && options.pan {
         return profile::pan::run(options.size);
+    }
+    if options.profile && options.steady {
+        return profile::steady::run(options.size, options.capture.as_deref());
     }
     if options.profile && options.buildings {
         return profile::buildings::run(options.size);

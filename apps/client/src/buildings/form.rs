@@ -259,7 +259,7 @@ impl Work<'_> {
                 }
             }
             Skin::Stone | Skin::Loft | Skin::Slots | Skin::Arch | Skin::Stagger => {
-                self.m.belt(o, 0.25, top - 0.45, top + 0.05, self.wall);
+                self.m.belt(o, 0.25, top - 0.45, top, self.wall);
             }
             _ => {}
         }
@@ -319,7 +319,7 @@ impl Work<'_> {
                 _ => {
                     self.m.wall(o, y, top, self.wall.skin(Skin::Stone));
                     self.m.belt(o, 0.3, top - 0.5, top, self.wall);
-                    self.m.belt(o, 0.34, top - 0.62, top - 0.5, GOLD);
+                    self.m.belt(o, 0.34, top - 0.62, top - 0.44, GOLD);
                 }
             }
             y = top;
@@ -421,8 +421,9 @@ impl Work<'_> {
             wide = (wide * 0.80).max(11.0);
             deep = (deep * if k == 0 { 0.80 } else { 0.88 }).max(11.0);
             let [cx, cz] = centre(&o);
-            let x = (old_w - wide) * 0.5 * if left { 1.0 } else { -1.0 };
-            let z = cz - (old_d - deep) * 0.5;
+            // Behind the rail of the terrace, also where the two walls align.
+            let x = ((old_w - wide) * 0.5 - 0.4) * if left { 1.0 } else { -1.0 };
+            let z = cz - (old_d - deep) * 0.5 + 0.4;
             let next = outline::moved(&outline::rect(wide, deep), cx + x, z);
             self.terrace_on(&o, y, std::slice::from_ref(&next));
             o = next;
@@ -439,7 +440,7 @@ impl Work<'_> {
         let y = self.base(&o, 2, false);
         let low = self.body(&o, y, (floors * 0.42).max(2.0));
         let side = if right { 1.0 } else { -1.0 };
-        let tower = outline::rect(wing - 1.0, d - 2.0);
+        let tower = outline::rect(wing - 1.24, d - 2.24);
         let tower = outline::moved(&tower, side * ((w - wing) * 0.5), 0.0);
         self.terrace_on(&o, low, std::slice::from_ref(&tower));
         let top = self.body(&tower, low, floors * 0.58);
@@ -594,10 +595,12 @@ impl Work<'_> {
                 if self.pick(200 + c + 40 * k, 4) == 0 {
                     continue;
                 }
-                let (at, out) = Mason::spot(&edge, c as f32 * 3.4 + 1.7);
+                let (at, out) = Mason::spot(&edge, c as f32 * 3.4 + 1.77);
                 let turn = out[0].atan2(out[1]);
                 let place = [at[0], y + open + 0.35, at[1]];
-                self.m.hedge(place, [1.6, 0.42, 0.42], turn, c);
+                let other = (c % 3) as f32 * 0.022;
+                let half = [1.58 + other, 0.42 - other, 0.41 - other];
+                self.m.hedge(place, half, turn, c);
             }
             y = self.body(&next, y + open + 0.8, each);
             plan = next;
@@ -669,11 +672,14 @@ impl Work<'_> {
         let mut last = level(&outline::scaled(&plan, size(0.0), size(0.0)), y);
         if full {
             let lip = outline::scaled(&plan, size(0.0), size(0.0));
-            self.m.belt(&lip, 0.6, y, y + 0.5, self.trim);
+            self.m.belt(&lip, 0.6, y + 0.24, y + 0.7, self.trim);
         }
         for k in 1..=steps {
             let t = k as f32 / steps as f32;
             let floors = (self.floors() / steps as f32 * k as f32).round();
+            if y + floors * self.storey() < last[0][1] + 0.1 {
+                continue;
+            }
             let now = outline::scaled(&plan, size(t), size(t));
             let ring = level(&now, y + floors * self.storey());
             self.m.loft(&plan, &last, &ring, self.face);
@@ -702,7 +708,10 @@ impl Work<'_> {
         let (w, d) = (self.w - 5.0, self.d - 4.0);
         let d = d.min(w * 1.3).max(10.0);
         let foot = outline::rect(w - 1.5, d - 1.5);
-        let mut y = self.hall(&foot, 0.0);
+        // The first box floats on a line of light.
+        let mut y = self.hall(&foot, 0.0) + 0.26;
+        self.m
+            .wall(&outline::grown(&foot, -0.3), y - 0.26, y, WHITE);
         let parts = if floors > 18.0 { 4 } else { 3 };
         let mut top = foot;
         for k in 0..parts {
@@ -746,9 +755,11 @@ impl Work<'_> {
             for k in 0..turns as u32 {
                 let (p, q) = (y + k as f32 * rise, y + (k as f32 + 1.0) * rise);
                 let (p, q) = if k % 2 == 0 { (p, q) } else { (q, p) };
-                for end in [a, b] {
+                for (e, end) in [a, b].into_iter().enumerate() {
                     let (from, to) = ([middle[0], p, middle[1]], [end[0], q, end[1]]);
-                    self.m.beam(from, to, 0.75, out, self.wall);
+                    // No two that meet are as thick as each other.
+                    let wide = 0.72 + 0.02 * (2 * (k % 2) + e as u32) as f32;
+                    self.m.beam(from, to, wide, out, self.wall);
                 }
                 let line = y + (k as f32 + 1.0) * rise;
                 let (from, to) = ([a[0], line, a[1]], [b[0], line, b[1]]);
@@ -768,7 +779,7 @@ impl Work<'_> {
         // Signs for every floor stand out of one corner.
         let side = if self.pick(16, 2) == 0 { 1.0 } else { -1.0 };
         let x = side * (w * 0.5 - 0.9);
-        let z = d * 0.5 + 0.75;
+        let z = d * 0.5 + 0.80;
         let end = (top - 1.5).min(4.6 + 9.0 * self.storey());
         let strip = outline::moved(&outline::rect(0.35, 1.5), x, z);
         self.m.wall(&strip, 6.2, end, self.trim.skin(Skin::Signs));
@@ -829,11 +840,11 @@ impl Work<'_> {
         // Shops line the street in towns, and a quiet hall stands elsewhere.
         if self.b.version.is_multiple_of(3) {
             self.m.wall(o, 0.0, 4.6, self.trim.skin(Skin::Shops));
-            self.m.belt(o, 0.9, 4.3, 4.65, self.trim);
+            self.m.belt(o, 0.9, 4.2, 4.52, self.trim);
         } else {
             self.m
                 .wall(o, 0.0, 4.6, Cover::STONE.accent().skin(Skin::Slots));
-            self.m.belt(o, 0.35, 4.25, 4.65, PALE);
+            self.m.belt(o, 0.35, 4.15, 4.52, PALE);
         }
         4.6
     }
@@ -1000,6 +1011,7 @@ mod tests {
     use crate::{
         buildings::{Shape, choice::STOREYS, site::Purpose, style},
         models::ModelVertex,
+        overlaps,
         scene::CULL_MARGIN,
     };
     use std::collections::BTreeSet;
@@ -1078,6 +1090,43 @@ mod tests {
             }
         }
         assert_eq!(forms.len(), 30, "some form is never built");
+    }
+
+    /// Two faces in one place blink as the camera moves.
+    #[test]
+    fn no_two_faces_lie_in_one_place() {
+        let all: Vec<Blueprint> = all().into_iter().collect();
+        let hands = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let found: Vec<String> = std::thread::scope(|scope| {
+            let parts = all.chunks(all.len().div_ceil(hands)).map(|part| {
+                scope.spawn(move || {
+                    let mut out = Vec::new();
+                    for b in part {
+                        let mesh = Shape::new(b).mesh;
+                        for o in overlaps::find(&mesh.vertices, &mesh.indices) {
+                            let [p, q] = o.triangles.map(|t| {
+                                let v = &mesh.vertices[usize::from(mesh.indices[3 * t])];
+                                format!("{:?}/{:?}", v.color, v.finish)
+                            });
+                            out.push(format!(
+                                "{:?} {:?} v{} {:?} fl{} | {:.2} m2 at {:.2?} facing {:.1?} | {p} {q}",
+                                b.form, b.country, b.version, b.size, b.floors, o.area,
+                                [o.at[0], o.at[1] + mesh.rise, o.at[2]], o.normal
+                            ));
+                        }
+                    }
+                    out
+                })
+            });
+            let parts: Vec<_> = parts.collect();
+            parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+        });
+        assert!(
+            found.is_empty(),
+            "{} faces, such as {}",
+            found.len(),
+            found[0]
+        );
     }
 
     #[test]

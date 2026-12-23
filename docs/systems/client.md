@@ -245,7 +245,8 @@ follow the scale at each fragment.
 | Depth | What lies in front, at 4× MSAA, with leaves cut out | [frame.rs](../../apps/client/src/render/frame.rs) |
 | Openness | How much sky each point sees among its neighbours, from one depth for each pixel | [occlusion.wgsl](../../apps/client/src/render/occlusion.wgsl) |
 | Scene | Light and colour in high range | [boxes.wgsl](../../apps/client/src/boxes.wgsl), [light.wgsl](../../apps/client/src/render/light.wgsl), [water.wgsl](../../apps/client/src/render/water.wgsl) |
-| Picture | Edges resolved, glow, exposure, film curve, sharpening | [post.wgsl](../../apps/client/src/render/post.wgsl) |
+| Steady | Edges resolved, then held still by the light of the last frame, and an exposure that follows slowly ([ADR 0048](../adr/0048-a-picture-that-stays-still.md)) | [steady.wgsl](../../apps/client/src/render/steady.wgsl) |
+| Picture | Glow, film curve, sharpening | [post.wgsl](../../apps/client/src/render/post.wgsl) |
 
 [Culling](../../apps/client/src/render/cull.rs) picks instances for the eye and for each shadow
 square, and for each how many of its parts to draw.
@@ -577,6 +578,9 @@ instead, with designs from files and with made ones ([source](../../apps/client/
 `--profile --pan` moves the camera over a town, to another one and out to the whole map
 ([source](../../apps/client/src/profile/pan.rs)). It shows the halts at places that come into view for
 the first time, which the views that stand still cannot.
+`--profile --steady` counts [places that blink](#how-still-the-picture-is)
+([source](../../apps/client/src/profile/steady.rs)). With `--capture DIR` it also draws charts of
+where they are, and the end of a fast pan to look for trails.
 
 The profile renders offscreen with the interface and its longest page at 60 frames per second, so it
 covers 200 ticks in eight views. Three show nation 1 of `term_2000.toml`: its town twice, and its coast. It times the host step (played and baseline
@@ -713,6 +717,32 @@ In the made-up cities of `--profile --buildings`, one run each, meshes grew from
 for 10,000 buildings and from 443 to 889 MiB for 100,000, and took up to twice as long to make.
 The district of 10,000 took 8.5 ms at p50 instead of 6.8. The most similar neighbours are less alike:
 0.42 to 0.51 at most instead of 0.50 to 0.54. `Light` was not measured.
+
+### How still the picture is
+
+`--profile --steady` moves the camera by a sixteenth of a pixel in each of 32 frames, while
+nothing in the town moves. A place blinks if its brightness turns three times by at least 14 of 255.
+A second run keeps the camera and lets time go on, so traffic, people, leaves and video count too.
+On 23 December 2026, one run each of `09a789a` and of the renderer with
+[ADR 0048](../adr/0048-a-picture-that-stays-still.md), at 1600 × 900 and `High` on an RTX 5060
+Laptop. Blinking places in 10,000:
+
+| View | Camera creeps, before | After | Time goes on, before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Street | 142.3 | 5.3 | 645.6 | 204.5 |
+| Block | 8.9 | 0.2 | 68.8 | 53.0 |
+| Facades | 3.2 | 0.0 | 16.8 | 1.2 |
+| Town | 165.6 | 2.6 | 36.3 | 21.5 |
+| Skyline | 416.1 | 6.4 | 47.9 | 17.2 |
+| Country | 414.4 | 2.4 | 3.4 | 0.1 |
+
+`Light` on the Intel chip of the same machine came within 0.6 of the `High` numbers for a creeping camera.
+On the street, paving that nothing touches changed by up to 1.32 of 255 from frame to frame as
+time went on, and now by 0.11.
+
+Two profile runs each, in turn, show what it costs. The passes on the card take 0.1 to 0.4 ms
+longer, and the p50 frame between 1.4 ms less and 0.7 ms more, mostly 0.3 to 0.5 ms more. The targets
+take 22 MiB more.
 
 ### A moving camera
 

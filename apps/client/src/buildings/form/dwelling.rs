@@ -179,9 +179,13 @@ impl Work<'_> {
             let wide = w * (1.0 - 0.62 * k as f32 / (steps - 1) as f32);
             let next = outline::moved(&outline::rect(wide, d), side * (w - wide) * 0.5, 0.0);
             if k > 0 {
-                self.m.roof(&o, y, 1.0, TURF, self.wall);
-                self.m
-                    .garden(&o, y + 0.05, self.seed ^ k, std::slice::from_ref(&next));
+                // Only what the next part leaves free is a terrace.
+                let [x, _] = outline::centre(&o);
+                let was = o[1][0] - o[0][0];
+                let free = outline::rect(was - wide - 0.03, d);
+                let free = outline::moved(&free, x - side * (wide + 0.03) * 0.5, 0.0);
+                self.m.roof(&free, y, 1.0, TURF, self.wall);
+                self.m.garden(&free, y + 0.05, self.seed ^ k, &[]);
                 if k == 1 && self.w > 25.0 {
                     let pool =
                         outline::moved(&outline::rect(1.8, d * 0.5), -side * (w * 0.5 - 1.9), 0.0);

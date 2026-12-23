@@ -19,6 +19,9 @@ pub const FACADE: u8 = 6;
 pub const LAMP: u8 = 7;
 /// Marks a facade in the accent colour, beside its skin.
 pub const SECOND: u8 = 16;
+/// The top and the underside of a belt lie this far inside it, in metres. So
+/// they never share a plane with a roof or another belt at the same height.
+const LIP: f32 = 0.015;
 /// Marks a screen that is a whole wall, in the place of a skin.
 pub const WHOLE: u8 = 1;
 
@@ -429,6 +432,7 @@ impl Mason {
     }
 
     pub fn wall(&mut self, o: &[Point], y0: f32, y1: f32, c: Cover) {
+        let o = &outline::distinct(o);
         self.loft(o, &level(o, y0), &level(o, y1), c);
     }
 
@@ -451,20 +455,19 @@ impl Mason {
     /// A band that stands out of the wall by some metres.
     pub fn belt(&mut self, o: &[Point], out: f32, y0: f32, y1: f32, c: Cover) {
         let outer = outline::grown(o, out);
-        self.wall(&outer, y0, y1, c);
-        self.ledge(o, &outer, y1, true, c);
-        self.ledge(o, &outer, y0, false, c.open(c.open / 2));
+        self.slab(o, &outer, [y0, y1], c);
     }
 
     /// A floor from a wall out to an edge that may follow a line of its own.
     pub fn slab(&mut self, o: &[Point], edge: &[Point], [y0, y1]: [f32; 2], c: Cover) {
         self.wall(edge, y0, y1, c);
-        self.ledge(o, edge, y1, true, c);
-        self.ledge(o, edge, y0, false, c.open(c.open / 2));
+        self.ledge(o, edge, y1 - LIP, true, c);
+        self.ledge(o, edge, y0 + LIP, false, c.open(c.open / 2));
     }
 
     /// A flat roof or terrace, or the underside of a floor.
     pub fn sheet(&mut self, o: &[Point], y: f32, up: bool, c: Cover) {
+        let o = &outline::distinct(o);
         self.lid(o, &level(o, y), up, c);
     }
 
@@ -565,7 +568,7 @@ impl Mason {
         for i in 0..o.len() {
             let (a, b) = (o[i], o[(i + 1) % o.len()]);
             let long = outline::length(a, b);
-            if left <= long || i + 1 == o.len() {
+            if (left <= long && long > 1e-3) || i + 1 == o.len() {
                 let t = (left / long.max(1e-6)).min(1.0);
                 let at = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
                 return (at, outline::outward(o, i));
@@ -578,9 +581,13 @@ impl Mason {
     /// Upright blades along the walls, one at every bay of about `each` metres.
     pub fn fins(&mut self, o: &[Point], [y0, y1]: [f32; 2], each: f32, deep: f32, c: Cover) {
         let half = 0.09;
-        for run in runs(o) {
+        let runs = runs(o);
+        for (r, run) in runs.iter().enumerate() {
             let bays = fitted(run.length(), each) as usize;
-            for k in 0..=bays {
+            // Two runs meet at a corner. One alone ends where it began.
+            let count = if runs.len() > 1 { bays + 1 } else { bays };
+            let y1 = y1 - LIP * 2.0 * (r % 2 + 1) as f32;
+            for k in 0..count {
                 let s = run.length() * k as f32 / bays as f32;
                 let i = run
                     .along
@@ -617,6 +624,10 @@ impl Mason {
     /// A balcony before the wall from `a` to `b`: its floor and three rails.
     pub fn balcony(&mut self, a: Point, b: Point, y: f32, deep: f32, slab: Cover, rail: Cover) {
         let out = outline::outward(&[a, b], 0);
+        // A little short of its ends, where walls may stand.
+        let side = [-out[1] * 0.04, out[0] * 0.04];
+        let a = [a[0] - side[0], a[1] - side[1]];
+        let b = [b[0] + side[0], b[1] + side[1]];
         let far = |p: Point| [p[0] + out[0] * deep, p[1] + out[1] * deep];
         let (c, d) = (far(a), far(b));
         let o = [c, d, b, a];
@@ -762,11 +773,14 @@ impl Mason {
     /// keep clear of what stands on it.
     pub fn garden(&mut self, o: &[Point], y: f32, seed: u32, above: &[Outline]) {
         let above: Vec<Outline> = above.iter().map(|a| outline::grown(a, 1.9)).collect();
-        let edge = outline::grown(o, -1.3);
+        let edge = outline::grown(o, -1.33);
+        // Beds end before the rail, also around a corner.
+        let room = outline::grown(o, -0.45);
         let whole: f32 = (0..edge.len())
             .map(|i| outline::length(edge[i], edge[(i + 1) % edge.len()]))
             .sum();
         let count = (whole / 4.6) as u32;
+        let mut beds: Vec<Outline> = Vec::new();
         for k in 0..count {
             let mixed = (k + 1).wrapping_mul(0x9e37_79b9) ^ seed.wrapping_mul(0x85eb_ca6b);
             let mixed = (mixed ^ mixed >> 15).wrapping_mul(0x2c1b_3c6d) >> 8;
@@ -778,13 +792,35 @@ impl Mason {
                 continue;
             }
             let turn = out[0].atan2(out[1]);
-            let tall = 0.35 + (mixed >> 4 & 7) as f32 * 0.07;
-            self.hedge(
-                [x, y, z],
-                [1.7 + (mixed >> 8 & 3) as f32 * 0.15, tall, 0.75],
-                turn,
-                mixed,
-            );
+            // No two beds side by side are as high or as deep as each other.
+            let tall = 0.35 + (mixed >> 4 & 7) as f32 * 0.07 + (k % 4) as f32 * 0.013;
+            let deep = 0.68 + (k % 5) as f32 * 0.023;
+            let long = 1.7 + (mixed >> 8 & 3) as f32 * 0.15 + (k % 3) as f32 * 0.027;
+            let bed = |long: f32| {
+                let bed = outline::rect(2.0 * long, 2.0 * deep);
+                outline::moved(&outline::turned(&bed, turn), x, z)
+            };
+            let fits = |bed: &Outline| {
+                let inside = |o: &Outline, p: Point| outline::holds(o, p);
+                // Two long beds may cross without a corner in each other.
+                let spine = |o: &Outline| {
+                    let half = |i: usize, j: usize| [0, 1].map(|k| (o[i][k] + o[j][k]) * 0.5);
+                    let (a, b) = (half(0, 3), half(1, 2));
+                    let at = move |t: f32| [0, 1].map(|k| a[k] + (b[k] - a[k]) * t);
+                    let ends = [o[0], o[1], o[2], o[3]].into_iter();
+                    ends.chain([0.0, 0.25, 0.5, 0.75, 1.0].map(at))
+                };
+                bed.iter().all(|&p| inside(&room, p))
+                    && beds.iter().all(|other| {
+                        !spine(bed).any(|p| inside(other, p))
+                            && !spine(other).any(|p| inside(bed, p))
+                    })
+            };
+            let Some(long) = [long, 1.3, 0.9].into_iter().find(|&l| fits(&bed(l + 0.05))) else {
+                continue;
+            };
+            beds.push(bed(long));
+            self.hedge([x, y, z], [long, tall, deep], turn, mixed);
             if mixed % 5 < 3 {
                 let height = 3.2 + (mixed >> 12 & 7) as f32 * 0.3;
                 self.tree([x, y + 0.3, z], height, height * 0.36);

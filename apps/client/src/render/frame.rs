@@ -9,6 +9,7 @@ pub const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const OPENNESS: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 /// Metres ahead of the eye.
 const AHEAD: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+const EXPOSURE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 /// Sizes of the glow around bright spots, each half the one before.
 const GLOWS: usize = 6;
 
@@ -51,6 +52,10 @@ struct Fitted {
     depth: wgpu::TextureView,
     samples: wgpu::TextureView,
     light: wgpu::TextureView,
+    /// The light of this frame, made steady by that of the last. The two change
+    /// places with every frame, as do those of the exposure.
+    steady: [wgpu::TextureView; 2],
+    exposure: [wgpu::TextureView; 2],
     /// One depth for each pixel. Searching all samples takes far longer.
     ahead: wgpu::TextureView,
     /// Searched and smoothed.
@@ -62,10 +67,14 @@ struct Fitted {
     search: wgpu::BindGroup,
     smooth: wgpu::BindGroup,
     resolve: wgpu::BindGroup,
-    /// Reads the light, then each glow.
+    /// By which of the two is new.
+    remember: [wgpu::BindGroup; 2],
+    first: [wgpu::BindGroup; 2],
+    /// Reads each glow.
     shrink: [wgpu::BindGroup; GLOWS],
     grow: [wgpu::BindGroup; GLOWS],
-    finish: wgpu::BindGroup,
+    finish: [wgpu::BindGroup; 2],
+    cutout: wgpu::BindGroup,
 }
 
 pub struct Frame {
@@ -75,10 +84,13 @@ pub struct Frame {
     depth_layout: wgpu::BindGroupLayout,
     ahead_layout: wgpu::BindGroupLayout,
     post_layout: wgpu::BindGroupLayout,
+    steady_layout: wgpu::BindGroupLayout,
     measure: wgpu::RenderPipeline,
     search: wgpu::RenderPipeline,
     smooth: wgpu::RenderPipeline,
     resolve: wgpu::RenderPipeline,
+    steady: wgpu::RenderPipeline,
+    expose: wgpu::RenderPipeline,
     first: wgpu::RenderPipeline,
     shrink: wgpu::RenderPipeline,
     grow: wgpu::RenderPipeline,
@@ -86,6 +98,8 @@ pub struct Frame {
     cutout: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     fitted: Option<Fitted>,
+    /// Which of the two memories the last frame wrote.
+    newest: usize,
 }
 
 fn texture(
@@ -174,8 +188,20 @@ impl Frame {
             &[
                 texture(0, PLAIN, false, true),
                 texture(1, SMOOTH, false, false),
-                seen_by_corners(texture(2, SMOOTH, false, false)),
-                seen_by_corners(sampler(3, wgpu::SamplerBindingType::Filtering)),
+                texture(2, SMOOTH, false, false),
+                sampler(3, wgpu::SamplerBindingType::Filtering),
+                seen_by_corners(texture(4, PLAIN, false, false)),
+            ],
+        );
+        let steady_layout = layout(
+            "steady",
+            &[
+                texture(0, SMOOTH, false, false),
+                texture(1, SMOOTH, false, false),
+                texture(2, PLAIN, false, false),
+                sampler(3, wgpu::SamplerBindingType::Filtering),
+                texture(4, SMOOTH, false, false),
+                texture(5, PLAIN, false, false),
             ],
         );
         let module = |label, text: &'static str| {
@@ -189,6 +215,10 @@ impl Frame {
             concat!(include_str!("globals.wgsl"), include_str!("occlusion.wgsl")),
         );
         let post = module("picture", include_str!("post.wgsl"));
+        let memory = module(
+            "steady",
+            concat!(include_str!("globals.wgsl"), include_str!("steady.wgsl")),
+        );
         let pipeline_layout = |groups: &[Option<&wgpu::BindGroupLayout>]| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("whole screen"),
@@ -199,6 +229,7 @@ impl Frame {
         let measure_layout = pipeline_layout(&[Some(globals), Some(&depth_layout)]);
         let search_layout = pipeline_layout(&[Some(globals), Some(&ahead_layout)]);
         let picture_layout = pipeline_layout(&[Some(&post_layout)]);
+        let memory_layout = pipeline_layout(&[Some(globals), Some(&steady_layout)]);
         let searched = match quality {
             Quality::High => [("LINES", 3.0), ("STEPS", 5.0), ("COARSE", 1.0)],
             Quality::Light => [("LINES", 2.0), ("STEPS", 4.0), ("COARSE", 2.0)],
@@ -212,6 +243,7 @@ impl Frame {
             let (module, layout) = match format {
                 AHEAD => (&occlusion, &measure_layout),
                 OPENNESS => (&occlusion, &search_layout),
+                _ if matches!(entry_point, "fs_steady" | "fs_expose") => (&memory, &memory_layout),
                 _ => (&post, &picture_layout),
             };
             // Wider glows are added to the finer ones, which keep most weight.
@@ -262,6 +294,8 @@ impl Frame {
             search: pipeline("fs_search", OPENNESS, false),
             smooth: pipeline("fs_smooth", OPENNESS, false),
             resolve: pipeline("fs_resolve", LIGHT, false),
+            steady: pipeline("fs_steady", LIGHT, false),
+            expose: pipeline("fs_expose", EXPOSURE, false),
             first: pipeline("fs_first", LIGHT, false),
             shrink: pipeline("fs_shrink", LIGHT, false),
             grow: pipeline("fs_grow", LIGHT, true),
@@ -271,6 +305,7 @@ impl Frame {
             depth_layout,
             ahead_layout,
             post_layout,
+            steady_layout,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("picture"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -278,6 +313,7 @@ impl Frame {
                 ..Default::default()
             }),
             fitted: None,
+            newest: 0,
         }
     }
 
@@ -286,19 +322,21 @@ impl Frame {
         self.fitted.as_ref().map_or(0, |f| {
             let pixels = u64::from(f.size.0) * u64::from(f.size.1);
             // Depth and light per sample, resolved light and depth, two bytes
-            // of openness, and glows that sum to a third of the light.
-            pixels * (u64::from(SAMPLES) * (4 + 8) + 8 + 4 + 2 + 8 / 3)
+            // of openness, two lights to remember, and glows that sum to a third
+            // of the light.
+            pixels * (u64::from(SAMPLES) * (4 + 8) + 8 + 4 + 2 + 2 * 8 + 8 / 3)
         })
     }
 
+    /// Whether it had to make them anew, and knows no last frame.
     pub fn fit(
         &mut self,
         device: &wgpu::Device,
         size: (u32, u32),
         shadows: &crate::shadows::Shadows,
-    ) {
+    ) -> bool {
         if self.fitted.as_ref().is_some_and(|f| f.size == size) {
-            return;
+            return false;
         }
         let make = |label, format, by: u32, sample_count| {
             let side = |n: u32| (n / by).max(1);
@@ -323,6 +361,8 @@ impl Frame {
         let depth = make("depth", DEPTH_FORMAT, 1, SAMPLES);
         let samples = make("light samples", LIGHT, 1, SAMPLES);
         let light = make("light", LIGHT, 1, 1);
+        let steady = [(); 2].map(|()| make("steady light", LIGHT, 1, 1));
+        let exposure = [(); 2].map(|()| make("exposure", EXPOSURE, u32::MAX, 1));
         let ahead = make("metres ahead", AHEAD, 1, 1);
         let openness = [self.quality.coarse(), 1].map(|by| make("openness", OPENNESS, by, 1));
         let glows: [_; GLOWS] = std::array::from_fn(|i| make("glow", LIGHT, 2 << i, 1));
@@ -339,7 +379,7 @@ impl Frame {
             resource: wgpu::BindingResource::Sampler(s),
         };
         // A pass never reads what it draws, so unused places hold a spare.
-        let post = |source: &wgpu::TextureView, glow: &wgpu::TextureView| {
+        let post = |source, glow, exposure| {
             group(
                 "picture",
                 &self.post_layout,
@@ -348,9 +388,12 @@ impl Frame {
                     view(1, source),
                     view(2, glow),
                     filter(3, &self.sampler),
+                    view(4, exposure),
                 ],
             )
         };
+        let [first, second] = &exposure;
+        let plain = |source| post(source, source, first);
         self.fitted = Some(Fitted {
             size,
             surroundings: group(
@@ -373,20 +416,39 @@ impl Frame {
                 &self.ahead_layout,
                 &[view(0, &ahead), view(1, &openness[0])],
             ),
-            resolve: post(&glows[0], &glows[0]),
-            shrink: std::array::from_fn(|i| {
-                let source = if i == 0 { &light } else { &glows[i - 1] };
-                post(source, source)
+            resolve: plain(&glows[0]),
+            remember: [1, 0].map(|old: usize| {
+                group(
+                    "steady",
+                    &self.steady_layout,
+                    &[
+                        view(0, &light),
+                        view(1, &steady[old]),
+                        view(2, &ahead),
+                        filter(3, &self.sampler),
+                        view(4, &glows[0]),
+                        view(5, &exposure[old]),
+                    ],
+                )
             }),
-            grow: std::array::from_fn(|i| post(&glows[i], &glows[i])),
-            finish: post(&light, &glows[0]),
+            first: [plain(&steady[0]), plain(&steady[1])],
+            shrink: std::array::from_fn(|i| plain(&glows[i])),
+            grow: std::array::from_fn(|i| plain(&glows[i])),
+            finish: [
+                post(&steady[0], &glows[0], first),
+                post(&steady[1], &glows[0], second),
+            ],
+            cutout: plain(&light),
             depth,
             samples,
             light,
+            steady,
+            exposure,
             ahead,
             openness,
             glows,
         });
+        true
     }
 
     fn fitted(&self) -> &Fitted {
@@ -470,29 +532,35 @@ impl Frame {
     /// From the light just drawn to `target`. A cutout has no glow and keeps
     /// what nothing covers transparent.
     pub fn finish(
-        &self,
+        &mut self,
         encoder: &mut wgpu::CommandEncoder,
+        globals: &wgpu::BindGroup,
         target: &wgpu::TextureView,
         cutout: bool,
         timing: &Timing,
     ) {
+        self.newest = 1 - self.newest;
+        let new = self.newest;
         let f = self.fitted();
-        let mut pass = |target, pipeline, group, added| {
+        let mut pass = |target, pipeline, groups: &[&wgpu::BindGroup], added| {
             let time = timing.stamp("picture");
-            Self::pass(encoder, time, target, pipeline, &[group], added);
+            Self::pass(encoder, time, target, pipeline, groups, added);
         };
-        pass(&f.light, &self.resolve, &f.resolve, None);
+        pass(&f.light, &self.resolve, &[&f.resolve], None);
         if cutout {
-            pass(target, &self.cutout, &f.finish, None);
+            pass(target, &self.cutout, &[&f.cutout], None);
             return;
         }
-        for i in 0..GLOWS {
-            let pipeline = if i == 0 { &self.first } else { &self.shrink };
-            pass(&f.glows[i], pipeline, &f.shrink[i], None);
+        let known = [globals, &f.remember[new]];
+        pass(&f.steady[new], &self.steady, &known, None);
+        pass(&f.glows[0], &self.first, &[&f.first[new]], None);
+        for i in 1..GLOWS {
+            pass(&f.glows[i], &self.shrink, &[&f.shrink[i - 1]], None);
         }
         for i in (0..GLOWS - 1).rev() {
-            pass(&f.glows[i], &self.grow, &f.grow[i + 1], Some(0.55));
+            pass(&f.glows[i], &self.grow, &[&f.grow[i + 1]], Some(0.55));
         }
-        pass(target, &self.finish, &f.finish, None);
+        pass(&f.exposure[new], &self.expose, &known, None);
+        pass(target, &self.finish, &[&f.finish[new]], None);
     }
 }

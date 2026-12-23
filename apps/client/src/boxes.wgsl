@@ -937,12 +937,12 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
         let show = u32(i.tint.a + 0.5);
         // Halves: a wide clip, a tall one, running light.
         let what = u32(i.shade.r*2. + 0.5);
-        if i.finish.z == WHOLE { return vec4(air(media_wall(i,geometric,step_u,step_v),i.world),1.); }
+        if i.finish.z == WHOLE { return vec4(air(media_wall(i,geometric,step_u,step_v),i.world),VIDEO); }
         // The dark front still catches a little of the sky.
         var c = ambient(geometric)*0.03;
         if what == 2u { c += running(1. - i.uv.y, show); }
         else { c += clip_at(i.uv, show, what == 1u, step_u, step_v); }
-        return vec4(air(c,i.world),1.);
+        return vec4(air(c,i.world),VIDEO);
     }
     if i.finish.y == LAMP { return vec4(air(i.shade.rgb*2.6,i.world),1.); }
     if i.finish.y == CLOTH { return vec4(air(woven(i,geometric),i.world),1.); }
@@ -986,6 +986,10 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
     let lit = c*(ambient(relief)*hollow + sunshine(relief,vis)*mix(1.,hollow,0.45));
     return vec4(air(mix(lit + shine, behind, front_glass),i.world),1.);
 }
+
+// Alpha that marks what moves by itself for `steady.wgsl`.
+const VIDEO: f32 = 1.1;
+const LIVELY: f32 = 1.25;
 
 // Vehicles. Corners carry a colour, how open they are to the sky and a class:
 // 0 paint and 1 band, which take the two colours of the vehicle, 2 matte,
@@ -1074,7 +1078,7 @@ fn fs_vehicle(i: VehicleOut, @builtin(front_facing) front: bool) -> @location(0)
             c += mirror*edge*0.08;
         }
     }
-    return vec4(air(c, i.world), 1.);
+    return vec4(air(c, i.world), LIVELY);
 }
 
 // Plants. A corner tells the layer of its picture and its part: bark, the plain
@@ -1335,7 +1339,7 @@ fn fs_person(i: PersonOut) -> @location(0) vec4<f32> {
             c += light_*glint(n, view, 0.5, 0.03)*i.open;
         }
     }
-    return vec4(air(c, i.world), 1.);
+    return vec4(air(c, i.world), LIVELY);
 }
 
 fn levels(cell: vec2<i32>) -> vec4<f32> {

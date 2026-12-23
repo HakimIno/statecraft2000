@@ -3,6 +3,7 @@
 @group(0) @binding(1) var source: texture_2d<f32>;
 @group(0) @binding(2) var glow: texture_2d<f32>;
 @group(0) @binding(3) var smooth_: sampler;
+@group(0) @binding(4) var exposed: texture_2d<f32>;
 
 struct Out {
     @builtin(position) clip: vec4<f32>,
@@ -111,27 +112,10 @@ struct Finish {
     @location(1) @interpolate(flat) exposure: f32,
 };
 
-// The brightness that a view should have on average, and how far exposure may
-// move to reach it. A shaded street opens up, and a sunny square stays sunny.
-const MIDDLE: f32 = 0.27;
-
 @vertex
 fn vs_finish(@builtin(vertex_index) i: u32) -> Finish {
     let corner = covering(i);
-    // The centre of the view counts most.
-    var total = 0.;
-    var weights = 0.;
-    for (var y = 0; y < 8; y++) {
-        for (var x = 0; x < 12; x++) {
-            let uv = (vec2(f32(x), f32(y)) + 0.5)/vec2(12., 8.);
-            let c = textureSampleLevel(glow, smooth_, uv, 0.).rgb;
-            let w = 1.2 - length(uv - 0.5);
-            total += log2(max(dot(c, vec3(0.2126,0.7152,0.0722)), 0.004))*w;
-            weights += w;
-        }
-    }
-    let mean = exp2(total/weights);
-    return Finish(corner.clip, corner.uv, clamp(pow(MIDDLE/mean, 0.62), 0.86, 1.9));
+    return Finish(corner.clip, corner.uv, textureLoad(exposed, vec2(0), 0).r);
 }
 
 const GLOW: f32 = 0.045;
@@ -162,6 +146,8 @@ fn fs_finish(i: Finish) -> @location(0) vec4<f32> {
 // A picture for the interface: what nothing covers stays transparent.
 @fragment
 fn fs_cutout(i: Out) -> @location(0) vec4<f32> {
-    let c = textureLoad(source, vec2<i32>(i.clip.xy), 0);
+    var c = textureLoad(source, vec2<i32>(i.clip.xy), 0);
+    // More than one marks what moves by itself.
+    c.a = min(c.a, 1.);
     return vec4(picture(c.rgb/max(c.a, 1e-3))*c.a, c.a);
 }

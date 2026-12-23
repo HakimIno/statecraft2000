@@ -2,6 +2,7 @@
 //! Each view runs a fresh live session for the same number of 60 Hz frames.
 pub mod buildings;
 pub mod pan;
+pub mod steady;
 
 use crate::{
     PanelData,
