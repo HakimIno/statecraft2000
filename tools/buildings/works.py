@@ -61,7 +61,7 @@ def shop(m):
     for k in range(6):
         px = -4.4 + k * 0.95
         m.box(px, -4.1, 0.06, 0.8, 0.75, 0.55, OAK)
-        m.blob(px, -4.1, 0.66, 0.33, Finish("leaves", [0xD8572F, 0xE8B23A, 0x7FA13C][k % 3]), 0.6)
+        m.blob(px, -4.1, 0.66, 0.33, Finish("smooth", [0xD8572F, 0xE8B23A, 0x7FA13C][k % 3]), 0.6)
     parasol(m, 4.6, -4.7, 0.06)
     for px in (-5.8, 5.9):
         m.planter(px, -5.6, 0.06, 0.7, 0.7, 0.6, Finish("smooth", 0xA5573A))
@@ -93,7 +93,7 @@ def cafe(m):
                 wall.shopfront(0, z + 0.05, 3.8, 2.4, DARK, 4, door=1, base=0.0)
             else:
                 wall.window(0, z + 0.9, Window(1.6, 1.4, cols=2, frame=DARK, sill=None))
-    m.slab(offset(room, 0.6), z + 3.0, z + 3.25, DARK, Finish("leaves", 0x7C9450), cedar)
+    m.slab(offset(room, 0.6), z + 3.0, z + 3.25, DARK, Finish("grass", 0x7C9450), cedar)
     # A cup on the roof tells passers-by what is sold here.
     sx, sy, sz = 3.4, 2.2, z + 3.25
     m.lathe(sx, sy, [(0.5, sz), (0.55, sz + 0.12), (0.2, sz + 0.12)], WHITE, 14)
@@ -635,7 +635,7 @@ def hospital(m):
     front = edges(podium)[0]
     m.bar(front, -6.0, 0.8, 3.45, 3.65, 0, 0.35, WHITE)
     m.bar(front, 2.6, 7.1, 3.35, 3.6, 0, 0.35, Finish("smooth", 0xC8453E))
-    m.flat_roof(podium, base, GREY_STONE, 0.5, WHITE, Finish("leaves", 0x7C9450))
+    m.flat_roof(podium, base, GREY_STONE, 0.5, WHITE, Finish("grass", 0x7C9450))
     floors, h = 7, 3.3
     wards = rect(0.4, 1.4, 13.0, 9.0)
     top = base + floors * h

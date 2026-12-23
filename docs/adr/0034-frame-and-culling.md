@@ -64,6 +64,6 @@ Tests in [cull.rs](../../apps/client/src/render/cull.rs) and
 [shadows.rs](../../apps/client/src/shadows.rs) check what each view holds, that
 shadows also come from outside the picture, and that the squares cover it. The
 [acceptance test](../../apps/client/src/acceptance.rs) checks that every mesh in
-view is drawn once for each level of detail. [Foliage](../../apps/client/src/render/foliage.rs) checks that
+view is drawn once for each level of detail. [Plants](../../apps/client/src/plants.rs) check that
 plants stay in the bounds used for culling, and the menu tests cover the one
 city and saves of the others. Pictures are checked by eye.

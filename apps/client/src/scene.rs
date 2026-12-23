@@ -5,8 +5,10 @@ use crate::{
     buildings,
     camera::{Camera, Ray, Vec3},
     companies::{self, Look, Paint},
+    flora,
     land::{self, LandCache, Neighbourhood},
     models::{CATALOG, Catalog, Country, Item, Model, Part, Pose, Use},
+    plants::Plant,
     roads::{Hop, Local, Patch, Plot, Shape, Span},
     terrain,
     traffic::{Driven, Slot},
@@ -72,8 +74,13 @@ pub enum VisualKey {
         steel: bool,
         slope: i16,
     },
-    Tree,
-    Palm,
+    /// One of our [plants](crate::plants), in the colours of its leaves and
+    /// flowers. Its box stands on the ground.
+    Plant {
+        plant: Plant,
+        leaf: u32,
+        petal: u32,
+    },
     ContactShadow,
     Selection,
     /// The paint of a [road](crate::roads). Its shapes are not instances.
@@ -137,6 +144,11 @@ impl VisualKey {
                 colour: 0,
             },
             Self::Bridge { steel, .. } => Self::Bridge { steel, slope: 0 },
+            Self::Plant { .. } => Self::Plant {
+                plant: Plant::ALL[0],
+                leaf: 0,
+                petal: 0,
+            },
             key => key,
         }
     }
@@ -149,7 +161,7 @@ pub enum Layer {
     Overlay,
 }
 
-/// Box bounds, draped rectangle, or tree base and scale in metres.
+/// Box bounds, or a draped rectangle, in metres.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
     pub center: Vec3,
@@ -687,6 +699,14 @@ pub fn building(
         };
         stand([0., place.height + mesh.rise, 0.], mesh.half, key);
     }
+    for place in design.place(look.floors, look.first) {
+        for mark in design.marks.iter().filter(|m| m.piece == place.piece) {
+            if let Item::Plant(grown) = mark.item {
+                let [x, y, z] = mark.at;
+                out.push(grown.stand([cx + x, place.height + y, cz + z], mark.turn));
+            }
+        }
+    }
 }
 
 /// The lowest and highest ground under a lot.
@@ -713,7 +733,7 @@ fn lift(parts: &mut [Instance], low: f32, high: f32) {
         part.center[1] += high;
         let model = matches!(
             part.key,
-            VisualKey::Building { .. } | VisualKey::Made { .. }
+            VisualKey::Building { .. } | VisualKey::Made { .. } | VisualKey::Plant { .. }
         );
         if !model && (part.center[1] - part.half[1] - high).abs() < 0.001 {
             part.center[1] -= (high - low) * 0.5;
@@ -791,16 +811,16 @@ pub fn large(
         return;
     }
     for mark in &shape.marks {
-        if let Item::Tree { height, radius } = mark.item {
-            let [tx, ty, tz] = mark.at;
-            let [tx, tz] = plot.place([tx, tz]);
-            instances.push(Instance {
-                center: [tx, high + ty, tz],
-                half: [radius, height, radius],
-                turn: 0.0,
-                key: VisualKey::Tree,
-                layer: Layer::Opaque,
-            });
+        let [tx, ty, tz] = mark.at;
+        let [tx, tz] = plot.place([tx, tz]);
+        let at = [tx, high + ty, tz];
+        match mark.item {
+            Item::Tree { height, radius } => {
+                let country = site.blueprint.country;
+                instances.push(flora::garden_tree(country, at, height, radius));
+            }
+            Item::Plant(grown) => instances.push(grown.stand(at, mark.turn + plot.turn)),
+            _ => {}
         }
     }
     let start = instances.len();
@@ -1646,6 +1666,10 @@ mod tests {
         assert!(found >= 10, "only {found} lots share a building");
     }
 
+    fn grows(i: &Instance) -> bool {
+        matches!(i.key, VisualKey::Plant { plant, .. } if plant.is_tree())
+    }
+
     #[test]
     fn trees_keep_clear_of_plans_buildings_and_selection() {
         let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
@@ -1671,12 +1695,23 @@ mod tests {
             .map(|s| (s.ground, s.lots.iter().map(|l| l.0).collect()))
             .collect();
         let mut trees = [0; 3];
-        for tree in original
-            .instances
+        // Houses keep trees of their own on their lots.
+        let houses = params
+            .chunks
             .iter()
-            .filter(|v| v.key == VisualKey::Tree)
-        {
+            .flat_map(|v| &cache.pieces[&v.index].buildings.instances);
+        let own: Vec<Vec3> = houses
+            .filter(|i| grows(i))
+            .map(|i| i.center)
+            .filter(|c| !made.iter().any(|m| m.0.covers([c[0], c[2]], 0.0)))
+            .collect();
+        assert!(own.len() > 20, "{} trees beside houses", own.len());
+        for tree in original.instances.iter().filter(|v| grows(v)) {
             let [x, y, z] = tree.center;
+            if own.contains(&tree.center) {
+                continue;
+            }
+            let y = y - tree.half[1];
             let cell = cell_at(x, z).unwrap();
             // Large buildings carry their own trees, on terraces only.
             let near = neighbours(cell, 2).filter(|&c| {
@@ -1697,7 +1732,7 @@ mod tests {
                 trees[0] += 1;
                 continue;
             }
-            assert_eq!(terrain::height(x, z), y);
+            assert!((terrain::height(x, z) - y).abs() < 1e-3);
             if !cache.roads.free(x, z, 0.0) {
                 trees[1] += 1;
                 continue;
@@ -1711,9 +1746,12 @@ mod tests {
         assert!(trees.iter().all(|&n| n > 50), "{trees:?}");
         let selected = first.expect("wooded outskirts");
         let after = build(&snapshot, &mut cache, &params, Some(selected));
-        assert!(!after.instances.iter().any(
-            |v| v.key == VisualKey::Tree && cell_at(v.center[0], v.center[2]) == Some(selected)
-        ));
+        assert!(
+            !after
+                .instances
+                .iter()
+                .any(|v| grows(v) && cell_at(v.center[0], v.center[2]) == Some(selected))
+        );
         assert_eq!(original, build(&snapshot, &mut cache, &params, None));
     }
 

@@ -55,6 +55,58 @@ DECKS = [DECK, *(Finish("felt", c) for c in (0x8B9297, 0xB7B3A9, 0x7E7871))]
 PAVING = Finish("paving", 0xBDB5A4)
 HEDGE = Finish("leaves", 0x5C7F33)
 SHRUB = Finish("leaves", 0x6F9140)
+
+# What grows in each country: beside a house, in rows, in pots and as a tree.
+SHRUBS = {
+    "china": ("boxwood", "bush", "azalea", "hydrangea"),
+    "japan": ("boxwood", "azalea", "hydrangea", "fern", "azalea"),
+    "korea": ("boxwood", "bush", "azalea", "silvergrass"),
+    "singapore": ("strelitzia", "fern", "bush", "azalea", "strelitzia"),
+}
+BEDS = {
+    "china": ("boxwood", "azalea", "tulips", "hydrangea", "bush", "daisies"),
+    "japan": ("azalea", "hydrangea", "boxwood", "silvergrass", "fern", "lavender"),
+    "korea": ("azalea", "boxwood", "daisies", "lavender", "silvergrass", "tulips"),
+    "singapore": ("strelitzia", "fern", "azalea", "bush", "strelitzia"),
+}
+# Those of a step or a sill, and those that stand beside a door.
+POTS = {
+    "china": ("geranium_pot", "kumquat_pot", "snake_pot", "hydrangea_pot", "bonsai_pot"),
+    "japan": ("bonsai_pot", "hydrangea_pot", "geranium_pot", "boxwood_pot", "snake_pot"),
+    "korea": ("geranium_pot", "snake_pot", "hydrangea_pot", "boxwood_pot"),
+    "singapore": ("areca_pot", "snake_pot", "geranium_pot", "areca_pot"),
+}
+DOORS = {"china": "kumquat_pot", "japan": "boxwood_pot", "korea": "boxwood_pot", "singapore": "areca_pot"}
+TREES = {
+    "china": ("magnolia", "ginkgo", "camphor"),
+    "japan": ("maple", "zelkova", "maple"),
+    "korea": ("zelkova", "maple", "ginkgo"),
+    "singapore": ("camphor", "magnolia"),
+}
+BLOOMS = {
+    "azalea": (0xD8466F, 0xF1EEE6, 0xE56F9A, 0xC8322F, 0xB04AA0),
+    "hydrangea": (0x6F86D6, 0x9A7CCB, 0xDD86A8, 0xE4E9F4),
+    "bougainvillea": (0xD0307E, 0xC2408F, 0xE0663A, 0xF0EDE6),
+    "tulips": (0xD8352F, 0xF2C43C, 0xE8677F, 0xF1EEE6),
+    "daisies": (0xF4F1EA, 0xF2B62C, 0xE8862C),
+    "lavender": (0x8A6BC9, 0x7657B8),
+    "silvergrass": (0xE6DCC8, 0xD9C2B4),
+    "geranium_pot": (0xD8352F, 0xE5557F, 0xF0EDE6, 0xE8862C),
+    "hydrangea_pot": (0x6F86D6, 0x9A7CCB, 0xDD86A8),
+    "magnolia": (0xF1E4EA, 0xD995BC),
+}
+# How large they mostly are: radius and height in metres.
+SIZES = {
+    "boxwood": (0.5, 0.95), "bush": (0.9, 1.3), "azalea": (0.75, 0.85), "hydrangea": (0.75, 1.05), "fern": (0.6, 0.45), "silvergrass": (0.75, 1.4),
+    "strelitzia": (0.8, 1.45), "tulips": (0.45, 0.45), "daisies": (0.45, 0.3), "lavender": (0.5, 0.55),
+}
+# These keep their own height, however low what they stand for was.
+LOOSE = ("fern", "silvergrass", "strelitzia")
+
+
+def is_green(colour):
+    red, green, blue = colour >> 16, colour >> 8 & 255, colour & 255
+    return green >= max(red, blue)
 SOIL = Finish("smooth", 0x4A382B)
 SOLAR = Finish("solar")
 GLASS = "glass"
@@ -211,11 +263,15 @@ class Model:
         # What the object is called in the file, for a piece of a stack.
         self.label = ""
         self.random = random.Random(name)
+        # Whose gardens it has, and what grows where in them.
+        self.flora = "china"
+        self.garden = random.Random(f"{name} garden")
 
     def mark(self, what, x, y, z=0.0, turn=0.0):
         """A place for something the client draws itself: `tree HEIGHT RADIUS`,
-        `car`, or `person stand`, `dance` or `play`. `turn` is in degrees; at zero
-        a car's nose and a person's face look to the front."""
+        `plant` as in `plant` below, `car`, or `person stand`, `dance` or `play`.
+        `turn` is in degrees; at zero a car's nose and a person's face look to
+        the front."""
         self.marks.append((what, x, y, z, turn))
 
     # Faces and solids
@@ -384,7 +440,10 @@ class Model:
         self.mesh(points, faces, finish, True)
 
     def blob(self, x, y, z, radius, finish=SHRUB, tall=1.0, detail=2):
-        """A shrub or tree crown."""
+        """Something round, such as a stone. Of leaves it is a shrub."""
+        if finish.material == "leaves" and (radius > 0.16 or is_green(finish.colour)):
+            turn = 360 * self.random.random()
+            return self.shrub(x, y, z - radius * tall * 0.9, radius, tall, finish.colour, turn)
         bm = bmesh.new()
         bmesh.ops.create_icosphere(bm, subdivisions=detail, radius=1)
         seed = Vector((self.random.random() * 99, x, y))
@@ -611,7 +670,11 @@ class Model:
             x = u - w / 2 + w * (k + 0.5) / max(2, round(w / 0.4))
             p = f.at(x, v + 0.05, 0.17)
             tint = self.random.choice([0xC8453E, 0xE3A33B, 0xD9789A, 0x6F9140, 0x6F9140])
-            self.blob(*p, 0.2, Finish("leaves", tint), detail=1)
+            turn = 360 * self.random.random()
+            if is_green(tint):
+                self.plant("fern", p.x, p.y, p.z - 0.08, 0.26, 0.26, turn)
+            else:
+                self.plant("azalea", p.x, p.y, p.z - 0.1, 0.36, 0.25, turn, tint)
 
     def door(self, f, u, v, w=1.0, h=2.2, leaf=ACCENT, frame=WHITE, fanlight=0.0, leaves=1, inset=0.2, glazed=False, reveal=WHITE):
         """A panelled door, with a light above it if asked for."""
@@ -915,18 +978,59 @@ class Model:
         self.slab(rect(x, y, w, d), z, z + high, pot, SOIL)
         long, short = max(w, d), min(w, d)
         count = max(1, round(long / 0.75))
+        pair = [(kind, self.bloom(kind)) for kind in self.garden.sample(BEDS[self.flora], 2)]
         for k in range(count):
             t = (k + 0.5) / count - 0.5
             px, py = (x + t * w, y) if w > d else (x, y + t * d)
-            r = short * 0.5 * (0.85 + 0.35 * self.random.random())
-            self.blob(px, py, z + high + r * 0.55, min(r, 0.55), plant, 1.1)
+            grow, turn = 0.9 + 0.2 * self.random.random(), 360 * self.random.random()
+            kind, petal = pair[k % 2]
+            radius, tall = SIZES[kind]
+            # Beds lie close, and leaves reach a little over the edge.
+            room = min(radius, short * 0.62, 0.62) * grow
+            self.plant(kind, px, py, z + high - 0.04, tall * math.sqrt(room / radius), room, turn, petal)
+
+    # Plants. The client draws those of tools/plants.
+
+    def plant(self, kind, x, y, z, high=0.0, wide=0.0, turn=0.0, petal=None, leaf=None):
+        """Stands at `z`, this high and with this radius. Zero keeps the shape it
+        was modelled in. Without a colour the client picks one."""
+        tints = " ".join("-" if c is None else f"{c:06x}" for c in (petal, leaf))
+        self.mark(f"plant {kind} {high:.2f} {wide:.2f} {tints}", x, y, z, turn)
+
+    def bloom(self, kind):
+        """A colour for its flowers, if it has any."""
+        return self.garden.choice(BLOOMS[kind]) if kind in BLOOMS else None
+
+    def shrub(self, x, y, z, radius, tall, colour, turn=0.0):
+        """About this large, and in flower if the colour is no green."""
+        if radius < 0.16:
+            return self.plant("cabbage", x, y, z, radius * 1.2, radius * 1.3, turn, leaf=colour)
+        if is_green(colour):
+            kind = self.garden.choice(SHRUBS[self.flora])
+            petal = self.bloom(kind)
+        else:
+            kind, petal = self.garden.choice(("azalea", "hydrangea")), colour
+        wide, high = SIZES[kind]
+        own = high / wide * radius * 1.15
+        self.plant(kind, x, y, z, own if kind in LOOSE else (own + 2 * radius * tall) / 2, radius * 1.15, turn, petal)
 
     def hedge(self, x, y, w, d, high=0.8, z=0.0):
-        self.ring(rect(x, y, w, d), [(0, z), (0.02, z + high * 0.85), (-0.08, z + high)], HEDGE)
-        self.face([(a, b, z + high) for a, b in offset(rect(x, y, w, d), -0.08)], HEDGE)
+        """Clipped, in pieces that stand close."""
+        long, deep = max(w, d), min(w, d)
+        count = max(1, round(long / (deep * 1.6)))
+        for k in range(count):
+            t = long * ((k + 0.5) / count - 0.5)
+            a, b = (x + t, y) if w >= d else (x, y + t)
+            self.plant("hedge", a, b, z, high * 1.12, long / count * 0.67, (0 if w >= d else 90) + 180 * (k % 2))
+
+    def trail(self, f, u, v, n, radius, petal=None):
+        """Hangs over an edge."""
+        p = f.at(u, v, n)
+        kind = "bougainvillea"
+        self.plant(kind, p.x, p.y, p.z - radius * 1.1, radius * 1.9, radius * 1.1, f.degrees, petal or self.bloom(kind))
 
     def cypress(self, x, y, high=4.0, z=0.0, radius=0.55):
-        self.lathe(x, y, [(0.1, z), (radius * 0.75, z + 0.3), (radius, z + high * 0.28), (radius * 0.7, z + high * 0.65), (0, z + high)], Finish("leaves", 0x3F6134), 9)
+        self.plant("cedar", x, y, z, high, radius * 1.2)
 
     def yard(self, x, y, w, d, finish=PAVING, z=0.045):
         self.box(x, y, 0, w, d, z, finish)
@@ -994,9 +1098,11 @@ class Model:
     def places(self):
         """The marks as empty objects, which the file holds as bare nodes."""
         out = []
+        # A floor of a stack says so, and what it holds is measured from it.
+        piece = f"{self.label} " if self.label not in ("", "base") else ""
         for i, (what, x, y, z, turn) in enumerate(self.marks):
             # Numbered, since Blender gives no two objects one name.
-            out.append(bpy.data.objects.new(f"mark {what} #{i}", None))
+            out.append(bpy.data.objects.new(f"mark {piece}{what} #{i}", None))
             out[-1].location = (x, y, z)
             out[-1].rotation_euler.z = math.radians(turn)
             bpy.context.scene.collection.objects.link(out[-1])
@@ -1058,14 +1164,14 @@ class Stack:
     def __init__(self, name):
         self.name, self.pieces = name, []
         self.ground = self.floor = 0.0
-        self.cladding = "painted"
+        self.cladding, self.flora = "painted", "china"
 
     def heights(self, ground, floor):
         self.ground, self.floor = ground, floor
 
     def piece(self, label):
         out = Model(f"{self.name} {label}")
-        out.label, out.cladding = label, self.cladding
+        out.label, out.cladding, out.flora = label, self.cladding, self.flora
         out.rise = {"base": self.ground, "top": 0.0}.get(label, self.floor)
         self.pieces.append(out)
         return out

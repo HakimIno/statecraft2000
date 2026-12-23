@@ -7,7 +7,9 @@ use super::{
 };
 use crate::{
     camera::{Vec3, cross, normalize, sub},
+    flora::Grown,
     models::{self, Block, Coat, Item, Mark, ModelMesh, ModelVertex, Part},
+    plants::Plant,
 };
 
 /// Classes of surface that only buildings made here have.
@@ -535,6 +537,36 @@ impl Mason {
         let c = Cover::LEAVES.colour([0x48663A, 0x3D5A36, 0x557043][tone as usize % 3]);
         let [x, y, z] = middle;
         self.block([x, y + half[1], z], half, turn, false, c);
+        // From near, the plants themselves hide it.
+        let [long, high, deep] = half;
+        let kind =
+            [Plant::Hedge, Plant::Azalea, Plant::Bush, Plant::Hydrangea][tone as usize / 3 % 4];
+        let count = (long / deep).round().clamp(1.0, 6.0) as u32;
+        let along = |k: u32| [long * ((2 * k + 1) as f32 / count as f32 - 1.0), 0.0];
+        let spots: Vec<Point> = (0..count).map(along).collect();
+        let spots = outline::moved(&outline::turned(&spots, turn), x, z);
+        for (k, [x, z]) in spots.into_iter().enumerate() {
+            self.marks.push(Mark {
+                item: Item::Plant(Grown {
+                    plant: kind,
+                    height: high * if kind == Plant::Hedge { 2.3 } else { 2.7 },
+                    radius: if kind == Plant::Hedge {
+                        deep * 1.75
+                    } else {
+                        deep * 1.3
+                    },
+                    petal: None,
+                    leaf: None,
+                }),
+                at: [x, y, z],
+                turn: if kind == Plant::Hedge {
+                    turn
+                } else {
+                    k as f32 * 2.1
+                },
+                piece: 0,
+            });
+        }
     }
 
     pub fn tree(&mut self, [x, y, z]: Vec3, height: f32, radius: f32) {
@@ -542,6 +574,7 @@ impl Mason {
             item: Item::Tree { height, radius },
             at: [x, y, z],
             turn: 0.0,
+            piece: 0,
         });
     }
 

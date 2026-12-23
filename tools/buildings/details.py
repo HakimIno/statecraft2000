@@ -199,8 +199,11 @@ def laundry(m, f, u0, u1, v, n):
 def pots(m, f, us, v=0.0, n=0.35, r=0.26):
     for u in us:
         p = f.at(u, v, n)
-        m.lathe(p.x, p.y, [(0.13, p.z), (0.2, p.z + 0.3), (0, p.z + 0.28)], Finish("smooth", 0xA5573A), 8)
-        m.blob(p.x, p.y, p.z + 0.3 + r * 0.7, r, HEDGE, 1.3, 1)
+        turn = 360 * m.random.random()
+        # Large ones stand in pairs beside a door, and small ones as they come.
+        kind = DOORS[m.flora] if r >= 0.3 else m.garden.choice(POTS[m.flora])
+        high = {"kumquat_pot": 1.3, "boxwood_pot": 1.0, "bonsai_pot": 0.62, "areca_pot": 1.05}.get(kind, 0.8)
+        m.plant(kind, p.x, p.y, p.z, high * min(1, r / 0.26), 0, turn, m.bloom(kind))
 
 
 def lantern(m, x, y, z, r=0.24, tone=None, tall=0.9):
@@ -212,29 +215,24 @@ def lantern(m, x, y, z, r=0.24, tone=None, tall=0.9):
 
 
 def tree(m, x, y, high=4.2, r=1.5, finish=HEDGE, z=0.0):
-    m.tube([(x, y, z), (x + 0.1, y, z + high * 0.55), (x, y, z + high * 0.8)], 0.11, WALNUT, 6)
-    for a, b, c, s in ((0, 0, 0, 1), (0.7, 0.2, -0.4, 0.7), (-0.6, -0.3, -0.3, 0.75), (0.1, -0.7, -0.5, 0.65)):
-        m.blob(x + a * r, y + b * r, z + high + c * r, r * s, finish, 0.85, 2 if r > 1.2 else 1)
+    """`high` is the middle of its crown."""
+    turn, *_ = [360 * m.random.random() for _ in range(4)]
+    if is_green(finish.colour):
+        kind = "pine" if finish == PINE else m.garden.choice(TREES[m.flora])
+        petal = m.bloom(kind)
+    else:
+        kind, petal = "cherry", finish.colour
+    m.plant(kind, x, y, z, high + r * 0.9, r * 1.35, turn, petal)
 
 
 def garden_pine(m, x, y, high=3.4):
     """A pruned pine: flat clouds of needles on a leaning trunk."""
-    m.tube([(x, y, 0), (x + 0.35, y, high * 0.4), (x + 0.05, y + 0.1, high * 0.7), (x + 0.3, y, high)], 0.1, WALNUT, 6)
-    for a, b, c, r in ((0.9, 0, 0.45, 0.7), (-0.6, 0.2, 0.62, 0.62), (0.5, -0.4, 0.8, 0.55), (0.25, 0, 1.0, 0.6)):
-        m.blob(x + a, y + b, high * c, r, PINE, 0.42)
+    turn, *_ = [360 * m.random.random() for _ in range(4)]
+    m.plant("pine", x, y, 0, high + 0.4, 0, turn)
 
 
 def palm(m, x, y, high=4.5, z=0.0):
-    m.tube([(x, y, z), (x + 0.12, y, z + high * 0.5), (x + 0.05, y, z + high)], 0.12, Finish("wood", 0x8A7A62), 6)
-    top = Vector((x + 0.05, y, z + high))
-    for k in range(9):
-        a = 2 * math.pi * k / 9
-        way, side = Vector((math.cos(a), math.sin(a), 0)), Vector((-math.sin(a), math.cos(a), 0))
-        ribs = [(0, 0, 0.08), (0.6, 0.35, 0.26), (1.2, 0.2, 0.24), (1.7, -0.35, 0.04)]
-        for (r, h, b), (s, i, c) in zip(ribs, ribs[1:]):
-            q = [top + way * r + UP * h - side * b, top + way * r + UP * h + side * b, top + way * s + UP * i + side * c, top + way * s + UP * i - side * c]
-            m.face(q, SHRUB)
-            m.face(q[::-1], HEDGE)
+    m.plant(m.garden.choice(("coconut", "royalpalm")), x, y, z, high + 0.7, 1.9, 360 * m.garden.random())
 
 
 def parasol(m, x, y, tone, r=1.2, z=0.0):

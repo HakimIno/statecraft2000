@@ -272,7 +272,7 @@ mod tests {
                     VisualKey::Land { .. }
                         | VisualKey::Water
                         | VisualKey::Selection
-                        | VisualKey::Tree
+                        | VisualKey::Plant { .. }
                 )
             })
             .collect()

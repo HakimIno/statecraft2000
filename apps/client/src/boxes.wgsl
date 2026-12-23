@@ -64,7 +64,6 @@ const PAVING: u32 = 11u;
 const LEAVES: u32 = 12u;
 const GRASS: u32 = 17u;
 const ASPHALT: u32 = 18u;
-const SPRIGS: u32 = 19u;
 const PAINTED: u32 = 20u;
 const PANEL: u32 = 21u;
 
@@ -822,83 +821,90 @@ fn fs_vehicle(i: VehicleOut, @builtin(front_facing) front: bool) -> @location(0)
     return vec4(air(c, i.world), 1.);
 }
 
-// Trees. A corner's finish tells bark, the dark heart of a crown and twigs, which
-// are cut out of a picture. Openness lies in the alpha of `shade`.
-const TWIG: u32 = 2u;
+// Plants. A corner tells the layer of its picture and its part: bark, the plain
+// shape of a crown, leaves that are cut out of the picture, or a pot. Bark and
+// pots carry a colour. Leaves carry how bright they are, and how warm in `b`,
+// and take the colours of leaf and flower from each plant. A picture says how
+// much of each is where. Matches `plants.rs`.
+const BARK: u32 = 0u;
+const LEAF: u32 = 2u;
+const POT: u32 = 3u;
+// Stamens and twigs, which every plant has alike.
+const STALK: vec3<f32> = vec3(0.45, 0.30, 0.12);
 
-struct TreeOut {
+struct PlantOut {
     @builtin(position) @invariant clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
-    @location(1) color: vec3<f32>,
+    @location(1) shade: vec4<f32>,
     @location(2) world: vec3<f32>,
     @location(3) uv: vec2<f32>,
-    @location(4) open: f32,
-    @location(5) @interpolate(flat) part: u32,
+    @location(4) @interpolate(flat) leaf: vec3<f32>,
+    @location(5) @interpolate(flat) petal: vec3<f32>,
+    @location(6) @interpolate(flat) finish: vec2<u32>, // layer and part
 };
 
-fn leaf_color(seed: f32, at: vec2<f32>) -> vec3<f32> {
-    // Most are green, in families that share a grove. Some groves blossom or turn.
-    let grove = noise(at*0.012);
-    let deep = mix(vec3(0.030,0.084,0.031), vec3(0.062,0.136,0.038), grove);
-    let fresh = mix(vec3(0.072,0.150,0.036), vec3(0.132,0.190,0.047), grove);
-    let green = mix(deep, fresh, fract(seed*7.31));
-    let kind = noise(at*0.021 + 40.);
-    if kind > 0.80 && seed > 0.35 { return vec3(0.62,0.34,0.37)*(0.85 + 0.25*fract(seed*5.)); }
-    if kind < 0.16 && seed > 0.45 { return mix(vec3(0.40,0.25,0.035), vec3(0.34,0.13,0.03), fract(seed*3.)); }
-    return green;
-}
-
-fn tree_vertex(v: ModelIn) -> TreeOut {
-    let seed = hash(v.center.xz);
-    let spin = seed * 6.28318;
-    let rot = mat2x2<f32>(cos(spin),sin(spin),-sin(spin),cos(spin));
+fn plant_vertex(v: ModelIn) -> PlantOut {
+    let turn = angle(v.kind);
     let p = v.position;
-    // A light breeze bends the crown, never the foot of the trunk, and stirs
-    // the twigs.
-    let sway = sin(g.forward.w * 1.1 + seed * 6.2832) * 0.035 * max(p.y + 0.3, 0.) * v.half_size.y;
-    let stir = select(0., 0.035*sin(g.forward.w*2.7 + p.x*9. + p.z*13. + seed*40.), v.finish.x == TWIG);
-    let xz = v.center.xz + rot * (p.xz * v.half_size.xz) + vec2(sway + stir, sway * 0.4);
-    let n = rot * v.normal.xz;
-    let world = vec3(xz.x, v.center.y + p.y * v.half_size.y + stir, xz.y);
-    var color = v.color.rgb;
-    if !missing(v.color) {
-        color = select(leaf_color(seed, v.center.xz), vec3(0.12,0.080,0.050), v.finish.x == 0u);
-        if (v.kind & 0xffffu) == 12u && v.finish.x != 0u { color = vec3(0.105,0.185,0.045); }
+    let high = 2.*v.half_size.y;
+    let t = g.forward.w;
+    // Gusts run over the land and bend the crowns, never the foot of a trunk.
+    // Leaves stir on their own.
+    let gust = sin(t*1.1 - dot(v.center.xz, vec2(0.093, 0.037))) + 0.35*sin(t*2.3 - dot(v.center.xz, vec2(0.31, 0.17)));
+    let up = max(p.y, 0.);
+    var sway = 0.024*high*up*sqrt(up)*gust;
+    var stir = 0.;
+    if v.finish.y == LEAF {
+        stir = clamp(high*0.006, 0.004, 0.032)*sin(t*2.7 + p.x*9. + p.z*13. + v.center.x*3.);
     }
-    return TreeOut(g.view_proj * vec4(world, 1.), normalize(vec3(n.x, v.normal.y, n.y)), color, world,
-                   v.uv, v.shade.a, v.finish.x);
+    if v.finish.y == POT { sway = 0.; }
+    let own = turned(vec3(p.x*v.half_size.x, 0., p.z*v.half_size.z), turn);
+    let xz = v.center.xz + own.xz + WIND.xz*sway + stir;
+    let world = vec3(xz.x, v.center.y - v.half_size.y + p.y*high + stir, xz.y);
+    let n = turned(normalize(v.normal.xyz), turn);
+    var leaf = v.color.rgb;
+    var petal = v.color.rgb;
+    if !missing(v.color) {
+        leaf = painted(v.color.x);
+        petal = painted(v.color.y);
+    }
+    return PlantOut(g.view_proj * vec4(world, 1.), n, v.shade, world,
+                    v.uv, leaf, petal, v.finish.xy);
 }
 
 @vertex
-fn vs_tree(v: ModelIn) -> TreeOut { return tree_vertex(v); }
+fn vs_plant(v: ModelIn) -> PlantOut { return plant_vertex(v); }
 
 struct LeafShadow {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    @location(1) @interpolate(flat) part: u32,
+    @location(1) @interpolate(flat) finish: vec2<u32>,
 };
 
 @vertex
 fn vs_canopy(v: ModelIn) -> LeafShadow {
-    let tree = tree_vertex(v);
-    return LeafShadow(sun_clip(tree.world), tree.uv, tree.part);
+    let plant = plant_vertex(v);
+    return LeafShadow(sun_clip(plant.world), plant.uv, plant.finish);
 }
 
 @fragment
 fn fs_canopy(i: LeafShadow) {
-    let mask = textureSample(normal_rm, material_filter, i.uv, SPRIGS).a;
-    if i.part == TWIG && mask < 0.4 { discard; }
+    let mask = textureSample(normal_rm, material_filter, i.uv, i.finish.x).a;
+    if i.finish.y == LEAF && mask < 0.4 { discard; }
 }
 
 // How much of a pixel leaves cover, as the share of its samples. Small leaves
 // melt together in the coarse mips, so those count a little more.
 @fragment
-fn fs_cut_tree(i: TreeOut) -> @builtin(sample_mask) u32 {
-    let mask = textureSampleBias(normal_rm, material_filter, i.uv, SPRIGS, -0.5).a;
-    if i.part != TWIG { return 15u; }
+fn fs_cut_plant(i: PlantOut) -> @builtin(sample_mask) u32 {
+    let mask = textureSampleBias(normal_rm, material_filter, i.uv, i.finish.x, -0.5).a;
+    if i.finish.y != LEAF { return 15u; }
     let texels = length(fwidth(i.uv))*512.;
-    let full = mask*(1. + 0.16*max(log2(max(texels, 1.)), 0.));
-    let edge = clamp((full - 0.45)/max(fwidth(mask), 0.08) + 0.5, 0., 1.);
+    // One seen from its edge would be a bright line.
+    let flat = normalize(cross(dpdx(i.world), dpdy(i.world)));
+    let seen = smoothstep(0.05, 0.30, abs(dot(flat, eye_direction(i.world))));
+    let full = mask*(1. + 0.11*max(log2(max(texels, 1.)), 0.));
+    let edge = seen*clamp((full - 0.45)/max(fwidth(mask), 0.08) + 0.5, 0., 1.);
     let count = u32(edge*4. + hash(i.clip.xy)*0.999);
     let turn = (u32(i.clip.x) + 2u*u32(i.clip.y)) & 3u;
     let bits = (1u << min(count, 4u)) - 1u;
@@ -906,28 +912,33 @@ fn fs_cut_tree(i: TreeOut) -> @builtin(sample_mask) u32 {
 }
 
 @fragment
-fn fs_tree(i: TreeOut) -> @location(0) vec4<f32> {
+fn fs_plant(i: PlantOut) -> @location(0) vec4<f32> {
     look_around(i.clip);
-    let twig = textureSampleBias(albedo_ao, material_filter, i.uv, SPRIGS, -0.5);
-    if all(i.color == vec3(0.8, 0., 0.8)) { return vec4(i.color, 1.); }
+    let picture = textureSampleBias(albedo_ao, material_filter, i.uv, i.finish.x, -0.5).rgb;
+    if all(i.leaf == vec3(0.8, 0., 0.8)) { return vec4(i.leaf, 1.); }
     let n = normalize(i.normal);
     let vis = visibility(i.world, n);
-    var c = i.color;
-    if i.part == 0u {
-        c *= 0.7 + 0.6*noise(vec2(i.uv.x*24., i.world.y*3.));
-        return vec4(air(c*diffuse(n, vis)*i.open, i.world), 1.);
-    }
-    if i.part == TWIG { c *= twig.rgb*2.; }
-    else { c *= 0.75 + 0.5*noise((i.world.xz + i.world.y)*1.3); }
-    open_sky = mix(open_sky, 1., 0.35)*i.open;
-    // Leaves are thin: light wraps round the crown and shines through it.
     let view = eye_direction(i.world);
+    let shine = max(dot(n, normalize(g.sun.xyz + view)), 0.);
+    if i.finish.y == BARK || i.finish.y == POT {
+        var c = pow(i.shade.rgb, vec3(2.2));
+        var gloss = 0.;
+        if i.finish.y == BARK { c *= 0.62 + 0.76*noise(vec2(i.uv.x*24., i.world.y*3.)); }
+        else { gloss = 0.35*pow(shine, 60.); }
+        c = c*diffuse(n, vis)*i.shade.a + gloss*vis*SUNLIGHT;
+        return vec4(air(c, i.world), 1.);
+    }
+    let warm = i.shade.b - 0.5;
+    let leaf = i.leaf*(1. + warm*vec3(0.42, 0.05, -0.25));
+    let c = 4.*i.shade.r*(picture.r*leaf + picture.g*i.petal + picture.b*STALK);
+    open_sky = mix(open_sky, 1., 0.35)*i.shade.a;
+    // Leaves are thin: light wraps round the crown and shines through it.
     let face = dot(n, g.sun.xyz);
     let sun = SUNLIGHT*g.sun.w*vis;
     let through = max(0., 0.35 - 0.65*face)*(0.35 + 0.9*pow(max(dot(-view, g.sun.xyz), 0.), 3.));
-    let lit = c*(ambient(n) + sun*(max(face*0.78 + 0.22, 0.)*mix(0.55, 1., i.open)
+    let lit = c*(ambient(n) + sun*(max(face*0.78 + 0.22, 0.)*mix(0.55, 1., i.shade.a)
         + through*vec3(0.95,1.15,0.45)));
-    let wax = pow(max(dot(n, normalize(g.sun.xyz + view)), 0.), 18.)*0.05*i.open;
+    let wax = select(0., 0.022*pow(shine, 18.)*i.shade.a, i.finish.y == LEAF);
     return vec4(air(lit + sun*wax, i.world), 1.);
 }
 

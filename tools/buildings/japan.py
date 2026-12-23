@@ -715,7 +715,7 @@ def japan_hall(m):
 def japan_prefab(m):
     """A maker's house of the 2000s: two sidings, one slope, panels on top."""
     m.yard(0, 0, 15.0, 14.8, Finish("paving", 0xB3AFA5), 0.06)
-    m.box(-5.0, -3.6, 0, 4.6, 7.0, 0.1, Finish("leaves", 0x6F9A44))
+    m.box(-5.0, -3.6, 0, 4.6, 7.0, 0.1, Finish("grass", 0x6F9A44))
     light, dark = Finish("wood.wall", 0xFFFFFF), Finish("wood", 0x4A4541)
     x, y, w, d, one, top = 0.4, 1.8, 10.4, 7.8, 2.9, 5.9
     body = rect(x, y, w, d)

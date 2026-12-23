@@ -59,7 +59,7 @@ impl Palette {
                 map.insert(VisualKey::Brace { up, east }, srgb(0xbe762e, 1.0));
             }
         }
-        // Buildings carry their own colours. The entries only mark them present.
+        // Buildings and plants carry their own colours. The entries only mark them present.
         let building = VisualKey::Building {
             model: crate::models::Model::ALL[0],
             piece: 0,
@@ -70,7 +70,12 @@ impl Palette {
             face: crate::scene::Face::Plain,
             colour: 0,
         };
-        for key in [building, distant] {
+        let plant = VisualKey::Plant {
+            plant: crate::plants::Plant::ALL[0],
+            leaf: 0,
+            petal: 0,
+        };
+        for key in [building, distant, plant] {
             map.insert(key.material(), [1.0; 4]);
         }
         // The shader paints water. The entry only marks it present.
@@ -89,8 +94,6 @@ impl Palette {
         for (steel, hex) in [(false, 0xc4c0b6), (true, 0xeceff0)] {
             map.insert(VisualKey::Bridge { steel, slope: 0 }, srgb(hex, 1.0));
         }
-        map.insert(VisualKey::Palm, srgb(0x5a7837, 1.0));
-        map.insert(VisualKey::Tree, srgb(0x50753a, 1.0));
         map.insert(VisualKey::ContactShadow, [0.01, 0.018, 0.025, 0.34]);
         map.insert(VisualKey::Selection, srgb(0xf2f2ee, 1.0));
         map.insert(VisualKey::Road, srgb(0x5d5f61, 1.0));

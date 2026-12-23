@@ -1,7 +1,6 @@
 //! Instanced terrain patches, trees, structures and overlays. Owns no gameplay state.
 mod crowd;
 mod cull;
-mod foliage;
 mod frame;
 mod materials;
 mod screens;
@@ -12,6 +11,7 @@ use crate::{
     camera::Camera,
     models::{CATALOG, Model, ModelMesh, ModelVertex, PART_SIZES},
     palette::{FALLBACK, Palette, Rgba, srgb},
+    plants::{PLANTS, Plant},
     portraits::{self, Picture},
     roads::Shape,
     scene::{Face, Layer, SUN, Scene, VisualKey},
@@ -97,8 +97,8 @@ pub struct Batches {
     /// The end of one batch per building mesh, before the boxes.
     models: Vec<(BuildingMesh, u32)>,
     solid: u32,
-    trees: u32,
-    palms: u32,
+    /// The end of one batch per plant, after the boxes.
+    plants: Vec<(Plant, u32)>,
     terrain: u32,
     overlays: u32,
 }
@@ -113,9 +113,23 @@ impl Batches {
         })
     }
 
+    fn plant_ranges(&self) -> impl Iterator<Item = (Plant, std::ops::Range<u32>)> {
+        let mut start = self.solid;
+        self.plants.iter().map(move |&(plant, end)| {
+            let range = start..end;
+            start = end;
+            (plant, range)
+        })
+    }
+
     /// Where the boxes begin.
     fn boxes(&self) -> u32 {
         self.models.last().map_or(0, |m| m.1)
+    }
+
+    /// Where the land begins.
+    fn land(&self) -> u32 {
+        self.plants.last().map_or(self.solid, |p| p.1)
     }
 }
 
@@ -167,6 +181,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                 },
             ) => [colour as f32, 0.0, 0.0, 1.0],
             (_, VisualKey::Distant { colour, .. }) => srgb(colour, 1.0),
+            (_, VisualKey::Plant { leaf, petal, .. }) => [leaf as f32, petal as f32, 0.0, 1.0],
             (colour, _) => colour,
         },
         kind: match i.key {
@@ -177,7 +192,6 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                 buildable: false, ..
             } => 2,
             VisualKey::Water => 3,
-            VisualKey::Palm => 12,
             VisualKey::Paving => 7,
             VisualKey::Lawn => 14,
             VisualKey::Brace { up, east } => 8 + u32::from(up) + 2 * u32::from(east),
@@ -197,8 +211,6 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
     };
     let group = |i: &crate::scene::Instance| match i.key {
         VisualKey::Building { .. } | VisualKey::Made { .. } => MODELS,
-        VisualKey::Tree => 1,
-        VisualKey::Palm => 5,
         VisualKey::Land { .. } | VisualKey::Water | VisualKey::Selection => 2,
         VisualKey::Lawn => 4,
         VisualKey::Paving => 6,
@@ -209,6 +221,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
     const MODELS: u8 = 20;
     // Every mesh is a batch of its own.
     let mut meshes = std::collections::BTreeMap::<BuildingMesh, Vec<GpuBox>>::new();
+    let mut plants = std::collections::BTreeMap::<Plant, Vec<GpuBox>>::new();
     let mut groups: [Vec<GpuBox>; 10] = Default::default();
     for i in &scene.instances {
         let own = match i.key {
@@ -218,6 +231,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                 .entry(BuildingMesh::Design(model, piece))
                 .or_default(),
             VisualKey::Made { shape, .. } => meshes.entry(BuildingMesh::Made(shape)).or_default(),
+            VisualKey::Plant { plant, .. } => plants.entry(plant).or_default(),
             _ => &mut groups[usize::from(group(i))],
         };
         own.push(convert(i));
@@ -260,15 +274,23 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             (mesh, out.len() as u32)
         })
         .collect();
+    out.append(&mut groups[0]);
+    let solid = out.len() as u32;
+    let plants = plants
+        .into_iter()
+        .map(|(plant, own)| {
+            out.extend(own);
+            (plant, out.len() as u32)
+        })
+        .collect();
     let mut batch = |id: usize| {
         out.append(&mut groups[id]);
         out.len() as u32
     };
     let ends = Batches {
         models,
-        solid: batch(0),
-        trees: batch(1),
-        palms: batch(5),
+        solid,
+        plants,
         terrain: batch(2),
         overlays: batch(3),
     };
@@ -607,19 +629,22 @@ pub struct Renderer {
     shadows: Shadows,
     /// Draw depth alone, before any colour.
     depth_box: wgpu::RenderPipeline,
-    depth_tree: wgpu::RenderPipeline,
+    depth_plant: wgpu::RenderPipeline,
+    /// What a plant has besides leaves needs no cutting to shape.
+    depth_wood: wgpu::RenderPipeline,
     depth_terrain: wgpu::RenderPipeline,
     depth_model: wgpu::RenderPipeline,
     depth_vehicle: wgpu::RenderPipeline,
     materials: wgpu::BindGroup,
     screens: Screens,
     shadow_solid: wgpu::RenderPipeline,
-    shadow_tree: wgpu::RenderPipeline,
+    shadow_plant: wgpu::RenderPipeline,
+    shadow_wood: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     opaque_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
     terrain_pipeline: wgpu::RenderPipeline,
-    tree_pipeline: wgpu::RenderPipeline,
+    plant_pipeline: wgpu::RenderPipeline,
     person_pipeline: wgpu::RenderPipeline,
     shadow_person: wgpu::RenderPipeline,
     depth_person: wgpu::RenderPipeline,
@@ -635,9 +660,8 @@ pub struct Renderer {
     portraits: Option<(wgpu::Texture, Option<Picture>)>,
     cube: Mesh,
     grid: Mesh,
-    /// By how much there is to see of them, and by species.
-    trees: [[Mesh; foliage::SPECIES]; 3],
-    palm: Mesh,
+    /// All plants in one pair of buffers.
+    plants: Mesh,
     globals: wgpu::Buffer,
     heights: wgpu::Buffer,
     /// What the road patches of the scene consist of.
@@ -660,6 +684,12 @@ pub struct Renderer {
     room: usize,
     /// Seconds of presentation time for ambient animation. Never gameplay.
     clock: f32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Bound {
+    Page(usize),
+    Plants,
 }
 
 impl Renderer {
@@ -760,7 +790,7 @@ impl Renderer {
         let pipeline = |vs: &str, fs: Option<&str>, overlay: bool| {
             let sun = vs.contains("caster") || vs == "vs_canopy";
             // Some fragment shaders only cut a mesh to shape.
-            let cut = ["fs_cut", "fs_cut_tree", "fs_canopy"];
+            let cut = ["fs_cut", "fs_cut_plant", "fs_canopy"];
             let colour = fs.is_some_and(|fs| !cut.contains(&fs));
             let boxes = size_of::<GpuBox>() as u64;
             // Bytes and attributes of a vertex and of an instance.
@@ -769,7 +799,7 @@ impl Renderer {
                 (Traffic::STRIDES, [&Traffic::VERTEX, &Traffic::INSTANCE])
             } else if vs.starts_with("vs_person") {
                 (Crowd::STRIDES, [&Crowd::VERTEX, &Crowd::INSTANCE])
-            } else if ["vs_model", "vs_tree", "vs_canopy"]
+            } else if ["vs_model", "vs_plant", "vs_canopy"]
                 .iter()
                 .any(|start| vs.starts_with(start))
             {
@@ -820,7 +850,7 @@ impl Renderer {
                         (true, _) => wgpu::CompareFunction::Less,
                         (_, false) => wgpu::CompareFunction::Greater,
                         // Between leaves the depth is that of what lies behind.
-                        (_, true) if vs == "vs_tree" => wgpu::CompareFunction::Equal,
+                        (_, true) if vs == "vs_plant" => wgpu::CompareFunction::Equal,
                         (_, true) => wgpu::CompareFunction::GreaterEqual,
                     }),
                     stencil: Default::default(),
@@ -881,7 +911,8 @@ impl Renderer {
             frame,
             timing: Timing::new(device, queue),
             depth_box: pipeline("vs_main", None, false),
-            depth_tree: pipeline("vs_tree", Some("fs_cut_tree"), false),
+            depth_plant: pipeline("vs_plant", Some("fs_cut_plant"), false),
+            depth_wood: pipeline("vs_plant", None, false),
             depth_person: pipeline("vs_person", None, false),
             person_pipeline: pipeline("vs_person", Some("fs_person"), false),
             shadow_person: pipeline("vs_person_caster", None, false),
@@ -892,9 +923,10 @@ impl Renderer {
             opaque_pipeline: pipeline("vs_main", Some("fs_main"), false),
             overlay_pipeline: pipeline("vs_ground", Some("fs_ground"), true),
             terrain_pipeline: pipeline("vs_ground", Some("fs_ground"), false),
-            tree_pipeline: pipeline("vs_tree", Some("fs_tree"), false),
+            plant_pipeline: pipeline("vs_plant", Some("fs_plant"), false),
             shadow_solid: pipeline("vs_caster", None, false),
-            shadow_tree: pipeline("vs_canopy", Some("fs_canopy"), false),
+            shadow_plant: pipeline("vs_canopy", Some("fs_canopy"), false),
+            shadow_wood: pipeline("vs_canopy", None, false),
             model_pipeline: pipeline("vs_model", Some("fs_model"), false),
             shadow_model: pipeline("vs_model_caster", None, false),
             vehicle_pipeline: pipeline("vs_vehicle", Some("fs_vehicle"), false),
@@ -909,9 +941,14 @@ impl Renderer {
             screens,
             cube: Mesh::new(device, cube()),
             grid: Mesh::new(device, grid()),
-            trees: [foliage::tree, foliage::plain_tree, foliage::speck]
-                .map(|shape| std::array::from_fn(|i| Mesh::new(device, shape(i)))),
-            palm: Mesh::new(device, foliage::palm()),
+            plants: {
+                let (mut vertices, mut indices) = (PLANTS.vertices.clone(), PLANTS.indices.clone());
+                // A copy into a buffer needs a multiple of four bytes, and a
+                // binding at least one element.
+                indices.resize(indices.len().next_multiple_of(2).max(2), 0);
+                vertices.resize(vertices.len().max(1), ModelVertex::zeroed());
+                Mesh::new(device, (vertices, indices))
+            },
             globals,
             heights,
             shapes,
@@ -924,7 +961,7 @@ impl Renderer {
             total: 0,
             solids: Solids::default(),
             shown: Shown {
-                plain_trees: quality == Quality::Light,
+                plain_plants: quality == Quality::Light,
                 ..Shown::default()
             },
             visible: Self::instance_buffer(device, capacity),
@@ -959,8 +996,7 @@ impl Renderer {
         let instances = ((self.capacity + self.room) * size_of::<GpuBox>()) as u64;
         let mesh = self.cube.bytes()
             + self.grid.bytes()
-            + self.palm.bytes()
-            + self.trees.iter().flatten().map(Mesh::bytes).sum::<u64>()
+            + self.plants.bytes()
             + self.models.bytes()
             + self.made.bytes()
             + self.traffic.bytes()
@@ -1029,7 +1065,7 @@ impl Renderer {
             self.instances = Self::instance_buffer(device, self.capacity);
         }
         // Each frame sends the solid things that it shows in `visible`.
-        let first = batches.palms as usize;
+        let first = batches.land() as usize;
         queue.write_buffer(
             &self.instances,
             (first * size_of::<GpuBox>()) as u64,
@@ -1138,6 +1174,7 @@ impl Renderer {
         self.traffic.draw(pass, by.vehicle);
         self.crowd.draw(pass, by.person);
         pass.set_vertex_buffer(1, self.visible.slice(..));
+        // Which buffers are bound: a page of buildings, or the plants.
         let mut last = None;
         for Draw { kind, level, range } in &self.shown.views[view] {
             let (mesh, pipeline) = match *kind {
@@ -1155,26 +1192,45 @@ impl Renderer {
                             (*page, part, &p.vertices, &p.indices)
                         }
                     };
-                    if last != Some(page) {
+                    if last != Some(Bound::Page(page)) {
                         pass.set_pipeline(by.model);
                         pass.set_vertex_buffer(0, vertices.slice(..));
                         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
-                        last = Some(page);
+                        last = Some(Bound::Page(page));
                     }
                     let end = part.first + part.counts[*level];
                     pass.draw_indexed(part.first..end, part.base, range.clone());
                     continue;
                 }
+                Kind::Plant(plant) => {
+                    if last != Some(Bound::Plants) {
+                        let Mesh {
+                            vertices, indices, ..
+                        } = &self.plants;
+                        pass.set_vertex_buffer(0, vertices.slice(..));
+                        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
+                        last = Some(Bound::Plants);
+                    }
+                    let shape = PLANTS.shape(plant);
+                    let whole = [(by.plant, shape.levels[*level].clone())];
+                    let [solid, leaves] = shape.parts(*level);
+                    let apart = by.wood.map(|wood| [(wood, solid), (by.plant, leaves)]);
+                    for (pipeline, part) in apart.as_ref().map_or(&whole[..], |a| &a[..]) {
+                        if !part.is_empty() {
+                            pass.set_pipeline(pipeline);
+                            pass.draw_indexed(part.clone(), shape.base, range.clone());
+                        }
+                    }
+                    continue;
+                }
                 Kind::Cube => (&self.cube, by.cube),
-                Kind::Tree => (&self.trees.as_flattened()[*level], by.tree),
-                Kind::Palm => (&self.palm, by.tree),
             };
             mesh.draw(pass, pipeline, range.clone());
             last = None;
         }
         if let Some(terrain) = by.terrain {
             pass.set_vertex_buffer(1, self.instances.slice(..));
-            let land = self.batches.palms..self.batches.terrain;
+            let land = self.batches.land()..self.batches.terrain;
             self.grid.draw(pass, terrain, land);
         }
     }
@@ -1262,7 +1318,8 @@ impl Renderer {
                 vehicle: &self.shadow_vehicle,
                 model: &self.shadow_model,
                 cube: &self.shadow_solid,
-                tree: &self.shadow_tree,
+                plant: &self.shadow_plant,
+                wood: Some(&self.shadow_wood),
                 person: &self.shadow_person,
                 terrain: None,
             };
@@ -1278,7 +1335,8 @@ impl Renderer {
                 vehicle: &self.depth_vehicle,
                 model: &self.depth_model,
                 cube: &self.depth_box,
-                tree: &self.depth_tree,
+                plant: &self.depth_plant,
+                wood: Some(&self.depth_wood),
                 person: &self.depth_person,
                 terrain: Some(&self.depth_terrain),
             };
@@ -1315,7 +1373,8 @@ impl Renderer {
                 vehicle: &self.vehicle_pipeline,
                 model: &self.model_pipeline,
                 cube: &self.opaque_pipeline,
-                tree: &self.tree_pipeline,
+                plant: &self.plant_pipeline,
+                wood: None,
                 person: &self.person_pipeline,
                 terrain: Some(&self.terrain_pipeline),
             };
@@ -1343,7 +1402,9 @@ struct Solid<'a> {
     vehicle: &'a wgpu::RenderPipeline,
     model: &'a wgpu::RenderPipeline,
     cube: &'a wgpu::RenderPipeline,
-    tree: &'a wgpu::RenderPipeline,
+    plant: &'a wgpu::RenderPipeline,
+    /// The solid part of plants, where leaves have a pipeline of their own.
+    wood: Option<&'a wgpu::RenderPipeline>,
     person: &'a wgpu::RenderPipeline,
     /// Land casts no shadow of its own.
     terrain: Option<&'a wgpu::RenderPipeline>,

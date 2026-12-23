@@ -1,9 +1,10 @@
 //! Street-scale details. Only the underlying structure has a parcel identity.
 use crate::{
+    flora,
     models::Country,
     roads::{Furniture, Hop, Plot, Roads},
-    scene::{Drawing, Inputs, Instance, Layer, VisualKey as K, Walker, boxed},
-    terrain, traffic,
+    scene::{Drawing, Inputs, Instance, Layer, VisualKey as K, Walker, boxed, cell_at},
+    terrain, traffic, woods,
 };
 use game_core::grid::Cell;
 
@@ -264,18 +265,21 @@ pub fn streets(
                 street_light(&mut out.instances, at, post.turn);
             }
             Furniture::Tree => {
-                let h = 4.6 + (post.own % 7) as f32 * 0.25;
+                let h = 5.2 + (post.own % 7) as f32 * 0.25;
                 // Large buildings may reach to the edge of the sidewalk.
                 if sites.iter().any(|s| s.ground.covers(post.at, h * 0.2)) {
                     continue;
                 }
-                out.instances.push(Instance {
-                    center: terrain::point(post.at[0], post.at[1]),
-                    half: [h * 0.29, h, h * 0.29],
-                    turn: 0.0,
-                    key: K::Tree,
-                    layer: Layer::Opaque,
-                });
+                let [x, z] = post.at;
+                let Some(cell) = cell_at(x, z) else { continue };
+                // One kind lines the streets of a quarter.
+                let (cx, cz) = cell.coordinates();
+                let grove = woods::waves(cx + 300, cz + 700, 14);
+                let plant = flora::tree(country(cell), flora::Site::Street, grove, post.own);
+                // Trimmed, so that it stays off the walls and the road.
+                let r = flora::radius(plant, h).min(h * 0.33);
+                let at = terrain::point(x, z);
+                out.instances.push(flora::stand(plant, at, h, r, grove));
             }
         }
     }

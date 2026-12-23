@@ -174,13 +174,16 @@ def make(job):
         scene.render.threads_mode, scene.render.threads = "FIXED", options.threads
         kit.TEXTURES = OUT / "textures"
         design = (designs() | designs(spare=True))[name]
+        flora = next((c for c in kit.SHRUBS if c in (design.__module__, name.split("_")[0])), "china")
         if is_stack(design):
             model = kit.Stack(name)
+            model.flora = flora
             design(model)
             things = assemble(bpy, model)
             pieces, rises = model.pieces, model.rises()
         else:
             model = kit.Model(name)
+            model.flora = flora
             design(model)
             things, pieces, rises = [model.object()], [model], [0.0]
             shade_corners(bpy, things[0])

@@ -45,8 +45,9 @@ each from height zero. Then add a line to `designs!` in
 [models.rs](../apps/client/src/models.rs) and an offer to a company in
 [companies.rs](../apps/client/src/companies.rs). Open ground
 starts with `ground`, which fills the lot, and has no company: it gets a place in an order in
-[grounds.rs](../apps/client/src/grounds.rs). `mark` leaves room for a tree, a car or a
-person that the client draws. A new texture is a function in [textures.py](../tools/buildings/textures.py)
+[grounds.rs](../apps/client/src/grounds.rs). `mark` leaves room for a car or a
+person that the client draws, and `plant`, `shrub`, `hedge`, `planter` and their like for a
+[plant](#plants) of the country. A new texture is a function in [textures.py](../tools/buildings/textures.py)
 with a tile size in `METRES`, and a line in
 [material_maps.rs](../apps/client/src/material_maps.rs) in the same order.
 
@@ -145,6 +146,36 @@ sample colour each. The client picks the real ones.
 To add someone, write a function and add it to `DESIGNS`. Then add a line to `designs!` in
 [people.rs](../apps/client/src/people.rs), and in [crowd.rs](../apps/client/src/crowd.rs) how
 often they come and their colours. A test fails if nobody or a colour is never seen.
+
+## Plants
+
+Graphics owns the 36 plants in [runtime/plants](runtime/plants/) and the pictures of their leaves
+(`sprigs`, `boughs`, `strands`, `blooms` and `beds` in
+[textures](runtime/buildings/textures/)), made by our own [scripts](../tools/plants)
+([ADR 0045](../docs/adr/0045-plants-of-our-own.md)). The client embeds them. Do
+not edit them by hand: the next build overwrites them.
+
+| File | Holds |
+| --- | --- |
+| [plants.py](../tools/plants/plants.py) | The designs |
+| [grow.py](../tools/plants/grow.py) | The shared kit: trunks, clumps of twigs, fronds, beds and pots |
+| [leaves.py](../tools/plants/leaves.py) | The pictures of leaves and flowers |
+
+They use the same environment as the buildings.
+
+```sh
+tools/buildings/.venv/bin/python tools/plants/build.py
+tools/buildings/.venv/bin/python tools/plants/build.py cherry pine --preview previews
+tools/buildings/.venv/bin/python tools/plants/build.py leaves
+```
+
+The first line builds everything, the second two designs with a picture of each, and the third the
+pictures of leaves alone. The build fails if a plant has too many triangles. Pictures show
+one sample colour of leaves and petals. The client picks the real ones.
+
+To add one, write a function and add it to `DESIGNS`. Then add a line to the list in
+[plants.rs](../apps/client/src/plants.rs), and in [flora.rs](../apps/client/src/flora.rs) where it
+grows, its size and its colours. Rebuild the client after you change a model or a picture.
 
 ## Downtown City assets
 

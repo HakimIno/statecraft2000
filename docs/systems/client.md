@@ -182,11 +182,11 @@ colours water by its depth, and draws open sea outside the map. Surf breaks only
 Colours have no authority. Only the snapshot decides whether the player can build, and
 the inspector says when a lot is water or too steep.
 
-The renderer batches structures, trees, people, draped terrain and roads, translucent
+The renderer batches structures, plants, people, draped terrain and roads, translucent
 zones and previews, and contact shadows. Building bases extend
 down from the highest parcel corner to the lowest. Above 0.4 m per pixel,
 construction collapses to a block with a scaffold band and loses its contact
-shadow. [Trees](../../apps/client/src/woods.rs) grow in forests that follow
+shadow. [Trees](../../apps/client/src/woods.rs), of the [kinds](#plants) of each country, grow in forests that follow
 broad waves over the land, thin out at the edges and stand singly in meadows and between
 buildings. None grow in water or above the tree line, and few on beaches. They clear occupied, planned, selected and [filled](#open-ground) parcels. From 0.9 m per
 pixel one tree stands for those of a lot, and at 2.5 m per pixel
@@ -260,8 +260,24 @@ each is made again only when something that it follows from has changed:
 
 So a building site that grows by a storey leaves the other three alone. A test plays the term and
 compares each scene with one made at once.
-[Foliage](../../apps/client/src/render/foliage.rs) holds the shapes of trees. A card of its own
-draws at `High`, others at `Light`. The client prints both at start.
+A graphics card of its own draws at `High`, others at `Light`. The client prints both at start.
+
+## Plants
+
+[36 plants](../../apps/client/src/plants.rs) are our own [models](../../assets/README.md#plants)
+([ADR 0045](../adr/0045-plants-of-our-own.md)). [Flora](../../apps/client/src/flora.rs) lists what
+grows in each country, how large, and in which colours of leaf and petal.
+
+| Where | What stands there |
+| --- | --- |
+| Forest | Groves of a kind, with ferns and bushes at their feet. Willows, pines and silver grass by the water, coconut palms on warm shores |
+| Meadow | Single trees and a few shrubs |
+| Street | One kind of tree for a quarter |
+| Buildings and open ground | What the design marks: pots, hedges, beds, garden trees, plants that hang over an edge |
+
+A plant has three shapes. It keeps all its twigs down to 110 pixels of height at `High`, fewer down to
+34 pixels, and is plain below that. `Light` never shows all twigs. Shadows change four times
+as soon. Crowns bend in the wind, and pots stand still.
 
 ## Ambient life
 
@@ -497,7 +513,7 @@ stay free, and a filling goes when its lot is built on, zoned or selected.
 | Between towers | Shared garden, dancing square, playground, garden with a pavilion, ball court | Shared garden, playground, ball court |
 | Zoned, on a street | Building plot on one lot in five | The same |
 
-The design's file marks where trees, parked cars and people stand, and the client
+The design's file marks where plants, parked cars and people stand, and the client
 draws its own there. People stand, dance or play there. Cars and people show at near detail. Where one tree
 stands for a lot, bare ground and two trees stand for the design.
 

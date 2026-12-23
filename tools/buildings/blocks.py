@@ -136,7 +136,7 @@ def garden(m):
                 else:
                     wall.row(spread(max(2, round(f.half / 1.9)), f.half), v + 0.85, Window(1.5, 1.55, cols=2, frame=DARK, sill=None))
         m.ring(body, [(0, v + FLOOR - 0.16), (0.32, v + FLOOR - 0.16), (0.32, v + FLOOR + 0.1), (-0.1, v + FLOOR + 0.1)], PALE)
-        m.face([(a, b, v + FLOOR + 0.05) for a, b in body], Finish("leaves", 0x7C9450))
+        m.face([(a, b, v + FLOOR + 0.05) for a, b in body], Finish("grass", 0x7C9450))
         if k:
             # The roof of the floor below is this home's garden.
             edge = front - step_ - 0.05
@@ -148,7 +148,7 @@ def garden(m):
             m.post(x + w / 2 - 0.7, front - 0.75, v + 0.1, v + 0.9, 0.1, WALNUT)
     top = floors * FLOOR
     last = rect(x, y, w, d)
-    m.flat_roof(last, top, RENDER, 0.35, PALE, Finish("leaves", 0x7C9450))
+    m.flat_roof(last, top, RENDER, 0.35, PALE, Finish("grass", 0x7C9450))
     m.solar(x - 1.4, y + 0.6, top + 0.15, 4, 1, 18)
     m.penthouse(x + 3.0, y + 0.9, top + 0.15, 2.4, 2.2, 2.2, cedar)
     for u in (-5.4, 0.2, 5.4):
@@ -464,7 +464,7 @@ def timber(m):
         for floor in range(floors + 1):
             v = base + floor * FLOOR
             m.bar(f, -f.half, f.half, v - 0.13, v + 0.13, -0.5, 0.085, WHITE, ends=False)
-    m.flat_roof(body, top, WHITE, 0.6, WHITE, Finish("leaves", 0x86984E))
+    m.flat_roof(body, top, WHITE, 0.6, WHITE, Finish("grass", 0x86984E))
     m.solar(-1.6, 1.4, top + 0.2, 8, 3, 16)
     m.penthouse(4.9, 4.0, top + 0.15, 3.0, 3.0, 2.6, larch)
     for u in (-5.2, 1.7, 5.2):
@@ -546,7 +546,7 @@ def stacks(m):
                         m.balcony(f, u, v + 0.3, 2.0, 0.9, "bars", PALE, DARK, 0.12)
             m.bar(f, -f.half, f.half, z + floors * FLOOR - 0.12, z + floors * FLOOR + 0.12, 0, 0.12, WHITE)
         z += floors * FLOOR
-        m.flat_roof(body, z, skin, 0.7, WHITE, Finish("leaves", 0x7C9450) if n < 2 else DECK)
+        m.flat_roof(body, z, skin, 0.7, WHITE, Finish("grass", 0x7C9450) if n < 2 else DECK)
         if n < 2:
             # An open storey with a garden parts the boxes.
             up = parts[n + 1]

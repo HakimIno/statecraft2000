@@ -6,7 +6,9 @@
 //! [company](crate::companies) wants.
 use crate::{
     camera::{Ray, Vec3, cross, dot, sub},
+    flora::Grown,
     material_maps::MATERIALS,
+    plants::Plant,
 };
 use std::sync::LazyLock;
 
@@ -433,7 +435,12 @@ pub enum Pose {
 /// Something that the client draws itself in a design.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Item {
-    Tree { height: f32, radius: f32 },
+    /// Of a kind that grows in the country.
+    Tree {
+        height: f32,
+        radius: f32,
+    },
+    Plant(Grown),
     Car,
     Person(Pose),
 }
@@ -442,9 +449,12 @@ pub enum Item {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mark {
     pub item: Item,
+    /// From the floor that its piece stands on.
     pub at: Vec3,
     /// Radians from the front, toward the east.
     pub turn: f32,
+    /// The mesh it belongs to, by its place in the design.
+    pub piece: u8,
 }
 
 #[derive(Debug)]
@@ -604,10 +614,31 @@ fn piece_name(name: &str) -> Option<usize> {
     }
 }
 
-/// `mark tree 6.0 2.1 #3`: a tree with its height and radius in metres.
+/// The colour of a mark such as `e8677f`, or `-` for none.
+fn tint(word: &str) -> Option<Option<u32>> {
+    match word {
+        "-" => Some(None),
+        hex => u32::from_str_radix(hex, 16).ok().map(Some),
+    }
+}
+
+/// `mark tree 6.0 2.1 #3`: a tree with its height and radius in metres, or
+/// `mark plant tulips 0.4 0.3 e8677f - #3`, which also names its kind and the
+/// colours of its flowers and leaves. Zero metres are for the model to say.
 fn item(name: &str) -> Option<Item> {
     let mut words = name.split(' ');
     Some(match (words.next()?, words.next()?) {
+        ("plant", kind) => {
+            let mut size = || words.next()?.parse().ok();
+            let (height, radius) = (size()?, size()?);
+            Item::Plant(Grown {
+                plant: Plant::named(kind)?,
+                height,
+                radius,
+                petal: tint(words.next()?)?,
+                leaf: tint(words.next()?)?,
+            })
+        }
         ("tree", height) => Item::Tree {
             height: height.parse().ok()?,
             radius: words.next()?.parse().ok()?,
@@ -654,10 +685,20 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
     for node in gltf.nodes() {
         if let Some(name) = node.name().and_then(|n| n.strip_prefix("mark ")) {
             let (at, [_, y, _, w], _) = node.transform().decomposed();
+            // Those of a floor or a roof begin with its name.
+            let piece = piece_name(name).ok_or_else(|| format!("piece {name:?}"))?;
+            let own = match name.split(' ').next() {
+                Some("floor") => name.splitn(3, ' ').nth(2),
+                Some("top") => name.split_once(' ').map(|n| n.1),
+                _ => Some(name),
+            };
             marks.push(Mark {
-                item: item(name).ok_or_else(|| format!("unknown mark {name:?}"))?,
+                item: own
+                    .and_then(item)
+                    .ok_or_else(|| format!("unknown mark {name:?}"))?,
                 at,
                 turn: 2.0 * y.atan2(w),
+                piece: piece.min(count - 1) as u8,
             });
         }
         let Some(mesh) = node.mesh() else { continue };
@@ -706,7 +747,8 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
     bounds[0].1[1] -= sunk;
     let middle = [(low[0] + high[0]) * 0.5, sunk, (low[2] + high[2]) * 0.5];
     for mark in &mut marks {
-        mark.at = sub(mark.at, middle);
+        let sunk = if mark.piece == 0 { sunk } else { 0.0 };
+        mark.at = sub(mark.at, [middle[0], sunk, middle[2]]);
     }
     for (piece, (mesh, (min, max))) in meshes.iter_mut().zip(&bounds).enumerate() {
         let sunk = if piece == 0 { sunk } else { 0.0 };
@@ -874,7 +916,7 @@ mod tests {
                 // A floor is drawn many times over, so it has to stay light.
                 let range = match design.stack {
                     Some(_) => 100..=3_000,
-                    None => 1_500..=26_000,
+                    None => 1_000..=26_000,
                 };
                 assert!(range.contains(&triangles), "{model:?} {piece} {triangles}");
                 // Every mesh keeps its walls from afar, and most of them lose
@@ -938,8 +980,14 @@ mod tests {
             for mark in &design.marks {
                 let [x, y, z] = mark.at;
                 assert!(x.abs() < 8.0 && z.abs() < 8.0, "{model:?} {mark:?}");
-                // A part below the ground would lift all the others.
-                assert!((0.0..0.7).contains(&y), "{model:?} {mark:?}");
+                // A part below the ground would lift all the others. Some plants
+                // lie on the tables of a market.
+                let high = if let Item::Plant(..) = mark.item {
+                    1.1
+                } else {
+                    0.7
+                };
+                assert!((0.0..high).contains(&y), "{model:?} {mark:?}");
             }
         }
         // The front of a car faces its bay's end, not the sky.
@@ -959,6 +1007,15 @@ mod tests {
         };
         assert_eq!(item("tree 6.0 2.1 #3"), Some(tree));
         assert_eq!(item("car #0"), Some(Item::Car));
+        let tulips = Item::Plant(Grown {
+            plant: Plant::Tulips,
+            height: 0.4,
+            radius: 0.0,
+            petal: Some(0xE8677F),
+            leaf: None,
+        });
+        assert_eq!(item("plant tulips 0.40 0.00 e8677f - #2"), Some(tulips));
+        assert_eq!(item("plant cactus 0.40 0.00 - - #2"), None);
         assert_eq!(item("person dance #1"), Some(Item::Person(Pose::Dance)));
         assert_eq!(item("person fly #1"), None);
         assert_eq!(item("tree tall wide #1"), None);

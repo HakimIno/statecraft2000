@@ -84,7 +84,9 @@ def flowers(m, x, y, w, d, tones, z=GROUND, high=0.16):
         for j in range(max(1, int(d / step))):
             px, py = x - w / 2 + (i + 0.5) * w / max(1, int(w / step)), y - d / 2 + (j + 0.5) * d / max(1, int(d / step))
             tone = tones[int((i * 0.37 + j * 0.61 + m.random.random() * 0.8)) % len(tones)]
-            m.blob(px, py, z + high + 0.1, 0.24, tone, 0.8, 1)
+            turn = 360 * m.random.random()
+            kind = "fern" if tone in GREENS or tone == PETALS[-1] else "lavender" if tone == PETALS[4] else ("tulips", "daisies")[tones.index(tone) % 2]
+            m.plant(kind, px, py, z + high - 0.03, {"daisies": 0.28, "lavender": 0.5}.get(kind, 0.42), 0.34, turn, None if kind == "fern" else tone.colour)
 
 
 PETALS = [Finish("leaves", c) for c in (0xE8677F, 0xF2C43C, 0xF1EEE6, 0xD9532F, 0x9A6BC0, 0x6F9140)]
@@ -136,7 +138,8 @@ def allotments(m):
     """Beds of vegetables, one for each neighbour who wants one."""
     ground(m, EARTH)
     paths(m, Finish("gravel", 0xC4B79C), 1.5, 1.9)
-    rows = [Finish("leaves", c) for c in (0x7FA548, 0x4F7D3A, 0x9BB85A, 0x6A8F5C, 0x86743C)]
+    # Kinds, how high they are, and the colours of flowers and leaves.
+    rows = [("cabbage", 0.26, None, 0x7FA548), ("tulips", 0.4, 0xD8352F, None), ("fern", 0.34, None, 0x8FB04A), ("cabbage", 0.26, None, 0x6A8F6C), ("daisies", 0.3, 0xF0962E, None)]
     k = 0
     for cx in (-4.6, 4.6):
         for cy in (-5.9, -3.0, 3.0, 5.9):
@@ -144,19 +147,19 @@ def allotments(m):
                 continue
             w, d = 5.4, 2.1
             m.slab(rect(cx, cy, w, d), GROUND, GROUND + 0.24, WALNUT, SOIL)
-            crop = rows[k % len(rows)]
+            crop, tall, petal, leaf = rows[k % len(rows)]
             if k % 4 == 1:
                 # Beans on a row of canes.
                 for i in range(7):
                     x = cx - w / 2 + 0.45 + i * 0.75
                     for s in (-1, 1):
                         m.tube([(x, cy + s * 0.55, GROUND + 0.2), (x, cy, GROUND + 1.9)], 0.02, OAK, 4)
-                        m.blob(x, cy + s * 0.32, GROUND + 0.95, 0.27, crop, 2.1, 1)
+                        m.plant("beans", x, cy + s * 0.32, GROUND + 0.2, 1.75, 0.36, 360 * m.random.random(), 0xE4D8EC)
                 m.tube([(cx - w / 2 + 0.3, cy, GROUND + 1.88), (cx + w / 2 - 0.3, cy, GROUND + 1.88)], 0.02, OAK, 4)
             else:
                 for i in range(9):
                     for j in range(3):
-                        m.blob(cx - w / 2 + 0.35 + i * 0.59, cy - 0.62 + j * 0.62, GROUND + 0.32, 0.21 + 0.06 * (k % 3), crop, 0.75, 1)
+                        m.plant(crop, cx - w / 2 + 0.35 + i * 0.59, cy - 0.62 + j * 0.62, GROUND + 0.2, tall, 0.28 + 0.03 * (k % 3), 360 * m.random.random(), petal, leaf)
             k += 1
     # The shed where the tools are, with a water butt under its gutter.
     body = rect(5.2, 6.1, 3.0, 2.4)

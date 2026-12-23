@@ -4,6 +4,7 @@
 use crate::{
     buildings::site::Ground,
     companies::{Look, Paint},
+    flora,
     land::chunk_origin,
     models::{Catalog, Country, Item, Model},
     roads::{Plot, Roads},
@@ -231,13 +232,7 @@ fn lay(
             Item::Tree { height, radius } => {
                 trees += 1;
                 if all || trees <= 2 {
-                    out.push(Instance {
-                        center: at,
-                        half: [radius, height, radius],
-                        turn: 0.0,
-                        key: VisualKey::Tree,
-                        layer: Layer::Opaque,
-                    });
+                    out.push(flora::garden_tree(country, at, height, radius));
                 }
             }
             Item::Car if near => {
