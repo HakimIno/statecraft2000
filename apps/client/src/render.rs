@@ -443,6 +443,9 @@ struct Models {
 const PAGE: [usize; 2] = [1 << 17, 1 << 18];
 /// Pages beyond which shapes that the scene no longer shows are let go.
 const PAGES: usize = 40;
+/// Bytes of shapes to send in a frame before the scene shows them. The last
+/// shape may exceed it.
+const AHEAD: usize = 256 << 10;
 
 struct Page {
     vertices: wgpu::Buffer,
@@ -458,6 +461,8 @@ struct Made {
     pages: Vec<Page>,
     /// By number of the shape: its page and its place there.
     parts: HashMap<u16, (usize, Part)>,
+    /// Shapes before this number were sent, or would have been.
+    next: usize,
 }
 
 impl Made {
@@ -466,9 +471,36 @@ impl Made {
         let first = self.pages.len().saturating_sub(1);
         self.add(device, queue, shown, first);
         if self.pages.len() > PAGES && self.parts.len() > shown.len() {
-            *self = Self::default();
+            *self = Self {
+                next: self.next,
+                ..Self::default()
+            };
             self.add(device, queue, shown, 0);
         }
+    }
+
+    /// Send a few of the shapes that were made ahead.
+    fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let new = self.ahead();
+        if !new.is_empty() {
+            self.add(device, queue, &new, self.pages.len().saturating_sub(1));
+        }
+    }
+
+    /// The next shapes to send ahead. Half of the pages stay free for what the
+    /// scene shows.
+    fn ahead(&mut self) -> Vec<u16> {
+        let (made, mut bytes, mut out) = (buildings::shapes_made(), 0, Vec::new());
+        while self.next < made && bytes < AHEAD && self.pages.len() < PAGES / 2 {
+            let number = self.next as u16;
+            self.next += 1;
+            if !self.parts.contains_key(&number) {
+                let mesh = &buildings::shape(number).mesh;
+                bytes += size_of_val(&mesh.vertices[..]) + size_of_val(&mesh.indices[..]);
+                out.push(number);
+            }
+        }
+        out
     }
 
     /// Add what is missing, from this page on.
@@ -1109,6 +1141,7 @@ impl Renderer {
         target: &wgpu::TextureView,
         camera: &Camera,
     ) {
+        self.made.prepare(device, queue);
         self.draw(device, queue, target, camera, true);
     }
 
@@ -1433,6 +1466,45 @@ pub fn capture(
 mod tests {
     use super::*;
     use crate::scene::{Instance, Scene};
+
+    #[test]
+    fn shapes_are_sent_ahead_once_and_a_few_at_a_time() {
+        let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let (snapshot, mut roads) = (sim.snapshot(), crate::roads::Roads::default());
+        roads.refresh(&snapshot);
+        let chunk = 52;
+        let near = roads.around(chunk);
+        let town = buildings::Sites::default().of(&snapshot, &roads, &near, chunk);
+        let mut wanted: Vec<u16> = town.iter().map(|p| p.shape).collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        assert!(wanted.len() > 20);
+        let mut made = Made::default();
+        // The scene showed one of them before its turn came.
+        let shown = wanted.pop().unwrap();
+        let part = Part {
+            first: 0,
+            base: 0,
+            counts: [0; PART_SIZES.len() + 1],
+        };
+        made.parts.insert(shown, (0, part));
+        let bytes = |&n: &u16| {
+            let mesh = &buildings::shape(n).mesh;
+            size_of_val(&mesh.vertices[..]) + size_of_val(&mesh.indices[..])
+        };
+        let (mut sent, mut frames) = (Vec::new(), 0);
+        while made.next <= usize::from(shown) {
+            let new = made.ahead();
+            let before_the_last = new.iter().rev().skip(1).map(bytes).sum::<usize>();
+            assert!(before_the_last < AHEAD);
+            sent.extend(new);
+            frames += 1;
+        }
+        assert!(frames > 3, "{frames} frames");
+        assert!(sent.is_sorted_by(|a, b| a < b), "each one once");
+        assert!(!sent.contains(&shown));
+        assert!(wanted.iter().all(|n| sent.contains(n)));
+    }
 
     #[test]
     fn terrain_indices_use_the_picking_diagonal_and_cover_each_cell() {

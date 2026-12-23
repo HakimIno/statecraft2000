@@ -241,7 +241,7 @@ follow the scale at each fragment.
 | --- | --- | --- |
 | Shadows | Three squares around the view, each coarser and wider | [shadows.rs](../../apps/client/src/shadows.rs) |
 | Depth | What lies in front, at 4× MSAA, with leaves cut out | [frame.rs](../../apps/client/src/render/frame.rs) |
-| Openness | How much sky each point sees among its neighbours | [occlusion.wgsl](../../apps/client/src/render/occlusion.wgsl) |
+| Openness | How much sky each point sees among its neighbours, from one depth for each pixel | [occlusion.wgsl](../../apps/client/src/render/occlusion.wgsl) |
 | Scene | Light and colour in high range | [boxes.wgsl](../../apps/client/src/boxes.wgsl), [light.wgsl](../../apps/client/src/render/light.wgsl) |
 | Picture | Edges resolved, glow, exposure, film curve, sharpening | [post.wgsl](../../apps/client/src/render/post.wgsl) |
 
@@ -407,12 +407,16 @@ base and malls, and Singapore sky gardens and planted terraces. Tapering, twin a
 towers need many jobs around them, and so do twisting ones.
 
 - **Reads:** the snapshot, roads and terrain. **Writes:** nothing but its own cache.
-- **When:** once for each chunk that comes into view. Again only if a road near it changes,
+- **When:** [ahead of the view](../../apps/client/src/buildings/ahead.rs), by one thread that
+  goes through the map from the nearest chunk ([ADR 0043](../adr/0043-buildings-made-ahead.md)). A frame
+  that needs a chunk sooner makes it itself. Again only if a road near it changes,
   or someone zones or builds in it. Then a building on claimed open land shrinks to its own lots.
+- **To the graphics card:** about 256 KiB of new meshes in a frame before the scene shows them, and all
+  that are missing when it does.
 - **Always:** the same town gives the same buildings. Ground of two sites never overlaps by more
   than their lots already do. A click finds the lot nearest to where it hit.
 - **If it fails:** without the catalog of designs there are no sites, and detailed boxes stand
-  on the lots.
+  on the lots. Without the thread each frame makes what it shows, and halts for it.
 
 To add a form, extend `Form` with its `least` size and a function that builds it, then name it
 in a country's list. The tests build every form in every wall that a list names and check that
@@ -494,6 +498,9 @@ cargo run --release -p client -- --permit-fee 1 2000 --profile [--no-assets] [--
 
 `--profile --buildings` draws made-up cities of 1,000, 10,000 and 100,000 large buildings
 instead, with designs from files and with made ones ([source](../../apps/client/src/profile/buildings.rs)).
+`--profile --pan` moves the camera over a town, to another one and out to the whole map
+([source](../../apps/client/src/profile/pan.rs)). It shows the halts at places that come into view for
+the first time, which the views that stand still cannot.
 
 The profile renders offscreen with the interface and its longest page at 60 frames per second, so it
 covers 200 ticks in seven views. Two show the drawn town of `term_2000.toml`. It times the host step (played and baseline
@@ -587,9 +594,44 @@ interface. A city of 1,000 stands in 9 chunks, and one of 100,000 in 437.
 | District, GPU memory from files / made (MiB) | 302 / 360 | 303 / 428 | 303 / 424 |
 | District, first upload from files / made (ms) | 1 / 131 | 3 / 307 | 3 / 261 |
 
-Two costs remain. A whole district of new meshes takes 0.1 to 0.3 s to send at once. Panning
-adds a few chunks at a time, but the frame does wait for them. A city of 100,000 seen whole
+Two costs remained. A whole district of new meshes takes 0.1 to 0.3 s to send at once. In play they
+are now [made and sent ahead](#a-moving-camera). A city of 100,000 seen whole
 takes 48 ms, as every building in it is still a few plain blocks.
+
+### A moving camera
+
+On 23 December 2026 three runs of `main` at `10d6218` and three with
+[buildings made ahead of the view](../adr/0043-buildings-made-ahead.md), in turn, on
+`term_2000.toml` at 1600 × 900 and `High` on an AMD Radeon Pro 5300M with Metal. `--profile --pan`
+gave the longest time in ms of each run, before and after:
+
+| Way | Making the scene | Sending it | Whole frame |
+| --- | ---: | ---: | ---: |
+| Pan over a town | 24, 26, 27 / 5, 7, 5 | 27, 27, 27 / 4, 4, 4 | 82, 86, 86 / 65, 41, 38 |
+| Fly to another town | 44, 31, 72 / 9, 9, 9 | 28, 20, 32 / 5, 5, 5 | 104, 83, 138 / 44, 42, 43 |
+| Zoom out to the map | 69, 77, 126 / 12, 13, 14 | 7, 6, 8 / 7, 6, 6 | 100, 110, 160 / 50, 82, 53 |
+
+Single frames of 60 to 140 ms still turn up now and then before and after, also in the border view where
+nothing moves. They come from outside the scene and its upload, and their cause is not known.
+
+The openness pass changed at the same time. It gives the same picture: four captures of 1600 × 900 did not
+differ in one byte. Standing still, p50 frame in ms:
+
+| View | Before | After |
+| --- | ---: | ---: |
+| Close-up | 17.9, 18.0, 17.2 | 14.7, 14.5, 14.8 |
+| District | 24.3, 23.5, 22.2 | 23.2, 20.3, 19.7 |
+| Border | 14.6, 15.0, 15.2 | 13.8, 13.1, 13.9 |
+| Whole map | 15.3, 15.4, 15.2 | 14.4, 15.0, 14.7 |
+| Town | 24.5, 23.4, 23.8 | 21.4, 22.9, 22.7 |
+| Term centre | 29.3, 28.7, 29.0 | 26.2, 29.3, 25.0 |
+| Term town | 26.5, 28.2, 28.2 | 27.1, 29.7, 26.8 |
+
+The close-up gains 3 ms and most views 1 to 2. The term town gains nothing that shows above the noise.
+
+Most of a frame is the cost of its pixels. The border view takes 3.9 ms at 400 × 225, 5.6 at 800 × 450,
+15.1 at 1600 × 900 and 28.2 at 2400 × 1350, with 10 to 30 draws. When a building site
+in view grows by a storey, its chunk is made again in about 6 ms.
 
 ### Screens and towers
 

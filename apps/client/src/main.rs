@@ -69,7 +69,7 @@ use winit::{
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock SECONDS] [--panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings]]\n\
+[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock SECONDS] [--panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings | --pan]]\n\
 ROAD is lane, street, avenue or remove, and POINTS are cells such as 70.5,119:75,126. \
 --order gives the order at the start of a live capture, --draw shows it being drawn.\n\
 Without a development flag the client opens the start screen.";
@@ -171,6 +171,8 @@ struct Options {
     profile: bool,
     /// Profile cities of large buildings instead.
     buildings: bool,
+    /// Profile a moving camera instead.
+    pan: bool,
     size: (u32, u32),
     /// Open the start screen for the term scenario instead of a review or live session.
     menu: bool,
@@ -200,6 +202,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         no_assets: false,
         profile: false,
         buildings: false,
+        pan: false,
         size: (1600, 900),
         menu: false,
         saves: PathBuf::from("saves"),
@@ -289,6 +292,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             "--clock" => options.clock = next("seconds of motion")?.parse()?,
             "--profile" => options.profile = true,
             "--buildings" => options.buildings = true,
+            "--pan" => options.pan = true,
             "--capture" => options.capture = Some(next("capture directory")?.into()),
             "--size" => {
                 let text = next("size")?;
@@ -346,6 +350,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     let recorded = options.capture.is_some() || options.profile;
     let stored = || lang::stored(&options.saves).filter(|_| !recorded);
     lang::set(options.lang.or_else(stored).unwrap_or_default());
+    if options.profile && options.pan {
+        return profile::pan::run(options.size);
+    }
     if options.profile && options.buildings {
         return profile::buildings::run(options.size);
     }
@@ -1706,6 +1713,7 @@ impl ApplicationHandler for App {
                 let size = gfx.window.inner_size();
                 self.camera.resize(size.width, size.height);
                 self.gfx = Some(gfx);
+                self.review.look_ahead();
                 let mode = if self.menu.is_some() {
                     "Start screen picks a nation | in play Space pauses, Esc opens the game menu, \
                      1 2 3 set 1× 2× 4× | F follows the site"

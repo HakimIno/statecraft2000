@@ -28,7 +28,7 @@ and source link when a system acquires implementation details worth documenting.
 | AI governors for nations without a player | [Game AI](agents/GAME_AI.md) | [AI governors](systems/ai.md), [commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
 | Future units and logistics | [Military](agents/MILITARY.md) | [Vision](VISION.md), [order](contracts/SIMULATION_ORDER.md) |
 | Building models, textures and companies | [Graphics](agents/GRAPHICS.md) | [Build and add a design](../assets/README.md#buildings), [building models](systems/client.md#building-models), decisions on [models](adr/0031-own-building-models.md), [storeys and companies](adr/0033-stacked-buildings-and-companies.md) and [walls and roofs](adr/0036-walls-and-roofs-with-detail.md) |
-| Large buildings that the client makes | [Graphics](agents/GRAPHICS.md) | [How they are made](systems/client.md#large-buildings), [decision](adr/0042-buildings-made-by-the-client.md) |
+| Large buildings that the client makes | [Graphics](agents/GRAPHICS.md) | [How they are made](systems/client.md#large-buildings), decisions on [making](adr/0042-buildings-made-by-the-client.md) and [making ahead](adr/0043-buildings-made-ahead.md) |
 | Video walls and their clips | [Graphics](agents/GRAPHICS.md) | [Add a video](../assets/README.md#video-walls), [how they play](systems/client.md#video-walls), [decision](adr/0041-video-walls-and-unusual-towers.md) |
 | Gardens, squares, markets and car parks on empty lots | [Graphics](agents/GRAPHICS.md) | [Open ground](systems/client.md#open-ground), [decision](adr/0035-open-ground-on-empty-lots.md) |
 | World map: coasts, rivers, heights, borders, baking a map | [Simulation](agents/SIMULATION.md), [Graphics](agents/GRAPHICS.md) | [World geometry](systems/world.md#ground), [scene](systems/client.md#scene), [decision](adr/0038-a-world-with-seas.md) |
@@ -91,3 +91,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0040 • Bridges](adr/0040-bridges.md)
 - [0041 • Video walls and towers of unusual shape](adr/0041-video-walls-and-unusual-towers.md)
 - [0042 • Large buildings made by the client](adr/0042-buildings-made-by-the-client.md)
+- [0043 • Buildings made ahead of the view](adr/0043-buildings-made-ahead.md)

@@ -1076,11 +1076,12 @@ pub fn gather(
 ) -> bool {
     let world = snapshot.world_view();
     let tick = world.tick();
-    land.roads.refresh(snapshot);
+    let paved = land.roads.refresh(snapshot);
+    land.sites.receive();
     let mut changed = false;
     for &view in &params.chunks {
         let chunk = view.index;
-        let roads = land::neighbourhood(chunk, |i| Some(land.roads.local(i).clone()));
+        let roads = land.roads.around(chunk);
         let sites = match catalog {
             Some(_) => land.sites.of(snapshot, &land.roads, &roads, chunk),
             None => Default::default(),
@@ -1114,7 +1115,17 @@ pub fn gather(
             changed = true;
         }
     }
+    if paved && land.ahead {
+        look_ahead(snapshot, land, params);
+    }
     changed
+}
+
+/// Work out the large buildings that are not in view yet, in the background.
+pub fn look_ahead(snapshot: &Snapshot, land: &mut LandCache, params: &ViewParams) {
+    let middle = params.chunks.get(params.chunks.len() / 2);
+    let from = middle.map_or(0, |v| v.index);
+    land.sites.look_ahead(snapshot, &land.roads, from);
 }
 
 /// The pieces in view as one scene. Call `gather` first.

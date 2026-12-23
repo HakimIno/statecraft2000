@@ -7,7 +7,10 @@ mod plots;
 mod streams;
 mod surface;
 
-use crate::{land::chunk_origin, models::Country};
+use crate::{
+    land::{self, Around, chunk_origin},
+    models::Country,
+};
 pub use bridges::{Bridge, Span};
 use game_core::{
     grid::{CHUNK_COUNT, CHUNK_SIDE, Cell, CellUse},
@@ -462,7 +465,8 @@ impl Roads {
         roads
     }
 
-    pub fn refresh(&mut self, snapshot: &Snapshot) {
+    /// Whether roads have changed since the last call.
+    pub fn refresh(&mut self, snapshot: &Snapshot) -> bool {
         let land = snapshot.land_use();
         let same = |i: usize, held: &Option<Arc<LandChunk>>| match (held, land.chunk(i)) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -470,13 +474,25 @@ impl Roads {
             _ => false,
         };
         if self.held.len() == CHUNK_COUNT && self.held.iter().enumerate().all(|(i, h)| same(i, h)) {
-            return;
+            return false;
         }
         self.held = (0..CHUNK_COUNT).map(|i| land.chunk(i).cloned()).collect();
         let cells = classify(snapshot);
-        if cells != self.cells {
+        let changed = cells != self.cells;
+        if changed {
             let map = snapshot.map();
             self.build(cells, |cell| Country::of(map.land(cell).owner).keeps_left());
+        }
+        changed
+    }
+
+    /// All that the lots along the roads need to know, to be read by another
+    /// thread.
+    pub fn lots(&self) -> Self {
+        Self {
+            locals: self.locals.clone(),
+            beside: self.beside.clone(),
+            ..Self::default()
         }
     }
 
@@ -577,6 +593,11 @@ impl Roads {
 
     pub fn local(&self, chunk: usize) -> &Arc<Local> {
         &self.locals[chunk]
+    }
+
+    /// The roads of a chunk and of those around it.
+    pub fn around(&self, chunk: usize) -> Around<Local> {
+        land::neighbourhood(chunk, |i| Some(self.local(i).clone()))
     }
 
     /// A lot beside a road.

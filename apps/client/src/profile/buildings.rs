@@ -95,7 +95,7 @@ fn from_file(site: &Site) -> companies::Look {
 
 fn placed(sites: &[Site], choices: &[Choice]) -> Vec<Placed> {
     let blueprints: Vec<_> = choices.iter().map(|c| c.blueprint).collect();
-    let shapes = buildings::shapes_of(&blueprints);
+    let shapes = buildings::shapes_of(&blueprints, buildings::hands());
     let all = sites.iter().zip(choices).zip(shapes);
     all.map(|((site, choice), shape)| Placed {
         lots: vec![(site.cells[0], site.ground.at)],

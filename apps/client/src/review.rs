@@ -95,6 +95,15 @@ impl Review {
         self.drawn = Some(wanted);
     }
 
+    /// Work out places before they come into view, from now on. For play:
+    /// pictures and tests make what they show, and look the same.
+    pub fn look_ahead(&mut self) {
+        self.land.ahead = CATALOG.is_some();
+        if self.land.ahead {
+            scene::look_ahead(&self.snapshots[self.index], &mut self.land, &self.params);
+        }
+    }
+
     pub fn roads(&self) -> &crate::roads::Roads {
         &self.land.roads
     }
@@ -402,6 +411,26 @@ mod tests {
                 .iter()
                 .any(|i| i.key == VisualKey::Frame)
         );
+    }
+
+    #[test]
+    fn a_place_worked_out_ahead_shows_the_same_scene() {
+        let snapshot = Simulation::from_toml(simulation::TERM_SCENARIO, None)
+            .unwrap()
+            .snapshot();
+        let over = |x, z| {
+            let focus = crate::focus_point(Cell::new(x, z).unwrap());
+            ViewParams::from_camera(&Camera::new(focus, 100.0, 1600, 900))
+        };
+        let review = || Review::new(vec![snapshot.clone()], over(82, 100), None);
+        let (mut plain, mut ahead) = (review(), review());
+        ahead.look_ahead();
+        // The thread may be done with some of these places and not with others.
+        for (x, z) in [(82, 100), (82, 112), (580, 100), (78, 602)] {
+            plain.set_view(over(x, z));
+            ahead.set_view(over(x, z));
+            assert!(plain.scene() == ahead.scene(), "at {x} {z}");
+        }
     }
 
     #[test]

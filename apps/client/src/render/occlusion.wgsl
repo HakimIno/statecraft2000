@@ -3,8 +3,9 @@
 // pixel (Jimenez et al. 2016, "Practical Realtime Strategies for Accurate
 // Indirect Occlusion"). The lines turn within tiles of 4 by 4 pixels, and a
 // blur of the same size averages the turns away.
-@group(1) @binding(0) var depth: texture_depth_multisampled_2d;
+@group(1) @binding(0) var metres: texture_2d<f32>;
 @group(1) @binding(1) var raw: texture_2d<f32>;
+@group(1) @binding(2) var depth: texture_depth_multisampled_2d;
 
 const PI: f32 = 3.14159265;
 override LINES: u32 = 3u;
@@ -20,14 +21,22 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     return vec4(covering(i), 0., 1.);
 }
 
+// Metres ahead of the eye, from the first sample of each pixel. The passes below
+// read it about fifty times for a pixel, and one sample is much faster to read
+// than one of four.
+@fragment
+fn fs_measure(@builtin(position) at: vec4<f32>) -> @location(0) f32 {
+    return NEAR / max(textureLoad(depth, vec2<i32>(at.xy), 0), 1e-7);
+}
+
 fn ahead(px: vec2<i32>) -> f32 {
-    let last = vec2<i32>(textureDimensions(depth)) - 1;
-    return NEAR / max(textureLoad(depth, clamp(px, vec2(0), last), 0), 1e-7);
+    let last = vec2<i32>(textureDimensions(metres)) - 1;
+    return textureLoad(metres, clamp(px, vec2(0), last), 0).r;
 }
 
 // A pixel's point in the eye's own axes: right, up and forward.
 fn point(px: vec2<i32>) -> vec3<f32> {
-    let size = vec2<f32>(textureDimensions(depth));
+    let size = vec2<f32>(textureDimensions(metres));
     let ndc = (vec2<f32>(px) + 0.5)/size*vec2(2.,-2.) + vec2(-1.,1.);
     let w = ahead(px);
     return vec3((ndc.x - g.right.w)*length(g.right.xyz)*w, ndc.y*length(g.up.xyz)*w, w);

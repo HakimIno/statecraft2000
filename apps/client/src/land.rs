@@ -336,6 +336,8 @@ pub struct LandCache {
     pub roads: Roads,
     /// The large buildings of each chunk.
     pub sites: Sites,
+    /// Work out those that are not in view yet whenever roads change.
+    pub ahead: bool,
     /// What stands and lies in each chunk seen so far.
     pub pieces: HashMap<usize, Piece>,
 }
@@ -350,6 +352,7 @@ impl Default for LandCache {
             zones: false,
             roads: Roads::default(),
             sites: Sites::default(),
+            ahead: false,
             pieces: HashMap::new(),
         }
     }

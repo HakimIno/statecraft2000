@@ -56,7 +56,7 @@ new shape would add its own mesh, textures and work.
   of before with fewer instances. Most are faster all the same. See the
   [measurements](../systems/client.md#large-buildings-measured).
 - Meshes are made on all processors when a chunk comes into view for the first time, and the
-  frame waits for them.
+  frame waits for them. [0043](0043-buildings-made-ahead.md) makes them ahead.
 - Two buildings on both sides of a chunk border are not compared.
 - The large designs from files now show only in the tool bar and on pages. They stay in
   the client file, about which nothing is decided yet.

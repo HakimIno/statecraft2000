@@ -5,6 +5,7 @@
 //! [`site`] finds the ground for them, [`style`] tells what each country builds
 //! and [`choice`] keeps neighbours apart. All of it is presentation: nothing
 //! here reaches the simulation or a save.
+mod ahead;
 pub mod choice;
 pub mod form;
 pub mod mason;
@@ -20,6 +21,7 @@ use crate::{
     roads::{Local, Roads},
     scene,
 };
+use ahead::Ahead;
 use choice::Choice;
 use form::{Form, Stuff};
 use game_core::grid::{CHUNK_COUNT, Cell, CellUse};
@@ -86,9 +88,14 @@ struct Library {
 
 static LIBRARY: LazyLock<RwLock<Library>> = LazyLock::new(Default::default);
 
-/// The numbers of the shapes of some blueprints. Missing ones are made on all
-/// processors at once.
-pub fn shapes_of(wanted: &[Blueprint]) -> Vec<u16> {
+/// Threads that make shapes for a frame that waits for them.
+pub fn hands() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
+}
+
+/// The numbers of the shapes of some blueprints. Missing ones are made by this
+/// many threads at once.
+pub fn shapes_of(wanted: &[Blueprint], hands: usize) -> Vec<u16> {
     let missing: Vec<Blueprint> = {
         let held = LIBRARY.read().expect("library");
         let new: HashSet<_> = wanted
@@ -101,8 +108,7 @@ pub fn shapes_of(wanted: &[Blueprint]) -> Vec<u16> {
         new
     };
     if !missing.is_empty() {
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-        let share = missing.len().div_ceil(threads);
+        let share = missing.len().div_ceil(hands);
         let made: Vec<Shape> = std::thread::scope(|scope| {
             let work: Vec<_> = missing
                 .chunks(share)
@@ -124,6 +130,11 @@ pub fn shapes_of(wanted: &[Blueprint]) -> Vec<u16> {
     }
     let held = LIBRARY.read().expect("library");
     wanted.iter().map(|b| held.numbers[b]).collect()
+}
+
+/// How many shapes there are. Their numbers count from zero.
+pub fn shapes_made() -> usize {
+    LIBRARY.read().expect("library").shapes.len()
 }
 
 pub fn shape(number: u16) -> Arc<Shape> {
@@ -156,22 +167,76 @@ struct Held {
     placed: Arc<[Placed]>,
 }
 
-/// The large buildings of every chunk seen so far. A chunk is worked out again
-/// only if its roads change or someone builds or zones there.
+impl Held {
+    fn new(snapshot: &Snapshot, roads: &Roads, near: Roadside, chunk: usize, hands: usize) -> Self {
+        let others = Claims::of(snapshot, chunk);
+        let sites = site::of(snapshot, roads, chunk, roads.beside(chunk));
+        let choices = choice::all(&sites);
+        let planned: Vec<_> = sites.into_iter().zip(choices).collect();
+        Self {
+            roads: near,
+            placed: place(&planned, &others, roads, hands),
+            planned,
+            others,
+        }
+    }
+}
+
+/// The large buildings of every chunk seen so far, and of those worked out
+/// ahead. A chunk is worked out again only if its roads change or someone
+/// builds or zones there.
 pub struct Sites {
     held: Vec<Option<Held>>,
+    ahead: Option<Ahead>,
 }
 
 impl Default for Sites {
     fn default() -> Self {
         Self {
             held: (0..CHUNK_COUNT).map(|_| None).collect(),
+            ahead: None,
         }
     }
 }
 
 impl Sites {
-    /// The large building on a lot, among the chunks seen so far.
+    /// Work out the chunks that are not, in the background and nearest first.
+    /// Call it again when roads have changed. Then the last work stops, and
+    /// what it did for the old roads never replaces what a frame just made.
+    pub fn look_ahead(&mut self, snapshot: &Snapshot, roads: &Roads, from: usize) {
+        let side = game_core::grid::CHUNKS_PER_SIDE as usize;
+        let away = |c: usize| {
+            let (x, z) = (
+                (c % side).abs_diff(from % side),
+                (c / side).abs_diff(from / side),
+            );
+            (x * x + z * z, c)
+        };
+        let done = |c: usize| {
+            let held = self.held[c].as_ref();
+            held.is_some_and(|h| land::same(&h.roads, &roads.around(c)))
+        };
+        let mut chunks: Vec<usize> = (0..CHUNK_COUNT).filter(|&c| !done(c)).collect();
+        chunks.sort_unstable_by_key(|&c| away(c));
+        self.ahead = Ahead::start(snapshot, roads, chunks);
+    }
+
+    /// Take what was worked out ahead.
+    pub fn receive(&mut self) {
+        let Some(ahead) = &self.ahead else { return };
+        for (chunk, new) in ahead.ready() {
+            let held = &mut self.held[chunk];
+            // A frame that came first may know of newer buildings.
+            if held
+                .as_ref()
+                .is_none_or(|h| !land::same(&h.roads, &new.roads))
+            {
+                *held = Some(new);
+            }
+        }
+    }
+
+    /// The large building on a lot, among the chunks worked out so far.
     pub fn at(&self, cell: Cell) -> Option<&Placed> {
         let held = self.held[cell.chunk_address().0].as_ref()?;
         held.placed
@@ -186,28 +251,19 @@ impl Sites {
         near: &Roadside,
         chunk: usize,
     ) -> Arc<[Placed]> {
-        let others = Claims::of(snapshot, chunk);
         let entry = &mut self.held[chunk];
         if let Some(held) = entry
             && land::same(&held.roads, near)
         {
+            let others = Claims::of(snapshot, chunk);
             if held.others != others {
-                held.placed = place(&held.planned, &others, roads);
+                held.placed = place(&held.planned, &others, roads, hands());
                 held.others = others;
             }
             return held.placed.clone();
         }
-        let sites = site::of(snapshot, roads, chunk, roads.beside(chunk));
-        let choices = choice::all(&sites);
-        let planned: Vec<_> = sites.into_iter().zip(choices).collect();
-        let placed = place(&planned, &others, roads);
-        *entry = Some(Held {
-            roads: near.clone(),
-            planned,
-            others,
-            placed: placed.clone(),
-        });
-        placed
+        let held = Held::new(snapshot, roads, near.clone(), chunk, hands());
+        entry.insert(held).placed.clone()
     }
 }
 
@@ -252,7 +308,12 @@ fn claimed(snapshot: &Snapshot, chunk: usize, mut out: Vec<Cell>) -> Vec<Cell> {
 
 /// Put every building on its site, or on its lots alone where others have
 /// built on the open land around them.
-fn place(planned: &[(Site, Choice)], claims: &Claims, roads: &Roads) -> Arc<[Placed]> {
+fn place(
+    planned: &[(Site, Choice)],
+    claims: &Claims,
+    roads: &Roads,
+    hands: usize,
+) -> Arc<[Placed]> {
     let others: Vec<Ground> = claims
         .lots
         .iter()
@@ -271,7 +332,7 @@ fn place(planned: &[(Site, Choice)], claims: &Claims, roads: &Roads) -> Arc<[Pla
         .chain(new.iter().map(|(choice, site)| (site.ground, *choice)))
         .collect();
     let blueprints: Vec<_> = fitted.iter().map(|(_, c)| c.blueprint).collect();
-    let shapes = shapes_of(&blueprints);
+    let shapes = shapes_of(&blueprints, hands);
     let sites = planned.iter().map(|(site, _)| site);
     sites
         .chain(new.iter().map(|(_, site)| site))
@@ -313,7 +374,7 @@ mod tests {
                 lots: Vec::new(),
                 flats: Vec::new(),
             };
-            let whole = place(&planned, &none, &roads);
+            let whole = place(&planned, &none, &roads, hands());
             for ((site, choice), placed) in planned.iter().zip(whole.iter()) {
                 assert_eq!(
                     (placed.ground, placed.blueprint),
@@ -340,7 +401,7 @@ mod tests {
                 ..none
             };
             let own = Ground::of(scene::plot(&roads, claim));
-            let after = place(&planned, &claims, &roads);
+            let after = place(&planned, &claims, &roads, hands());
             for ((before, after), (site, _)) in whole.iter().zip(after.iter()).zip(&planned) {
                 if own.meets(&site.ground, 0.0) {
                     assert_eq!(after.ground, site.lots);
@@ -353,6 +414,64 @@ mod tests {
             }
         }
         assert!(given > 5, "only {given} chunks tried it");
+    }
+
+    fn town(text: &str) -> (Snapshot, Roads) {
+        let snapshot = Simulation::from_toml(text, None).unwrap().snapshot();
+        let mut roads = Roads::default();
+        roads.refresh(&snapshot);
+        (snapshot, roads)
+    }
+
+    #[test]
+    fn a_place_looks_the_same_whoever_came_first() {
+        let (snapshot, roads) = town(simulation::TERM_SCENARIO);
+        let (mut seen, mut ahead) = (Sites::default(), Sites::default());
+        ahead.look_ahead(&snapshot, &roads, 0);
+        let all: Vec<_> = ahead.ahead.as_ref().unwrap().all().collect();
+        let order: Vec<usize> = all.iter().map(|(chunk, _)| *chunk).collect();
+        assert_eq!((order.len(), order[0]), (CHUNK_COUNT, 0), "nearest first");
+        let mut buildings = 0;
+        for (chunk, held) in all {
+            let now = seen.of(&snapshot, &roads, &roads.around(chunk), chunk);
+            assert_eq!(held.placed, now, "chunk {chunk}");
+            assert!(held.others == Claims::of(&snapshot, chunk));
+            buildings += now.len();
+            ahead.held[chunk] = Some(held);
+        }
+        assert!(buildings > 100, "{buildings} buildings");
+        // Nothing is left to do, and the frame takes what is there.
+        ahead.look_ahead(&snapshot, &roads, 0);
+        assert_eq!(ahead.ahead.as_ref().unwrap().all().count(), 0);
+        for chunk in 0..CHUNK_COUNT {
+            let was = ahead.held[chunk].as_ref().unwrap().placed.clone();
+            let now = ahead.of(&snapshot, &roads, &roads.around(chunk), chunk);
+            assert!(Arc::ptr_eq(&was, &now));
+        }
+    }
+
+    #[test]
+    fn work_done_for_other_roads_is_not_used() {
+        let (old, old_roads) = town(simulation::GRID_SCENARIO);
+        let (new, new_roads) = town(simulation::TERM_SCENARIO);
+        let (mut sites, mut fresh) = (Sites::default(), Sites::default());
+        let ready = |s: &Sites| s.ahead.as_ref().unwrap().all().collect::<Vec<_>>();
+        sites.look_ahead(&old, &old_roads, 0);
+        for (chunk, held) in ready(&sites) {
+            sites.held[chunk] = Some(held);
+        }
+        for chunk in 0..CHUNK_COUNT {
+            let near = new_roads.around(chunk);
+            assert_eq!(
+                sites.of(&new, &new_roads, &near, chunk),
+                fresh.of(&new, &new_roads, &near, chunk)
+            );
+        }
+        // Without its thread the game works places out by itself.
+        sites.look_ahead(&old, &old_roads, 0);
+        sites.ahead = None;
+        sites.receive();
+        assert_eq!(sites.held.iter().flatten().count(), CHUNK_COUNT);
     }
 
     #[test]
@@ -368,10 +487,10 @@ mod tests {
         let choices = choice::all(&sites);
         let mut wanted: Vec<_> = choices.iter().map(|c| c.blueprint).collect();
         wanted.extend(wanted.clone());
-        let numbers = shapes_of(&wanted);
+        let numbers = shapes_of(&wanted, hands());
         let (one, two) = numbers.split_at(choices.len());
         assert_eq!(one, two);
-        assert_eq!(numbers, shapes_of(&wanted));
+        assert_eq!(numbers, shapes_of(&wanted, 1));
         for (a, i) in wanted.iter().zip(&numbers) {
             for (b, k) in wanted.iter().zip(&numbers) {
                 assert_eq!(a == b, i == k);
