@@ -127,7 +127,7 @@ mod tests {
     use game_core::{
         NationId,
         commands::{ActorId, RequestId},
-        grid::{Cell, CellUse},
+        grid::{Cell, CellUse, Density},
         road::RoadKind,
         view::{BuiltState, LandRun},
     };
@@ -135,6 +135,7 @@ mod tests {
     fn nation(id: u32, slots: u32) -> NationView {
         NationView {
             id: NationId::new(id).unwrap(),
+            town: None,
             residents: 300,
             children: 0,
             seniors: 0,
@@ -194,7 +195,7 @@ mod tests {
         let mut old = view(4, 90, &[]);
         old.land = vec![
             row(2, 0, CellUse::Road(RoadKind::Street)),
-            row(9, 5, CellUse::Residential),
+            row(9, 5, CellUse::Residential(Density::Low)),
         ];
         let mut new = view(5, 90, &[]);
         new.land = vec![

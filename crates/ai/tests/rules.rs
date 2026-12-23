@@ -3,7 +3,7 @@ use ai::{Static, decide};
 use game_core::{
     NationId, Tick,
     commands::{ActorId, Command, Rejection, Service, Tax, Zone},
-    grid::Cell,
+    grid::{Cell, Density},
     view::{DeveloperView, View},
 };
 use simulation::{GRID_SCENARIO, Simulation};
@@ -197,7 +197,10 @@ fn developers_without_land_get_distinct_empty_blocks_nearest_the_centre() {
     let zones: Vec<_> = run(&rules, &view)
         .into_iter()
         .map(|c| match c {
-            Command::SetZone { min, max, zone, .. } => (min, max, zone),
+            Command::SetZone { lots, zone, .. } => {
+                let [min, max] = lots.bounds();
+                (min, max, zone)
+            }
             other => panic!("{other:?}"),
         })
         .collect();
@@ -205,7 +208,11 @@ fn developers_without_land_get_distinct_empty_blocks_nearest_the_centre() {
     assert_eq!(zones.len(), 3);
     assert_eq!(
         zones.iter().map(|z| z.2).collect::<Vec<_>>(),
-        [Zone::Residential, Zone::Commercial, Zone::Industrial]
+        [
+            Zone::Residential(Density::High),
+            Zone::Commercial,
+            Zone::Industrial
+        ]
     );
     // Opening structures fill the northern rows. The first empty blocks lie south of them.
     for &(min, max, _) in &zones {

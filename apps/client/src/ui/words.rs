@@ -9,7 +9,7 @@ use crate::{
 };
 use game_core::{
     commands::{Command, Fact, Rejection, Sector, Service, Tax, Work, Zone},
-    grid::{Area, Cell},
+    grid::{Cell, Density},
     road::{RoadKind, RoadPath},
     view::Component,
 };
@@ -44,6 +44,7 @@ pub fn fact_text(fact: &Fact) -> String {
                 n => t!("event.homes_wanted", homes = homes, n = n),
             }
         }
+        Fact::TownFounded { .. } => t!("event.founded").into(),
         Fact::RoadBuilt { cells, .. } => t!("event.road_built", n = cells),
         Fact::RoadRemoved { cells } => t!("event.road_removed", n = cells),
         Fact::WorkplaceStarted {
@@ -98,10 +99,8 @@ pub fn fact_text(fact: &Fact) -> String {
             debt_minor,
         } => t!("event.repaid", amount = amount_minor, debt = debt_minor),
         Fact::ZoneChanged { zone, cells, .. } => match zone {
-            Zone::Residential => t!("event.zoned_homes", n = cells),
-            Zone::Commercial => t!("event.zoned_shops", n = cells),
-            Zone::Industrial => t!("event.zoned_industry", n = cells),
             Zone::Unzoned => t!("event.unzoned", n = cells),
+            zone => t!("event.zoned", zone = zone_name(zone), n = cells),
         },
     }
 }
@@ -120,7 +119,6 @@ pub fn command_text(command: &Command) -> String {
         let ((x1, z1), (x2, z2)) = (a.coordinates(), b.coordinates());
         t!("order.area", x1 = x1, z1 = z1, x2 = x2, z2 = z2, n = cells)
     };
-    let area = |min: Cell, max: Cell| between([min, max], Area::spanning(min, max).cells_len());
     let along = |path: &RoadPath| between(path.ends(), path.length().into());
     match *command {
         Command::SetPermitFee { fee_minor, .. } => t!("order.fee", amount = fee_minor),
@@ -131,6 +129,7 @@ pub fn command_text(command: &Command) -> String {
         Command::BuildRoad { path, kind, .. } => {
             t!("order.road", road = road_name(kind), area = along(&path))
         }
+        Command::FoundTown { .. } => t!("order.found").into(),
         Command::RemoveRoad { path, .. } => t!("order.remove_road", area = along(&path)),
         Command::SetTaxRate { tax, rate_ppm, .. } => {
             t!("order.tax", tax = tax_name(tax), rate = percent(rate_ppm))
@@ -148,13 +147,11 @@ pub fn command_text(command: &Command) -> String {
         Command::SetRelocationGrant { grant_minor, .. } => {
             t!("order.grant", amount = grant_minor)
         }
-        Command::SetZone { min, max, zone, .. } => {
-            let area = area(min, max);
+        Command::SetZone { lots, zone, .. } => {
+            let area = between(lots.bounds(), lots.count().into());
             match zone {
-                Zone::Residential => t!("order.zone_homes", area = area),
-                Zone::Commercial => t!("order.zone_shops", area = area),
-                Zone::Industrial => t!("order.zone_industry", area = area),
                 Zone::Unzoned => t!("order.unzone", area = area),
+                zone => t!("order.zone", zone = zone_name(zone), area = area),
             }
         }
     }
@@ -209,12 +206,16 @@ pub fn unlock_name(what: Unlock) -> &'static str {
     match what {
         Unlock::Hospital => t!("unlock.hospital"),
         Unlock::RelocationGrant => t!("unlock.grant"),
+        Unlock::MediumHomes => t!("unlock.medium_homes"),
+        Unlock::HighHomes => t!("unlock.high_homes"),
+        Unlock::Offices => t!("unlock.offices"),
     }
 }
 
 /// A milestone, which the scenario names in English.
 pub fn goal_name(name: &str) -> &str {
-    lang::find(&format!("milestone.{}", name.to_lowercase())).unwrap_or(name)
+    let key = name.to_lowercase().replace(' ', "_");
+    lang::find(&format!("milestone.{key}")).unwrap_or(name)
 }
 
 pub fn work_name(work: Work) -> String {
@@ -240,17 +241,27 @@ pub fn road_name(kind: RoadKind) -> &'static str {
     }
 }
 
+/// What goes up in a zone.
+pub fn zone_name(zone: Zone) -> &'static str {
+    match zone {
+        Zone::Residential(Density::Low) => t!("zone.low"),
+        Zone::Residential(Density::Medium) => t!("zone.medium"),
+        Zone::Residential(Density::High) => t!("zone.high"),
+        Zone::Commercial => t!("zone.shops"),
+        Zone::Offices => t!("zone.offices"),
+        Zone::Industrial => t!("zone.industry"),
+        Zone::Unzoned => t!("zone.none"),
+    }
+}
+
 pub fn tool_name(tool: tools::Tool) -> &'static str {
     use tools::Tool;
     match tool {
         Tool::Road(kind) => road_name(kind),
         Tool::RemoveRoad => t!("tool.remove_road"),
-        Tool::Zone => t!("tool.homes"),
-        Tool::ZoneShops => t!("tool.shops"),
-        Tool::ZoneIndustry => t!("tool.industry"),
-        Tool::Unzone => t!("tool.unzone"),
-        Tool::Clinic => t!("tool.clinic"),
-        Tool::Hospital => t!("tool.hospital"),
+        Tool::Zone(zone) => zone_name(zone),
+        Tool::Service(Service::Clinic) => t!("tool.clinic"),
+        Tool::Service(Service::Hospital) => t!("tool.hospital"),
     }
 }
 

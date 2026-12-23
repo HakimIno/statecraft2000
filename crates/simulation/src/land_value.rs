@@ -1,9 +1,10 @@
 //! Land value of home lots. Jobs within commuting distance and a clinic
-//! nearby raise it; an industrial workplace next door lowers it. It scales
+//! nearby raise it, and so does a view of water; an industrial workplace next
+//! door lowers it. It scales
 //! the housing developer's expected proceeds and ranks its sites. Present only
 //! with a `[land_value]` table: without one every lot is worth the scenario
 //! price and sites rank by distance to the town centre, as before.
-use crate::{Nation, Simulation, town::Use};
+use crate::{Nation, Simulation, WorldMap, town::Use};
 use game_core::{
     commands::Sector,
     grid::{Area, Cell},
@@ -35,6 +36,11 @@ pub struct LandValueRules {
     /// An industrial workplace within this distance takes off its penalty.
     pub industry_radius_cells: u32,
     pub industry_ppm: u64,
+    /// Homes this close to a sea, a lake or a river have a view. Zero without.
+    #[serde(default)]
+    pub water_radius_cells: u32,
+    #[serde(default)]
+    pub water_ppm: u64,
 }
 
 /// A home lot's value and what made it.
@@ -44,6 +50,8 @@ pub struct LandValue {
     pub jobs: u32,
     pub clinic: bool,
     pub industry: bool,
+    /// Water nearby adds to the value.
+    pub water: bool,
     /// Millionths of the scenario's price per home.
     pub value_ppm: u64,
 }
@@ -66,7 +74,10 @@ impl LandValueRules {
         if self.jobs_full_ppm > PPM {
             return Err("land_value: jobs_full_ppm must be at most 1,000,000".into());
         }
-        if self.base_ppm + self.jobs_ppm + self.clinic_ppm > 4 * PPM
+        if self.water_radius_cells > 80 || (self.water_radius_cells == 0) != (self.water_ppm == 0) {
+            return Err("land_value: water_radius_cells must be 1 to 80, with water_ppm".into());
+        }
+        if self.base_ppm + self.jobs_ppm + self.clinic_ppm + self.water_ppm > 4 * PPM
             || self.industry_ppm > self.base_ppm
         {
             return Err(
@@ -153,12 +164,12 @@ impl crate::Scenario {
                 ..LandValue::default()
             };
         };
-        r.value(&self.sources(r, i, n, cell, cell), cell)
+        r.value(&self.map, &self.sources(r, i, n, cell, cell), cell)
     }
 }
 
 impl LandValueRules {
-    fn value(&self, s: &Sources, cell: Cell) -> LandValue {
+    fn value(&self, map: &WorldMap, s: &Sources, cell: Cell) -> LandValue {
         let r2 = u64::from(self.jobs_radius_cells).pow(2);
         let weighted: u64 = s
             .jobs
@@ -174,7 +185,9 @@ impl LandValueRules {
             .industry
             .iter()
             .any(|&c| within(c, cell, self.industry_radius_cells));
+        let water = self.water_ppm > 0 && map.water_within(cell, self.water_radius_cells);
         let value_ppm = self.base_ppm
+            + if water { self.water_ppm } else { 0 }
             + self.jobs_ppm * u64::from(jobs).min(s.full) / s.full
             + if clinic { self.clinic_ppm } else { 0 }
             - if industry { self.industry_ppm } else { 0 };
@@ -182,6 +195,7 @@ impl LandValueRules {
             jobs,
             clinic,
             industry,
+            water,
             value_ppm,
         }
     }
@@ -233,7 +247,7 @@ impl crate::Snapshot {
                         self.scenario
                             .sources(r, i, &self.nations[i], area.min(), area.max())
                     });
-                    r.value(s, cell)
+                    r.value(map, s, cell)
                 })
                 .collect(),
         )
@@ -267,7 +281,7 @@ mod tests {
         let n = &sim.nations[0];
         assert!(n.workplaces.len() > 5, "{}", n.workplaces.len());
         for i in 0..4 {
-            let homes = &sim.candidates[i][0];
+            let homes = &sim.candidates[i][2];
             assert_eq!(homes.len(), sim.home_ranks[i].len());
             for &(rank, _, z, x) in homes {
                 let cell = Cell::new(x, z).unwrap();

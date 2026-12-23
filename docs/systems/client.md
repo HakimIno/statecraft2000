@@ -55,15 +55,15 @@ the seconds of [motion](#ambient-life). Several write `tick-NNNN-MMM.png`, one f
 **Demand** shows in the zone tools: a level in the zone's map colour, full at
 five buildings' worth, the projects under way and the developer's state in
 plain words on the tool's card ([ADR 0024](../adr/0024-growth-loop.md)). Waits
-the player can fix, missing land or margin, put an amber mark on the tile. Zoned lots that no road reaches are
-tinted red, and the selected lot is described without ticks or request IDs;
+the player can fix, missing land or margin, put an amber mark on the tile. The dock always shows three
+upright levels: homes, shops and offices, and industry. The selected lot is described without ticks or request IDs;
 captures and logs keep the technical record. A vacant or home-zoned lot also
 shows its [land value](land-value.md), jobs within reach, and any clinic or
 industry nearby.
 
 **Land value map.** V, or the layers button in the dock, tints buildable land by
 home value in eight steps from red to green, with a legend at the rules'
-lowest and highest values. It replaces zone tints; roads, buildings and trees
+lowest and highest values. It replaces the squares of zones; roads, buildings and trees
 stay. The colours are opaque and softened toward the ground, and neighbouring
 rectangles overlap by 5 cm, so no seams show at a distance. Each chunk is valued
 once with `Snapshot::land_value_field` and remeshed only when a new workplace
@@ -90,7 +90,7 @@ under any keyboard layout.
 
 ## Start screen and saves
 
-[The menu](../../apps/client/src/menu.rs) builds games for `term_2000.toml`
+[The menu](../../apps/client/src/menu.rs) builds games for `new_city.toml`
 ([ADR 0020](../adr/0020-game-frame.md#15b--start-screen-speed-saves-and-server-seats)).
 It lists the cities on offer with their opening residents, treasury and town,
 and the three slots. For now that is nation 1 alone
@@ -123,8 +123,8 @@ right. What stays on screen lies along the edges.
 | Top centre | Figures in groups: treasury with last month's result; residents, households without a home and workers without a job; material in stock; health coverage. A click on a group opens its page, another closes it |
 | Top right | The hour, the weather and the degrees in town, and the menu button. A click on the weather opens the choice of both. Below it the selected lot |
 | Bottom left | Pause, speed, and the date over the progress through the term. Above it the goals, which make room for an open page in a low window |
-| Bottom centre | The dock, a row of small buttons: Select, Build, the land value map, and the pages Treasury, Housing, Economy, People, Works, Rivals and Records. Works and Rivals need their scenario tables and Records a live session. An amber dot marks a page that a warning is about |
-| Above the dock | The tray that Build or B opens and closes: roads of three widths, zones and services. A level in each zone tile shows demand. A second click on the tool in hand puts it away |
+| Bottom centre | The dock, a row of small buttons: three levels of demand, Select, Roads, Zones, Services, the land value map, and the pages Treasury, Housing, Economy, People, Works, Rivals and Records. Works and Rivals need their scenario tables and Records a live session. An amber dot marks a page that a warning is about |
+| Above the dock | The tray of the section in hand: roads of three widths, zones, or services. Its button or B opens and closes it. Each zone tile shows its map colour and a level of demand. A second click on the tool in hand puts it away |
 | Beside the tray | A card with the cost, terms and demand of the tool in hand or under the pointer. In a narrow window it lies over the tile instead. While a road is drawn, a label beside the pointer gives length, bridge, time and price, or why the road cannot be |
 | Bottom right | What needs attention. A click on a line opens the page that deals with it |
 
@@ -232,8 +232,8 @@ worked out again, and chunks that come out the same keep what they had.
 **Lots.** A lot beside a road turns to face it and steps back from the tar and from
 other lots, so it may lie some metres off its cell. A house, a pair or a terrace
 stands on a lawn with
-a path to its street and often trees behind it. Other buildings stand on paving. Zone tints show only
-while a map tool is in hand and, like the land value map, follow the squares of the map.
+a path to its street and often trees behind it. Other buildings stand on paving. The squares of [zones](#zones)
+lie as the lots do. The land value map follows the squares of the map.
 
 After solid geometry a full-screen pass fills the uncovered pixels with sky,
 and with muted country below the horizon around the map. Colour fades into the horizon with distance from
@@ -395,7 +395,7 @@ commerce and industry, workplaces built by each, both developers' decisions,
 material made and used, and how many months the stock covers. With trade it
 adds units imported and exported and the other nations' posted prices. The
 material price row and the tool hint use the nation's posted price. Commercial
-zones tint blue and industrial zones purple. Commercial firms use a shopping arcade
+zones are blue, offices purple and industry yellow. Commercial firms use a shopping arcade
 or a market hall, and industrial ones brick works or a steel-clad hall with tanks.
 
 ## Public works
@@ -420,17 +420,51 @@ least 10 people moved between them in a year. Its width and number give how many
 and its colour is that of the nation they left. Arrows need both towns
 in view. The People page sets the relocation grant once it is unlocked.
 
+## Founding a town
+
+A game that begins from open land opens 620 m high over the player's nation, on a promising site, with the clock
+stopped ([ADR 0051](../adr/0051-the-player-founds-the-town.md)). The search is `Plan::Town` in the
+[review](../../apps/client/src/review.rs), answered by the simulation's own
+[survey](founding.md#choosing-a-place):
+
+- The square and its streets lie on the ground under the pointer, red where the town cannot be.
+- A label beside the pointer gives the reason, or how much level land lies around and whether water is near.
+- The card at the bottom says what to do, how many families wait, and has a button that flies to the promising
+  site. Tools, pages, speeds and Space do nothing yet.
+- A click founds the town. The camera flies down in 1.9 s, unless the player moves it, the clock starts and the
+  tray opens on the zones.
+
+[The square](../../apps/client/src/square.rs) is drawn from the snapshot: the hall with a storey for each
+milestone, and trees and benches around it. Until the town is a village the goals card shows the first steps: homes
+for every family, the first shop, 400 residents.
+
+`--found X Z` founds the town at the start of a live capture, before its `--order`s. `--site X Z` shows the search
+with the pointer there.
+
 ## Map tools
 
-In a live session with a `[zoning]` scenario, the dock offers Select, and the tray above it
-a lane, a street, an avenue, Remove road, Zone homes, Zone shops, Zone industry, Unzone and,
-with public works, Clinic and Hospital. With a zone tool active, a left drag
-previews a rectangle and its release submits one governor command; arrows
-still pan and Esc returns to Select. Select, Road, Clinic and Hospital take the road or lot drawn under the
-pointer, and zones take squares of the map. The request list shows each command and its receipt, such as
-`a new road must touch an existing road`. Zones
-draw as translucent tints while a tool is in hand. Roads and zones are remeshed only for
+In a live session with a `[zoning]` scenario, the dock offers Select and three
+[sections](../../apps/client/src/tools.rs). Roads has a lane, a street, an avenue and Remove. Zones has
+Houses, Apartments, Towers, Shops, Offices, Industry and Clear zones; densities and offices only where the
+scenario has them. Services has Clinic and Hospital, with public works. Every tool takes the road or lot
+drawn under the pointer. Arrows still pan and Esc returns to Select. The request list shows each command and its receipt, such as
+`a new road must touch an existing road`. Roads and zones are remeshed only for
 chunks near a change of land use.
+
+### Zones
+
+While a zone is in hand, every lot beside a road shows as a [square](../../apps/client/src/zones.rs) that is
+turned as the building on it will be: a white outline where nothing is planned, the zone's colour where
+something is ([ADR 0049](../adr/0049-zones-beside-roads-and-a-city-from-nothing.md)). Lots beside a road
+that is still being built show too.
+
+| Gesture | What it does |
+| --- | --- |
+| Click | Zones the lots along the same side of the road, up to eight steps each way |
+| Drag | Zones the lots that the frame covers, at most 32 by 32 cells |
+
+The label says how many lots will change, and the lots light up before the button is released. Occupied lots
+and other nations' land are left out. One command goes out for each gesture, and none if nothing changes.
 
 **Drawing roads** ([drafting](../../apps/client/src/drafting.rs),
 [ADR 0039](../adr/0039-roads-of-any-course.md)):
@@ -450,11 +484,12 @@ widening and removal. One that begins or ends on a bridge takes the whole bridge
 becomes a bridge by itself. An order that is given while paused runs one tick, so that it shows.
 
 `--draw street 81,135:73,145` opens a capture with a road being drawn, and `--order` gives an order at
-the start of a live one.
+the start of a live one. Both also take `low`, `medium`, `high`, `shops`, `offices`, `industry` and `clear` with
+two corners.
 
 ## Building models
 
-The [catalog](../../apps/client/src/models.rs) reads our 69
+The [catalog](../../apps/client/src/models.rs) reads our 75
 [models](../../assets/README.md#buildings) once at startup
 ([ADR 0031](../adr/0031-own-building-models.md)). They share 27 textures with the
 roads, lawns and trees. Taller buildings are piled up from a ground

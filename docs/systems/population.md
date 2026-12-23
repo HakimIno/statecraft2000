@@ -45,7 +45,8 @@ has a `[population]` table:
 4. **Transfers.** In nation order, leavers go to the other nation with the
    most vacant jobs, ties to the lower ID. Each nation takes no more than its
    room: vacant homes, limited by vacant jobs for the migrants' adults. The
-   rest leave the map.
+   rest leave the map. With `newcomers`, that many households may also come to look for
+   work, less those already looking, and as many jobless are no reason to leave.
 5. **Moves by living standard.** With a `[migration]` table, households also
    leave for the nation that lives best ([goals and migration](goals.md)).
 6. **Arrivals.** Each nation draws a yearly share of its remaining room from
@@ -66,7 +67,8 @@ equal the opening count plus those flows.
 ## Interaction with housing
 
 With population dynamics, a developer also counts **latent households**:
-vacant jobs divided by the adults in a migrant household, minus vacant homes.
+vacant jobs divided by the adults in a migrant household, plus the `newcomers` that
+would come, minus vacant homes.
 An ageing workforce leaves jobs open, so homes for migrants become profitable.
 A fee low enough to clear the margin lets the nation grow. An unchanged fee
 lets it shrink.

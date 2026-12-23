@@ -79,6 +79,11 @@ pub(crate) struct PopulationRules {
     departure_ppm: u64,
     /// Unemployment above this share of workers pushes households out.
     unemployment_threshold_ppm: u64,
+    /// Households that may look for work at once before more stay away. They
+    /// move into vacant homes although no job waits, so that a town can start
+    /// from nothing. Without any, people only come for jobs.
+    #[serde(default)]
+    newcomers: u32,
     /// Yearly share of the room for households, vacant homes with jobs for
     /// them, that arrives from abroad. Up to twelve times the room: all of it
     /// within a month.
@@ -253,10 +258,17 @@ impl PopulationRules {
         households.min(n.adults() / m.adults).min(by_children)
     }
 
-    /// Households a nation can take: vacant homes and vacant jobs for their adults.
+    /// Households that jobs would draw, and those that come to look for one.
+    fn drawn(&self, n: &Nation) -> u32 {
+        let adults = self.migrant_household.adults;
+        let looking = n.employment().available / adults;
+        n.vacant_jobs() / adults + self.newcomers.saturating_sub(looking)
+    }
+
+    /// Households a nation can take: those that would come, as far as homes
+    /// are vacant.
     pub(crate) fn room(&self, n: &Nation) -> u32 {
-        n.vacant_slots()
-            .min(n.vacant_jobs() / self.migrant_household.adults)
+        n.vacant_slots().min(self.drawn(n))
     }
 
     fn people(&self, households: u32) -> (u32, u32) {
@@ -304,14 +316,15 @@ impl PopulationRules {
         joined.moved_in[MONTHS_PER_YEAR as usize - 1][origin] += people;
     }
 
-    /// Households that vacant jobs would bring if homes existed, beyond vacant homes.
+    /// Households that would come if homes existed, beyond vacant homes.
     pub fn latent_households(&self, n: &Nation) -> u32 {
-        (n.vacant_jobs() / self.migrant_household.adults).saturating_sub(n.vacant_slots())
+        self.drawn(n).saturating_sub(n.vacant_slots())
     }
 
     fn pressure(&self, n: &Nation) -> u32 {
-        let excess = u64::from(n.employment().available)
-            .saturating_sub(u64::from(n.workers) * self.unemployment_threshold_ppm / PPM);
+        let usual = u64::from(n.workers) * self.unemployment_threshold_ppm / PPM;
+        let looking = u64::from(self.newcomers) * u64::from(self.migrant_household.adults);
+        let excess = u64::from(n.employment().available).saturating_sub(usual.max(looking));
         let unemployed = excess * u64::from(n.households) / u64::from(n.workers.max(1));
         n.unmet_households()
             .saturating_add(unemployed.min(u32::MAX.into()) as u32)

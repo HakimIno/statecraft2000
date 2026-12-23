@@ -1,6 +1,6 @@
 //! Land as a governor's view shows it, and where a town can grow this month:
 //! open lots on its streets, and the next side street once those run out.
-use crate::{NationStatic, Patch, Static, cells};
+use crate::{NationStatic, Patch, Static};
 use game_core::{
     grid::{Cell, CellUse},
     road::RoadPath,
@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// that make a square or a street worth a command.
 const SQUARE: u32 = 5;
 const FEWEST_LOTS: usize = 4;
+/// Cells of a street from one lot kept open to the next.
+const GAP: u32 = 9;
 /// Shortest side street, in cells. The longest is four cells longer.
 const SHORTEST: u32 = 5;
 
@@ -29,12 +31,17 @@ pub(crate) struct Land<'a> {
     home: &'a NationStatic,
     rows: &'a [LandRow],
     built: BTreeSet<At>,
+    /// Where the town begins.
+    pub centre: (u64, u64),
 }
 
 impl<'a> Land<'a> {
     pub fn new(rules: &'a Static, view: &'a View, home: &'a NationStatic) -> Self {
         let structures = view.structures.iter().filter(|s| s.owner == home.id);
+        let founded = view.nations.iter().find(|n| n.id == home.id);
+        let founded = founded.and_then(|n| n.town).map(Cell::coordinates);
         Self {
+            centre: founded.map_or(home.centre, |(x, z)| (x.into(), z.into())),
             rules,
             home,
             rows: &view.land,
@@ -65,13 +72,13 @@ impl<'a> Land<'a> {
         self.at(cell).is_paved()
     }
 
-    /// The nation may build here and nothing stands or is paved here yet.
+    /// The nation may build here and nothing stands or is laid out here yet.
     fn free(&self, cell: Cell) -> bool {
         let land = self.rules.places.map().land(cell);
         let town = self.rules.places.town(self.home.id);
         land.owner == self.home.id
             && land.buildable
-            && !self.paved(cell)
+            && !self.at(cell).is_public()
             && !self.built.contains(&key(cell))
             && town.is_none_or(|t| t.at(cell).is_none())
     }
@@ -94,20 +101,28 @@ impl<'a> Land<'a> {
         cells.into_iter().filter_map(|(z, x)| Cell::new(x, z))
     }
 
+    /// A lot kept open beside every ninth cell of a street, so that a side
+    /// street can still leave once the others are built on.
+    fn kept_open(&self, lot: Cell) -> bool {
+        let mut streets = lot.neighbours().filter(|&c| self.paved(c));
+        streets.any(|c| {
+            let (x, z) = c.coordinates();
+            (x + z) % GAP == 0
+        })
+    }
+
     /// Land to zone, nearest the centre first: a block grid's empty blocks, or
-    /// squares nobody has zoned yet with enough free lots on a street.
+    /// squares with enough lots on a street that nobody has zoned yet.
     pub fn open(&self) -> Vec<Patch> {
-        let unzoned = |p: &Patch| {
-            cells(p.min, p.max).all(|c| self.paved(c) || self.at(c) == CellUse::Unzoned)
-        };
+        let unzoned = |c: Cell| self.at(c) == CellUse::Unzoned;
         if !self.home.blocks.is_empty() {
-            let blocks = self.home.blocks.iter().filter(|b| unzoned(b));
-            let empty = blocks.filter(|b| b.lots.iter().all(|&c| self.free(c)));
+            let blocks = self.home.blocks.iter();
+            let empty = blocks.filter(|b| b.lots.iter().all(|&c| self.free(c) && unzoned(c)));
             return empty.cloned().collect();
         }
         let mut squares: BTreeMap<At, BTreeSet<At>> = BTreeMap::new();
         for c in self.streets().flat_map(Cell::neighbours) {
-            if self.free(c) {
+            if self.free(c) && unzoned(c) && !self.kept_open(c) {
                 let (z, x) = key(c);
                 let lots = squares.entry((z / SQUARE, x / SQUARE)).or_default();
                 lots.insert((z, x));
@@ -123,14 +138,8 @@ impl<'a> Land<'a> {
                     lots: lots.iter().filter_map(|&(z, x)| Cell::new(x, z)).collect(),
                 })
             })
-            // One command zones the whole square, so all of it must be owned.
-            .filter(|p| {
-                let land = |c| self.rules.places.map().land(c);
-                cells(p.min, p.max).all(|c| land(c).owner == self.home.id && land(c).buildable)
-            })
-            .filter(unzoned)
             .collect();
-        out.sort_by_key(|p| p.distance(self.home.centre));
+        out.sort_by_key(|p| p.distance(self.centre));
         out
     }
 
@@ -144,7 +153,7 @@ impl<'a> Land<'a> {
             .streets()
             .flat_map(|from| (0..4).filter_map(move |d| SideStreet::new(from, d)))
             .filter(|s| s.cell(1, 0).is_some_and(|c| self.free(c)))
-            .map(|s| (s.distance(self.home.centre), s))
+            .map(|s| (s.distance(self.centre), s))
             .collect();
         offers.sort_unstable();
         offers

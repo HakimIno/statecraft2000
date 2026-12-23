@@ -1,10 +1,13 @@
-//! Roads and residential zones: the only part of the map a command can change.
+//! Roads and zones: the only part of the map a command can change.
 //! Chunks are shared between snapshots and copied only when a command writes.
-use crate::{Land, Nation, Simulation, WorldMap, economy::AdministrationPayment, town::Town};
+use crate::{
+    Land, Nation, Simulation, Unlock, WorldMap, economy::AdministrationPayment, town::Town,
+};
 use game_core::{
     NationId, Tick,
     commands::{Fact, Rejection, RequestId, Zone},
-    grid::{Area, CELLS_PER_CHUNK, CELLS_PER_SIDE, Cell, CellUse},
+    grid::{CELLS_PER_CHUNK, CELLS_PER_SIDE, Cell, CellUse, Density},
+    lots::Lots,
     road::{RoadKind, RoadPath},
     view::{LandRow, LandRun},
 };
@@ -16,7 +19,6 @@ use std::{
 
 /// Bound the work of one command.
 pub const MAX_ROAD_CELLS: u64 = RoadPath::LONGEST as u64;
-pub const MAX_ZONE_CELLS: u64 = 4096;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LandChunk([CellUse; CELLS_PER_CHUNK]);
@@ -108,7 +110,7 @@ impl LandUse {
 pub(crate) struct ZoningRules {
     /// Per new road cell, from the treasury to administration.
     pub road_cell_minor: u64,
-    /// Per zoning command.
+    /// Per zoning command. Zero makes zoning free.
     pub zone_minor: u64,
     /// The developer's allowance on every zoned parcel.
     pub risk_minor: u64,
@@ -120,7 +122,7 @@ pub(crate) struct ZoningRules {
     industrial: Vec<OpeningZone>,
     #[serde(skip)]
     pub opening: LandUse,
-    /// Each nation's town centre, for ranking parcels.
+    /// The centre of each opening town, for ranking parcels.
     #[serde(skip)]
     centres: [(u64, u64); 4],
 }
@@ -137,18 +139,25 @@ struct OpeningZone {
 /// centre, then row-major. The first field is zero for other zones.
 pub(crate) type Candidate = (u64, u64, u32, u32);
 
-/// Candidate sets per nation: residential, commercial, industrial.
-pub(crate) type Candidates = [[BTreeSet<Candidate>; 3]; 4];
+/// How many sets of lots there are, homes of every density first.
+const ZONES: usize = HOMES + 3;
+const HOMES: usize = Density::ALL.len();
 
-/// The candidate set a zoned cell belongs to.
-pub(crate) fn zone_index(kind: CellUse) -> Option<usize> {
+/// Lots that developers may use, per nation and zone.
+pub(crate) type Candidates = [[BTreeSet<Candidate>; ZONES]; 4];
+
+/// The set that a zoned cell belongs to.
+fn zone_index(kind: CellUse) -> Option<usize> {
     match kind {
-        CellUse::Residential => Some(0),
-        CellUse::Commercial => Some(1),
-        CellUse::Industrial => Some(2),
-        CellUse::Unzoned | CellUse::Road(_) | CellUse::RoadWorks(_) | CellUse::Widening { .. } => {
-            None
-        }
+        CellUse::Residential(density) => Some(density as usize),
+        CellUse::Commercial => Some(HOMES),
+        CellUse::Offices => Some(HOMES + 1),
+        CellUse::Industrial => Some(HOMES + 2),
+        CellUse::Unzoned
+        | CellUse::Square
+        | CellUse::Road(_)
+        | CellUse::RoadWorks(_)
+        | CellUse::Widening { .. } => None,
     }
 }
 
@@ -173,15 +182,18 @@ impl ZoningRules {
         nations: &[Nation; 4],
         map: &WorldMap,
         towns: &[Town; 4],
+        founded_later: bool,
     ) -> Result<(), String> {
-        if self.road_cell_minor == 0 || self.zone_minor == 0 {
-            return Err("zoning: road_cell_minor and zone_minor must be positive".into());
+        if self.road_cell_minor == 0 {
+            return Err("zoning: road_cell_minor must be positive".into());
         }
         self.road_cell_minor
             .checked_mul(MAX_ROAD_CELLS)
             .ok_or("zoning: road cost overflow")?;
-        if towns.iter().any(Town::is_empty) {
-            return Err("zoning requires a [town] with structures for every nation".into());
+        if !founded_later && towns.iter().any(Town::is_empty) {
+            return Err(
+                "zoning requires [founding], or a [town] with structures for every nation".into(),
+            );
         }
         let mut opening = LandUse::default();
         for (i, town) in towns.iter().enumerate() {
@@ -198,7 +210,12 @@ impl ZoningRules {
             self.centres[i] = town.centre();
         }
         for (name, zones, kind) in [
-            ("residential", &self.residential, CellUse::Residential),
+            // Homes of any size, as the land calls for.
+            (
+                "residential",
+                &self.residential,
+                CellUse::Residential(Density::High),
+            ),
             ("commercial", &self.commercial, CellUse::Commercial),
             ("industrial", &self.industrial, CellUse::Industrial),
         ] {
@@ -229,8 +246,10 @@ impl ZoningRules {
         Ok(())
     }
 
-    pub fn key(&self, i: usize, cell: Cell) -> (u64, u32, u32) {
-        let (cx, cz) = self.centres[i];
+    /// Nearest first to the town of nation slot `i`, which is `n`.
+    fn key(&self, i: usize, n: &Nation, cell: Cell) -> (u64, u32, u32) {
+        let founded = n.founded.map(|f| f.at.coordinates());
+        let (cx, cz) = founded.map_or(self.centres[i], |(x, z)| (x.into(), z.into()));
         let (x, z) = cell.coordinates();
         let d = u64::from(x).abs_diff(cx).pow(2) + u64::from(z).abs_diff(cz).pow(2);
         (d, z, x)
@@ -282,12 +301,14 @@ impl Simulation {
             && self.scenario.towns[i].at(cell).is_none()
             && n.vacant(cell)
             && self.land_use.reachable(map, cell);
-        let (d, z, x) = rules.key(i, cell);
+        let (d, z, x) = rules.key(i, n, cell);
         // A home lot's rank moves with its value, so drop the rank it held.
         if let Some(old) = self.home_ranks[i].remove(&(x, z)) {
-            self.candidates[i][0].remove(&(old, d, z, x));
+            for homes in &mut self.candidates[i][..HOMES] {
+                homes.remove(&(old, d, z, x));
+            }
         }
-        let rank = if eligible && zone == Some(0) {
+        let rank = if eligible && zone < Some(HOMES) {
             let rank = u64::MAX - self.scenario.land_value(i, n, cell).value_ppm;
             self.home_ranks[i].insert((x, z), rank);
             rank
@@ -295,16 +316,16 @@ impl Simulation {
             0
         };
         for (k, set) in self.candidates[i].iter_mut().enumerate() {
-            let key = (if k == 0 { rank } else { 0 }, d, z, x);
+            let key = (rank, d, z, x);
             if eligible && zone == Some(k) {
                 set.insert(key);
-            } else if k > 0 {
-                set.remove(&key);
+            } else if k >= HOMES {
+                set.remove(&(0, d, z, x));
             }
         }
     }
 
-    /// The developer's best parcel in a zone under zoning.
+    /// The developer's best lot in a zone.
     pub(super) fn first_candidate(&self, i: usize, kind: CellUse) -> Option<Cell> {
         let k = zone_index(kind)?;
         self.candidates[i][k]
@@ -312,12 +333,13 @@ impl Simulation {
             .map(|&(_, _, z, x)| Cell::new(x, z).expect("indexed cell"))
     }
 
+    /// All lots or none. Roads and the town square among them stay as they are.
     pub(super) fn set_zone(
         &mut self,
         tick: Tick,
         id: RequestId,
         nation: NationId,
-        area: Area,
+        lots: Lots,
         zone: Zone,
     ) -> Result<(), Rejection> {
         let i = self.governor_slot(id.actor, nation)?;
@@ -326,54 +348,46 @@ impl Simulation {
             .zoning
             .as_ref()
             .ok_or(Rejection::Unauthorized)?;
-        if area.cells_len() > MAX_ZONE_CELLS {
-            return Err(Rejection::InvalidArea);
+        let locked = |what| !self.scenario.unlocked(&self.nations[i], what);
+        if Unlock::of(zone).is_some_and(locked) {
+            return Err(Rejection::Locked);
         }
-        let target = match zone {
-            Zone::Unzoned => CellUse::Unzoned,
-            Zone::Residential => CellUse::Residential,
-            Zone::Commercial => CellUse::Commercial,
-            Zone::Industrial => CellUse::Industrial,
+        let target = CellUse::from(zone);
+        let own = Land {
+            owner: nation,
+            buildable: true,
         };
-        let map = &self.scenario.map;
-        let mut changed = 0_u32;
-        for cell in area.cells() {
-            if map.land(cell)
-                != (Land {
-                    owner: nation,
-                    buildable: true,
-                })
-            {
-                return Err(Rejection::NoEligibleSite);
-            }
-            let now = self.land_use.at(cell);
-            if !now.is_paved() && now != target {
-                changed += 1;
-            }
+        if lots.cells().any(|c| self.scenario.map.land(c) != own) {
+            return Err(Rejection::NoEligibleSite);
         }
-        if changed == 0 {
+        let now = |cell| self.land_use.at(cell);
+        let differs = |&c: &Cell| !now(c).is_public() && now(c) != target;
+        let changed: Vec<Cell> = lots.cells().filter(differs).collect();
+        if changed.is_empty() {
             return Err(Rejection::Unchanged);
         }
         let amount_minor = rules.zone_minor;
         let payment = AdministrationPayment::plan(&self.nations[i], amount_minor)?;
 
         payment.commit(&mut Arc::make_mut(&mut self.nations)[i]);
-        for cell in area.cells() {
-            if !self.land_use.at(cell).is_paved() {
-                self.land_use.set(cell, target);
-                self.refresh_candidate(cell);
-            }
+        for &cell in &changed {
+            self.land_use.set(cell, target);
+            self.refresh_candidate(cell);
         }
-        self.emit(tick, id, nation, Fact::AdministrationPaid { amount_minor });
+        if amount_minor > 0 {
+            self.emit(tick, id, nation, Fact::AdministrationPaid { amount_minor });
+        }
+        let [min, max] = lots.bounds();
+        let cells = changed.len() as u32;
         self.emit(
             tick,
             id,
             nation,
             Fact::ZoneChanged {
-                min: area.min(),
-                max: area.max(),
+                min,
+                max,
                 zone,
-                cells: changed,
+                cells,
             },
         );
         Ok(())

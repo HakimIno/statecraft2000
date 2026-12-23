@@ -33,6 +33,7 @@ pub struct Relief {
     water: Vec<i16>,
     ground: Vec<Ground>,
     owners: Vec<u8>,
+    shore: Vec<u8>,
 }
 
 impl Relief {
@@ -73,12 +74,14 @@ impl Relief {
                     },
                 )
             })
-            .collect::<Option<_>>()?;
+            .collect::<Option<Vec<Ground>>>()?;
+        let shore = shore(&ground, cells);
         Some(Self {
             heights,
             water,
             ground,
             owners,
+            shore,
         })
     }
 
@@ -109,10 +112,51 @@ impl Relief {
         self.owners[Self::index(cell)]
     }
 
+    /// How far every cell lies from water, row by row, in thirds of a cell and
+    /// no more than 255.
+    pub(crate) fn shore(&self) -> &[u8] {
+        &self.shore
+    }
+
     fn index(cell: Cell) -> usize {
         let (x, z) = cell.coordinates();
         z as usize * CELLS_PER_SIDE as usize + x as usize
     }
+}
+
+/// Distances to the nearest water by a sweep down the map and one back up: 3 for
+/// a step to the side and 4 for a slanting one, which is right to a twelfth.
+fn shore(ground: &[Ground], side: usize) -> Vec<u8> {
+    let dry = |g: &Ground| if *g == Ground::Water { 0 } else { u8::MAX };
+    let mut far: Vec<u8> = ground.iter().map(dry).collect();
+    let last = side - 1;
+    for i in 0..far.len() {
+        let (x, z) = (i % side, i / side);
+        for (there, k, step) in [
+            (x > 0, 1, 3),
+            (z > 0, side, 3),
+            (z > 0 && x > 0, side + 1, 4),
+            (z > 0 && x < last, side - 1, 4),
+        ] {
+            if there {
+                far[i] = far[i].min(far[i - k].saturating_add(step));
+            }
+        }
+    }
+    for i in (0..far.len()).rev() {
+        let (x, z) = (i % side, i / side);
+        for (there, k, step) in [
+            (x < last, 1, 3),
+            (z < last, side, 3),
+            (z < last && x < last, side + 1, 4),
+            (z < last && x > 0, side - 1, 4),
+        ] {
+            if there {
+                far[i] = far[i].min(far[i + k].saturating_add(step));
+            }
+        }
+    }
+    far
 }
 
 #[cfg(test)]

@@ -270,6 +270,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Fact::WorksCompleted { work, .. } => {
                     format!("Nation {} completed {work:?}", event.nation.get())
                 }
+                Fact::TownFounded { at } => format!(
+                    "Nation {} founded its town at {:?}",
+                    event.nation.get(),
+                    at.coordinates()
+                ),
                 Fact::RoadBuilt { path, cells } => {
                     let [a, b] = path.ends().map(game_core::grid::Cell::coordinates);
                     format!(

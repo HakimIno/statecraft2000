@@ -3,7 +3,7 @@
 use game_core::{
     NationId,
     commands::{Fact, Rejection, Sector},
-    grid::CellUse,
+    grid::{CellUse, Density},
 };
 use simulation::{DeveloperDecision, GRID_SCENARIO, Simulation};
 use std::collections::BTreeSet;
@@ -30,7 +30,7 @@ fn the_developer_starts_up_to_its_limit_on_distinct_zoned_lots() {
     assert_eq!(cells.len(), 4);
     for p in &n.projects {
         let parcel = s.world_view().parcel(p.cell);
-        assert_eq!(parcel.planned, CellUse::Residential);
+        assert_eq!(parcel.planned, CellUse::Residential(Density::High));
         assert!(parcel.reachable);
     }
     assert!(n.employment().construction >= 4 * 12);

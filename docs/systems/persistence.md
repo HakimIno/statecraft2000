@@ -24,7 +24,9 @@ submits a gameplay command or emits a gameplay event.
   relocation grant and a year of moves between nations
   ([ADR 0027](../adr/0027-goals-and-rivals.md)). Ruleset 4 marks homes sized
   by land value and drawn towns ([ADR 0029](../adr/0029-drawn-towns.md)); the
-  file format is the same. Older saves are refused.
+  file format is the same. Ruleset 5 has roads of any course and works that queue
+  ([ADR 0039](../adr/0039-roads-of-any-course.md)), and ruleset 6 zones by density, laid out lot by
+  lot ([ADR 0049](../adr/0049-zones-beside-roads-and-a-city-from-nothing.md)). Older saves are refused.
 
 ## Restoring
 

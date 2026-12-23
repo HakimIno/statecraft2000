@@ -132,8 +132,10 @@ pub fn warnings(n: &NationView, all: &[NationView], tick: Tick, crisis_limit: u3
             }
         }
     }
+    // Before the first home, the first steps of a new town say what to do.
+    let begun = n.housing_slots > 0;
     let unmet = n.households.saturating_sub(n.housing_slots);
-    if unmet > 0 {
+    if begun && unmet > 0 {
         let reason = match p.developer {
             Some(DeveloperView::Wait(r)) => Some(r),
             _ => None,
@@ -152,7 +154,7 @@ pub fn warnings(n: &NationView, all: &[NationView], tick: Tick, crisis_limit: u3
         }
     }
     let without_land = Some(DeveloperView::Wait(Rejection::NoEligibleSite));
-    if p.business.is_some_and(|b| b.contains(&without_land)) {
+    if begun && p.business.is_some_and(|b| b.contains(&without_land)) {
         out.push(Warning::FirmsWithoutLand);
     }
     out.extend(leaving(n, all));
@@ -201,6 +203,17 @@ mod tests {
         public.private = None;
         public.budget.as_mut().unwrap().crisis_months = 3;
         assert_eq!(warnings(&public, &[], tick(300), 12), []);
+    }
+
+    #[test]
+    fn a_town_without_a_home_is_told_by_its_first_steps_alone() {
+        let mut n = view();
+        let p = n.private.as_mut().unwrap();
+        p.developer = Some(DeveloperView::Wait(Rejection::NoEligibleSite));
+        n.housing_slots = 1;
+        assert_eq!(warnings(&n, &[], tick(300), 12).len(), 1);
+        n.housing_slots = 0;
+        assert_eq!(warnings(&n, &[], tick(300), 12), []);
     }
 
     #[test]

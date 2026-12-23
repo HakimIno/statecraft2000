@@ -107,8 +107,13 @@ mountains that the rules respect. Also awaiting review.
 Governors now draw [roads of any course](adr/0039-roads-of-any-course.md) in three widths,
 see what they cost before they order them, widen and remove them, and queue up to eight
 orders. A road over up to 192 m of water becomes a [bridge](adr/0040-bridges.md). AI governors
-build no bridges yet. Views are at protocol 13 and saves at ruleset 5. Also awaiting
-review.
+build no bridges yet. Also awaiting review.
+The game now [starts from open land](adr/0049-zones-beside-roads-and-a-city-from-nothing.md) in
+`new_city.toml`. The player [chooses where the town begins](adr/0051-the-player-founds-the-town.md): a square with a
+town hall, whose first streets the player extends for 40 families. Nothing grows until zones are
+painted by density on the lots beside a road. Residents open apartments, offices and towers.
+`term_2000.toml` keeps its towns for tests and measurements. Views are at protocol 14 and saves at
+ruleset 6. Also awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

@@ -10,13 +10,19 @@ use crate::{
     models::{CATALOG, Catalog, Country, Item, Model, Part, Pose, Use},
     plants::Plant,
     roads::{Hop, Local, Patch, Plot, Shape, Span},
+    square::Square,
     terrain,
     traffic::{Driven, Slot},
     woods::Lot,
 };
 use game_core::{
     Tick,
-    grid::{Area, CELL_METRES, CELLS_PER_CHUNK, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, WorldPosition},
+    commands::Zone,
+    grid::{
+        Area, CELL_METRES, CELLS_PER_CHUNK, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse,
+        WorldPosition,
+    },
+    lots::Lots,
 };
 use simulation::{Snapshot, Structure, StructureState};
 use std::{ops::Range, sync::Arc};
@@ -90,16 +96,24 @@ pub enum VisualKey {
     Clinic,
     /// A workplace industry built.
     Factory,
-    /// Translucent tint over residential zones.
-    Residential,
-    Commercial,
-    Industrial,
-    /// Translucent tint over zoned lots that no road reaches.
-    NoRoad,
+    /// The square of a lot beside a road, in the colour of its zone. It is lit
+    /// where a zone tool would paint it.
+    Lot {
+        zone: Zone,
+        lit: bool,
+    },
     /// Land value map band, from 0, the poorest, to `VALUE_BANDS - 1`.
     LandValue(u8),
-    /// The rectangle a map tool would change.
+    /// The lot that a building would take.
     Preview,
+    /// Ground of a town that would be founded here: its square, or a street.
+    /// Red where it cannot be.
+    TownSite {
+        street: bool,
+        fits: bool,
+    },
+    /// The rectangle of a drag that paints zones.
+    Marquee,
     /// The paint of [traffic](crate::traffic). Vehicles are not instances of
     /// the scene: the renderer finds where they are for each frame.
     Vehicle,
@@ -399,7 +413,7 @@ impl ViewParams {
     }
 }
 
-const LOT: f32 = CELL_METRES as f32;
+pub const LOT: f32 = CELL_METRES as f32;
 const FOOTPRINT_HALF: f32 = 7.0;
 const FLOOR_HEIGHT: f32 = 3.0;
 const SLAB: f32 = 0.6;
@@ -458,7 +472,7 @@ pub struct Walker {
     pub spacing: u8,
 }
 
-fn cell_origin(cell: Cell) -> (f32, f32) {
+pub fn cell_origin(cell: Cell) -> (f32, f32) {
     let (x, z) = cell.origin().centimetres();
     (x as f32 / 100.0, z as f32 / 100.0)
 }
@@ -714,7 +728,12 @@ pub fn building(
 
 /// The lowest and highest ground under a lot.
 pub fn relief(plot: Plot) -> (f32, f32) {
-    let step = |i: usize| (i as f32 - 2.0) * 0.24 * LOT;
+    relief_within(plot, 0.48 * LOT)
+}
+
+/// The lowest and highest ground up to `half` metres from the middle.
+pub fn relief_within(plot: Plot, half: f32) -> (f32, f32) {
+    let step = |i: usize| (i as f32 / 2.0 - 1.0) * half;
     let points = (0..25).map(|i| plot.place([step(i % 5), step(i / 5)]));
     points
         .map(|[x, z]| terrain::height(x, z))
@@ -731,7 +750,9 @@ pub fn settle(parts: &mut [Instance], plot: Plot) -> f32 {
     high
 }
 
-fn lift(parts: &mut [Instance], low: f32, high: f32) {
+/// Raise the parts from the ground at zero to `high`, and fill the slope below
+/// them down to `low`.
+pub fn lift(parts: &mut [Instance], low: f32, high: f32) {
     for part in parts {
         part.center[1] += high;
         let model = matches!(
@@ -1015,6 +1036,8 @@ pub struct Inputs {
     beside: Vec<Cell>,
     /// The large buildings.
     sites: Arc<[buildings::Placed]>,
+    /// The town squares that reach into it.
+    squares: Vec<Square>,
 }
 
 impl Inputs {
@@ -1050,12 +1073,16 @@ impl Inputs {
     /// For [`Piece::streets`], besides the place.
     fn same_streets(&self, other: &Self) -> bool {
         let bustle = |i: &Self| crate::city::bustle(i.standing.len());
-        self.zones == other.zones && self.value == other.value && bustle(self) == bustle(other)
+        self.zones == other.zones
+            && self.value == other.value
+            && bustle(self) == bustle(other)
+            // A square goes when something stands on its lot.
+            && (!self.zones || self.standing.len() == other.standing.len())
     }
 
     /// For [`Piece::buildings`], besides the place.
     fn same_buildings(&self, other: &Self) -> bool {
-        self.standing == other.standing
+        self.standing == other.standing && self.squares == other.squares
     }
 
     /// For [`Piece::open`] and the woods, besides the place. Lots do not care
@@ -1106,6 +1133,9 @@ fn piece(
     let buildings = buildings.unwrap_or_else(|| {
         let mut out = Drawing::default();
         structures(snapshot.tick(), roads, catalog, &made_from, &mut out);
+        for square in &made_from.squares {
+            square.draw(&mut out, catalog, made_from.view);
+        }
         out
     });
     let trees = made_from.view.trees;
@@ -1156,10 +1186,10 @@ fn ground(snapshot: &Snapshot, land: &mut LandCache, made_from: &Inputs) -> Draw
             .to_vec(),
         ..Drawing::default()
     };
-    let zones = made_from.zones;
-    let plan = land.plan(snapshot, index);
-    let shown = plan.iter().filter(|i| zones || i.layer == Layer::Opaque);
-    out.instances.extend(shown);
+    if made_from.zones {
+        let squares = crate::zones::squares(snapshot, &land.roads, index);
+        out.instances.extend(squares);
+    }
     out.instances.extend(made_from.value.iter().flatten());
     if detail == Detail::Near {
         let country = |cell| Country::of(snapshot.map().land(cell).owner);
@@ -1210,6 +1240,7 @@ pub fn gather(
                 near.filter(|&c| world.parcel(c).occupant.is_some())
                     .collect()
             },
+            squares: Square::of(snapshot, chunk),
             standing: world
                 .structures_in_chunk(chunk)
                 .map(|s| (s, floors_shown(tick, &s)))
@@ -1344,15 +1375,41 @@ pub fn build_with(
 /// What a map tool is about to change, as the map shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shown {
-    Area(Area),
+    /// Lots that are painted, and the rectangle of the drag around them.
+    Zone {
+        zone: Zone,
+        lots: Option<Lots>,
+        frame: Option<Area>,
+    },
+    /// One lot, as it lies beside its road.
+    Site(Cell),
     Road(Vec<(Cell, crate::roads::Class)>),
+    /// The square and the streets of a town, and whether it can be there.
+    Town {
+        cells: Vec<(Cell, CellUse)>,
+        fits: bool,
+    },
 }
 
-/// Outline and tint the cells a map tool is about to change. A single lot shows
-/// as it lies beside its road.
+/// Show on the ground what a map tool is about to change.
 pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, plan: &Shown) {
-    let area = match plan {
-        Shown::Area(area) => *area,
+    let frame = match plan {
+        Shown::Site(cell) => {
+            let square = crate::zones::square(roads, *cell, VisualKey::Preview);
+            scene.instances.push(square);
+            return;
+        }
+        Shown::Zone { zone, lots, frame } => {
+            let key = VisualKey::Lot {
+                zone: *zone,
+                lit: true,
+            };
+            let lots = lots.iter().flat_map(Lots::cells);
+            let squares = lots.map(|cell| crate::zones::square(roads, cell, key));
+            scene.instances.extend(squares);
+            let Some(frame) = frame else { return };
+            *frame
+        }
         Shown::Road(marks) => {
             let (patches, spans, shapes) = roads.planned(marks);
             let first = scene.shapes.len() as u32;
@@ -1367,10 +1424,23 @@ pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, plan: &Shown) {
             scene.shapes.extend(shapes);
             return;
         }
+        Shown::Town { cells, fits } => {
+            let squares = cells.iter().map(|&(cell, planned)| {
+                let (x, z) = cell_origin(cell);
+                let key = VisualKey::TownSite {
+                    street: planned != CellUse::Square,
+                    fits: *fits,
+                };
+                // Over the zones, and under nothing else.
+                let (low, high) = ([x, 0.07, z], [x + LOT, 0.09, z + LOT]);
+                boxed(low, high, key, Layer::Overlay)
+            });
+            scene.instances.extend(squares);
+            return;
+        }
     };
-    let start = scene.instances.len();
-    let (x0, z0) = cell_origin(area.min());
-    let (x1, z1) = cell_origin(area.max());
+    let (x0, z0) = cell_origin(frame.min());
+    let (x1, z1) = cell_origin(frame.max());
     // Each draped rectangle fits the small corner of the shared grid.
     let span = LOT * 3.0;
     let mut z = z0;
@@ -1380,19 +1450,12 @@ pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, plan: &Shown) {
             scene.instances.push(boxed(
                 [x, 0.07, z],
                 [(x + span).min(x1 + LOT), 0.09, (z + span).min(z1 + LOT)],
-                VisualKey::Preview,
+                VisualKey::Marquee,
                 Layer::Overlay,
             ));
             x += span;
         }
         z += span;
-    }
-    if area.min() == area.max()
-        && let Some(plot) = roads.plot(area.min())
-    {
-        let patch = &mut scene.instances[start];
-        (patch.center[0], patch.center[2]) = (plot.at[0], plot.at[1]);
-        patch.turn = plot.turn;
     }
 }
 
@@ -1648,10 +1711,15 @@ mod tests {
     }
 
     #[test]
-    fn preview_tiles_a_long_road_without_exceeding_the_mesh() {
+    fn the_rectangle_of_a_drag_is_laid_out_in_parts_that_fit_the_mesh() {
         let mut scene = Scene::of(vec![], vec![]);
         let area = Area::new(Cell::new(5, 30).unwrap(), Cell::new(205, 30).unwrap()).unwrap();
-        preview(&mut scene, &Default::default(), &Shown::Area(area));
+        let drag = Shown::Zone {
+            zone: Zone::Commercial,
+            lots: None,
+            frame: Some(area),
+        };
+        preview(&mut scene, &Default::default(), &drag);
         let mut next = 5.0 * LOT;
         for patch in scene.instances {
             let b = Aabb::of(&patch);
@@ -1785,15 +1853,7 @@ mod tests {
         let count = |scene: &Scene, f: fn(VisualKey) -> bool| {
             scene.instances.iter().filter(|i| f(i.key)).count()
         };
-        let zone = |k| {
-            matches!(
-                k,
-                VisualKey::Residential
-                    | VisualKey::Commercial
-                    | VisualKey::Industrial
-                    | VisualKey::NoRoad
-            )
-        };
+        let zone = |k| matches!(k, VisualKey::Lot { .. });
         let value = |k| matches!(k, VisualKey::LandValue(_));
         // Zones show only while the player plans.
         let plain = build(&snapshot, &mut cache, &params, None);
@@ -2016,8 +2076,7 @@ mod tests {
                 1,
                 Command::SetZone {
                     nation,
-                    min: cell(60, 110),
-                    max: cell(68, 113),
+                    lots: Lots::between(cell(60, 110), cell(68, 113)).unwrap(),
                     zone: Zone::Industrial,
                 },
             ),

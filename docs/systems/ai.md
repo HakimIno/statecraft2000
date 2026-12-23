@@ -9,9 +9,9 @@ Rule-based governors for nations without a player
 | Ownership | The `ai` package owns no simulation state. A `Driver` holds the seats it governs and a count of admission refusals. `Driver::release` gives a seat to a player. |
 | Reads | `Static`, built from a snapshot's static parts: the map, opening land use and town, rule bounds, the milestones that unlock things and the scenario material price. Each month, `Snapshot::view_for(governor)`, the same `View` a remote governor receives. |
 | Writes | None. It returns `Command`s that the driver submits through `Simulation::submit` under the governor's actor, for the next tick. |
-| Commands | `Borrow`, `Repay`, `SetTaxRate` (income only), `SetPermitFee`, `SetZone`, `BuildRoad`, `SetRelocationGrant` and `BuildService`. They are validated like a player's and kept in history, so checkpoints replay them without the AI. |
+| Commands | `Borrow`, `Repay`, `SetTaxRate` (income only), `SetPermitFee`, `SetZone`, `BuildRoad`, `SetRelocationGrant`, `BuildService` and `FoundTown`. They are validated like a player's and kept in history, so checkpoints replay them without the AI. |
 | Events | None of its own. Its commands emit the usual facts and receipts. |
-| Cadence | After each step that closes a budget month, seats decide in nation order. |
+| Cadence | A seat without a [town](founding.md) founds one before the next step. After each step that closes a budget month, seats decide in nation order. |
 | Invariants | Stateless: the same static data and view give the same commands. Only the governor's own view carries a private section, so another actor's view yields nothing. |
 | Failure | A refused submission is counted and skipped. A rejected command has its receipt like any other. A nation whose term ended decides nothing. |
 
@@ -32,7 +32,10 @@ one command a month:
 4. **Zoning:** for each developer waiting `NoEligibleSite`, zone the open patch
    nearest the centre for its use. The order is housing, commerce, then
    industry. In a [drawn town](world.md#opening-city) a patch is a 5 × 5 square
-   that nobody has zoned, with at least four free lots on a street. In a block
+   with at least four free lots on a street that nobody has zoned. The order names
+   only those lots, and one beside every ninth street cell stays open for a side street.
+   Where homes have densities, it zones towers near the centre, apartments around them and houses
+   beyond, and offices for commerce near the centre, as far as milestones allow. In a block
    grid it is an empty block, which gap roads already surround.
 5. **Relocation grant**, once unlocked: up 1,000 with more than twelve months
    of cover and no deficit, back to its minimum below three months.
@@ -65,6 +68,9 @@ The example prints a yearly report of a term with four AI nations. In live
 play nations 2–4 are AI governed, in the played session and in its baseline.
 `--spectate` adds nation 1 and `--no-ai` removes them all.
 
+With `new_city.toml` all four nations found a town, grow from 120 residents to between 11,100 and 12,300, and
+end between 66 and 72 points, with no order refused. The slowest monthly decision took 8.7 ms.
+
 With `term_2000.toml` all four nations finish the term with no crisis. They
 reach Town in 2004 or 2005 and City between 2010 and 2012, build two or three
 clinics and then a hospital, and pay the full grant by the end. Nation 1 ends
@@ -91,6 +97,7 @@ that each rule fires and holds:
 - four AI nations finish, build on land they zoned, still complete homes in the
   last two years, keep more than half their residents covered, add streets
   that never double up, and build taller near the centre than at the edges
+- four AI nations each found a town and raise a city, none far behind, with every kind of zone in use
 - two seeded runs match exactly
 - an ungoverned nation loses people to its rivals and ranks last
 - a mid-term checkpoint resumed with fresh drivers reaches the same end

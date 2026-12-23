@@ -22,6 +22,7 @@ struct Definition {
     permit_fee: Option<PermitRules>,
     housing: Option<HousingRules>,
     town: Option<TownRules>,
+    founding: Option<crate::FoundingRules>,
     population: Option<PopulationRules>,
     zoning: Option<ZoningRules>,
     budget: Option<BudgetRules>,
@@ -32,6 +33,7 @@ struct Definition {
     migration: Option<crate::MigrationRules>,
     #[serde(default)]
     milestones: Vec<crate::Milestone>,
+    par: Option<crate::score::Par>,
     nations: [Nation; 4],
     /// Real ground by name. Fixtures give rectangles instead.
     map: Option<String>,
@@ -75,6 +77,9 @@ pub struct Nation {
     pub children: u32,
     #[serde(default)]
     pub seniors: u32,
+    /// With `[founding]`, once the governor chose the place.
+    #[serde(skip)]
+    pub founded: Option<crate::Founding>,
     #[serde(skip)]
     pub demography: Option<Demography>,
     /// When the nation reached each milestone, in scenario order.
@@ -124,6 +129,8 @@ pub(crate) struct Scenario {
     pub housing: Option<HousingRules>,
     /// Opening structures by nation slot. Immutable after load.
     pub towns: [Town; 4],
+    /// Towns that governors found themselves, instead of opening ones.
+    pub founding: Option<crate::FoundingRules>,
     pub population: Option<PopulationRules>,
     /// Roads and zones at tick zero, and their costs.
     pub zoning: Option<ZoningRules>,
@@ -134,6 +141,8 @@ pub(crate) struct Scenario {
     pub land_value: Option<crate::LandValueRules>,
     pub migration: Option<crate::MigrationRules>,
     pub milestones: Vec<crate::Milestone>,
+    /// What scores half of the points, in place of each nation's opening.
+    pub par: Option<crate::score::Par>,
     /// Score and milestone baselines by nation slot, set once at load.
     pub opening: [crate::score::Opening; 4],
 }
@@ -235,8 +244,14 @@ impl Scenario {
                 "nations: employers_minor and creditors_minor require a [budget] table".into(),
             );
         }
+        if let Some(founding) = &def.founding {
+            if def.zoning.is_none() || def.town.is_some() {
+                return Err("founding requires [zoning] and no [town]".into());
+            }
+            founding.validate()?;
+        }
         if let Some(zoning) = &mut def.zoning {
-            zoning.validate(&def.nations, &map, &towns)?;
+            zoning.validate(&def.nations, &map, &towns, def.founding.is_some())?;
         }
         // Costs are bounded at the highest price the rules allow.
         let mut price = def.material.price_minor;
@@ -300,12 +315,19 @@ impl Scenario {
                 n.relocation_grant = Some(PermitFee::initial(&migration.grant));
             }
         }
+        if let Some(par) = &def.par {
+            if def.budget.is_none() {
+                return Err("par requires [budget]".into());
+            }
+            par.validate()?;
+        }
         let scenario = Self {
             map,
             material: def.material,
             permit_fee: def.permit_fee,
             housing: def.housing,
             towns,
+            founding: def.founding,
             population: def.population,
             zoning: def.zoning,
             budget: def.budget,
@@ -315,9 +337,10 @@ impl Scenario {
             land_value: def.land_value,
             migration: def.migration,
             milestones: def.milestones,
+            par: def.par,
             opening: Default::default(),
         };
-        scenario.validate_milestones()?;
+        scenario.validate_milestones(&def.nations)?;
         Ok((scenario, def.nations, def.seed))
     }
 }

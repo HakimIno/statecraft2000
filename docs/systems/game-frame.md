@@ -24,7 +24,10 @@ The components are in parts per million:
 | Income | Last month's wages after income tax, per household | 500,000 at the opening value, a million 40% above it, zero 40% below |
 | Finances | Treasury minus debt | 500,000 at or above the opening treasury, falling to zero with it |
 
-The index is the mean of the four and is shown as points out of 100. Every
+With a `[par]` table its values stand in for the opening ones, so that nations that start from almost
+nothing can be compared. They then open near 12 points.
+
+The index is the mean of the four and is shown as points out of 100. Without `[par]` every
 nation opens at 50.0. Ranks go by index, then nation ID. A nation whose term
 ended has an index of zero and ranks below every nation that finished.
 
@@ -56,8 +59,9 @@ private section, so it yields no warnings.
 
 ## Start screen, speed and saves
 
-`cargo run --release -p client` opens the start screen for `term_2000.toml`.
-The player chooses a nation, and AI governors take the other three. Play runs
+`cargo run --release -p client` opens the start screen for `new_city.toml`.
+The player chooses a nation, and AI governors take the other three. The clock
+waits until the player has [founded a town](founding.md). Play runs
 at 1×, 2× or 4× and pauses on Space. Three save slots hold the played
 session's checkpoint and the player's nation. These are presentation and host
 concerns. Saves and replays hold only the checkpoint, and speed never changes

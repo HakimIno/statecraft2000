@@ -99,13 +99,17 @@ matches the host. See the [network proof](docs/systems/network.md).
 cargo run --release -p client
 ```
 
-The start screen lists the four nations. Pick one and play from 1 January
-2000 to 1 January 2021 while AI governors run the other three. Space pauses,
+You start on 1 January 2000 with open land and 40 families who wait for a home, while AI governors run
+the other three nations until 1 January 2021. Point at level ground and click to found your town. Then
+click the squares beside its streets to zone homes and shops, and draw more roads. Space pauses,
 Esc opens the game menu, and keys 1, 2 and 3 set 1×, 2× and 4×. V shows the
 land value map: where homes would be worth the most. Three save
 slots live in `saves/`. See [game frame](docs/systems/game-frame.md).
 
 ## The 20-year term
+
+The start screen plays `content/scenarios/new_city.toml`, which begins with open land. The
+commands below use `term_2000.toml`, where every nation already has a town.
 
 ```sh
 cargo run --release -p simulation --example term_report 2000
@@ -126,8 +130,7 @@ Every nation scores homes, jobs, household income and finances, starting at
 50 points. The top left corner shows the score, and the term ends on
 1 January 2021 with a ranked report. See [game frame](docs/systems/game-frame.md).
 
-Developers build only on residential zones that touch a road. In the live
-client, pick Road or Zone homes in the bar at the bottom and drag on the map. `ZONE=1`
+Developers build only on zoned lots that touch a road. `ZONE=1`
 makes the report zone more land for nation 1. See
 [roads and zones](docs/systems/land-use.md).
 

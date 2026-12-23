@@ -1,6 +1,9 @@
 //! Headless authority for a single Statecraft session.
 
-use game_core::{NationId, Tick};
+use game_core::{
+    NationId, Tick,
+    grid::{CellUse, Density},
+};
 use std::num::NonZeroU64;
 use std::{fmt, sync::Arc};
 
@@ -13,6 +16,7 @@ mod construction;
 mod developer;
 mod economy;
 mod export;
+mod founding;
 mod land_use;
 mod land_value;
 mod migration;
@@ -36,7 +40,8 @@ pub use commands::COMMAND_WINDOW;
 pub use construction::Project;
 pub use developer::{DeveloperDecision, HousingType};
 pub use economy::Escrow;
-pub use land_use::{LandChunk, LandUse, MAX_ROAD_CELLS, MAX_ZONE_CELLS};
+pub use founding::{Founding, FoundingRules, Survey};
+pub use land_use::{LandChunk, LandUse, MAX_ROAD_CELLS};
 pub use land_value::{LandValue, LandValueRules};
 pub use migration::MigrationRules;
 pub use milestones::{Goal, Milestone, Unlock, milestones_needed};
@@ -62,6 +67,8 @@ const DEVELOPER_INTERVAL: NonZeroU64 = NonZeroU64::new(TICKS_PER_SECOND).unwrap(
 pub const DEFAULT_SCENARIO: &str = include_str!("../../../content/scenarios/four_nations.toml");
 /// The 20-year term with calendar-scaled durations and population dynamics.
 pub const TERM_SCENARIO: &str = include_str!("../../../content/scenarios/term_2000.toml");
+/// The term as it is played: four nations found their towns on open land.
+pub const NEW_CITY_SCENARIO: &str = include_str!("../../../content/scenarios/new_city.toml");
 /// The step 20 term on a block grid with one size of home. Rule tests name its
 /// cells and amounts, so it does not follow the tuning of the played term.
 pub const GRID_SCENARIO: &str = include_str!("../../../content/scenarios/term_grid.toml");
@@ -271,14 +278,25 @@ impl Snapshot {
         self.scenario.housing.as_ref().map(|h| h.slots)
     }
 
-    /// The housing a lot's land value calls for now.
+    /// The housing that would go up on a lot now: by its zone and its land
+    /// value. `None` where the land is worth too little for the zone.
     pub fn housing_at(&self, cell: game_core::grid::Cell) -> Option<HousingType> {
         let i = self.scenario.map.slot(self.scenario.map.land(cell).owner);
         let value = self
             .scenario
             .land_value(i, &self.nations[i], cell)
             .value_ppm;
-        Some(self.scenario.housing.as_ref()?.type_at(value))
+        let density = match self.land_use.at(cell) {
+            CellUse::Residential(density) => density,
+            _ => Density::High,
+        };
+        self.scenario.housing.as_ref()?.type_at(value, density)
+    }
+
+    /// Homes are built by the density of their zone, not on any zone.
+    pub fn homes_by_density(&self) -> bool {
+        let rules = self.scenario.housing.as_ref();
+        rules.is_some_and(crate::developer::HousingRules::by_density)
     }
 
     /// Public works rules, when the scenario has them.

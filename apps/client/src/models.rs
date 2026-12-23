@@ -134,6 +134,11 @@ designs! {
     Plant "plant",
     Clinic "clinic",
     Hospital "hospital",
+    // Town halls. They gain a storey with every goal that the town reaches.
+    ChinaTownHall "china_town_hall",
+    JapanTownHall "japan_town_hall",
+    KoreaTownHall "korea_town_hall",
+    SingaporeTownHall "singapore_town_hall",
     // Open ground that fills the empty lots of a town. These come last: see
     // `Model::BUILT`.
     /// A garden that the houses around share.
@@ -150,6 +155,11 @@ designs! {
     /// Where neighbours dance in the evening.
     ChinaSquare "china_square",
     ChinaMarket "china_market",
+    // What stands on the square of a new town, wherever it is put.
+    /// A tree in a round bed with benches about it.
+    SquareCorner "square_corner",
+    /// Two long beds with a way between them.
+    SquareSide "square_side",
 }
 
 /// Whose architecture a nation builds in. Presentation only.
@@ -235,9 +245,17 @@ impl Model {
     /// [ground](crate::grounds).
     pub const BUILT: &[Model] = Self::ALL.split_at(Self::CourtGarden as usize).0;
 
+    /// Open ground that fills a lot of its own.
+    #[cfg(test)]
+    pub const GROUNDS: &[Model] = Self::ALL
+        .split_at(Self::CourtGarden as usize)
+        .1
+        .split_at(Self::SquareCorner as usize - Self::CourtGarden as usize)
+        .0;
+
     #[cfg(test)]
     pub fn is_ground(self) -> bool {
-        !Self::BUILT.contains(&self)
+        Self::GROUNDS.contains(&self)
     }
 
     pub fn use_(self) -> Use {
@@ -247,7 +265,8 @@ impl Model {
             | ChinaGate | ChinaBeacon | ChinaMall | JapanShop | JapanHall | JapanSpire
             | KoreaShop | KoreaHall | KoreaSpire | SingaporeShop | SingaporeHall
             | SingaporeSpire => Use::Work,
-            Factory | Plant | Clinic | Hospital => Use::Service,
+            Factory | Plant | Clinic | Hospital | ChinaTownHall | JapanTownHall | KoreaTownHall
+            | SingaporeTownHall => Use::Service,
             _ => Use::Homes,
         }
     }
@@ -992,7 +1011,7 @@ mod tests {
     #[test]
     fn open_ground_fills_its_lot_and_marks_stand_on_it() {
         let catalog = Catalog::load().unwrap();
-        for &model in &Model::ALL[Model::BUILT.len()..] {
+        for &model in Model::GROUNDS {
             let design = catalog.design(model);
             let [mesh] = &design.meshes[..] else {
                 panic!("{model:?} is made in pieces");

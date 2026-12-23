@@ -10,8 +10,8 @@ pub use governor::decide;
 use game_core::{
     NationId, Tick,
     calendar::TERM_END,
-    commands::{ActorId, Command, Request, Service},
-    grid::{Cell, CellUse},
+    commands::{ActorId, Command, Request, Service, Zone},
+    grid::{Cell, CellUse, Density},
 };
 use simulation::{
     BUDGET_INTERVAL, LandUse, ServiceTerms, Simulation, Snapshot, Town, Unlock, milestones_needed,
@@ -31,6 +31,7 @@ pub struct Static {
     hospital: Option<(ServiceTerms, usize)>,
     grant: Option<(Bounds, usize)>,
     zone_minor: Option<u64>,
+    zones: Zones,
     /// Material units and wages per cell of road, with public works.
     road: Option<(u32, u64)>,
     /// Material price without trade.
@@ -40,6 +41,7 @@ pub struct Static {
 struct NationStatic {
     id: NationId,
     governor: Option<ActorId>,
+    /// Of the opening town. A founded one is in the view.
     centre: (u64, u64),
     /// A block grid's empty blocks, nearest the town centre first. Empty for a
     /// drawn town, which grows along its streets instead.
@@ -62,6 +64,44 @@ impl Patch {
         let dx = (u64::from(x0 + x1)).abs_diff(2 * centre.0);
         let dz = (u64::from(z0 + z1)).abs_diff(2 * centre.1);
         (dx * dx + dz * dz, z0, x0)
+    }
+}
+
+/// How many milestones a nation must have reached for each zone.
+#[derive(Clone, Copy)]
+struct Zones {
+    /// Without it a zone for homes takes whatever its land calls for.
+    by_density: bool,
+    medium: usize,
+    high: usize,
+    offices: usize,
+}
+
+impl Zones {
+    /// Cells from the centre, doubled and squared like [`Patch::distance`],
+    /// up to which a town is built high and up to which it is built close.
+    const HIGH: u64 = 36 * 36;
+    const MEDIUM: u64 = 60 * 60;
+
+    /// The densest homes that suit the place, of those the nation may lay out.
+    fn homes(&self, away: u64, milestones: usize) -> Zone {
+        let high = away <= Self::HIGH && milestones >= self.high;
+        Zone::Residential(if high || !self.by_density {
+            Density::High
+        } else if away <= Self::MEDIUM && milestones >= self.medium {
+            Density::Medium
+        } else {
+            Density::Low
+        })
+    }
+
+    fn work(&self, away: u64, milestones: usize) -> Zone {
+        let offices = self.by_density && away <= Self::HIGH && milestones >= self.offices;
+        if offices {
+            Zone::Offices
+        } else {
+            Zone::Commercial
+        }
     }
 }
 
@@ -133,6 +173,12 @@ impl Static {
                 .migration_rules()
                 .map(|m| (bounds(&m.grant), needed(Unlock::RelocationGrant))),
             zone_minor: snapshot.zoning_costs().map(|(_, zone)| zone),
+            zones: Zones {
+                by_density: snapshot.homes_by_density(),
+                medium: needed(Unlock::MediumHomes),
+                high: needed(Unlock::HighHomes),
+                offices: needed(Unlock::Offices),
+            },
             road: snapshot
                 .public_works_rules()
                 .map(|p| (p.roads.street.material_units, p.roads.street.wage_minor)),
@@ -156,7 +202,8 @@ fn cells(min: Cell, max: Cell) -> impl Iterator<Item = Cell> {
     (z0..=z1).flat_map(move |z| (x0..=x1).filter_map(move |x| Cell::new(x, z)))
 }
 
-/// Seats AI governors in a session and submits their commands once a month.
+/// Seats AI governors in a session. Each founds its town at once and then
+/// submits its commands once a month.
 pub struct Driver {
     rules: Static,
     seats: Vec<(NationId, ActorId)>,
@@ -206,6 +253,7 @@ impl Driver {
     /// decides in nation order and submits for the next tick.
     pub fn after_step(&mut self, sim: &mut Simulation) {
         let tick = sim.snapshot().tick();
+        self.found_towns(sim);
         if tick == Tick::ZERO || !tick.is_due(BUDGET_INTERVAL) {
             return;
         }
@@ -219,6 +267,27 @@ impl Driver {
                 if !submit(sim, actor, execute_at, command) {
                     self.refused += 1;
                 }
+            }
+        }
+    }
+}
+
+impl Driver {
+    /// Seats without a town choose the place that has the most to offer.
+    fn found_towns(&mut self, sim: &mut Simulation) {
+        let snapshot = sim.snapshot();
+        let Some(execute_at) = snapshot.tick().next().filter(|_| snapshot.has_founding()) else {
+            return;
+        };
+        for &(nation, actor) in &self.seats {
+            let own = snapshot.nation(nation).expect("a seated nation");
+            if own.founded.is_some() || own.budget.is_some_and(|b| b.ended_at.is_some()) {
+                continue;
+            }
+            let site = self.rules.places.promising_site(nation);
+            let command = site.map(|at| Command::FoundTown { nation, at });
+            if !command.is_some_and(|c| submit(sim, actor, execute_at, c)) {
+                self.refused += 1;
             }
         }
     }

@@ -4,15 +4,16 @@
 map that commands change. Territory and buildability stay as the scenario
 defines them. See [ADR 0016](../adr/0016-roads-and-zoning.md),
 [0039](../adr/0039-roads-of-any-course.md) for the course and width of
-[roads](../../crates/simulation/src/roads.rs) and [0040](../adr/0040-bridges.md) for bridges.
+[roads](../../crates/simulation/src/roads.rs), [0040](../adr/0040-bridges.md) for bridges and
+[0049](../adr/0049-zones-beside-roads-and-a-city-from-nothing.md) for zones.
 
 | | |
 | --- | --- |
-| Owner | World. Only `BuildRoad`, `RemoveRoad`, `SetZone` and a finishing road project write it, through the governor's command path. |
+| Owner | World. Only `FoundTown`, `BuildRoad`, `RemoveRoad`, `SetZone` and a finishing road project write it, through the governor's command path. |
 | Reads | Territory, opening town lots, completed buildings, the live project, the treasury. |
 | Writes | Cell use, treasury and administration spending, the developer's candidate index. |
 | Cadence | At command execution. No periodic work. |
-| Facts | `AdministrationPaid`, then `RoadBuilt`, `RoadRemoved` or `ZoneChanged`. |
+| Facts | `AdministrationPaid` where something was paid, then `RoadBuilt`, `RoadRemoved` or `ZoneChanged`. |
 | Failure | A refused command changes nothing and emits nothing. |
 
 ## Opening plan
@@ -21,10 +22,13 @@ A `[zoning]` table enables the layer. At load:
 
 - Every [street of the opening town](world.md#opening-city), drawn or a gap
   between blocks, becomes road on the nation's own buildable land.
-- Each listed `[[zoning.residential]]` rectangle becomes residential, except
+- Each listed `[[zoning.residential]]` rectangle becomes residential of high density, except
   where a road already runs.
 
-Without the table, every cell stays unzoned, map commands are rejected as
+With a `[founding]` table there is no opening town. Each governor [founds one](founding.md): a square, which is
+public land that no command here changes, and the first streets.
+
+Without `[zoning]`, every cell stays unzoned, map commands are rejected as
 `Unauthorized`, and developers use listed sites or site areas.
 
 ## Commands
@@ -40,10 +44,11 @@ Without the table, every cell stays unzoned, map commands are rejected as
 - **`RemoveRoad`**: takes up the finished roads along a path at once, for `zone_minor`.
   Refused as `CutsOff` where a building, a site or another road would be left without a road to the
   town, and as `AlreadyPending` where a crew is at work.
-- **`SetZone`**: residential, commercial, industrial or unzoned. Corners are inclusive
-  and must be ordered. `Area::spanning` orders two corners for a client. At most
-  4,096 cells, all owned and buildable. Road and road works cells are
-  skipped. At least one cell must change. Each command costs `zone_minor`.
+- **`SetZone`**: homes of low, medium or high density, shops, offices, industry or unzoned, for
+  [`Lots`](../../crates/game-core/src/lots.rs): any cells within a square of 32 by 32. All of
+  them must be owned and buildable (`NoEligibleSite`). Road and road works cells are
+  skipped. At least one cell must change. A zone may need a [milestone](goals.md)
+  (`Locked`). Each command costs `zone_minor`, which may be zero.
   Unzoning keeps existing buildings and the live project.
 
 `Snapshot::plan_road` and `plan_removal` answer what an order would do, cell by cell, with
@@ -67,13 +72,14 @@ A road over water is a bridge. The rules differ from a road on land:
 
 A cell is reachable when one of its four side neighbours is an open road on the same
 nation's land, and not a bridge. A zoned developer considers only vacant, owned, buildable,
-reachable cells of its zone: residential for housing, commercial or
-industrial for [firms](business.md). The session indexes each zone per nation by
+reachable cells of its zone: homes of each density for housing, shops and offices
+or industry for [firms](business.md). The session indexes each of the six zones per nation by
 squared distance to the town centre, then Z and X. With a `[land_value]` table,
 home lots order first by [land value](land-value.md), highest first. Each road,
 zone or project start re-checks the cells it affects, including the ring around
 a new road; a completed workplace or clinic re-checks the home lots it reaches.
-The first entry is the developer's site.
+The first entry of a zone is the developer's site there. Among zones it takes the one with
+the fewest projects under way, and one that cannot be built on holds up no other.
 
 ## Views and saves
 
@@ -96,6 +102,9 @@ those rows.
 
 [Road tests](../../crates/simulation/tests/roads.rs) cover bent and slanting roads, widths,
 widening, distances, queues, removal, bridges, that every plan agrees with its order, and replay.
+
+[New city tests](../../crates/simulation/tests/new_city.rs) cover a town
+that its governor founds, zones that wait for a milestone or for land value, and offices beside shops.
 
 The [loopback test](../../apps/server/tests/loopback.rs) replicates a remote
 road to every view.

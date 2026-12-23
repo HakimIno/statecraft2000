@@ -37,6 +37,21 @@ impl WorldPosition {
     }
 }
 
+/// How closely homes may stand on a lot.
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    Low,
+    Medium,
+    High,
+}
+
+impl Density {
+    pub const ALL: [Self; 3] = [Self::Low, Self::Medium, Self::High];
+}
+
 /// What a cell is planned for. Roads and zones are the only map layer that
 /// commands change. A zone permits development; it never builds anything.
 #[derive(
@@ -46,7 +61,7 @@ pub enum CellUse {
     #[default]
     Unzoned,
     Road(RoadKind),
-    Residential,
+    Residential(Density),
     /// A road under construction. Reserved, not yet usable.
     RoadWorks(RoadKind),
     /// A road that stays open while it is made wider.
@@ -54,8 +69,12 @@ pub enum CellUse {
         from: RoadKind,
         to: RoadKind,
     },
+    /// Shops.
     Commercial,
+    Offices,
     Industrial,
+    /// The square in the middle of a town, with the town hall. It stays.
+    Square,
 }
 
 impl CellUse {
@@ -80,6 +99,11 @@ impl CellUse {
     /// A road, finished or not. Nothing else can use the cell.
     pub fn is_paved(self) -> bool {
         self.planned_road().is_some()
+    }
+
+    /// A road or the town square: no lot, whoever owns it.
+    pub fn is_public(self) -> bool {
+        self.is_paved() || self == Self::Square
     }
 }
 

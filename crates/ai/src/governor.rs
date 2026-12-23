@@ -1,9 +1,11 @@
 //! The decision rules. One difficulty, in priority order. Money thresholds
 //! are months of obligations: last month's interest, upkeep and staff due.
-use crate::{Patch, Static, land::Land};
+use crate::{Static, land::Land};
 use game_core::{
     NationId,
     commands::{Command, Rejection, Service, Tax, Zone},
+    grid::Density,
+    lots::Lots,
     road::RoadKind,
     view::{DeveloperView, View},
 };
@@ -126,12 +128,10 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
 
     let land = Land::new(rules, view, home);
     let business = p.business.unwrap_or_default();
-    let needs = [
-        (p.developer, Zone::Residential),
-        (business[1], Zone::Commercial),
-        (business[0], Zone::Industrial),
-    ];
-    let waits = |d| d == Some(DeveloperView::Wait(Rejection::NoEligibleSite));
+    let needs = [p.developer, business[1], business[0]];
+    // Lots that wait for dearer land hold up nobody who gets cheaper homes.
+    let cheap = Some(DeveloperView::Wait(Rejection::LandTooCheap));
+    let waits = |d| d == Some(DeveloperView::Wait(Rejection::NoEligibleSite)) || d == cheap;
     // A hospital, or a clinic, when coverage is low and the treasury can carry
     // it. It picks its lot before developers do, or none would ever be left.
     let mut service = None;
@@ -160,7 +160,7 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
     }
 
     // Open land, nearest the centre first.
-    let mut patches = if service.is_some() || needs.iter().any(|n| waits(n.0)) {
+    let mut patches = if service.is_some() || needs.into_iter().any(waits) {
         land.open()
     } else {
         Vec::new()
@@ -186,7 +186,7 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
 
     // Developers with demand but no land get the nearest open patch.
     if let Some(cost) = rules.zone_minor {
-        for (decision, zone) in needs {
+        for (k, decision) in needs.into_iter().enumerate() {
             if !waits(decision) || cash < cost {
                 continue;
             }
@@ -194,13 +194,16 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
                 needs_street = true;
                 break;
             }
-            let Patch { min, max, .. } = patches.remove(0);
-            out.push(Command::SetZone {
-                nation,
-                min,
-                max,
-                zone,
-            });
+            let patch = patches.remove(0);
+            let (away, reached) = (patch.distance(land.centre).0, n.milestones.len());
+            let zone = match k {
+                0 if decision == cheap => Zone::Residential(Density::Low),
+                0 => rules.zones.homes(away, reached),
+                1 => rules.zones.work(away, reached),
+                _ => Zone::Industrial,
+            };
+            let lots = Lots::of(patch.lots).expect("a patch is small and holds lots");
+            out.push(Command::SetZone { nation, lots, zone });
             cash -= cost;
         }
     }

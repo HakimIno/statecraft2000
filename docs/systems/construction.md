@@ -10,13 +10,15 @@ households minus completed slots, floored at zero. These counts reflect each
 commit immediately and are read at every economic evaluation.
 
 With a `[[housing.types]]` list the site's [land value](land-value.md) picks
-the building: the last type whose minimum the value reaches. It sets the homes,
+the building: the last type whose minimum the value reaches. Types may have a `density`. Then only
+those of the zone's density count, and a lot worth less than all of them waits as
+`LandTooCheap` ([ADR 0049](../adr/0049-zones-beside-roads-and-a-city-from-nothing.md)). The type sets the homes,
 material, crew, duration and expected proceeds per home of that project. The
 `[housing]` keys describe the standard building. The permit fee, the site's risk
 and the minimum margin are quoted for it and scale with the number of homes, so
 a pair of houses pays a tenth of the fee of 20 apartments. Without the list
 every project is the standard building. `Snapshot::housing_at(cell)` reports
-what a lot calls for now. A project keeps the type it started with
+what a lot calls for now, if anything. A project keeps the type it started with
 ([ADR 0029](../adr/0029-drawn-towns.md)).
 
 Every 20 ticks a [developer](../../crates/simulation/src/developer.rs) compares

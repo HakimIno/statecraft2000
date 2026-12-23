@@ -2,7 +2,6 @@ use crate::{Simulation, economy::AdministrationPayment};
 use game_core::{
     NationId, Tick,
     commands::{ActorId, Command, Event, Fact, Receipt, Rejection, Request, RequestId},
-    grid::Area,
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -77,6 +76,7 @@ impl Simulation {
         }
         match request.command {
             Command::SetPermitFee { nation, .. }
+            | Command::FoundTown { nation, .. }
             | Command::BuildRoad { nation, .. }
             | Command::RemoveRoad { nation, .. }
             | Command::SetZone { nation, .. }
@@ -192,18 +192,14 @@ impl Simulation {
                     cell,
                     sector,
                 } => self.start_workplace(tick, id, nation, cell, sector),
+                Command::FoundTown { nation, at } => self.found_town(tick, id, nation, at),
                 Command::BuildRoad { nation, path, kind } => {
                     self.build_road(tick, id, nation, path, kind)
                 }
                 Command::RemoveRoad { nation, path } => self.remove_road(tick, id, nation, path),
-                Command::SetZone {
-                    nation,
-                    min,
-                    max,
-                    zone,
-                } => Area::new(min, max)
-                    .ok_or(Rejection::InvalidArea)
-                    .and_then(|area| self.set_zone(tick, id, nation, area, zone)),
+                Command::SetZone { nation, lots, zone } => {
+                    self.set_zone(tick, id, nation, lots, zone)
+                }
                 Command::SetTaxRate {
                     nation,
                     tax,

@@ -1,12 +1,19 @@
 //! Yearly report of a term with every nation AI governed.
-//! `cargo run --release -p ai --example ai_term [SEED]`
+//! `cargo run --release -p ai --example ai_term [SEED] [grown]`
+//! `grown` starts from the ready towns of the older term.
 use ai::Driver;
 use game_core::calendar::{Date, TERM_END};
-use simulation::{Simulation, TERM_SCENARIO};
+use simulation::{NEW_CITY_SCENARIO, Simulation, TERM_SCENARIO};
 
 fn main() {
-    let seed = std::env::args().nth(1).map(|s| s.parse().expect("seed"));
-    let mut sim = Simulation::from_toml(TERM_SCENARIO, seed).expect("term scenario");
+    let grown = std::env::args().any(|a| a == "grown");
+    let seed = std::env::args().skip(1).find_map(|a| a.parse().ok());
+    let scenario = if grown {
+        TERM_SCENARIO
+    } else {
+        NEW_CITY_SCENARIO
+    };
+    let mut sim = Simulation::from_toml(scenario, seed).expect("bundled scenario");
     let mut driver = Driver::all(&sim);
     println!(
         "date        nation residents unmet avail buildings firms clinics cover   treasury     debt crisis ended tax‰ fee   price"

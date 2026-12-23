@@ -19,7 +19,12 @@ use crate::{
     portraits::Picture,
     tools,
 };
-use game_core::{Tick, commands::Tax, road::RoadKind, view::Component};
+use game_core::{
+    Tick,
+    commands::{Service, Tax},
+    road::RoadKind,
+    view::Component,
+};
 use simulation::{DeveloperDecision, points};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -465,7 +470,7 @@ fn economy(c: &mut Column, s: &NationSummary) {
             (Kind::Shops, e.decisions[0]),
             (Kind::Industry, e.decisions[1]),
         ] {
-            let color = theme::zone(kind);
+            let color = theme::demand(kind);
             let y = c.y + 9.0;
             c.ui.disc(c.x + 4.0, y, 4.0, color);
             c.x += 16.0;
@@ -585,10 +590,10 @@ fn works(c: &mut Column, input: &PanelInput, s: &NationSummary) {
         tools::Tool::Road(RoadKind::Lane),
         tools::Tool::Road(RoadKind::Street),
         tools::Tool::Road(RoadKind::Avenue),
-        tools::Tool::Clinic,
-        tools::Tool::Hospital,
+        tools::Tool::Service(Service::Clinic),
+        tools::Tool::Service(Service::Hospital),
     ] {
-        if tool == tools::Tool::Hospital && s.hospital != Access::Open {
+        if tool == tools::Tool::Service(Service::Hospital) && s.hospital != Access::Open {
             continue;
         }
         if let Some(cost) = super::hud::tool_cost(tool, live) {

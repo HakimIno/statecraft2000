@@ -1,5 +1,5 @@
-use crate::{Nation, Simulation, WorldMap, town::Town};
-use game_core::grid::{CELLS_PER_SIDE, CellUse};
+use crate::{Nation, Simulation, WorldMap, construction::HousingPlan, town::Town};
+use game_core::grid::{CELLS_PER_SIDE, CellUse, Density};
 use game_core::{
     Tick,
     commands::{ActorId, Rejection},
@@ -37,6 +37,9 @@ pub(crate) struct HousingRules {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HousingType {
+    /// The zone it goes up in. Without one it goes up in every zone.
+    #[serde(default)]
+    pub density: Option<Density>,
     /// The least land value, in millionths, that calls for this building.
     pub min_value_ppm: u64,
     pub slots: u32,
@@ -72,8 +75,13 @@ impl HousingRules {
         !self.types.is_empty()
     }
 
+    pub(crate) fn by_density(&self) -> bool {
+        self.types.iter().any(|t| t.density.is_some())
+    }
+
     fn standard(&self) -> HousingType {
         HousingType {
+            density: None,
             min_value_ppm: 0,
             slots: self.slots,
             material_units: self.material_units,
@@ -83,13 +91,17 @@ impl HousingRules {
         }
     }
 
-    /// The building a lot of this value calls for.
-    pub(crate) fn type_at(&self, value_ppm: u64) -> HousingType {
-        self.types
-            .iter()
-            .rfind(|t| t.min_value_ppm <= value_ppm)
+    /// The building that a lot of this value calls for in a zone. `None` where
+    /// the land is worth too little for any that the zone allows.
+    pub(crate) fn type_at(&self, value_ppm: u64, zone: Density) -> Option<HousingType> {
+        if self.types.is_empty() {
+            return Some(self.standard());
+        }
+        let fits = |t: &&HousingType| t.density.is_none_or(|d| d == zone);
+        let mut dearest_first = self.types.iter().rev().filter(fits);
+        dearest_first
+            .find(|t| t.min_value_ppm <= value_ppm)
             .copied()
-            .unwrap_or_else(|| self.standard())
     }
 
     /// An amount quoted for the standard building, for one with `slots` homes.
@@ -212,11 +224,16 @@ impl HousingRules {
         }) || self.types.first().is_some_and(|t| t.min_value_ppm != 0)
             || !self
                 .types
-                .is_sorted_by(|a, b| a.min_value_ppm < b.min_value_ppm)
+                .is_sorted_by(|a, b| (a.density, a.min_value_ppm) < (b.density, b.min_value_ppm))
         {
             return Err(
-                "housing.types: quantities must be positive and land values rise from 0".into(),
+                "housing.types: quantities must be positive and land values rise from 0, \
+                 within each density from low to high"
+                    .into(),
             );
+        }
+        if self.by_density() && self.types.iter().any(|t| t.density.is_none()) {
+            return Err("housing.types: give every type a density or none".into());
         }
         for t in self.types.iter().copied().chain([self.standard()]) {
             let wages = self.wage_per_worker_minor.checked_mul(t.workers.into());
@@ -297,19 +314,48 @@ pub enum DeveloperDecision {
 }
 
 impl Simulation {
-    /// The developer's best site: the first zoned candidate, or the next
-    /// listed site that is not built. Completed sites are skipped once.
-    pub(super) fn current_site(&mut self, i: usize) -> Option<Site> {
-        let rules = self.scenario.housing.as_ref()?;
-        if let Some(zoning) = &self.scenario.zoning {
-            return self
-                .first_candidate(i, CellUse::Residential)
-                .map(|cell| Site {
-                    cell,
-                    risk_minor: zoning.risk_minor,
-                    rank: 0,
-                });
+    /// The best zoned lot for homes of one density.
+    pub(super) fn zoned_site(&self, i: usize, density: Density) -> Option<Site> {
+        let risk_minor = self.scenario.zoning.as_ref()?.risk_minor;
+        let cell = self.first_candidate(i, CellUse::Residential(density))?;
+        Some(Site {
+            cell,
+            risk_minor,
+            rank: 0,
+        })
+    }
+
+    /// Of the best lots of each density, one where the fewest homes of its
+    /// kind are going up, so that every zone fills. A density that cannot be
+    /// built on holds up no other.
+    fn plan_on_zones(&self, i: usize, at: Tick) -> Result<HousingPlan, Rejection> {
+        let live = |density| {
+            let own = CellUse::Residential(density);
+            let projects = self.nations[i].projects.iter();
+            projects.filter(|p| self.land_use.at(p.cell) == own).count()
+        };
+        let mut sites: Vec<_> = Density::ALL
+            .into_iter()
+            .filter_map(|d| Some((live(d), self.zoned_site(i, d)?)))
+            .collect();
+        sites.sort_by_key(|&(live, _)| live);
+        let mut refused = None;
+        for (_, site) in &sites {
+            match self.housing_plan(i, at, Some(site)) {
+                Ok(plan) => return Ok(plan),
+                Err(why) => refused = refused.or(Some(why)),
+            }
         }
+        match refused {
+            Some(why) => Err(why),
+            None => self.housing_plan(i, at, None),
+        }
+    }
+
+    /// The next listed site that is not built, in a scenario without zones.
+    /// Completed sites are skipped once.
+    pub(super) fn listed_site(&mut self, i: usize) -> Option<Site> {
+        let rules = self.scenario.housing.as_ref()?;
         let dev = &rules.developers[i];
         let nation = &self.nations[i];
         let cursor = &mut self.site_cursors[i];
@@ -333,8 +379,12 @@ impl Simulation {
                 self.decisions[i] = Some(DeveloperDecision::Wait(Rejection::TermEnded));
                 continue;
             }
-            let site = self.current_site(i);
-            let mut quote = self.housing_plan(i, at, site.as_ref());
+            let mut quote = if self.scenario.zoning.is_some() {
+                self.plan_on_zones(i, at)
+            } else {
+                let site = self.listed_site(i);
+                self.housing_plan(i, at, site.as_ref())
+            };
             let nation = &self.nations[i];
             let dev = &self
                 .scenario

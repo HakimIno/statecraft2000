@@ -1,6 +1,6 @@
 use game_core::{
     NationId,
-    commands::{ActorId, Command, Fact, Rejection, Request, Sector, Tax},
+    commands::{ActorId, Command, Fact, Rejection, Request, Sector, Tax, Zone},
     grid::{Cell, CellUse},
 };
 use simulation::{BUDGET_INTERVAL, DeveloperDecision, GRID_SCENARIO, Simulation, Snapshot};
@@ -245,21 +245,17 @@ fn rezoning_moves_where_firms_build() {
     let mut sim = Simulation::from_toml(GRID_SCENARIO, None).unwrap();
     let governor = actor(101);
     // Shops in the block south of the residential zone instead.
-    let block = |x| Command::SetZone {
-        nation: home(),
-        min: Cell::new(x, 100).unwrap(),
-        max: Cell::new(x + 3, 103).unwrap(),
-        zone: game_core::commands::Zone::Unzoned,
+    let zone = |x, zone| {
+        let [a, b] = [(x, 100), (x + 3, 103)].map(|(x, z)| Cell::new(x, z).unwrap());
+        Command::SetZone {
+            nation: home(),
+            lots: game_core::lots::Lots::between(a, b).unwrap(),
+            zone,
+        }
     };
-    let r = request(&sim, governor, block(80));
+    let r = request(&sim, governor, zone(80, Zone::Unzoned));
     sim.submit(governor, r).unwrap();
-    let shops = Command::SetZone {
-        nation: home(),
-        min: Cell::new(90, 100).unwrap(),
-        max: Cell::new(93, 103).unwrap(),
-        zone: game_core::commands::Zone::Commercial,
-    };
-    let r = request(&sim, governor, shops);
+    let r = request(&sim, governor, zone(90, Zone::Commercial));
     sim.submit(governor, r).unwrap();
     run_to(&mut sim, 100);
     let s = sim.snapshot();

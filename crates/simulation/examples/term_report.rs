@@ -7,7 +7,8 @@ use game_core::{
     Tick,
     calendar::{Date, TERM_END},
     commands::{ActorId, Command, Request, Service, Tax, Zone},
-    grid::Cell,
+    grid::{Cell, Density},
+    lots::Lots,
 };
 use simulation::{Simulation, TERM_SCENARIO};
 
@@ -34,9 +35,9 @@ fn main() {
             execute_at: Tick::ZERO.next().unwrap(),
             command: Command::SetZone {
                 nation: home,
-                min: Cell::new(60, 105).unwrap(),
-                max: Cell::new(99, 119).unwrap(),
-                zone: Zone::Residential,
+                lots: Lots::between(Cell::new(60, 105).unwrap(), Cell::new(91, 119).unwrap())
+                    .unwrap(),
+                zone: Zone::Residential(Density::High),
             },
         };
         sim.submit(ActorId(governor), request).expect("admitted");

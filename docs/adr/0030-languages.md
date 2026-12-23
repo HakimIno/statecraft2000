@@ -46,7 +46,8 @@ Short, whole sentences that say what to do next. One word for one thing:
 | Nation | ประเทศ |
 | Treasury (page, money) | การคลัง, เงินคลัง |
 | Home, household | บ้าน, ครัวเรือน |
-| Shops, industry | ร้านค้า, โรงงาน |
+| Houses, apartments, towers | บ้านเล็ก, อพาร์ตเมนต์, ตึกสูง |
+| Shops, offices, industry | ร้านค้า, สำนักงาน, โรงงาน |
 | Developer, firms | เอกชน |
 | Zone, clear zones | เขต, ล้างเขต |
 | Lot, cell | แปลง, ช่อง |

@@ -6,6 +6,7 @@ use game_core::{
     NationId, Tick,
     view::{Component, ScoreView},
 };
+use serde::Deserialize;
 use std::fmt;
 
 const PPM: u64 = 1_000_000;
@@ -28,6 +29,52 @@ pub(crate) struct Opening {
     income: u64,
     households: u64,
     finances: u64,
+}
+
+impl Opening {
+    /// Households that begin without a home.
+    pub(crate) fn unhoused(&self) -> u32 {
+        (self.households - self.housed) as u32
+    }
+}
+
+/// What a nation scores half of the points for, where every nation starts from
+/// too little to be measured by its opening.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Par {
+    homes: u64,
+    jobs: u64,
+    /// Pay after income tax of one household in a month.
+    income_minor: u64,
+    finances_minor: u64,
+}
+
+impl Par {
+    pub fn validate(&self) -> Result<(), String> {
+        let all = [
+            self.homes,
+            self.jobs,
+            self.income_minor,
+            self.finances_minor,
+        ];
+        if all.contains(&0) || self.homes.checked_mul(self.income_minor).is_none() {
+            return Err("par: every value must be positive".into());
+        }
+        Ok(())
+    }
+
+    /// As if a nation had opened with it.
+    fn opening(&self) -> Opening {
+        Opening {
+            residents: 0,
+            housed: self.homes,
+            employed: self.jobs,
+            income: self.homes * self.income_minor,
+            households: self.homes,
+            finances: self.finances_minor,
+        }
+    }
 }
 
 impl Opening {
@@ -106,15 +153,16 @@ fn values(n: &Nation, o: &Opening, tick: Tick) -> [u64; 4] {
     ]
 }
 
-fn components(n: &Nation, o: &Opening, tick: Tick) -> [u64; 4] {
+/// Millionths of each component. `base` is what scores half of the points.
+fn components(n: &Nation, o: &Opening, base: &Opening, tick: Tick) -> [u64; 4] {
     let income = income(n, o, tick);
     let [homes, jobs, _, finances] = values(n, o, tick);
     [
-        growth(homes, o.housed),
-        growth(jobs, o.employed),
-        standard(income, n.households.into(), o.income, o.households),
-        // Saving beyond the opening treasury earns nothing; a shortfall costs.
-        growth(finances, o.finances).min(PAR_PPM),
+        growth(homes, base.housed),
+        growth(jobs, base.employed),
+        standard(income, n.households.into(), base.income, base.households),
+        // Saving beyond the base treasury earns nothing; a shortfall costs.
+        growth(finances, base.finances).min(PAR_PPM),
     ]
 }
 
@@ -122,10 +170,11 @@ impl Snapshot {
     /// Every nation's score in nation order, ranked. Needs a budget.
     pub fn scores(&self) -> Option<[ScoreView; 4]> {
         self.scenario.budget.as_ref()?;
+        let par = self.scenario.par.as_ref().map(Par::opening);
         let mut scores = std::array::from_fn(|i| {
-            let n = &self.nations[i];
+            let (n, opening) = (&self.nations[i], &self.scenario.opening[i]);
             let [homes, jobs, income, finances] =
-                components(n, &self.scenario.opening[i], self.tick);
+                components(n, opening, par.as_ref().unwrap_or(opening), self.tick);
             ScoreView {
                 homes_ppm: homes,
                 jobs_ppm: jobs,

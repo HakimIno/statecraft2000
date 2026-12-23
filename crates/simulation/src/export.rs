@@ -180,6 +180,7 @@ fn nation_view(
     let fee = n.permit_fee;
     NationView {
         id: n.id,
+        town: n.founded.map(|f| f.at),
         residents: n.residents,
         children: n.children,
         seniors: n.seniors,

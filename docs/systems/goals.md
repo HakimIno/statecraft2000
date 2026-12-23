@@ -11,7 +11,7 @@ standard ([ADR 0027](../adr/0027-goals-and-rivals.md)). Source:
 | Owner | Population for milestones reached and the moves of the last 12 months. Policy for the grant's schedule. |
 | Reads | Residents, homes, jobs, last month's wages and income tax, health coverage, treasury, opening residents. |
 | Writes | `Nation.milestones`, `Nation.relocation_grant`, cohorts of both nations in a move, treasury and households when a grant is paid. |
-| Commands | `SetRelocationGrant`. `BuildService` checks the hospital's milestone. |
+| Commands | `SetRelocationGrant`. `BuildService` checks the hospital's milestone and `SetZone` that of its zone. |
 | Facts | `RelocationGrantScheduled` after its `AdministrationPaid`, then `RelocationGrantActivated` at the due tick. Monthly moves and milestones emit none, like the rest of the month; views carry them. |
 | Cadence | Grant activation at the start of a tick, after tax rates. Moves and milestones inside the monthly [population](population.md) update. |
 | Invariants | Milestones are reached in order and never lost. Moves between nations net to zero. The map's money total never changes. A grant never overdraws a treasury. |
@@ -19,9 +19,9 @@ standard ([ADR 0027](../adr/0027-goals-and-rivals.md)). Source:
 
 ## Milestones
 
-Each of up to eight `[[milestones]]` has a name, `residents_ppm` in millionths
-of the nation's opening residents, and optionally what it `unlocks`: `hospital`
-or `relocation_grant`. After each month's migration a nation reaches every next
+Each of up to eight `[[milestones]]` has a name, a goal, and optionally what it `unlocks`:
+`medium_homes`, `high_homes`, `offices`, `hospital` or `relocation_grant`. The goal is `residents_ppm`, in
+millionths of the nation's opening residents, or a count of `residents`, the same way for all. After each month's migration a nation reaches every next
 milestone its residents meet. The tick is kept for the panel and the report.
 
 ## Living standard

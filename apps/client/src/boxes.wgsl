@@ -100,6 +100,8 @@ const SLOPING: u32 = 17u;
 const SCREEN: u32 = 18u;
 // The head of a street lamp, which shines after dark.
 const LANTERN: u32 = 19u;
+// The square of a lot, with a firm edge.
+const LOT: u32 = 20u;
 const ROAD: u32 = 64u;
 const DECK: u32 = 65u;
 
@@ -1808,6 +1810,7 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
     look_around(i.clip);
     step_x = dpdx(i.world);
     step_y = dpdy(i.world);
+    let across = fwidth(i.local.xz);
     let ground = i.kind == 7u || i.kind == 14u;
     if (i.kind == 0u || ground) && any(abs(i.local.xz) > i.size.xz) { discard; }
     if missing(i.color) { return i.color; }
@@ -1826,6 +1829,18 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
     }
     if ground { return lot(i); }
     if i.kind == ROAD || i.kind == DECK { return road(i); }
+    if i.kind == LOT {
+        // Metres in from the edge, round at the corners.
+        let out = abs(i.local.xz) - i.size.xz + 1.2;
+        let inside = 1.2 - length(max(out, vec2(0.))) - min(max(out.x, out.y), 0.);
+        let pixel = select(across.y, across.x, out.x > out.y);
+        let line = max(0.45, 1.3*pixel);
+        let edge = 1. - smoothstep(line - 0.5*pixel, line + 0.5*pixel, inside);
+        // Haze hides it as it hides the ground below.
+        let to = i.world - g.eye.xyz;
+        let seen = exp(-mist(to, length(to))) * smoothstep(0., pixel, inside);
+        return vec4(i.color.rgb, seen * mix(i.color.a, min(1., i.color.a + 0.5), edge));
+    }
     if i.kind == 13u {
         let edge = abs(i.local.xz)-i.size.xz+1.5;
         let d = length(max(edge,vec2(0.)))+min(max(edge.x,edge.y),0.);

@@ -1,7 +1,5 @@
 //! Territory tiles merged into rectangles per chunk. Land is immutable for a
 //! session, so each chunk is meshed once on first sight and then reused.
-//! Roads and zones change with commands. Their meshes are reused while the
-//! snapshot shares the same land-use chunk.
 use crate::{
     buildings::Sites,
     roads::Roads,
@@ -10,12 +8,13 @@ use crate::{
 };
 use game_core::{
     NationId,
-    grid::{Area, CELL_METRES, CHUNK_COUNT, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse},
+    grid::{Area, CELL_METRES, CHUNK_COUNT, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell},
 };
 use simulation::{Ground, LandChunk, LandValueRules, Snapshot, WorldMap};
 use std::{collections::HashMap, sync::Arc};
 
-const ZONE_TINT: (f32, f32) = (0.004, 0.02);
+/// Metres of the land value map above the ground.
+const VALUE_TOP: f32 = 0.02;
 /// Colour steps of the land value map.
 pub const VALUE_BANDS: u8 = 8;
 
@@ -140,46 +139,6 @@ fn instances(map: &WorldMap, nations: &[NationId], chunk: usize) -> Arc<[Instanc
         .collect()
 }
 
-/// Zones as a translucent tint, red where no road reaches the lot.
-fn plan_instances(snapshot: &Snapshot, data: &LandChunk, chunk: usize) -> Arc<[Instance]> {
-    let (land, map) = (snapshot.land_use(), snapshot.map());
-    let (ox, oz) = chunk_origin(chunk);
-    let m = CELL_METRES as f32;
-    let keys: Vec<Option<VisualKey>> = (0..SIDE * SIDE)
-        .map(|offset| {
-            let cell = Cell::new(ox + (offset % SIDE) as u32, oz + (offset / SIDE) as u32)
-                .expect("chunk inside map");
-            let zone = match data.at(offset) {
-                CellUse::Unzoned
-                | CellUse::Road(_)
-                | CellUse::RoadWorks(_)
-                | CellUse::Widening { .. } => return None,
-                CellUse::Residential => VisualKey::Residential,
-                CellUse::Commercial => VisualKey::Commercial,
-                CellUse::Industrial => VisualKey::Industrial,
-            };
-            Some(if land.reachable(map, cell) {
-                zone
-            } else {
-                VisualKey::NoRoad
-            })
-        })
-        .collect();
-    let x = |c: u32| (ox + c) as f32 * m;
-    let z = |c: u32| (oz + c) as f32 * m;
-    merge(&keys)
-        .into_iter()
-        .map(|r| {
-            boxed(
-                [x(r.x0), ZONE_TINT.0, z(r.z0)],
-                [x(r.x1), ZONE_TINT.1, z(r.z1)],
-                r.key,
-                Layer::Overlay,
-            )
-        })
-        .collect()
-}
-
 /// The lowest and highest home value the rules allow.
 pub fn value_range(r: &LandValueRules) -> (u64, u64) {
     (
@@ -194,7 +153,7 @@ pub fn value_band(r: &LandValueRules, value_ppm: u64) -> u8 {
     step.min(u64::from(VALUE_BANDS - 1)) as u8
 }
 
-fn chunk_area(chunk: usize) -> Area {
+pub fn chunk_area(chunk: usize) -> Area {
     let (ox, oz) = chunk_origin(chunk);
     let last = CHUNK_SIDE - 1;
     let cell = |x, z| Cell::new(x, z).expect("chunk inside map");
@@ -238,8 +197,8 @@ fn value_instances(snapshot: &Snapshot, chunk: usize) -> Arc<[Instance]> {
             // rectangles leave no seams at a distance.
             const SEAM: f32 = 0.05;
             boxed(
-                [x(r.x0) - SEAM, ZONE_TINT.1, z(r.z0) - SEAM],
-                [x(r.x1) + SEAM, ZONE_TINT.1, z(r.z1) + SEAM],
+                [x(r.x0) - SEAM, VALUE_TOP, z(r.z0) - SEAM],
+                [x(r.x1) + SEAM, VALUE_TOP, z(r.z1) + SEAM],
                 r.key,
                 Layer::Overlay,
             )
@@ -304,7 +263,6 @@ fn reached(snapshot: &Snapshot, held: &Sources, now: &Sources, chunk: usize) -> 
 /// reached and how it looks at the edge.
 pub type Around<T> = [Option<Arc<T>>; 9];
 pub type Neighbourhood = Around<LandChunk>;
-type PlanEntry = (Neighbourhood, Arc<[Instance]>);
 
 pub fn neighbourhood<T>(chunk: usize, of: impl Fn(usize) -> Option<Arc<T>>) -> Around<T> {
     let side = CHUNKS_PER_SIDE as usize;
@@ -325,13 +283,11 @@ pub fn same<T>(a: &Around<T>, b: &Around<T>) -> bool {
 
 pub struct LandCache {
     territory: Vec<Option<Arc<[Instance]>>>,
-    /// Keyed by the snapshot's shared chunk, so a changed chunk remeshes once.
-    plan: Vec<Option<PlanEntry>>,
     /// Land value tint, remeshed only when a new workplace or clinic changes it.
     value: Vec<Option<(Sources, Arc<[Instance]>)>>,
     /// Draw the land value map in place of zone tints.
     pub land_value: bool,
-    /// Tint zoned land, while the player plans.
+    /// Show the lots beside roads and their zones, while the player plans.
     pub zones: bool,
     pub roads: Roads,
     /// The large buildings of each chunk.
@@ -346,7 +302,6 @@ impl Default for LandCache {
     fn default() -> Self {
         Self {
             territory: vec![None; CHUNK_COUNT],
-            plan: vec![None; CHUNK_COUNT],
             value: vec![None; CHUNK_COUNT],
             land_value: false,
             zones: false,
@@ -361,21 +316,6 @@ impl Default for LandCache {
 impl LandCache {
     pub fn chunk(&mut self, map: &WorldMap, nations: &[NationId], chunk: usize) -> &[Instance] {
         self.territory[chunk].get_or_insert_with(|| instances(map, nations, chunk))
-    }
-
-    /// The zones of one chunk. Empty where nothing is planned.
-    /// Remeshes when the chunk or a neighbour changes.
-    pub fn plan(&mut self, snapshot: &Snapshot, chunk: usize) -> &[Instance] {
-        let land = snapshot.land_use();
-        let Some(data) = land.chunk(chunk) else {
-            return &[];
-        };
-        let around = neighbourhood(chunk, |i| land.chunk(i).cloned());
-        let entry = &mut self.plan[chunk];
-        if entry.as_ref().is_none_or(|(held, _)| !same(held, &around)) {
-            *entry = Some((around, plan_instances(snapshot, data, chunk)));
-        }
-        &entry.as_ref().expect("filled above").1
     }
 
     /// The land value tint of one chunk. Empty without land value rules.
@@ -471,21 +411,10 @@ mod tests {
     }
 
     #[test]
-    fn roads_and_zones_mesh_per_chunk_and_remesh_only_after_a_change() {
+    fn a_road_shows_as_soon_as_it_is_ordered() {
         let mut sim = Simulation::from_toml(simulation::GRID_SCENARIO, None).unwrap();
         let before = sim.snapshot();
-        let chunk = Cell::new(70, 100).unwrap().chunk_address().0;
         let mut cache = LandCache::default();
-        let first = cache.plan(&before, chunk).to_vec();
-        let zones = first.iter().filter(|i| i.key == VisualKey::Residential);
-        let cut_off = first.iter().filter(|i| i.key == VisualKey::NoRoad);
-        // The zoned block's ring of lots on a road is tinted; its four inner
-        // lots, which no road reaches, are one red square.
-        assert!((1..=4).contains(&zones.count()));
-        assert_eq!(cut_off.count(), 1);
-        let ptr = cache.plan(&before, chunk).as_ptr();
-        assert_eq!(ptr, cache.plan(&before, chunk).as_ptr());
-        assert!(cache.plan(&before, 0).is_empty(), "no plan there");
         let governor = game_core::commands::ActorId(101.try_into().unwrap());
         let request = game_core::commands::Request {
             sequence: 1,
@@ -504,8 +433,6 @@ mod tests {
         sim.step().unwrap();
         let after = sim.snapshot();
         let changed = Cell::new(70, 120).unwrap().chunk_address().0;
-        let held = cache.plan(&before, changed).as_ptr();
-        assert_ne!(cache.plan(&after, changed).as_ptr(), held);
         // The road under construction is there at once, and only there.
         let patches = |cache: &mut LandCache, s: &Snapshot| {
             cache.roads.refresh(s);

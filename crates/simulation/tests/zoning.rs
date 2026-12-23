@@ -1,7 +1,8 @@
 use game_core::{
     NationId, Tick,
     commands::{ActorId, Command, Fact, Rejection, Request, Work, Zone},
-    grid::{Cell, CellUse},
+    grid::{Cell, CellUse, Density},
+    lots::Lots,
     road::{RoadKind, RoadPath},
 };
 use simulation::{DeveloperDecision, GRID_SCENARIO, Simulation, Snapshot};
@@ -32,6 +33,8 @@ fn order(sim: &mut Simulation, actor: ActorId, command: Command) -> u64 {
 }
 
 const STREET: RoadKind = RoadKind::Street;
+/// Homes of any size, as in the opening zones of the scenario.
+const HOMES: Zone = Zone::Residential(Density::High);
 
 fn road(a: Cell, b: Cell) -> Command {
     Command::BuildRoad {
@@ -44,8 +47,7 @@ fn road(a: Cell, b: Cell) -> Command {
 fn zone(min: Cell, max: Cell, zone: Zone) -> Command {
     Command::SetZone {
         nation: home(),
-        min,
-        max,
+        lots: Lots::between(min, max).unwrap(),
         zone,
     }
 }
@@ -78,7 +80,9 @@ fn usable(s: &Snapshot) -> Vec<(u32, u32)> {
     (95..110)
         .flat_map(|z| (70..85).map(move |x| cell(x, z)))
         .map(|c| view.parcel(c))
-        .filter(|p| p.planned == CellUse::Residential && p.reachable && p.occupant.is_none())
+        .filter(|p| {
+            p.planned == CellUse::Residential(Density::High) && p.reachable && p.occupant.is_none()
+        })
         .map(|p| p.cell.coordinates())
         .collect()
 }
@@ -99,7 +103,10 @@ fn the_opening_plan_turns_town_gaps_into_roads_and_zones_one_block() {
     let lots = usable(&s);
     assert_eq!(lots.len(), 12, "{lots:?}");
     assert!(!view.parcel(cell(76, 101)).reachable, "inner lot");
-    assert_eq!(view.parcel(cell(76, 101)).planned, CellUse::Residential);
+    assert_eq!(
+        view.parcel(cell(76, 101)).planned,
+        CellUse::Residential(Density::High)
+    );
     assert!(view.parcel(cell(80, 100)).reachable);
     assert_eq!(view.parcel(cell(80, 100)).planned, CellUse::Commercial);
     assert_eq!(view.parcel(cell(85, 100)).planned, CellUse::Industrial);
@@ -149,7 +156,7 @@ fn developers_build_only_on_reachable_zoned_lots_and_stop_when_they_run_out() {
 #[test]
 fn a_new_road_opens_a_zoned_area_that_no_road_reached() {
     let mut sim = lowered();
-    let away = zone(cell(60, 130), cell(69, 134), Zone::Residential);
+    let away = zone(cell(60, 130), cell(69, 134), HOMES);
     let unzone = zone(cell(75, 100), cell(78, 103), Zone::Unzoned);
     let a = order(&mut sim, governor(), away);
     let c = order(&mut sim, governor(), unzone);
@@ -229,12 +236,12 @@ fn refused_map_commands_change_nothing() {
         (road(cell(60, 79), cell(61, 80)), Rejection::Occupied),
         (foreign, Rejection::NoEligibleSite),
         (
-            zone(cell(75, 100), cell(78, 103), Zone::Residential),
+            zone(cell(75, 100), cell(78, 103), HOMES),
             Rejection::Unchanged,
         ),
         (
-            zone(cell(0, 0), cell(64, 64), Zone::Residential),
-            Rejection::InvalidArea,
+            zone(cell(600, 120), cell(600, 125), HOMES),
+            Rejection::NoEligibleSite,
         ),
     ];
     for (command, reason) in cases {
@@ -271,7 +278,7 @@ fn map_changes_replay_from_a_checkpoint_and_tampering_is_detected() {
     order(
         &mut sim,
         governor(),
-        zone(cell(60, 130), cell(69, 134), Zone::Residential),
+        zone(cell(60, 130), cell(69, 134), HOMES),
     );
     run_to(&mut sim, 200);
     order(&mut sim, governor(), road(cell(70, 120), cell(70, 134)));
@@ -289,7 +296,7 @@ fn map_changes_replay_from_a_checkpoint_and_tampering_is_detected() {
     assert_eq!(rows.len(), 15);
     assert_eq!(rows[10].runs.len(), 2, "zone run then road run at z = 130");
 
-    let tampered = json.replacen("{\"Road\":\"Street\"}", "\"Residential\"", 1);
+    let tampered = json.replacen("{\"Road\":\"Street\"}", "{\"Residential\":\"high\"}", 1);
     let forged: simulation::Checkpoint = serde_json::from_str(&tampered).unwrap();
     assert!(Simulation::from_checkpoint(GRID_SCENARIO, &forged).is_err());
 
@@ -306,7 +313,7 @@ fn invalid_zoning_definitions_fail_at_load_time() {
         1,
     );
     let foreign = GRID_SCENARIO.replacen("min = [575, 100]", "min = [475, 100]", 1);
-    let free = GRID_SCENARIO.replacen("zone_minor = 5000", "zone_minor = 0", 1);
+    let free = GRID_SCENARIO.replacen("road_cell_minor = 20000", "road_cell_minor = 0", 1);
     let start = GRID_SCENARIO.find("[town]").unwrap();
     let end = GRID_SCENARIO.find("# Every 30 days").unwrap();
     let mut no_town = GRID_SCENARIO.to_string();
@@ -315,9 +322,28 @@ fn invalid_zoning_definitions_fail_at_load_time() {
         (with_area, "cannot list sites"),
         (foreign, "is not nation 2's land"),
         (free, "must be positive"),
-        (no_town, "requires a [town]"),
+        (no_town, "requires [founding], or a [town]"),
     ] {
         let err = Simulation::from_toml(&text, None).err().unwrap();
         assert!(err.contains(reason), "{err}");
     }
+}
+
+#[test]
+fn written_lots_read_back_and_bad_ones_are_refused() {
+    let lots = Lots::of([cell(3, 4), cell(5, 4), cell(3, 6)]).unwrap();
+    let text = serde_json::to_string(&lots).unwrap();
+    assert_eq!(text, r#"{"corner":[3,4],"rows":[5,0,1]}"#);
+    assert_eq!(serde_json::from_str::<Lots>(&text).unwrap(), lots);
+    for bad in [
+        r#"{"corner":[3,4],"rows":[]}"#,
+        r#"{"corner":[3,4],"rows":[0]}"#,
+        r#"{"corner":[3,4],"rows":[2]}"#,
+        r#"{"corner":[3,4],"rows":[0,1]}"#,
+        r#"{"corner":[999,4],"rows":[3]}"#,
+    ] {
+        assert!(serde_json::from_str::<Lots>(bad).is_err(), "{bad}");
+    }
+    let tall = format!(r#"{{"corner":[3,4],"rows":{:?}}}"#, [1; 33]);
+    assert!(serde_json::from_str::<Lots>(&tall).is_err());
 }

@@ -13,6 +13,7 @@ The client embeds them. Do not edit them by hand: the next build overwrites them
 | --- | --- |
 | [china.py](../tools/buildings/china.py), [japan.py](../tools/buildings/japan.py), [korea.py](../tools/buildings/korea.py), [singapore.py](../tools/buildings/singapore.py) | Homes, shops, halls and landmarks of each country |
 | [blocks.py](../tools/buildings/blocks.py), [works.py](../tools/buildings/works.py) | Flats, offices, works, clinics and hospitals found everywhere |
+| [civic.py](../tools/buildings/civic.py) | The town hall of each country and the furniture of the square |
 | [skyline.py](../tools/buildings/skyline.py) | Towers of unusual shape and buildings with video walls |
 | [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
 | [homes.py](../tools/buildings/homes.py) | Spare designs that the game does not use |

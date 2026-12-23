@@ -1,10 +1,11 @@
 //! What stays on screen during play. Windows open at the top of both sides: a
 //! page on the left, the selected lot on the right. Goals and the clock lie at
-//! the bottom left, what needs attention at the bottom right, and in the middle
-//! the things to build over a row of small buttons for everything else.
+//! the bottom left, what needs attention at the bottom right. In the middle lies
+//! a row of small buttons with the demand beside them, and above it the things
+//! to build of the section that is open.
 use super::{
-    Action, DebugStats, LiveState, MapFlow, MapLabel, MapOverlay, Notice, Panel, PanelInput,
-    Sketch,
+    Action, DebugStats, Founding, LiveState, MapFlow, MapLabel, MapOverlay, Notice, Painted, Panel,
+    PanelInput, Site, Sketch,
     icons::Icon,
     kit::{Align, CORNER, Rect, Ui, id},
     pages::Page,
@@ -14,16 +15,21 @@ use super::{
 };
 use crate::{
     format::{date, days, grouped, long_date, signed},
-    governor::{Access, Kind, NationSummary, Tone, ZoneDemand, rejection_text},
+    governor::{Access, FirstSteps, Kind, NationSummary, Tone, ZoneDemand, rejection_text},
     host::Status,
     lang::t,
     models::{Country, Model},
     portraits::Picture,
     sky::{Hold, Report, Weather, Wish},
-    tools::Tool,
+    tools::{Section, Tool},
     warnings::Warning,
 };
-use game_core::{calendar::TERM_END, commands::Service, road::RoadKind};
+use game_core::{
+    calendar::TERM_END,
+    commands::{Command, Rejection, Service, Zone},
+    grid::Density,
+    road::RoadKind,
+};
 use simulation::points;
 
 /// Space around the edge of the window, and between parts.
@@ -42,12 +48,15 @@ const BUTTON: f32 = 30.0;
 /// Tiles of the tray.
 const TILE: [f32; 2] = [54.0, 56.0];
 const PITCH: f32 = 56.0;
-const GROUP_GAP: f32 = 12.0;
 const TRAY: f32 = 86.0;
 /// What a tool brings and costs, beside the tray.
 const CARD: f32 = 216.0;
 /// A line of the goals.
 const GOAL: f32 = 18.0;
+/// The first things to do in a new town.
+const STEPS: f32 = 128.0;
+/// The levels of demand at the left end of the dock.
+const DEMAND: f32 = 41.0;
 /// A demand level is full at this many buildings' worth.
 const FULL_DEMAND: f32 = 5.0;
 /// Seconds a message stays.
@@ -134,8 +143,15 @@ impl Panel {
         map_overlay(ui, input.overlay);
         if let (Some(s), false) = (input.summary, self.hidden) {
             let playing = input.live.as_ref().filter(|_| input.report.is_none());
+            if let Some(founding) = playing.and_then(|l| l.founding) {
+                self.founding(ui, input, s, founding, &mut out);
+                return self.over_all(ui, input, out);
+            }
             if let Some(sketch) = playing.and_then(|l| l.sketch.as_ref()) {
                 sketch_label(ui, sketch);
+            }
+            if let Some(painted) = playing.and_then(|l| l.painted.as_ref()) {
+                painted_label(ui, painted);
             }
             let goals = self.goals_place(ui, input, s);
             let clock_top = ui.window().h - EDGE - BAR;
@@ -162,6 +178,11 @@ impl Panel {
             self.dock(ui, input, s, playing, &mut out);
             self.announce(ui, input, s);
         }
+        self.over_all(ui, input, out)
+    }
+
+    /// The menu, the report and the figures for developers.
+    fn over_all(&mut self, ui: &mut Ui, input: &PanelInput, mut out: Vec<Action>) -> Vec<Action> {
         let message = input.message.as_deref();
         if let Some(report) = input.report {
             let player = input.summary.map(|s| s.nation);
@@ -176,8 +197,56 @@ impl Panel {
         out
     }
 
-    /// The row of small buttons at the bottom: ways to use the pointer, then
-    /// the pages. What can be built lies in a tray above it.
+    /// The search for a place to live, before there is anything to govern.
+    fn founding(
+        &mut self,
+        ui: &mut Ui,
+        input: &PanelInput,
+        s: &NationSummary,
+        founding: Founding,
+        out: &mut Vec<Action>,
+    ) {
+        const PAD: f32 = 16.0;
+        const HIGH: f32 = 28.0;
+        if let Some(site) = &founding.site {
+            site_label(ui, site);
+        }
+        nation_card(ui, s);
+        if input.slots.is_some() && menu_button(ui) {
+            out.push(Action::OpenMenu);
+        }
+        if let Some(sky) = input.sky {
+            self.sky(ui, sky, input.slots.is_some(), out);
+        }
+        let (title, does) = (t!("found.title"), t!("found.does"));
+        let waits = t!("found.waits", n = founding.families);
+        let there = t!("found.show");
+        let button = ui.width(theme::LABEL, there) + 28.0;
+        let text = [
+            ui.width(theme::TITLE, title),
+            ui.width(theme::BODY, does),
+            ui.width(theme::BODY, &waits),
+        ];
+        let text = text.into_iter().fold(0.0, f32::max);
+        let w = text + button + 3.0 * PAD;
+        let window = ui.window();
+        let r = Rect::new(window.cx() - w / 2.0, window.h - EDGE - 88.0, w, 80.0);
+        ui.layer("founding", r, |ui| {
+            ui.panel(r, sheet::CORNER);
+            let (x, y) = (r.x + PAD, r.y + 20.0);
+            ui.line(Align::Left, x, y, theme::TITLE, theme::WHITE, title);
+            ui.line(Align::Left, x, y + 22.0, theme::BODY, theme::WHITE, does);
+            ui.line(Align::Left, x, y + 40.0, theme::BODY, theme::MUTED, &waits);
+            let at = Rect::new(r.right() - PAD - button, r.cy() - HIGH / 2.0, button, HIGH);
+            if ui.button("show site", at, there, true, true) {
+                out.push(Action::ShowSite);
+            }
+        });
+        self.announce(ui, input, s);
+    }
+
+    /// The row of small buttons at the bottom: what the city asks for, ways to
+    /// use the pointer, then the pages. What can be built lies in a tray above.
     fn dock(
         &mut self,
         ui: &mut Ui,
@@ -188,40 +257,68 @@ impl Panel {
     ) {
         const PAD: f32 = 3.0;
         const BREAK: f32 = 11.0;
-        let tray = live.and_then(|l| Some((l, Tray::new(ui, s, l)?)));
+        let offers = |section: &Section| live.is_some_and(|l| !offered(*section, s, l).is_empty());
+        let sections: Vec<_> = Section::ALL.into_iter().filter(offers).collect();
         let value = live.and_then(|l| l.land_value);
         let pages = Page::available(input);
-        let first = tray.as_ref().map_or(0, |_| 2) + usize::from(value.is_some());
+        let tools = if sections.is_empty() {
+            0
+        } else {
+            1 + sections.len()
+        };
+        let first = tools + usize::from(value.is_some());
         let split = if first > 0 { BREAK } else { 0.0 };
-        let w = (first + pages.len()) as f32 * BUTTON + split + 2.0 * PAD;
+        let wants = if s.demand.is_empty() { 0.0 } else { DEMAND };
+        let w = wants + (first + pages.len()) as f32 * BUTTON + split + 2.0 * PAD;
         let window = ui.window();
         let area = Rect::new(window.cx() - w / 2.0, window.h - EDGE - BAR, w, BAR);
         // A tool in hand shows where it lies.
         let held = live.and_then(|l| l.tool);
         let open = !self.folded || held.is_some();
+        if let Some(tool) = held {
+            self.section = tool.section();
+        }
         ui.layer("dock", area, |ui| {
             ui.panel(area, sheet::CORNER);
             let place = |i: usize| {
                 let gap = if i < first { 0.0 } else { split };
-                let x = area.x + PAD + gap + (i as f32 + 0.5) * BUTTON;
+                let x = area.x + wants + PAD + gap + (i as f32 + 0.5) * BUTTON;
                 Rect::around(x, area.cy(), BUTTON - 2.0, BUTTON - 2.0)
             };
             let lit = |on: bool| if on { Look::Chosen } else { Look::Plain };
-            if tray.is_some() {
+            if wants > 0.0 {
+                demand_levels(ui, Rect::new(area.x, area.y, wants, BAR), &s.demand);
+                let x = area.x + wants;
+                ui.fill(Rect::around(x, area.cy(), 1.0, BAR - 16.0), theme::LINE);
+            }
+            if !sections.is_empty() {
                 let select = id(("tool", None::<Tool>));
                 let hint = format!("{}\n{}", t!("tool.select"), t!("tool.select_note"));
                 let look = lit(held.is_none());
                 if dock_button(ui, select, place(0), Icon::Select, look, &hint) {
                     out.push(Action::SetTool(None));
                 }
-                let look = match (held, open) {
-                    (Some(_), _) => Look::Chosen,
+            }
+            for (i, &section) in sections.iter().enumerate() {
+                let shown = open && self.section == section;
+                let look = match (held, shown) {
+                    (Some(_), true) => Look::Chosen,
                     (None, true) => Look::Open,
-                    (None, false) => Look::Plain,
+                    (_, false) => Look::Plain,
                 };
-                let hint = t!("tool.build");
-                if dock_button(ui, id("build"), place(1), Icon::Build, look, hint) {
-                    self.folded = open;
+                let hint = format!("{}\n{}", section_name(section), section_note(section));
+                let at = place(1 + i);
+                if dock_button(
+                    ui,
+                    id(("section", section)),
+                    at,
+                    section.into(),
+                    look,
+                    &hint,
+                ) {
+                    self.folded = shown;
+                    self.section = section;
+                    // A tool goes with the tray that it lies in.
                     if held.is_some() {
                         out.push(Action::SetTool(None));
                     }
@@ -251,8 +348,9 @@ impl Panel {
             }
         });
         let mut top = area.y - GAP;
-        if let (Some((live, tray)), true) = (tray, open) {
-            top = tray.show(ui, s, live, out);
+        if let (Some(live), true) = (live, open && sections.contains(&self.section)) {
+            let tray = Tray::new(ui, self.section, s, live);
+            top = tray.show(ui, area.right(), s, live, out);
         }
         if let Some((rules, true)) = value {
             value_legend(ui, rules, window.cx(), top);
@@ -344,6 +442,11 @@ impl Panel {
         if s.goals.is_empty() || input.report.is_some() || covered {
             return None;
         }
+        if s.first_steps.is_some() {
+            let h = STEPS;
+            let y = window.h - EDGE - BAR - GAP - h;
+            return Some(Rect::new(EDGE, y, SIDE, h));
+        }
         let left = s.goals.iter().any(|g| g.reached_at.is_none());
         let bar = if left { 7.0 } else { 0.0 };
         let h = 34.0 + s.goals.len() as f32 * GOAL + bar;
@@ -360,6 +463,14 @@ impl Panel {
             ui.panel(r, sheet::CORNER);
             ui.pill(r, sheet::CORNER, theme::HOVER.fade(0.4 * hit.warm));
             let mut c = Column::inside(ui, r, -2.0);
+            if let Some(steps) = s.first_steps {
+                first_steps(&mut c, steps, s);
+                if hit.clicked {
+                    self.page = Some(Page::Rivals);
+                    ui.rewind("page");
+                }
+                return;
+            }
             c.heading(t!("goal.heading"));
             for (i, g) in s.goals.iter().enumerate() {
                 let from = c.y;
@@ -648,8 +759,14 @@ impl Panel {
                     Status::Queued if live.paused => theme::CAUTION,
                     Status::Queued => continue,
                 };
+                let founded = matches!(r.command, Command::FoundTown { .. });
+                let text = match r.status {
+                    Status::Applied if founded => t!("found.done").into(),
+                    Status::Queued if founded => continue,
+                    _ => request_text(r),
+                };
                 self.notices.push(Notice {
-                    text: request_text(r),
+                    text,
                     color,
                     age: 0.0,
                 });
@@ -673,7 +790,8 @@ impl Panel {
         self.reached = Some(reached);
         let (cx, mut y) = (ui.window().cx(), TOP + 12.0);
         let live = input.live.as_ref().filter(|_| input.report.is_none());
-        if live.is_some_and(|l| l.paused) && !self.menu {
+        // Time waits until there is a town.
+        if live.is_some_and(|l| l.paused && l.founding.is_none()) && !self.menu {
             let text = t!("clock.paused");
             let w = ui.width(theme::LABEL, text) + 28.0;
             let r = Rect::around(cx, y, w, 24.0);
@@ -702,6 +820,55 @@ impl Panel {
             y += 31.0;
         }
     }
+}
+
+/// What to do first in a new town, and how the next of it is done.
+fn first_steps(c: &mut Column, steps: FirstSteps, s: &NationSummary) {
+    c.heading(t!("first.heading"));
+    let (have, families) = steps.homes;
+    let village = s.goals.first();
+    let rows = [
+        (have >= families, t!("first.homes", n = families)),
+        (steps.shop, t!("first.shop").to_owned()),
+        (
+            false,
+            village.map_or(String::new(), |g| goal_name(&g.name).to_owned()),
+        ),
+    ];
+    let next = rows.iter().position(|(done, _)| !done).unwrap_or(0);
+    for (i, (done, name)) in rows.iter().enumerate() {
+        match (done, i) {
+            (false, 0) => {
+                let share = have as f32 / families.max(1) as f32;
+                let text = t!("amount.of", part = have, whole = families);
+                c.meter(name, &text, share, None, theme::LEVEL);
+            }
+            (false, 2) => {
+                let wanted = village.map_or(1, |g| g.residents);
+                let share = s.residents as f32 / wanted as f32;
+                let text = t!("goal.progress", have = s.residents, residents = wanted);
+                c.meter(name, &text, share, None, theme::LEVEL);
+            }
+            _ => {
+                let (x, cy) = (c.x + 7.0, c.y + GOAL / 2.0);
+                let (icon, color, ink) = if *done {
+                    (Icon::Check, theme::GOOD, theme::MUTED)
+                } else {
+                    (Icon::Shops, theme::SHOPS, theme::WHITE)
+                };
+                c.ui.icon(icon, x + 5.0, cy, 12.0, color);
+                c.ui.line(Align::Left, x + 16.0, cy, theme::BODY, ink, name);
+                c.gap(GOAL + 4.0);
+            }
+        }
+    }
+    let how = match next {
+        0 => t!("first.homes_how"),
+        1 => t!("first.shop_how"),
+        _ => t!("first.village_how"),
+    };
+    c.gap(1.0);
+    c.remark(how);
 }
 
 fn warning_page(w: &Warning) -> Page {
@@ -859,12 +1026,33 @@ fn tool_note(tool: Tool) -> &'static str {
     match tool {
         Tool::Road(_) => t!("tool.road_note"),
         Tool::RemoveRoad => t!("tool.remove_road_note"),
-        Tool::Zone => t!("tool.homes_note"),
-        Tool::ZoneShops => t!("tool.shops_note"),
-        Tool::ZoneIndustry => t!("tool.industry_note"),
-        Tool::Unzone => t!("tool.unzone_note"),
-        Tool::Clinic => t!("tool.clinic_note"),
-        Tool::Hospital => t!("tool.hospital_note"),
+        Tool::Zone(zone) => match zone {
+            Zone::Residential(Density::Low) => t!("tool.low_note"),
+            Zone::Residential(Density::Medium) => t!("tool.medium_note"),
+            Zone::Residential(Density::High) => t!("tool.high_note"),
+            Zone::Commercial => t!("tool.shops_note"),
+            Zone::Offices => t!("tool.offices_note"),
+            Zone::Industrial => t!("tool.industry_note"),
+            Zone::Unzoned => t!("tool.none_note"),
+        },
+        Tool::Service(Service::Clinic) => t!("tool.clinic_note"),
+        Tool::Service(Service::Hospital) => t!("tool.hospital_note"),
+    }
+}
+
+fn section_name(section: Section) -> &'static str {
+    match section {
+        Section::Roads => t!("tool.roads"),
+        Section::Zones => t!("tool.zones"),
+        Section::Services => t!("tool.services"),
+    }
+}
+
+fn section_note(section: Section) -> &'static str {
+    match section {
+        Section::Roads => t!("tool.roads_note"),
+        Section::Zones => t!("tool.zones_note"),
+        Section::Services => t!("tool.services_note"),
     }
 }
 
@@ -900,22 +1088,64 @@ pub fn tool_cost(tool: Tool, live: &LiveState) -> Option<String> {
                 None => build,
             })
         }
-        Tool::RemoveRoad | Tool::Zone | Tool::ZoneShops | Tool::ZoneIndustry | Tool::Unzone => {
-            Some(t!("tool.zone_cost", cost = zone))
-        }
-        Tool::Clinic => service(Service::Clinic),
-        Tool::Hospital => service(Service::Hospital),
+        // What is free needs no price.
+        Tool::RemoveRoad | Tool::Zone(_) => (zone > 0).then(|| t!("tool.zone_cost", cost = zone)),
+        Tool::Service(kind) => service(kind),
     }
 }
 
-/// The zone a tool lays out.
-fn zone(tool: Tool) -> Option<Kind> {
-    match tool {
-        Tool::Zone => Some(Kind::Homes),
-        Tool::ZoneShops => Some(Kind::Shops),
-        Tool::ZoneIndustry => Some(Kind::Industry),
-        _ => None,
+/// Whose demand a tool answers.
+fn wanted(tool: Tool, s: &NationSummary) -> Option<&ZoneDemand> {
+    let Tool::Zone(zone) = tool else { return None };
+    let kind = Kind::of(zone)?;
+    s.demand.iter().find(|z| z.kind == kind)
+}
+
+/// The colour of a zone's lots on the map.
+fn zone_color(zone: Zone) -> Color {
+    let own = crate::palette::ZONES.iter().find(|z| z.0 == zone);
+    Color::rgb(own.map_or(0xffffff, |z| z.1))
+}
+
+/// The demand in words, with what is being built already.
+fn demand_text(z: &ZoneDemand) -> String {
+    let text = match (z.wanted, z.kind) {
+        (0, _) => t!("demand.nothing").into(),
+        (n, Kind::Homes) => t!("demand.homes", n = n),
+        (n, Kind::Shops | Kind::Industry) => t!("demand.jobs", n = n),
+    };
+    if z.under_way > 0 {
+        t!("demand.under_way", demand = text, building = z.under_way)
+    } else {
+        text
     }
+}
+
+/// How full a level of demand is, from nothing to one.
+fn level(z: &ZoneDemand) -> f32 {
+    let full = z.per_building.max(1) as f32 * FULL_DEMAND;
+    (z.wanted as f32 / full).min(1.0)
+}
+
+/// What the city asks for: homes, shops and industry as three upright levels.
+fn demand_levels(ui: &mut Ui, r: Rect, demand: &[ZoneDemand]) {
+    const WIDE: f32 = 6.0;
+    const PITCH: f32 = 10.0;
+    let tall = r.h - 13.0;
+    let left = r.cx() + 1.0 - PITCH * (demand.len() - 1) as f32 / 2.0;
+    let mut says = t!("demand.heading").to_owned();
+    for (i, z) in demand.iter().enumerate() {
+        let x = left + i as f32 * PITCH;
+        let trough = Rect::around(x, r.cy(), WIDE, tall);
+        ui.pill(trough, 2.0, theme::HOVER);
+        let share = ui.ease(id(("demand", i)), 0.0, level(z), 5.0);
+        // An empty level still shows whose it is.
+        let h = (tall * share).max(2.0);
+        let filled = Rect::new(trough.x, trough.bottom() - h, WIDE, h);
+        ui.pill(filled, 2.0, theme::demand(z.kind));
+        says += &format!("\n{}: {}", z.kind.label(), demand_text(z));
+    }
+    ui.hint(r, says);
 }
 
 /// What the card beside the tray says.
@@ -923,106 +1153,100 @@ struct Card {
     picture: Option<Picture>,
     name: &'static str,
     cost: String,
-    note: &'static str,
+    note: String,
     /// What developers want of a zone, and what they are doing.
     demand: Option<(Color, String, Color, &'static str)>,
 }
 
-/// What can be built: tiles in groups, each group named. Zones show their
-/// demand.
+/// What can be built of one section, as tiles. Zones show their demand.
 struct Tray {
-    groups: Vec<(&'static str, Vec<Tool>)>,
+    section: Section,
+    tools: Vec<Tool>,
     area: Rect,
 }
 
 fn access(tool: Tool, s: &NationSummary, live: &LiveState) -> Access {
+    if live.zoning_costs.is_none() {
+        return Access::Absent;
+    }
     match tool {
-        Tool::Hospital => s.hospital.clone(),
-        Tool::Clinic if live.works.is_none() => Access::Absent,
+        Tool::Zone(zone) => {
+            let own = s.zones.iter().find(|z| z.0 == zone);
+            own.map_or(Access::Absent, |z| z.1.clone())
+        }
+        Tool::Service(Service::Hospital) => s.hospital.clone(),
+        Tool::Service(Service::Clinic) if live.works.is_none() => Access::Absent,
         _ => Access::Open,
     }
 }
 
+/// The tools of a section that the scenario has, locked or not.
+fn offered(section: Section, s: &NationSummary, live: &LiveState) -> Vec<Tool> {
+    let mut tools = section.tools();
+    tools.retain(|t| access(*t, s, live) != Access::Absent);
+    tools
+}
+
 impl Tray {
-    fn new(ui: &Ui, s: &NationSummary, live: &LiveState) -> Option<Self> {
-        live.zoning_costs?;
-        let roads = RoadKind::ALL.map(Tool::Road).into_iter();
-        let all = [
-            (
-                t!("tool.roads"),
-                roads.chain([Tool::RemoveRoad]).collect::<Vec<_>>(),
-            ),
-            (
-                t!("tool.zones"),
-                vec![
-                    Tool::Zone,
-                    Tool::ZoneShops,
-                    Tool::ZoneIndustry,
-                    Tool::Unzone,
-                ],
-            ),
-            (t!("tool.services"), vec![Tool::Clinic, Tool::Hospital]),
-        ];
-        let groups: Vec<_> = all
-            .into_iter()
-            .map(|(name, mut tools)| {
-                tools.retain(|t| access(*t, s, live) != Access::Absent);
-                (name, tools)
-            })
-            .filter(|(_, tools)| !tools.is_empty())
-            .collect();
-        let tiles = groups.iter().map(|g| g.1.len()).sum::<usize>();
-        let w = tiles as f32 * PITCH + (groups.len() - 1) as f32 * GROUP_GAP + 12.0;
+    fn new(ui: &Ui, section: Section, s: &NationSummary, live: &LiveState) -> Self {
+        let tools = offered(section, s, live);
+        let w = tools.len() as f32 * PITCH + 12.0;
         let window = ui.window();
         let y = window.h - EDGE - BAR - GAP - TRAY;
-        let area = Rect::new(window.cx() - w / 2.0, y, w, TRAY);
-        Some(Self { groups, area })
+        Self {
+            section,
+            tools,
+            area: Rect::new(window.cx() - w / 2.0, y, w, TRAY),
+        }
     }
 
-    /// Returns where the next thing above may end.
-    fn show(self, ui: &mut Ui, s: &NationSummary, live: &LiveState, out: &mut Vec<Action>) -> f32 {
+    /// `dock` is where the row below ends. Returns where the next thing above
+    /// may end.
+    fn show(
+        self,
+        ui: &mut Ui,
+        dock: f32,
+        s: &NationSummary,
+        live: &LiveState,
+        out: &mut Vec<Action>,
+    ) -> f32 {
         let area = self.area;
         let country = Country::of(s.nation);
         let mut card = None;
         ui.layer("tray", area, |ui| {
             ui.panel(area, sheet::CORNER);
             let cy = area.bottom() - 6.0 - TILE[1] / 2.0;
-            let mut x = area.x + 6.0;
-            for (g, (name, tools)) in self.groups.iter().enumerate() {
-                if g > 0 {
-                    x += GROUP_GAP;
-                    let line = Rect::around(x - GROUP_GAP / 2.0, area.cy(), 1.0, TRAY - 26.0);
-                    ui.fill(line, theme::LINE.fade(0.7));
+            let (style, ink) = (theme::HEADING, theme::MUTED);
+            let name = section_name(self.section).to_uppercase();
+            ui.line(Align::Centre, area.cx(), area.y + 12.0, style, ink, &name);
+            for (i, &tool) in self.tools.iter().enumerate() {
+                let access = access(tool, s, live);
+                let demand = wanted(tool, s);
+                let on = live.tool == Some(tool);
+                let look = Tile {
+                    icon: tool.into(),
+                    picture: tile_picture(tool, country),
+                    name: tile_name(tool),
+                    on,
+                    locked: access != Access::Open,
+                    zone: match tool {
+                        Tool::Zone(zone) if zone != Zone::Unzoned => Some(zone_color(zone)),
+                        _ => None,
+                    },
+                    demand,
+                };
+                let cx = area.x + 6.0 + (i as f32 + 0.5) * PITCH;
+                let (clicked, over) = look.show(ui, id(("tool", Some(tool))), cx, cy);
+                if clicked {
+                    // A second click puts it away.
+                    out.push(Action::SetTool((!on).then_some(tool)));
                 }
-                let middle = x + tools.len() as f32 * PITCH / 2.0;
-                let (style, ink) = (theme::HEADING, theme::MUTED);
-                let name = name.to_uppercase();
-                ui.line(Align::Centre, middle, area.y + 12.0, style, ink, &name);
-                for &tool in tools {
-                    let access = access(tool, s, live);
-                    let demand = zone(tool).and_then(|k| s.demand.iter().find(|z| z.kind == k));
-                    let on = live.tool == Some(tool);
-                    let look = Tile {
-                        icon: tool.into(),
-                        picture: tile_picture(tool, country),
-                        name: tile_name(tool),
-                        on,
-                        locked: access != Access::Open,
-                        demand,
-                    };
-                    let cx = x + PITCH / 2.0;
-                    let (clicked, over) = look.show(ui, id(("tool", Some(tool))), cx, cy);
-                    if clicked {
-                        // A second click puts it away.
-                        out.push(Action::SetTool((!on).then_some(tool)));
-                    }
-                    if let Access::Locked(name, residents) = &access {
-                        let r = Rect::around(cx, cy, TILE[0], TILE[1]);
-                        ui.hint(r, locked_text(name, *residents));
-                    } else if over || (on && card.is_none()) {
-                        card = Some((cx, tool_card(tool, country, demand, live)));
-                    }
-                    x += PITCH;
+                if let Access::Locked(name, residents) = &access {
+                    let r = Rect::around(cx, cy, TILE[0], TILE[1]);
+                    let what = format!("{}\n{}", tool_name(tool), tool_note(tool));
+                    ui.hint(r, format!("{what}\n{}", locked_text(name, *residents)));
+                } else if over || (on && card.is_none()) {
+                    card = Some((cx, tool_card(tool, country, demand, live)));
                 }
             }
         });
@@ -1032,8 +1256,9 @@ impl Tray {
         // tile. Either way clear of what lies at both sides.
         let window = ui.window();
         let (from, to) = (EDGE + SIDE + GAP, window.w - EDGE - SIDE - GAP);
-        if area.right() + GAP + CARD <= to {
-            card.show(ui, area.right() + GAP, window.h - EDGE);
+        let beside = area.right().max(dock) + GAP;
+        if beside + CARD <= to {
+            card.show(ui, beside, window.h - EDGE);
             above
         } else {
             let x = (cx - CARD / 2.0).min(to - CARD).max(from);
@@ -1048,9 +1273,9 @@ fn tile_name(tool: Tool) -> &'static str {
         Tool::Road(RoadKind::Lane) => t!("tool.lane_tile"),
         Tool::Road(RoadKind::Street) => t!("tool.street_tile"),
         Tool::Road(RoadKind::Avenue) => t!("tool.avenue_tile"),
-        Tool::Unzone => t!("tool.unzone_tile"),
+        Tool::Zone(Zone::Unzoned) => t!("tool.unzone_tile"),
         Tool::RemoveRoad => t!("tool.remove_road_tile"),
-        tool => zone(tool).map_or_else(|| tool_name(tool), Kind::label),
+        tool => tool_name(tool),
     }
 }
 
@@ -1059,12 +1284,18 @@ fn tile_picture(tool: Tool, country: Country) -> Option<Picture> {
     let own = country.style();
     match tool {
         Tool::Road(kind) => Some(Picture::Road(kind)),
-        Tool::Zone => Some(Picture::Building(own.block)),
-        Tool::ZoneShops => Some(Picture::Building(own.shop)),
-        Tool::ZoneIndustry => Some(Picture::Building(Model::Factory)),
-        Tool::Clinic => Some(Picture::Building(Model::Clinic)),
-        Tool::Hospital => Some(Picture::Building(Model::Hospital)),
-        Tool::Unzone | Tool::RemoveRoad => None,
+        Tool::Zone(zone) => Some(Picture::Building(match zone {
+            Zone::Residential(Density::Low) => own.houses[0],
+            Zone::Residential(Density::Medium) => own.block,
+            Zone::Residential(Density::High) => own.tower,
+            Zone::Commercial => own.shop,
+            Zone::Offices => own.hall,
+            Zone::Industrial => Model::Factory,
+            Zone::Unzoned => return None,
+        })),
+        Tool::Service(Service::Clinic) => Some(Picture::Building(Model::Clinic)),
+        Tool::Service(Service::Hospital) => Some(Picture::Building(Model::Hospital)),
+        Tool::RemoveRoad => None,
     }
 }
 
@@ -1077,20 +1308,14 @@ fn tool_card(tool: Tool, country: Country, demand: Option<&ZoneDemand>, live: &L
         cost: tool_cost(tool, live)
             .filter(|_| !drawing)
             .unwrap_or_default(),
-        note: if drawing {
-            t!("tool.drawing_note")
-        } else {
-            tool_note(tool)
+        note: match tool {
+            _ if drawing => t!("tool.drawing_note").into(),
+            Tool::Zone(_) => format!("{}\n{}", tool_note(tool), t!("tool.paint_note")),
+            tool => tool_note(tool).into(),
         },
         demand: demand.map(|z| {
-            let mut text = match z.kind {
-                Kind::Homes => t!("demand.homes", n = z.wanted),
-                Kind::Shops | Kind::Industry => t!("demand.jobs", n = z.wanted),
-            };
-            if z.under_way > 0 {
-                text = t!("demand.under_way", demand = text, building = z.under_way);
-            }
-            (theme::zone(z.kind), text, theme::tone(z.tone), z.status)
+            let color = theme::demand(z.kind);
+            (color, demand_text(z), theme::tone(z.tone), z.status)
         }),
     }
 }
@@ -1107,7 +1332,7 @@ impl Card {
             "" => 0.0,
             _ => ui.wrap(style, w, text).len() as f32 * style.size * style.leading + SPACE,
         };
-        let mut h = HEAD + tall(ui, body, wide, self.note);
+        let mut h = HEAD + tall(ui, body, wide, &self.note);
         h += tall(ui, figure, wide - INDENT, &self.cost);
         if let Some((_, wanted, _, status)) = &self.demand {
             h += tall(ui, figure, wide - INDENT, wanted) + tall(ui, body, wide, status);
@@ -1130,7 +1355,7 @@ impl Card {
             let mut y = r.y + HEAD;
             let left = Align::Left;
             let half = |s: Style| s.size * s.leading / 2.0;
-            y = ui.paragraph(left, x, y, wide, body, theme::MUTED, self.note) + SPACE;
+            y = ui.paragraph(left, x, y, wide, body, theme::MUTED, &self.note) + SPACE;
             let (at, room) = (x + INDENT, wide - INDENT);
             if !self.cost.is_empty() {
                 let ink = theme::FIGURES;
@@ -1202,6 +1427,68 @@ fn sketch_label(ui: &mut Ui, sketch: &Sketch) {
     }
 }
 
+/// How good a place for a town is, or why it cannot be there.
+fn site_label(ui: &mut Ui, site: &Site) {
+    if ui.covers_pointer() {
+        return;
+    }
+    const PAD: f32 = 12.0;
+    /// Shares of level land that leave plenty of room, and enough.
+    const PLENTY: u32 = 700_000;
+    const ENOUGH: u32 = 450_000;
+    let mut lines = match site.refused {
+        Some(Rejection::NoEligibleSite) => vec![(t!("found.abroad"), theme::BAD)],
+        Some(_) => vec![(t!("found.cramped"), theme::BAD)],
+        None => vec![(t!("found.here"), theme::GOOD)],
+    };
+    if site.refused.is_none() {
+        lines.push(match site.open_ppm {
+            PLENTY.. => (t!("found.plenty"), theme::WHITE),
+            ENOUGH.. => (t!("found.enough"), theme::WHITE),
+            _ => (t!("found.little"), theme::CAUTION),
+        });
+        if site.water {
+            lines.push((t!("found.water"), theme::SHOPS));
+        }
+    }
+    let widths = lines.iter().map(|(text, _)| ui.width(theme::BODY, text));
+    let w = widths.fold(0.0, f32::max) + 2.0 * PAD;
+    let h = 12.0 + 18.0 * lines.len() as f32;
+    let window = ui.window();
+    let [x, y] = ui.point(site.at);
+    let x = (x + 18.0).min(window.w - w - EDGE).max(EDGE);
+    let y = (y - h - 16.0).min(window.h - h - EDGE).max(TOP);
+    let r = Rect::new(x, y, w, h);
+    ui.panel(r, CORNER);
+    for (i, (text, ink)) in lines.into_iter().enumerate() {
+        let y = r.y + 15.0 + 18.0 * i as f32;
+        ui.line(Align::Left, r.x + PAD, y, theme::BODY, ink, text);
+    }
+}
+
+/// How many lots a zone tool would paint, or why none.
+fn painted_label(ui: &mut Ui, painted: &Painted) {
+    if ui.covers_pointer() {
+        return;
+    }
+    const PAD: f32 = 10.0;
+    let style = theme::FIGURE;
+    let (text, ink) = match painted.lots {
+        0 => (t!("tool.no_lots").to_owned(), theme::CAUTION),
+        n => (t!("tool.lots", n = n), theme::WHITE),
+    };
+    let (w, h) = (ui.width(style, &text) + 2.0 * PAD + 14.0, 26.0);
+    let window = ui.window();
+    let [x, y] = ui.point(painted.at);
+    let x = (x + 18.0).min(window.w - w - EDGE).max(EDGE);
+    let y = (y - h - 16.0).min(window.h - h - EDGE).max(TOP);
+    let r = Rect::new(x, y, w, h);
+    ui.panel(r, CORNER);
+    let swatch = Rect::around(r.x + PAD + 4.0, r.cy(), 8.0, 8.0);
+    ui.pill(swatch, 2.0, zone_color(painted.zone));
+    ui.line(Align::Left, r.x + PAD + 14.0, r.cy(), style, ink, &text);
+}
+
 struct Tile<'a> {
     icon: Icon,
     /// Shown in place of the pictogram.
@@ -1209,6 +1496,8 @@ struct Tile<'a> {
     name: &'a str,
     on: bool,
     locked: bool,
+    /// The colour of its lots on the map.
+    zone: Option<Color>,
     demand: Option<&'a ZoneDemand>,
 }
 
@@ -1229,12 +1518,16 @@ impl Tile<'_> {
             let mark = theme::WHITE.mix(theme::INK, lit);
             ui.icon(self.icon, x, middle, 20.0, mark);
         }
-        if let Some(z) = self.demand {
-            let full = z.per_building.max(1) as f32 * FULL_DEMAND;
+        if let Some(color) = self.zone {
+            let swatch = Rect::new(r.x + 5.0, r.y + 5.0, 8.0, 8.0);
+            ui.pill(swatch.grow(1.0), 3.0, theme::INK.fade(0.6));
+            ui.pill(swatch, 2.0, color);
+        }
+        if let (Some(z), false) = (self.demand, self.locked) {
             let bar = Rect::new(x - 17.0, r.bottom() - 16.5, 34.0, 3.0);
             // A dark trough keeps the zone's colour apart from the main one.
             ui.pill(bar.grow(1.0), 2.5, theme::INK.fade(lit));
-            ui.bar(bar, z.wanted as f32 / full, theme::zone(z.kind));
+            ui.bar(bar, level(z), theme::demand(z.kind));
             if z.tone == Tone::Blocked {
                 let (x, y) = (r.right() - 8.0, r.y + 8.0);
                 ui.disc(x, y, 6.0, theme::CAUTION);

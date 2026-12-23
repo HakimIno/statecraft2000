@@ -36,8 +36,12 @@ projects, shared by both sectors, and a cooldown after each completion
 industry adds them to its output, commerce adds their wages to its wages. Every decision tick it evaluates industry,
 then commerce, records a decision for each, and proposes the first plan that
 clears. Demand is checked before the site, so `NoEligibleSite` means demand
-without land. Its site is the first indexed commercial or industrial lot:
+without land. Its site is the first indexed lot of the sector's zone:
 vacant, owned, buildable and reached by a road, nearest the town centre.
+
+Commerce builds on two zones, shops and offices. With an `offices` rule set it puts up a
+larger workplace on land for offices. It takes the zone with fewer projects under way, and the other one
+if the first cannot be built on.
 
 Each sector funds its own building:
 
@@ -50,7 +54,7 @@ margin   = expected − cost − zoning risk ≥ minimum_margin
 | Sector | Fillable workers | Demand, otherwise `NoDemand` |
 | --- | --- | --- |
 | Industry | Workers outside construction and industrial jobs | Stock covers fewer than `target_cover_months` of the last 12 months' use, and industrial output is below that use. No use means no demand. |
-| Commerce | Idle workers, plus migrants while vacant jobs and commercial jobs under way stay below `vacancy_ppm` of workers ([ADR 0025](../adr/0025-growth-engine.md)) | Last month's consumption covered `sales_cover_ppm` of last month's commercial wages. |
+| Commerce | Idle workers, plus migrants while vacant jobs and commercial jobs under way stay below `vacancy_ppm` of workers, or below `vacancy_jobs` if that is more ([ADR 0025](../adr/0025-growth-engine.md)) | Last month's consumption covered `sales_cover_ppm` of last month's commercial wages. |
 
 When the project finishes, its wages go to households and the workplace adds
 its jobs. Its output, materials plus wages, is the property tax base.

@@ -1,7 +1,7 @@
 //! Population milestones ([ADR 0027](../../../docs/adr/0027-goals-and-rivals.md)).
 //! A nation reaches each once, in order, and keeps what it unlocks.
 use crate::{Nation, Scenario, Simulation, Snapshot};
-use game_core::{NationId, Tick};
+use game_core::{NationId, Tick, commands::Zone, grid::Density};
 use serde::Deserialize;
 
 const PPM: u64 = 1_000_000;
@@ -16,6 +16,22 @@ const MAX_RESIDENTS_PPM: u64 = 100 * PPM;
 pub enum Unlock {
     Hospital,
     RelocationGrant,
+    /// Zones for homes of medium and of high density, and for offices.
+    MediumHomes,
+    HighHomes,
+    Offices,
+}
+
+impl Unlock {
+    /// What a nation needs before it can lay out a zone.
+    pub fn of(zone: Zone) -> Option<Self> {
+        match zone {
+            Zone::Residential(Density::Medium) => Some(Self::MediumHomes),
+            Zone::Residential(Density::High) => Some(Self::HighHomes),
+            Zone::Offices => Some(Self::Offices),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Eq, PartialEq, Deserialize)]
@@ -23,13 +39,20 @@ pub enum Unlock {
 pub struct Milestone {
     pub name: String,
     /// Residents needed, in millionths of the nation's opening residents.
-    pub residents_ppm: u64,
+    #[serde(default)]
+    pub residents_ppm: Option<u64>,
+    /// Residents needed, whatever the opening. Instead of the share above.
+    #[serde(default)]
+    pub residents: Option<u32>,
     pub unlocks: Option<Unlock>,
 }
 
 impl Milestone {
     fn residents(&self, opening: u64) -> u64 {
-        (opening * self.residents_ppm).div_ceil(PPM)
+        match (self.residents, self.residents_ppm) {
+            (Some(residents), _) => residents.into(),
+            (None, ppm) => (opening * ppm.unwrap_or(PPM)).div_ceil(PPM),
+        }
     }
 }
 
@@ -51,7 +74,7 @@ pub fn milestones_needed(milestones: &[Milestone], what: Unlock) -> usize {
 }
 
 impl Scenario {
-    pub(crate) fn validate_milestones(&self) -> Result<(), String> {
+    pub(crate) fn validate_milestones(&self, nations: &[Nation; 4]) -> Result<(), String> {
         let list = &self.milestones;
         if list.is_empty() {
             return Ok(());
@@ -62,18 +85,38 @@ impl Scenario {
         if list.len() > MAX_MILESTONES {
             return Err(format!("milestones: at most {MAX_MILESTONES}"));
         }
-        let mut last = PPM;
+        let (mut last, mut last_count) = (PPM, 0);
+        let counted = list[0].residents.is_some();
         for (k, m) in list.iter().enumerate() {
             if m.name.trim().is_empty() {
                 return Err("milestones: expected a name".into());
             }
-            if m.residents_ppm <= last || m.residents_ppm > MAX_RESIDENTS_PPM {
-                return Err(
-                    "milestones: residents_ppm must rise from above 1,000,000 to at most 100,000,000"
-                        .into(),
-                );
+            match (m.residents_ppm, m.residents) {
+                (Some(ppm), None) if !counted => {
+                    if ppm <= last || ppm > MAX_RESIDENTS_PPM {
+                        return Err(
+                            "milestones: residents_ppm must rise from above 1,000,000 to at most \
+                             100,000,000"
+                                .into(),
+                        );
+                    }
+                    last = ppm;
+                }
+                (None, Some(count)) if counted => {
+                    if count <= last_count || nations.iter().any(|n| count <= n.residents) {
+                        return Err(
+                            "milestones: residents must rise from above every opening".into()
+                        );
+                    }
+                    last_count = count;
+                }
+                _ => {
+                    return Err(
+                        "milestones: give all of them residents_ppm or all of them residents"
+                            .into(),
+                    );
+                }
             }
-            last = m.residents_ppm;
             let Some(what) = m.unlocks else { continue };
             if list[..k].iter().any(|o| o.unlocks == Some(what)) {
                 return Err(format!("milestones: {what:?} is unlocked twice"));
@@ -84,6 +127,10 @@ impl Scenario {
                     .as_ref()
                     .is_some_and(|w| w.hospital.is_some()),
                 Unlock::RelocationGrant => self.migration.is_some(),
+                Unlock::MediumHomes | Unlock::HighHomes => {
+                    self.zoning.is_some() && self.housing.is_some()
+                }
+                Unlock::Offices => self.zoning.is_some() && self.business.is_some(),
             };
             if !exists {
                 return Err(format!("milestones: {what:?} has no rules in the scenario"));

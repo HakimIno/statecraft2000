@@ -54,6 +54,8 @@ const GRADE: f32 = 0.88;
 const CLEARANCE: f32 = 3.0;
 /// Easing rate of the drawn pose toward the goal, per second.
 const EASE: f32 = 9.0;
+/// The same while it flies down to a town, slow enough to watch.
+const FLIGHT: f32 = 1.9;
 /// Near plane distance. Depth is reversed with an infinite far plane.
 const NEAR: f32 = 0.5;
 const WORLD_METRES: f32 = game_core::grid::WORLD_METRES as f32;
@@ -206,6 +208,8 @@ pub struct Camera {
     height: u32,
     /// Pixels on the left covered by UI. The focus sits at the centre of the rest.
     inset: f32,
+    /// On a slow way that the player may cut short.
+    flying: bool,
 }
 
 impl Camera {
@@ -218,6 +222,7 @@ impl Camera {
             width: width.max(1),
             height: height.max(1),
             inset: 0.0,
+            flying: false,
         }
     }
 
@@ -277,10 +282,17 @@ impl Camera {
     /// Move to a new home view, the one `reset` returns to. Keeps the
     /// player's rotation and tilt, and eases there.
     pub fn go_home(&mut self, focus: Vec3, half_height: f32) {
+        self.flying = false;
         self.home = (focus, half_height.clamp(MIN_HALF_HEIGHT, MAX_HALF_HEIGHT));
         self.goal.focus = focus;
         self.goal.half_height = self.home.1;
         self.goal.clamp_focus();
+    }
+
+    /// The same, slowly, until it arrives or the player moves the view.
+    pub fn fly_home(&mut self, focus: Vec3, half_height: f32) {
+        self.go_home(focus, half_height);
+        self.flying = true;
     }
 
     /// Ease the focus toward a point, such as a followed site.
@@ -302,7 +314,8 @@ impl Camera {
         self.goal.focus[1] = terrain::height(self.goal.focus[0], self.goal.focus[2]);
         self.goal.clear_ground();
         let (p, g) = (&mut self.pose, &self.goal);
-        let k = 1.0 - (-EASE * seconds.max(0.0)).exp();
+        let ease = if self.flying { FLIGHT } else { EASE };
+        let k = 1.0 - (-ease * seconds.max(0.0)).exp();
         let turn = (g.yaw - p.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
             - std::f32::consts::PI;
         let moved = dot(sub(g.focus, p.focus), sub(g.focus, p.focus)).sqrt();
@@ -313,6 +326,7 @@ impl Camera {
             && (g.tilt - p.tilt).abs() < 2e-4
         {
             *p = *g;
+            self.flying = false;
             return false;
         }
         p.focus = add(p.focus, scale(sub(g.focus, p.focus), k));
@@ -333,6 +347,7 @@ impl Camera {
     /// Keyboard movement over `seconds`: forward and right in view heights
     /// per second, turn and tilt in radians per second.
     pub fn drive(&mut self, forward: f32, right: f32, turn: f32, tilt: f32, seconds: f32) {
+        self.flying = false;
         let g = &mut self.goal;
         let (ahead, side) = g.ground_axes();
         let speed = g.half_height * 2.0 * seconds;
@@ -347,6 +362,7 @@ impl Camera {
 
     /// Rotate and tilt at once, as a mouse drag does.
     pub fn orbit(&mut self, turn: f32, tilt: f32) {
+        self.flying = false;
         for p in [&mut self.pose, &mut self.goal] {
             p.yaw += turn;
             p.tilt = (p.tilt + tilt).clamp(-MAX_TILT.to_radians(), MAX_TILT.to_radians());
@@ -568,6 +584,7 @@ impl Camera {
 
     /// Move the drawn and the goal focus together, keeping the height.
     fn shift(&mut self, delta: Vec3) {
+        self.flying = false;
         let limit = 3.0 * self.distance();
         let length = (delta[0] * delta[0] + delta[2] * delta[2]).sqrt();
         let delta = if length > limit {
@@ -610,6 +627,7 @@ impl Camera {
     /// once the camera arrives.
     pub fn zoom_at(&mut self, px: f32, py: f32, factor: f32) {
         let anchor = self.ground_point(px, py);
+        self.flying = false;
         let g = &mut self.goal;
         g.half_height =
             (g.half_height * factor).clamp(MIN_HALF_HEIGHT, MAX_HALF_HEIGHT.max(g.half_height));

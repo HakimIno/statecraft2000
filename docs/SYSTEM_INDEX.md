@@ -13,6 +13,8 @@ and source link when a system acquires implementation details worth documenting.
 | Map, land and scenario input | [Simulation](agents/SIMULATION.md) | [World](systems/world.md), [schema](contracts/DATA_SCHEMA.md) |
 | Drawn town plans, villages, sizes of homes | [Simulation](agents/SIMULATION.md), [Construction](agents/CONSTRUCTION.md) | [Drawn towns](adr/0029-drawn-towns.md), [opening city](systems/world.md#opening-city), [housing](systems/construction.md), [schema](contracts/DATA_SCHEMA.md) |
 | Roads of every width, bridges, zones, reachable parcels | [Simulation](agents/SIMULATION.md), [Construction](agents/CONSTRUCTION.md) | [Roads and zones](systems/land-use.md), [commands](contracts/COMMANDS.md), [owners](contracts/STATE_OWNERSHIP.md) |
+| Founding a town, the square and its hall, the first steps | [Simulation](agents/SIMULATION.md), [Graphics](agents/GRAPHICS.md) | [Founding](systems/founding.md), [the search in the client](systems/client.md#founding-a-town), [decision](adr/0051-the-player-founds-the-town.md) |
+| Zones by density, painting lots, the start of a new city | [Simulation](agents/SIMULATION.md), [Graphics](agents/GRAPHICS.md) | [Roads and zones](systems/land-use.md), [zones in the client](systems/client.md#zones), [decision](adr/0049-zones-beside-roads-and-a-city-from-nothing.md) |
 | Accounts, resource flows, activity | [Economy](agents/ECONOMY.md) | [Accounting](contracts/STATE_OWNERSHIP.md) |
 | Taxes, monthly money cycle, debt, fiscal crisis | [Economy](agents/ECONOMY.md), [Policy](agents/POLICY.md) | [Budget](systems/budget.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
 | Firms, workplaces, commercial and industrial zones, material production | [Economy](agents/ECONOMY.md), [Construction](agents/CONSTRUCTION.md) | [Firms](systems/business.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
@@ -100,3 +102,5 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0046 • Towers that are one screen, and richer buildings](adr/0046-whole-screen-towers-and-richer-buildings.md)
 - [0047 • Hours, weather and seasons over the town](adr/0047-hours-weather-and-seasons.md)
 - [0048 • A picture that stays still](adr/0048-a-picture-that-stays-still.md)
+- [0049 • Zones beside roads, and a city from nothing](adr/0049-zones-beside-roads-and-a-city-from-nothing.md)
+- [0051 • The player founds the town](adr/0051-the-player-founds-the-town.md)

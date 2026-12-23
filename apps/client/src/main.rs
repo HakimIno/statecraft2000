@@ -37,6 +37,7 @@ mod scene;
 mod settings;
 mod shadows;
 mod sky;
+mod square;
 mod terrain;
 mod tools;
 mod traffic;
@@ -44,10 +45,16 @@ mod ui;
 mod vehicles;
 mod warnings;
 mod woods;
+mod zones;
 
 use camera::Camera;
 use drafting::{Click, Draft, Order, Point};
-use game_core::{NationId, commands::Command, grid::Cell, road::RoadKind};
+use game_core::{
+    NationId,
+    commands::{Command, Zone},
+    grid::{Cell, Density},
+    road::RoadKind,
+};
 use host::{AiSeats, FeeChange, Live};
 use lang::Lang;
 use menu::Menu;
@@ -78,9 +85,11 @@ use winit::{
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--sky HOUR:WEATHER,..] [--forms | --panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
-ROAD is lane, street, avenue or remove, and POINTS are cells such as 70.5,119:75,126. \
---order gives the order at the start of a live capture, --draw shows it being drawn.\n\
+[--found X Z | --site X Z] [--order TOOL POINTS].. [--draw TOOL POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--sky HOUR:WEATHER,..] [--forms | --panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
+TOOL is lane, street, avenue or remove, with POINTS along the road such as 70.5,119:75,126. \
+It is also a zone, low, medium, high, shops, offices, industry or clear, with two corners of the lots or one lot to fill from. \
+--order gives the order at the start of a live capture, --draw shows it being drawn. \
+--found founds the town there before that, --site points there while the player looks for a place.\n\
 --sky takes a picture for each hour from 0 to 24 and weather: clear, cloudy, rain, storm, fog or snow. \
 A profile keeps the first one. Without it the light is that of a late morning.\n\
 Without a development flag the client opens the start screen.";
@@ -89,6 +98,8 @@ const HOME_HALF_HEIGHT: f32 = 28.0;
 const RIVERSIDE: &str = include_str!("../../../content/scenarios/riverside.toml");
 /// Opening view of a played town.
 const TOWN_HALF_HEIGHT: f32 = 135.0;
+/// The land around a place where there may be a town.
+const LAND_HALF_HEIGHT: f32 = 620.0;
 /// Nation labels appear from the scale where trees give way to terrain shading.
 const LABEL_METRES_PER_PIXEL: f32 = 2.5;
 const DRAG_THRESHOLD: f32 = 4.0;
@@ -125,7 +136,8 @@ const MOVEMENT_KEYS: [KeyCode; 16] = [
     KeyCode::NumpadSubtract,
 ];
 
-/// A road tool and the points it is given, in metres.
+/// A tool and the points it is given, in metres: along a road, or two corners
+/// of the lots that a zone takes.
 type Course = (Tool, Vec<[f32; 2]>);
 
 fn course(tool: &str, points: &str) -> Result<Course, Box<dyn Error>> {
@@ -134,7 +146,14 @@ fn course(tool: &str, points: &str) -> Result<Course, Box<dyn Error>> {
         "street" => Tool::Road(RoadKind::Street),
         "avenue" => Tool::Road(RoadKind::Avenue),
         "remove" => Tool::RemoveRoad,
-        _ => return Err(format!("no road {tool}").into()),
+        "low" => Tool::Zone(Zone::Residential(Density::Low)),
+        "medium" => Tool::Zone(Zone::Residential(Density::Medium)),
+        "high" => Tool::Zone(Zone::Residential(Density::High)),
+        "shops" => Tool::Zone(Zone::Commercial),
+        "offices" => Tool::Zone(Zone::Offices),
+        "industry" => Tool::Zone(Zone::Industrial),
+        "clear" => Tool::Zone(Zone::Unzoned),
+        _ => return Err(format!("no tool {tool}").into()),
     };
     let point = |text: &str| -> Result<[f32; 2], Box<dyn Error>> {
         let (x, z) = text.split_once(',').ok_or("a point must be X,Z")?;
@@ -145,13 +164,27 @@ fn course(tool: &str, points: &str) -> Result<Course, Box<dyn Error>> {
     Ok((tool, points))
 }
 
-/// The order that such points make.
-fn drawn(review: &Review, nation: NationId, (tool, points): &Course) -> Option<Order> {
+/// What such points make.
+fn drawn(review: &Review, nation: NationId, (tool, points): &Course) -> Option<Plan> {
+    if let Tool::Zone(zone) = *tool {
+        let cells: Vec<Cell> = points
+            .iter()
+            .filter_map(|p| scene::cell_at(p[0], p[1]))
+            .collect();
+        let (first, last) = (*cells.first()?, *cells.last()?);
+        let snapshot = review.snapshot();
+        return Some(if cells.len() > 1 {
+            zones::within(snapshot, nation, zone, first, last)
+        } else {
+            zones::along(snapshot, nation, zone, first)
+        });
+    }
     let mut draft = Draft::default();
     for &at in points {
         draft.click(Point::new(review.roads(), at)?);
     }
-    draft.order(*tool, nation, review.roads(), None)
+    let order = draft.order(*tool, nation, review.roads(), None)?;
+    Some(Plan::Road(order))
 }
 
 struct Options {
@@ -161,8 +194,10 @@ struct Options {
     holds: Vec<u64>,
     live: bool,
     seats: AiSeats,
-    focus: Cell,
-    half_height: f32,
+    /// None for the town, or the parcel of the fixture without one.
+    focus: Option<Cell>,
+    /// None for what suits what is shown.
+    half_height: Option<f32>,
     /// Opening rotation and tilt of the camera in degrees.
     turn: f32,
     tilt: f32,
@@ -182,6 +217,9 @@ struct Options {
     /// as it is being drawn.
     orders: Vec<Course>,
     draw: Option<Course>,
+    /// Where the player founds the town before a live capture, or only points.
+    found: Option<Cell>,
+    site: Option<Cell>,
     no_assets: bool,
     profile: bool,
     /// Profile cities of large buildings instead.
@@ -207,8 +245,8 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         holds: vec![60, 100, 141],
         live: false,
         seats: AiSeats::Rivals,
-        focus: Cell::new(100, 100).expect("on map"),
-        half_height: HOME_HALF_HEIGHT,
+        focus: None,
+        half_height: None,
         turn: 0.0,
         tilt: 0.0,
         capture: None,
@@ -220,6 +258,8 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         land_value: false,
         orders: Vec::new(),
         draw: None,
+        found: None,
+        site: None,
         no_assets: false,
         profile: false,
         buildings: false,
@@ -234,8 +274,6 @@ fn parse() -> Result<Options, Box<dyn Error>> {
     // Flags that choose a development mode instead of the start screen.
     let mut development = false;
     let mut force_menu = false;
-    let mut explicit_zoom = false;
-    let mut explicit_focus = false;
     let mut riverside = false;
     let mut args = std::env::args().skip(1);
     let mut next = |what: &str| {
@@ -290,13 +328,11 @@ fn parse() -> Result<Options, Box<dyn Error>> {
                     std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
             }
             "--focus" => {
-                explicit_focus = true;
                 let (x, z) = (next("focus X")?.parse()?, next("focus Z")?.parse()?);
-                options.focus = Cell::new(x, z).ok_or("focus cell outside map")?;
+                options.focus = Some(Cell::new(x, z).ok_or("focus cell outside map")?);
             }
             "--zoom" => {
-                options.half_height = next("half view height in metres")?.parse()?;
-                explicit_zoom = true;
+                options.half_height = Some(next("half view height in metres")?.parse()?);
             }
             "--turn" => options.turn = next("rotation in degrees")?.parse()?,
             "--tilt" => options.tilt = next("tilt in degrees")?.parse()?,
@@ -313,6 +349,14 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             "--order" => {
                 let order = course(&next("road")?, &next("points")?)?;
                 options.orders.push(order);
+            }
+            "--found" | "--site" => {
+                let (x, z) = (next("town X")?.parse()?, next("town Z")?.parse()?);
+                let at = Cell::new(x, z).ok_or("town outside map")?;
+                match arg.as_str() {
+                    "--found" => options.found = Some(at),
+                    _ => options.site = Some(at),
+                }
             }
             "--draw" => options.draw = Some(course(&next("road")?, &next("points")?)?),
             "--no-assets" => options.no_assets = true,
@@ -352,16 +396,13 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         return Err("--hold needs at least one tick".into());
     }
     options.menu = force_menu || !development;
-    if options.menu && !explicit_zoom {
-        options.half_height = TOWN_HALF_HEIGHT;
+    if riverside && options.focus.is_none() {
+        options.focus = Cell::new(77, 489);
     }
-    if riverside && !explicit_focus {
-        options.focus = Cell::new(77, 489).expect("riverfront");
-    }
-    if riverside && !explicit_zoom {
-        options.half_height = 62.0;
-    } else if options.live && !explicit_zoom {
-        options.half_height = TOWN_HALF_HEIGHT;
+    if riverside {
+        options.half_height.get_or_insert(62.0);
+    } else if options.live {
+        options.half_height.get_or_insert(TOWN_HALF_HEIGHT);
     }
     Ok(options)
 }
@@ -439,26 +480,48 @@ fn run() -> Result<(), Box<dyn Error>> {
         )?,
     };
     let (w, h) = options.size;
-    let mut camera = Camera::new(focus_point(options.focus), options.half_height, w, h);
+    let half_height = options.half_height.unwrap_or(HOME_HALF_HEIGHT);
+    // What a town is founded for shows by itself, without a selection.
+    let selected = options.focus.or_else(|| {
+        let review = !snapshots[0].has_founding();
+        Cell::new(100, 100).filter(|_| review)
+    });
+    let founded = options.found.or(options.site);
+    let focus = selected.or(founded).unwrap_or_else(|| {
+        let nation = home_nation(&snapshots[0], live.as_ref());
+        menu::town(&snapshots[0], nation.expect("validated scenario"))
+    });
+    let mut camera = Camera::new(focus_point(focus), half_height, w, h);
     camera.orbit(options.turn.to_radians(), options.tilt.to_radians());
-    let mut review = Review::new(
-        snapshots,
-        ViewParams::from_camera(&camera),
-        Some(options.focus),
-    );
+    let mut review = Review::new(snapshots, ViewParams::from_camera(&camera), selected);
     review.set_land_value(options.land_value);
     match options.capture {
         Some(dir) => {
             let mut live = live;
+            if let Some(at) = options.found {
+                let live = live.as_mut().ok_or("--found needs --live")?;
+                let nation = live.player();
+                live.submit(Command::FoundTown { nation, at })?;
+                live.set_paused(true);
+                if let Some((snapshot, _)) = live.nudge()? {
+                    review.replace_current(snapshot);
+                }
+                live.set_paused(false);
+                if review.snapshot().town_centre(nation) != Some(at) {
+                    return Err("--found: no town can be there".into());
+                }
+            }
             for order in &options.orders {
                 let live = live.as_mut().ok_or("--order needs --live")?;
-                let order = drawn(&review, live.player(), order).ok_or("no such road")?;
-                order
-                    .plan(review.snapshot())
-                    .outcome
-                    .map_err(|why| format!("--order: {}", governor::rejection_text(why)))?;
+                let nation = live.player();
+                let plan = drawn(&review, nation, order).ok_or("no such road")?;
+                if let Plan::Road(order) = &plan {
+                    let outcome = order.plan(review.snapshot()).outcome;
+                    outcome.map_err(|why| format!("--order: {}", governor::rejection_text(why)))?;
+                }
                 // Each order sees the ones before it.
-                live.submit(order.command())?;
+                let command = plan.command(nation).ok_or("no lot beside a road there")?;
+                live.submit(command)?;
                 live.set_paused(true);
                 if let Some((snapshot, _)) = live.nudge()? {
                     review.replace_current(snapshot);
@@ -480,7 +543,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                     panel.sky = options.sky_open;
                     panel
                 }),
-                options.draw,
+                (options.draw, options.site),
                 options.no_assets,
             )
         }
@@ -496,10 +559,11 @@ fn run() -> Result<(), Box<dyn Error>> {
 
 /// The game frame: the start screen over the chosen town, then a played term.
 fn start_screen(options: Options) -> Result<(), Box<dyn Error>> {
-    let menu = Menu::new(simulation::TERM_SCENARIO, options.saves)?;
-    let town = menu.town(menu.chosen());
+    let menu = Menu::new(simulation::NEW_CITY_SCENARIO, options.saves)?;
+    let (town, half_height) = menu_view(&menu);
     let (w, h) = options.size;
-    let mut camera = Camera::new(focus_point(town), options.half_height, w, h);
+    let half_height = options.half_height.unwrap_or(half_height);
+    let mut camera = Camera::new(town, half_height, w, h);
     camera.orbit(options.turn.to_radians(), options.tilt.to_radians());
     let review = Review::new(
         vec![menu.opening().clone()],
@@ -514,6 +578,18 @@ fn start_screen(options: Options) -> Result<(), Box<dyn Error>> {
     let mut app = App::new(review, camera, palette(options.no_assets), None, Some(menu));
     event_loop.run_app(&mut app)?;
     app.error.map_or(Ok(()), |e| Err(e.into()))
+}
+
+/// Where the start screen looks, and from how far.
+fn menu_view(menu: &Menu) -> (camera::Vec3, f32) {
+    let nation = menu.chosen();
+    let founded = menu.opening().town_centre(nation).is_some();
+    let half_height = if founded {
+        TOWN_HALF_HEIGHT
+    } else {
+        LAND_HALF_HEIGHT
+    };
+    (focus_point(menu.town(nation)), half_height)
 }
 
 fn menu_input(menu: &Menu) -> ui::MenuInput<'_> {
@@ -587,7 +663,7 @@ fn capture_all(
     mut camera: Camera,
     shots: &Shots<'_>,
     mut panel: Option<ui::Panel>,
-    draw: Option<Course>,
+    (draw, site): (Option<Course>, Option<Cell>),
     no_assets: bool,
 ) -> Result<(), Box<dyn Error>> {
     // Captures never ease: they draw where the camera is heading.
@@ -635,9 +711,13 @@ fn capture_all(
             && let Some(nation) = home_nation(review.snapshot(), live.as_ref())
         {
             review.set_zones(true);
-            review.set_plan(drawn(&review, nation, course).map(Plan::Road));
+            review.set_plan(drawn(&review, nation, course));
             let &[x, z] = course.1.last().expect("a course has a point");
             pointer = camera.project(terrain::point(x, z));
+        }
+        if let (Some(at), Some(live)) = (site, &live) {
+            review.set_plan(Some(Plan::Town(live.player(), at)));
+            pointer = camera.project(focus_point(at));
         }
         if let Some(picture) = review.picture() {
             renderer.portray(&device, &queue, picture);
@@ -734,10 +814,8 @@ fn map_overlay(snapshot: &Snapshot, camera: &Camera, player: Option<NationId>) -
         .nations()
         .iter()
         .map(|&id| {
-            if snapshot.town(id).is_none_or(|t| t.is_empty()) {
-                return None;
-            }
-            let (x, y) = camera.project(focus_point(menu::town_centre(snapshot, id)));
+            let town = snapshot.town_centre(id)?;
+            let (x, y) = camera.project(focus_point(town));
             if x < camera.left_inset() || x > w as f32 || !(0.0..=h as f32).contains(&y) {
                 return None;
             }
@@ -782,6 +860,41 @@ fn sketch(review: &Review, pointer: (f32, f32)) -> Option<ui::Sketch> {
         ticks: plan.ticks,
         refused: plan.outcome.err(),
     })
+}
+
+/// What a zone tool would paint, once it is on a lot or a drag is under way.
+fn painted(review: &Review, pointer: (f32, f32)) -> Option<ui::Painted> {
+    let Some(&Plan::Zone { zone, lots, frame }) = review.plan() else {
+        return None;
+    };
+    (lots.is_some() || frame.is_some()).then(|| ui::Painted {
+        at: pointer.into(),
+        zone,
+        lots: lots.map_or(0, |l| l.count()),
+    })
+}
+
+/// Time stands still until the player's nation has a town.
+fn wait_for_town(live: &mut Live) {
+    if live.founding() {
+        live.set_paused(true);
+    }
+}
+
+/// The search for a place, while the player's nation has no town.
+fn founding(review: &Review, live: &Live, pointer: (f32, f32)) -> Option<ui::Founding> {
+    let snapshot = review.snapshot();
+    let families = snapshot.settlers(live.player())?;
+    if !live.founding() {
+        return None;
+    }
+    let site = review.survey().map(|s| ui::Site {
+        at: pointer.into(),
+        open_ppm: s.open_ppm,
+        water: s.water,
+        refused: s.outcome.err(),
+    });
+    Some(ui::Founding { families, site })
 }
 
 /// The live player's nation, or the first nation in review mode.
@@ -833,6 +946,8 @@ impl PanelData {
                 recent: &l.events()[l.events().len().saturating_sub(8)..],
                 tool,
                 sketch: sketch(review, pointer),
+                painted: painted(review, pointer),
+                founding: founding(review, l, pointer),
                 zoning_costs: review.snapshot().zoning_costs(),
                 land_value: review
                     .snapshot()
@@ -1002,9 +1117,12 @@ impl App {
         review: Review,
         camera: Camera,
         palette: Palette,
-        live: Option<Live>,
+        mut live: Option<Live>,
         menu: Option<Menu>,
     ) -> Self {
+        if let Some(live) = &mut live {
+            wait_for_town(live);
+        }
         let place = Place::at(review.snapshot(), focus_cell(&camera));
         let sky = match menu {
             Some(_) => Sky::evening(place),
@@ -1145,7 +1263,7 @@ impl App {
             self.camera.clear_of(|x, z| scene::roof_at(pickables, x, z));
             self.last_move = Some(now);
             self.refresh(false, false);
-            if self.tool.is_some_and(Tool::is_road) {
+            if self.tool.is_some_and(Tool::is_road) || self.founding() {
                 self.show_plan();
             }
         } else {
@@ -1236,7 +1354,43 @@ impl App {
         self.refresh(true, false);
     }
 
+    /// The player looks for a place to found a town. Time waits for it.
+    fn founding(&self) -> bool {
+        self.live.as_ref().is_some_and(Live::founding)
+    }
+
+    /// Found the town where the pointer is, fly down to it and let time run.
+    fn found(&mut self) {
+        let Some(&Plan::Town(nation, at)) = self.review.plan() else {
+            return;
+        };
+        let refused = self.review.survey().and_then(|s| s.outcome.err());
+        if let Some(reason) = refused {
+            self.panel
+                .refuse(&Command::FoundTown { nation, at }, reason);
+            return;
+        }
+        self.submit_plan(|nation| Some(Command::FoundTown { nation, at }));
+        if self.founding() {
+            return;
+        }
+        self.show_plan();
+        // The streets lie there already. Homes come next.
+        self.panel.section = tools::Section::Zones;
+        self.camera.fly_home(focus_point(at), TOWN_HALF_HEIGHT);
+        if let Some(live) = &mut self.live {
+            live.set_paused(false);
+        }
+        self.last_frame = None;
+        self.changed(true);
+    }
+
     fn toggle_pause(&mut self) {
+        if self.founding() {
+            self.panel.menu = false;
+            self.changed(false);
+            return;
+        }
         let Some(live) = &mut self.live else { return };
         let paused = !live.paused();
         live.set_paused(paused);
@@ -1249,6 +1403,9 @@ impl App {
 
     /// Pacing changes only how many steps run. A speed also resumes.
     fn set_speed(&mut self, speed: u32) {
+        if self.founding() {
+            return;
+        }
         let Some(live) = &mut self.live else { return };
         live.set_speed(speed);
         self.panel.menu = false;
@@ -1277,11 +1434,17 @@ impl App {
     }
 
     /// Start playing `live`, opening on its player's town.
-    fn begin(&mut self, live: Live) {
-        if let Some(menu) = &self.menu {
-            let town = menu.town(live.player());
-            self.camera.go_home(focus_point(town), TOWN_HALF_HEIGHT);
+    fn begin(&mut self, mut live: Live) {
+        if self.menu.is_some() {
+            let town = focus_point(menu::town(&live.snapshot(), live.player()));
+            let half_height = if live.founding() {
+                LAND_HALF_HEIGHT
+            } else {
+                TOWN_HALF_HEIGHT
+            };
+            self.camera.go_home(town, half_height);
         }
+        wait_for_town(&mut live);
         println!(
             "Playing nation {} from {}",
             live.player().get(),
@@ -1302,9 +1465,9 @@ impl App {
     fn main_menu(&mut self) {
         let Some(menu) = &mut self.menu else { return };
         menu.refresh();
-        let town = menu.town(menu.chosen());
+        let (town, half_height) = menu_view(menu);
         self.review.replace_current(menu.opening().clone());
-        self.camera.go_home(focus_point(town), TOWN_HALF_HEIGHT);
+        self.camera.go_home(town, half_height);
         self.review.select(None);
         self.take(None);
         self.live = None;
@@ -1483,8 +1646,8 @@ impl App {
                 ui::Action::Choose(nation) => {
                     let Some(menu) = &mut self.menu else { continue };
                     menu.choose(nation);
-                    let town = menu.town(menu.chosen());
-                    self.camera.go_home(focus_point(town), TOWN_HALF_HEIGHT);
+                    let (town, half_height) = menu_view(menu);
+                    self.camera.go_home(town, half_height);
                     self.changed(false);
                 }
                 ui::Action::NewGame => {
@@ -1504,6 +1667,16 @@ impl App {
                 }
                 ui::Action::SetSky(wish) => {
                     self.sky.wish(wish);
+                    self.changed(false);
+                }
+                ui::Action::ShowSite => {
+                    let snapshot = self.review.snapshot();
+                    let player = self.live.as_ref().map(Live::player);
+                    let Some(at) = player.and_then(|p| snapshot.promising_site(p)) else {
+                        continue;
+                    };
+                    self.camera
+                        .fly_home(focus_point(at), LAND_HALF_HEIGHT / 2.0);
                     self.changed(false);
                 }
                 ui::Action::Deselect => {
@@ -1544,27 +1717,43 @@ impl App {
         }
     }
 
-    /// What a tool takes hold of: the road or lot that is seen there, or for a
-    /// zone the square of the map.
-    fn ground_cell(&self, (x, y): (f32, f32), tool: Tool) -> Option<Cell> {
-        let [x, _, z] = self.camera.ground_point(x, y)?;
-        if tool.is_zone() {
-            scene::cell_at(x, z)
-        } else {
-            self.review.roads().cell_at(x, z)
+    /// What a tool that is not for roads would do: along a drag that `press`
+    /// began, or else on the lot that is seen under the pointer.
+    fn placed(&self, tool: Tool, press: Option<Press>) -> Option<Plan> {
+        let nation = self.live.as_ref()?.player();
+        let snapshot = self.review.snapshot();
+        let ground = |(x, y)| {
+            let [x, _, z] = self.camera.ground_point(x, y)?;
+            Some((x, z))
+        };
+        if let (Tool::Zone(zone), Some(press)) = (tool, press.filter(|p| p.dragging)) {
+            let square = |at| ground(at).and_then(|(x, z)| scene::cell_at(x, z));
+            let (from, to) = (square(press.start)?, square(self.cursor)?);
+            return Some(zones::within(snapshot, nation, zone, from, to));
+        }
+        // Over the interface there is nothing to point at.
+        if press.is_none() && !self.over_map() {
+            return None;
+        }
+        let (x, z) = ground(self.cursor)?;
+        let at = self.review.roads().cell_at(x, z)?;
+        match tool {
+            Tool::Zone(zone) => Some(zones::along(snapshot, nation, zone, at)),
+            Tool::Service(service) => Some(Plan::Site(service, at)),
+            Tool::Road(_) | Tool::RemoveRoad => None,
         }
     }
 
-    /// The area between the press and the pointer, shaped by the tool.
-    fn planned(&self, press: Press, tool: Tool) -> Option<tools::Area> {
-        let start = self.ground_cell(press.start, tool)?;
-        let end = self.ground_cell(self.cursor, tool)?;
-        Some(tool.area(start, end))
+    /// The pointer is on the map, not on the interface.
+    fn over_map(&self) -> bool {
+        let covered = self.gfx.as_ref().is_some_and(|g| g.ui.covers_pointer());
+        self.pointer_inside && !covered
     }
 
     /// Take up a map tool, or put it away. A road that is being drawn may
     /// still change its width.
     fn take(&mut self, tool: Option<Tool>) {
+        let tool = tool.filter(|_| !self.founding());
         let road = |t: Option<Tool>| matches!(t, Some(Tool::Road(_)));
         if !road(self.tool) || !road(tool) {
             self.draft.clear();
@@ -1581,9 +1770,7 @@ impl App {
 
     /// The pointer, unless the interface lies under it.
     fn pointer(&self) -> Option<Point> {
-        let covered = self.gfx.as_ref().is_some_and(|g| g.ui.covers_pointer());
-        let shown = self.pointer_inside && !covered;
-        shown.then(|| self.point(self.cursor)).flatten()
+        self.over_map().then(|| self.point(self.cursor)).flatten()
     }
 
     /// The road from the points so far to the pointer, or along a drag.
@@ -1601,7 +1788,7 @@ impl App {
     /// Show on the map what the tool in hand would do.
     fn show_plan(&mut self) {
         let plan = match self.tool {
-            None => None,
+            None => self.town_site(),
             Some(tool) if tool.is_road() => {
                 let order = self.order(tool, self.press);
                 // Longer than one order may be. What fitted last stays.
@@ -1610,14 +1797,22 @@ impl App {
                 }
                 order.map(Plan::Road)
             }
-            Some(tool) => {
-                let area = self.press.and_then(|p| self.planned(p, tool));
-                area.map(Plan::Area)
-            }
+            Some(tool) => self.placed(tool, self.press),
         };
         if self.review.set_plan(plan) {
             self.refresh(true, false);
         }
+    }
+
+    /// The town that a click would found here, while there is none.
+    fn town_site(&self) -> Option<Plan> {
+        if !self.founding() || !self.over_map() {
+            return None;
+        }
+        let (x, y) = self.cursor;
+        let [x, _, z] = self.camera.ground_point(x, y)?;
+        let nation = self.live.as_ref()?.player();
+        Some(Plan::Town(nation, scene::cell_at(x, z)?))
     }
 
     /// The left button came up with a road tool in hand: the end of a drag, or
@@ -1720,6 +1915,9 @@ impl App {
             self.camera.pan(last, now);
             self.changed(false);
         }
+        if self.founding() {
+            self.show_plan();
+        }
     }
 
     /// The left button came up: a tool does its work, or a click selects.
@@ -1728,11 +1926,14 @@ impl App {
         if let (Some(press), Some(tool)) = (press, self.tool) {
             if tool.is_road() {
                 self.draw_road(tool, press);
-            } else if let Some(area) = self.planned(press, tool) {
-                self.submit_plan(|nation| tool.command(nation, area));
+            } else if let Some(plan) = self.placed(tool, Some(press)) {
+                self.submit_plan(|nation| plan.command(nation));
             }
             self.show_plan();
             self.refresh(true, false);
+        } else if press.is_some_and(|p| !p.dragging) && self.founding() {
+            self.show_plan();
+            self.found();
         } else if press.is_some_and(|p| !p.dragging) {
             let (x, y) = self.cursor;
             let ray = self.camera.ray(x, y);
@@ -2027,10 +2228,14 @@ mod tests {
 
     /// A term on the grid town without a window, looking at its southern edge.
     fn app() -> App {
-        let make = || Simulation::from_toml(simulation::GRID_SCENARIO, None).unwrap();
-        let live = Live::new(make, None).unwrap();
-        let focus = focus_point(Cell::new(74, 122).unwrap());
-        let mut camera = Camera::new(focus, 150.0, 1600, 900);
+        app_on(simulation::GRID_SCENARIO, (74, 122), 150.0, AiSeats::Off)
+    }
+
+    fn app_on(scenario: &str, (x, z): (u32, u32), half_height: f32, seats: AiSeats) -> App {
+        let make = || Simulation::from_toml(scenario, None).unwrap();
+        let live = Live::with_ai(make, None, seats).unwrap();
+        let focus = focus_point(Cell::new(x, z).unwrap());
+        let mut camera = Camera::new(focus, half_height, 1600, 900);
         camera.settle();
         let params = ViewParams::from_camera(&camera);
         let review = Review::new(vec![live.snapshot()], params, None);
@@ -2058,6 +2263,60 @@ mod tests {
             let requests = self.live.as_ref().unwrap().requests();
             requests.iter().map(|r| r.status).collect()
         }
+    }
+
+    #[test]
+    fn time_waits_until_the_player_founds_a_town_with_a_click() {
+        let new_city = |seats| {
+            let scenario = simulation::NEW_CITY_SCENARIO;
+            app_on(scenario, (82, 96), LAND_HALF_HEIGHT, seats)
+        };
+        let paused = |app: &App| app.live.as_ref().unwrap().paused();
+        let mut app = new_city(AiSeats::Off);
+        assert!(app.founding() && paused(&app));
+        app.key(KeyCode::Space);
+        app.set_speed(4);
+        assert!(paused(&app), "nothing starts it before there is a town");
+        app.take(Some(Tool::Road(Street)));
+        assert_eq!(app.tool, None, "there is nothing to build on yet");
+        // A place that is too narrow says so and orders nothing.
+        let nation = app.live.as_ref().unwrap().player();
+        let cramped = |app: &App, z: &u32| {
+            let at = Cell::new(82, *z).unwrap();
+            let survey = app.review.snapshot().survey(nation, at).unwrap();
+            survey.outcome == Err(Rejection::Cramped)
+        };
+        let shore = (40..96).rev().find(|z| cramped(&app, z)).unwrap();
+        app.click(82, shore);
+        assert_eq!(app.statuses(), []);
+        assert!(app.founding());
+        // The town shows where it would be before the click.
+        app.hover(82, 96);
+        let at = Cell::new(82, 96).unwrap();
+        assert_eq!(app.review.plan(), Some(&Plan::Town(nation, at)));
+        let shown = |app: &App| {
+            let site = |i: &&scene::Instance| {
+                matches!(i.key, scene::VisualKey::TownSite { fits: true, .. })
+            };
+            app.review.scene().instances.iter().filter(site).count()
+        };
+        assert_eq!(shown(&app), 25 + 4 * 5, "the square and its streets");
+        app.click(82, 96);
+        assert_eq!(shown(&app), 0);
+        assert_eq!(app.statuses(), [Status::Applied]);
+        assert_eq!(app.use_at(82, 96), CellUse::Square);
+        assert_eq!(app.panel.section, tools::Section::Zones);
+        assert!(!app.founding() && !paused(&app));
+        // The camera flies down to it, and time answers to the player.
+        for _ in 0..400 {
+            app.camera.animate(0.02);
+        }
+        assert_eq!(focus_cell(&app.camera), at);
+        app.key(KeyCode::Space);
+        assert!(paused(&app));
+        // Who only watches waits for nobody.
+        let app = new_city(AiSeats::All);
+        assert!(!app.founding() && !paused(&app));
     }
 
     #[test]
@@ -2108,13 +2367,51 @@ mod tests {
     }
 
     #[test]
+    fn zones_are_painted_on_the_lots_beside_a_road() {
+        let mut app = app();
+        app.live.as_mut().unwrap().set_paused(true);
+        let zoned = |app: &App, x| app.use_at(x, 120) == CellUse::Offices;
+        // The last street of the town runs along z = 119. Its southern side
+        // lies open but for what the pointer finds there.
+        app.take(Some(Tool::Zone(Zone::Offices)));
+        app.hover(75, 124);
+        let nothing = |app: &App| {
+            let plan = app.review.plan();
+            plan.is_some_and(|p| matches!(p, Plan::Zone { lots: None, .. }))
+        };
+        assert!(nothing(&app), "no road there");
+        app.click(75, 124);
+        assert_eq!(app.statuses(), []);
+        // A drag takes the lots inside it, and no others.
+        app.hover(74, 122);
+        app.press = Some(Press::new(app.cursor));
+        app.hover(77, 118);
+        app.left_up();
+        assert_eq!(app.statuses(), [Status::Applied]);
+        let own: Vec<bool> = (72..80).map(|x| zoned(&app, x)).collect();
+        assert_eq!(own, [false, false, true, true, true, true, false, false]);
+        assert_ne!(app.use_at(75, 121), CellUse::Offices, "no road beside it");
+        // A click goes on along the road from there, but not over them.
+        app.take(Some(Tool::Zone(Zone::Industrial)));
+        app.click(78, 120);
+        assert_eq!(app.use_at(79, 120), CellUse::Industrial);
+        assert!(zoned(&app, 77));
+        // The same again changes nothing and asks for nothing.
+        app.click(78, 120);
+        assert_eq!(app.statuses().len(), 2);
+        app.take(Some(Tool::Zone(Zone::Unzoned)));
+        app.click(77, 120);
+        assert_eq!(app.use_at(74, 120), CellUse::Unzoned);
+    }
+
+    #[test]
     fn b_closes_the_tray_with_the_tool_in_it_and_opens_it_again() {
         let mut app = app();
-        app.take(Some(Tool::Zone));
+        app.take(Some(Tool::Zone(Zone::Commercial)));
         app.key(KeyCode::KeyB);
         assert!(app.panel.folded && app.tool.is_none());
         // A tool in hand shows the tray, so the key closes it again.
-        app.take(Some(Tool::Zone));
+        app.take(Some(Tool::Zone(Zone::Commercial)));
         app.key(KeyCode::KeyB);
         assert!(app.panel.folded && app.tool.is_none());
         app.key(KeyCode::KeyB);

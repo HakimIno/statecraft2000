@@ -1,7 +1,8 @@
 use game_core::{
     NationId,
     commands::{ActorId, Command, Fact, Rejection, Request, Tax, Zone},
-    grid::Cell,
+    grid::{Cell, Density},
+    lots::Lots,
 };
 use simulation::{BUDGET_INTERVAL, DeveloperDecision, GRID_SCENARIO, Simulation, Snapshot};
 
@@ -108,9 +109,8 @@ fn money_is_conserved_every_tick_through_taxes_rent_debt_and_roads() {
         1,
         Command::SetZone {
             nation: nation(1),
-            min: Cell::new(60, 100).unwrap(),
-            max: Cell::new(99, 119).unwrap(),
-            zone: Zone::Residential,
+            lots: Lots::between(Cell::new(60, 100).unwrap(), Cell::new(91, 119).unwrap()).unwrap(),
+            zone: Zone::Residential(Density::High),
         },
     );
     order(&mut sim, 2, tax(2, Tax::Income, 0));

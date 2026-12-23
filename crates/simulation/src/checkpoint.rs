@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 /// 3: milestones, migration between nations and hospitals.
 /// 4: drawn towns and homes sized by land value.
 /// 5: roads of any course and three widths, and public works that queue.
-const RULESET: u32 = 5;
+/// 6: zones for homes by density and for offices, laid out lot by lot, and
+///    towns that governors found.
+const RULESET: u32 = 6;
 /// Bound work induced by a file's tick counter in the replay-validated v1 format.
 pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 
@@ -39,6 +41,9 @@ pub struct Checkpoint {
 #[serde(deny_unknown_fields)]
 struct SavedNation {
     id: NationId,
+    /// Absent before the nation founded its town, and without `[founding]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    founded: Option<crate::Founding>,
     permit_fee: Option<PermitFee>,
     treasury_minor: u64,
     administration_minor: u64,
@@ -85,6 +90,7 @@ impl From<&Nation> for SavedNation {
     fn from(n: &Nation) -> Self {
         Self {
             id: n.id,
+            founded: n.founded,
             permit_fee: n.permit_fee,
             treasury_minor: n.treasury_minor,
             administration_minor: n.administration_minor,

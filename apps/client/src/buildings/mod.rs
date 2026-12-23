@@ -298,7 +298,7 @@ fn claimed(snapshot: &Snapshot, chunk: usize, mut out: Vec<Cell>) -> Vec<Cell> {
         let side = game_core::grid::CHUNK_SIDE;
         let zoned = (0..side * side).filter(|&i| {
             let plan = plan.at(i as usize);
-            plan != CellUse::Unzoned && !plan.is_paved()
+            plan != CellUse::Unzoned && !plan.is_public()
         });
         let zoned = zoned.filter_map(|i| Cell::new(ox + i % side, oz + i / side));
         out.extend(zoned.filter(|&c| world.parcel(c).occupant.is_none()));

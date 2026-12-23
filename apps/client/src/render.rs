@@ -45,6 +45,8 @@ const SLOPING: u32 = 17;
 const SCREEN: u32 = 18;
 /// The head of a street lamp.
 const LANTERN: u32 = 19;
+/// The square of a lot, with a firm edge.
+const LOT: u32 = 20;
 /// The road lies this far above the ground.
 const ROAD_TOP: f32 = 0.06;
 /// A planned road lies over those that are there.
@@ -216,6 +218,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Lawn => 14,
             VisualKey::Brace { up, east } => 8 + u32::from(up) + 2 * u32::from(east),
             VisualKey::ContactShadow => 13,
+            VisualKey::Lot { .. } => LOT,
             VisualKey::Apartment => 5,
             VisualKey::Workplace => 6,
             VisualKey::Bridge { .. } => SLOPING,
@@ -234,7 +237,8 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         VisualKey::Land { .. } | VisualKey::Water | VisualKey::Selection => 2,
         VisualKey::Lawn => 4,
         VisualKey::Paving => 6,
-        VisualKey::ContactShadow | VisualKey::Preview => 9,
+        VisualKey::ContactShadow | VisualKey::Lot { .. } => 9,
+        VisualKey::Preview | VisualKey::Marquee | VisualKey::TownSite { .. } => 9,
         _ if i.layer == Layer::Overlay => 3,
         _ => 0,
     };

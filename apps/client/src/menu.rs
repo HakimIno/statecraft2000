@@ -21,7 +21,7 @@ pub struct NationCard {
     pub id: NationId,
     pub residents: u32,
     pub treasury_minor: u64,
-    /// Centre of the opening town, where the camera opens.
+    /// The middle of the town, or a good place for one. The camera opens here.
     pub town: Cell,
 }
 
@@ -67,7 +67,7 @@ impl Menu {
                     id,
                     residents: n.residents,
                     treasury_minor: n.treasury_minor,
-                    town: town_centre(&opening, id),
+                    town: town(&opening, id),
                 })
             })
             .take(count)
@@ -111,7 +111,7 @@ impl Menu {
         self.cards
             .iter()
             .find(|c| c.id == nation)
-            .map_or_else(|| town_centre(&self.opening, nation), |c| c.town)
+            .map_or_else(|| town(&self.opening, nation), |c| c.town)
     }
 
     pub fn slots(&self) -> &[saves::Slot] {
@@ -197,12 +197,13 @@ impl Menu {
     }
 }
 
-/// The mean cell of the opening town, or the territory's first cell
-/// for a scenario without one.
-pub fn town_centre(snapshot: &Snapshot, nation: NationId) -> Cell {
-    let town = snapshot.town(nation).filter(|t| !t.is_empty());
-    let (x, z) = town.map_or((0, 0), |t| t.centre());
-    Cell::new(x as u32, z as u32).unwrap_or(Cell::new(0, 0).expect("on map"))
+/// The middle of the nation's town, or a good place for the one that it will
+/// found. The first cell of the map for a scenario without towns.
+pub fn town(snapshot: &Snapshot, nation: NationId) -> Cell {
+    snapshot
+        .town_centre(nation)
+        .or_else(|| snapshot.promising_site(nation))
+        .unwrap_or(Cell::new(0, 0).expect("on map"))
 }
 
 #[cfg(test)]

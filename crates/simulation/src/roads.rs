@@ -314,7 +314,9 @@ impl Snapshot {
         match self.land_use.at(cell).planned_road() {
             Some(here) if here >= kind => RoadStep::Keep,
             Some(_) => RoadStep::Widen,
-            None if self.built(i, cell) => RoadStep::Refused(Rejection::Occupied),
+            None if self.built(i, cell) || self.land_use.at(cell) == CellUse::Square => {
+                RoadStep::Refused(Rejection::Occupied)
+            }
             None => RoadStep::New,
         }
     }
@@ -339,7 +341,7 @@ impl Snapshot {
                 && !gone.contains(&c.coordinates())
         };
         self.scenario.map.land(lot).owner == nation
-            && self.built(i, lot)
+            && (self.built(i, lot) || self.land_use.at(lot) == CellUse::Square)
             && !lot.neighbours().any(left)
     }
 
@@ -470,7 +472,9 @@ impl Simulation {
             self.land_use.set(cell, CellUse::Unzoned);
         }
         self.refresh_around(&cells);
-        self.emit(tick, id, nation, Fact::AdministrationPaid { amount_minor });
+        if amount_minor > 0 {
+            self.emit(tick, id, nation, Fact::AdministrationPaid { amount_minor });
+        }
         let cells = plan.changed;
         self.emit(tick, id, nation, Fact::RoadRemoved { cells });
         Ok(())

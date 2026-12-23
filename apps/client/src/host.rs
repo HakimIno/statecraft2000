@@ -231,6 +231,8 @@ pub struct Live {
     host: Host,
     baseline: Host,
     player: NationId,
+    /// An AI governs the player's nation too.
+    watched: bool,
     pacer: Pacer,
     /// Every committed fact of the played session, in commit order. Presentation cues only.
     events: Vec<Event>,
@@ -273,6 +275,7 @@ impl Live {
             host: Host::seated(session, player, seats),
             baseline: Host::seated(baseline, player, seats),
             player,
+            watched: matches!(seats, AiSeats::All),
             pacer: Pacer::default(),
             events: Vec::new(),
         }
@@ -302,6 +305,12 @@ impl Live {
 
     pub fn player(&self) -> NationId {
         self.player
+    }
+
+    /// The player has yet to choose a place for a town.
+    pub fn founding(&self) -> bool {
+        let snapshot = self.snapshot();
+        !self.watched && snapshot.has_founding() && snapshot.town_centre(self.player).is_none()
     }
 
     pub fn speed(&self) -> u32 {
@@ -381,8 +390,11 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene;
-    use game_core::road::{RoadKind, RoadPath};
+    use crate::{review::Plan, scene, zones};
+    use game_core::{
+        commands::Zone,
+        road::{RoadKind, RoadPath},
+    };
     use simulation::{DeveloperDecision, StructureState};
 
     fn change() -> Option<FeeChange> {
@@ -589,7 +601,6 @@ mod tests {
 
     #[test]
     fn map_tools_submit_governor_commands_and_report_receipts() {
-        use crate::tools::Tool;
         use game_core::grid::{Cell, CellUse};
         let make = || Simulation::from_toml(simulation::GRID_SCENARIO, None).unwrap();
         let mut live = Live::new(make, None).unwrap();
@@ -602,9 +613,14 @@ mod tests {
         };
         live.submit(road(c(70, 120), c(70, 126))).unwrap();
         live.submit(road(c(70, 140), c(70, 141))).unwrap();
-        let shops = Tool::ZoneShops.area(c(90, 100), c(93, 103));
-        live.submit(Tool::ZoneShops.command(home, shops).unwrap())
-            .unwrap();
+        let shops = zones::within(
+            &live.snapshot(),
+            home,
+            Zone::Commercial,
+            c(90, 100),
+            c(93, 103),
+        );
+        live.submit(shops.command(home).unwrap()).unwrap();
         run_to(&mut live, 2);
         let statuses: Vec<_> = live.requests().iter().map(|r| r.status).collect();
         assert_eq!(
@@ -703,17 +719,13 @@ mod tests {
 
     #[test]
     fn the_clinic_tool_starts_public_works_on_one_cell() {
-        use crate::tools::Tool;
-        use game_core::grid::Cell;
+        use game_core::{commands::Service, grid::Cell};
         let make = || Simulation::from_toml(simulation::GRID_SCENARIO, None).unwrap();
         let mut live = Live::new(make, None).unwrap();
         let home = live.snapshot().nations()[0];
         let c = |x, z| Cell::new(x, z).unwrap();
-        // A drag still means the cell where it started.
-        let area = Tool::Clinic.area(c(71, 120), c(75, 128));
-        assert_eq!(area.cells_len(), 1);
-        live.submit(Tool::Clinic.command(home, area).unwrap())
-            .unwrap();
+        let clinic = Plan::Site(Service::Clinic, c(71, 120));
+        live.submit(clinic.command(home).unwrap()).unwrap();
         run_to(&mut live, 2);
         assert_eq!(live.requests()[0].status, Status::Applied);
         let s = live.snapshot();
@@ -725,14 +737,12 @@ mod tests {
 
     #[test]
     fn a_locked_hospital_and_grant_are_rejected_with_a_reason() {
-        use crate::tools::Tool;
-        use game_core::grid::Cell;
+        use game_core::{commands::Service, grid::Cell};
         let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
         let mut live = Live::new(make, None).unwrap();
         let nation = live.snapshot().nations()[0];
-        let cell = Cell::new(71, 120).unwrap();
-        let hospital = Tool::Hospital.command(nation, Tool::Hospital.area(cell, cell));
-        live.submit(hospital.unwrap()).unwrap();
+        let hospital = Plan::Site(Service::Hospital, Cell::new(71, 120).unwrap());
+        live.submit(hospital.command(nation).unwrap()).unwrap();
         live.submit(Command::SetRelocationGrant {
             nation,
             grant_minor: 1_000,
@@ -744,25 +754,6 @@ mod tests {
         }
         let after = live.snapshot();
         assert!(after.nation(nation).unwrap().public_projects.is_empty());
-    }
-
-    #[test]
-    fn zone_tools_plan_shops_and_industry() {
-        use crate::tools::Tool;
-        use game_core::grid::{Cell, CellUse};
-        let make = || Simulation::from_toml(simulation::GRID_SCENARIO, None).unwrap();
-        let mut live = Live::new(make, None).unwrap();
-        let home = live.snapshot().nations()[0];
-        let c = |x, z| Cell::new(x, z).unwrap();
-        for (tool, x) in [(Tool::ZoneShops, 90), (Tool::ZoneIndustry, 95)] {
-            let area = tool.area(c(x, 100), c(x + 3, 103));
-            live.submit(tool.command(home, area).unwrap()).unwrap();
-        }
-        run_to(&mut live, 2);
-        assert!(live.requests().iter().all(|r| r.status == Status::Applied));
-        let s = live.snapshot();
-        assert_eq!(s.land_use().at(c(91, 101)), CellUse::Commercial);
-        assert_eq!(s.land_use().at(c(96, 101)), CellUse::Industrial);
     }
 
     #[test]

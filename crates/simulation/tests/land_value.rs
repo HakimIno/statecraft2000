@@ -3,7 +3,7 @@
 use game_core::{
     NationId,
     commands::{ActorId, Command, Request, Sector},
-    grid::{Cell, CellUse},
+    grid::{Cell, CellUse, Density},
 };
 use simulation::{GRID_SCENARIO, Simulation, Snapshot};
 
@@ -46,7 +46,7 @@ fn eligible(s: &Snapshot) -> Vec<Cell> {
         .flat_map(|z| (70..85).map(move |x| cell(x, z)))
         .filter(|&c| {
             let p = view.parcel(c);
-            p.planned == CellUse::Residential && p.reachable && p.occupant.is_none()
+            p.planned == CellUse::Residential(Density::High) && p.reachable && p.occupant.is_none()
         })
         .collect()
 }

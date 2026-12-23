@@ -1,7 +1,8 @@
 //! Local command and fact contracts. The host supplies the authenticated actor.
 use crate::{
     NationId, Tick,
-    grid::Cell,
+    grid::{Cell, CellUse, Density},
+    lots::Lots,
     road::{RoadKind, RoadPath},
 };
 
@@ -17,7 +18,7 @@ pub enum Tax {
 }
 
 /// Public health buildings. A nation unlocks hospitals by growing.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Service {
     Clinic,
     Hospital,
@@ -39,12 +40,26 @@ pub enum Work {
 }
 
 /// Zones a governor may set. Roads are built, not zoned.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Zone {
     Unzoned,
-    Residential,
+    Residential(Density),
+    /// Shops.
     Commercial,
+    Offices,
     Industrial,
+}
+
+impl From<Zone> for CellUse {
+    fn from(zone: Zone) -> Self {
+        match zone {
+            Zone::Unzoned => Self::Unzoned,
+            Zone::Residential(density) => Self::Residential(density),
+            Zone::Commercial => Self::Commercial,
+            Zone::Offices => Self::Offices,
+            Zone::Industrial => Self::Industrial,
+        }
+    }
 }
 
 /// The business sector that owns and staffs a workplace.
@@ -97,6 +112,11 @@ pub enum Command {
         cell: Cell,
         sector: Sector,
     },
+    /// Found the nation's town, with the town hall on this cell. Only once.
+    FoundTown {
+        nation: NationId,
+        at: Cell,
+    },
     /// Lay a road along the path. Narrower roads on its way are made wider.
     BuildRoad {
         nation: NationId,
@@ -108,11 +128,10 @@ pub enum Command {
         nation: NationId,
         path: RoadPath,
     },
-    /// Inclusive corners, `min` at or before `max` on both axes.
+    /// Every lot is the nation's own and can be built on. Roads among them stay.
     SetZone {
         nation: NationId,
-        min: Cell,
-        max: Cell,
+        lots: Lots,
         zone: Zone,
     },
     SetTaxRate {
@@ -163,8 +182,8 @@ pub enum Rejection {
     InsufficientWorkers,
     BelowMargin,
     Overflow,
-    /// Corners out of order or more cells than one command may change.
-    InvalidArea,
+    /// The land is not worth enough yet for what its zone allows.
+    LandTooCheap,
     /// A new road must touch a road of the same nation.
     NotConnected,
     /// Debt would exceed the ceiling.
@@ -186,6 +205,8 @@ pub enum Rejection {
     NoLanding,
     /// The water is wider than a bridge can cross.
     BridgeTooLong,
+    /// The ground has no room for a town square and the streets that leave it.
+    Cramped,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -248,6 +269,9 @@ pub enum Fact {
         sector: Sector,
         jobs: u32,
         wages_paid_minor: u64,
+    },
+    TownFounded {
+        at: Cell,
     },
     /// Follows the `AdministrationPaid` that covered it.
     RoadBuilt {

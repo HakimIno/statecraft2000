@@ -1,7 +1,8 @@
 use game_core::{
     NationId,
     commands::{ActorId, Command, Fact, Rejection, Request, Service, Work, Zone},
-    grid::{Cell, CellUse},
+    grid::{Cell, CellUse, Density},
+    lots::Lots,
     road::{RoadKind, RoadPath},
 };
 use simulation::{BUDGET_INTERVAL, GRID_SCENARIO, Simulation, Snapshot, StructureState};
@@ -201,9 +202,8 @@ fn clinic_sites_must_be_vacant_reachable_and_owned() {
         &mut sim,
         Command::SetZone {
             nation: home(),
-            min: cell(70, 122),
-            max: cell(70, 122),
-            zone: Zone::Residential,
+            lots: Lots::of([cell(70, 122)]).unwrap(),
+            zone: Zone::Residential(Density::High),
         },
     );
     sim.step().unwrap();

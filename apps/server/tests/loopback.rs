@@ -249,6 +249,7 @@ fn deltas_stay_small_after_the_baseline() {
 fn a_remote_road_reaches_every_view_as_land_rows() {
     use game_core::{
         grid::{Cell, CellUse},
+        lots::Lots,
         road::{RoadKind, RoadPath},
     };
     let mut net = Net::with(GRID_SCENARIO, &["nation-1", "nation-2"]);
@@ -273,9 +274,8 @@ fn a_remote_road_reaches_every_view_as_land_rows() {
     // A governor cannot plan another nation's land.
     let foreign = Command::SetZone {
         nation: nation(1),
-        min: Cell::new(70, 130).unwrap(),
-        max: Cell::new(70, 131).unwrap(),
-        zone: game_core::commands::Zone::Residential,
+        lots: Lots::of([Cell::new(70, 130).unwrap()]).unwrap(),
+        zone: game_core::commands::Zone::Commercial,
     };
     let refused = net.submit(1, foreign);
     assert_eq!(

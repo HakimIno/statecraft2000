@@ -81,6 +81,9 @@ pub struct WorldMap {
     pub(crate) ids: [NationId; 4],
     chunks: Box<[Chunk]>,
     counts: [LandCounts; 4],
+    /// Thirds of a cell from every cell to the nearest water, row by row.
+    /// Empty without real ground.
+    shore: Box<[u8]>,
 }
 
 // Keep assertion failures readable even when two maps differ by a single cell.
@@ -144,6 +147,7 @@ impl WorldMap {
             ids,
             chunks,
             counts,
+            shore: relief.shore().into(),
         })
     }
 
@@ -195,6 +199,7 @@ impl WorldMap {
             ids,
             chunks,
             counts,
+            shore: Default::default(),
         })
     }
 
@@ -216,6 +221,13 @@ impl WorldMap {
     /// Only a bridge can stand here.
     pub fn is_water(&self, cell: Cell) -> bool {
         self.ground(cell) == Ground::Water
+    }
+
+    /// Whether a sea, a lake or a river comes within so many cells.
+    pub fn water_within(&self, cell: Cell, cells: u32) -> bool {
+        let (x, z) = cell.coordinates();
+        let far = self.shore.get((z * CELLS_PER_SIDE + x) as usize);
+        far.is_some_and(|&d| d < u8::MAX && u32::from(d) <= 3 * cells)
     }
 
     /// Position in the nation table of a validated owner.

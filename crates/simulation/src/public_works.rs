@@ -397,7 +397,7 @@ impl Simulation {
         if land.owner != nation || !land.buildable {
             return Err(Rejection::NoEligibleSite);
         }
-        if self.land_use.at(cell).is_paved()
+        if self.land_use.at(cell).is_public()
             || self.scenario.towns[i].at(cell).is_some()
             || !self.nations[i].vacant(cell)
         {

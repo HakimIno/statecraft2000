@@ -1,6 +1,7 @@
 //! Placeholder material table. A missing entry falls back to a visible colour
 //! and never removes or reshapes geometry.
 use crate::scene::VisualKey;
+use game_core::{commands::Zone, grid::Density};
 use std::collections::HashMap;
 
 pub type Rgba = [f32; 4];
@@ -8,6 +9,18 @@ pub type Rgba = [f32; 4];
 /// Land value map, poorest to best: red through yellow to green.
 pub const VALUE_RAMP: [u32; crate::land::VALUE_BANDS as usize] = [
     0xd73027, 0xf46d43, 0xfdae61, 0xfee08b, 0xd9ef8b, 0xa6d96a, 0x66bd63, 0x1a9850,
+];
+
+/// What the lots of each zone look like on the map: greens for homes, darker
+/// where more families share a lot.
+pub const ZONES: [(Zone, u32); 7] = [
+    (Zone::Unzoned, 0xffffff),
+    (Zone::Residential(Density::Low), 0x9fe25c),
+    (Zone::Residential(Density::Medium), 0x2fbf57),
+    (Zone::Residential(Density::High), 0x0b8a4b),
+    (Zone::Commercial, 0x3d95f2),
+    (Zone::Offices, 0xa45cf0),
+    (Zone::Industrial, 0xf2c21f),
 ];
 
 /// Loud magenta so a missing key is obvious in review captures.
@@ -99,15 +112,26 @@ impl Palette {
         map.insert(VisualKey::Selection, srgb(0xf2f2ee, 1.0));
         map.insert(VisualKey::Road, srgb(0x5d5f61, 1.0));
         map.insert(VisualKey::Clinic, srgb(0xf4f4f0, 1.0));
-        map.insert(VisualKey::Residential, srgb(0xe0b84a, 0.17));
-        map.insert(VisualKey::Commercial, srgb(0x4a8fe0, 0.17));
-        map.insert(VisualKey::Industrial, srgb(0xa05ad0, 0.17));
-        map.insert(VisualKey::NoRoad, srgb(0xd9503f, 0.3));
+        for (zone, hex) in ZONES {
+            for (lit, alpha) in [(false, 0.42), (true, 0.78)] {
+                // An open lot is an outline, which the shader draws firmer.
+                let open = zone == Zone::Unzoned;
+                let alpha = if open { alpha * 0.2 } else { alpha };
+                map.insert(VisualKey::Lot { zone, lit }, srgb(hex, alpha));
+            }
+        }
         for (band, hex) in VALUE_RAMP.into_iter().enumerate() {
             map.insert(VisualKey::LandValue(band as u8), srgb(muted(hex), 1.0));
         }
         map.insert(VisualKey::Factory, srgb(0x8f6b5a, 1.0));
         map.insert(VisualKey::Preview, srgb(0xffffff, 0.4));
+        map.insert(VisualKey::Marquee, srgb(0xffffff, 0.1));
+        for (street, open) in [(false, 0x3fd9a0), (true, 0xffffff)] {
+            for (fits, hex) in [(true, open), (false, 0xe5484d)] {
+                let alpha = if street { 0.5 } else { 0.7 };
+                map.insert(VisualKey::TownSite { street, fits }, srgb(hex, alpha));
+            }
+        }
         // Vehicles carry their own colours. The entry only marks them present.
         map.insert(VisualKey::Vehicle, srgb(0xd8d6d0, 1.0));
         // So do people.

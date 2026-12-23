@@ -481,6 +481,12 @@ pub fn look(s: &Structure) -> Option<Look> {
 
 /// A typical building of a design, for its picture.
 pub fn typical(model: Model) -> Look {
+    if let Some(country) = Country::ALL
+        .into_iter()
+        .find(|&c| crate::square::hall(c, 0).model == model)
+    {
+        return crate::square::hall(country, 1);
+    }
     let offers = COMPANIES
         .iter()
         .flat_map(|c| c.offers.iter().map(move |o| (c, o)));

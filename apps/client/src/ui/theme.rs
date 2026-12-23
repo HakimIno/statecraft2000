@@ -84,10 +84,10 @@ pub const RIBBON_BAD: [Color; 2] = [Color::rgb(0xb93a35), Color::rgb(0x982a28)];
 pub const RIBBON_CAUTION: [Color; 2] = [Color::rgb(0x9a5b0c), Color::rgb(0x7f4906)];
 /// How far a bar that carries white text is darkened.
 const DEEP: f32 = 0.52;
-/// The zone tints of the map, brighter on a card.
-pub const HOMES: Color = Color::rgb(0xffd057);
+/// The zones of the map, brighter on a panel.
+pub const HOMES: Color = Color::rgb(0x6fdc84);
 pub const SHOPS: Color = Color::rgb(0x86c2ff);
-pub const INDUSTRY: Color = Color::rgb(0xd3aeff);
+pub const INDUSTRY: Color = Color::rgb(0xffd057);
 
 /// The colours the nations go by: on badges, labels and people moving.
 const NATIONS: [Color; 4] = [
@@ -145,7 +145,7 @@ pub const FIGURE: Style = style(Face::Title, 12.5, 0.0, 1.2);
 pub const LARGE: Style = style(Face::Title, 21.0, -0.01, 1.1);
 pub const BODY: Style = style(Face::Label, 12.5, 0.0, 1.38);
 
-pub fn zone(kind: crate::governor::Kind) -> Color {
+pub fn demand(kind: crate::governor::Kind) -> Color {
     use crate::governor::Kind;
     match kind {
         Kind::Homes => HOMES,

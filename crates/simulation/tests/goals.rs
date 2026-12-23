@@ -3,7 +3,8 @@
 use game_core::{
     NationId, Tick,
     commands::{ActorId, Command, Fact, Rejection, Request, Service, Tax, Zone},
-    grid::Cell,
+    grid::{Cell, Density},
+    lots::Lots,
 };
 use simulation::{BUDGET_INTERVAL, GRID_SCENARIO, Simulation, Snapshot, StructureState, Unlock};
 
@@ -65,11 +66,12 @@ fn income_tax(id: u32, rate_ppm: u64) -> Command {
 /// and has room for people who move.
 fn open_land(sim: &mut Simulation, id: u32) {
     let (dx, dz) = [(0, 0), (500, 0), (0, 500), (500, 500)][id as usize - 1];
-    for (x, zone) in [(60, Zone::Residential), (80, Zone::Commercial)] {
+    let corner = |x: u32, z: u32| Cell::new(x + dx, z + dz).unwrap();
+    let homes = Zone::Residential(Density::High);
+    for (x, zone) in [(60, homes), (80, Zone::Commercial)] {
         let set = Command::SetZone {
             nation: nation(id),
-            min: Cell::new(x + dx, 105 + dz).unwrap(),
-            max: Cell::new(x + 19 + dx, 118 + dz).unwrap(),
+            lots: Lots::between(corner(x, 105), corner(x + 19, 118)).unwrap(),
             zone,
         };
         assert_eq!(order(sim, id, set), Ok(()));

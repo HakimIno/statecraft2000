@@ -7,15 +7,47 @@ use crate::{
     portraits::Picture,
     scene::{self, Scene, Shown, ViewParams},
 };
-use game_core::grid::{Area, Cell};
-use simulation::{RoadPlan, Snapshot};
+use game_core::{
+    NationId,
+    commands::{Command, Service, Zone},
+    grid::{Area, Cell},
+    lots::Lots,
+};
+use simulation::{RoadPlan, Snapshot, Survey};
 
 /// What the player is about to do with a map tool.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Plan {
-    /// Zones or a building.
-    Area(Area),
+    /// Lots to paint, none where the pointer finds no road, and the rectangle
+    /// of a drag around them.
+    Zone {
+        zone: Zone,
+        lots: Option<Lots>,
+        frame: Option<Area>,
+    },
+    /// One lot for a building of the treasury.
+    Site(Service, Cell),
+    /// The hall of a town that is to be founded.
+    Town(NationId, Cell),
     Road(Order),
+}
+
+impl Plan {
+    /// The order that carries it out. `None` where there is nothing to paint.
+    pub fn command(self, nation: NationId) -> Option<Command> {
+        match self {
+            Plan::Zone { zone, lots, .. } => {
+                lots.map(|lots| Command::SetZone { nation, lots, zone })
+            }
+            Plan::Site(service, cell) => Some(Command::BuildService {
+                nation,
+                service,
+                cell,
+            }),
+            Plan::Town(nation, at) => Some(Command::FoundTown { nation, at }),
+            Plan::Road(order) => Some(order.command()),
+        }
+    }
 }
 
 pub struct Review {
@@ -29,6 +61,8 @@ pub struct Review {
     plan: Option<Plan>,
     /// What the current snapshot says to a planned road.
     answer: Option<RoadPlan>,
+    /// What a planned town would find there.
+    survey: Option<Survey>,
     scene: Scene,
     /// What the scene was joined for, and how often it was.
     drawn: Option<(ViewParams, Option<Cell>, Option<Shown>)>,
@@ -49,6 +83,7 @@ impl Review {
             selected,
             plan: None,
             answer: None,
+            survey: None,
             scene,
             drawn: None,
             revision: 0,
@@ -73,8 +108,18 @@ impl Review {
             catalog,
         );
         self.answer = None;
+        self.survey = None;
         let shown = self.plan.map(|plan| match plan {
-            Plan::Area(area) => Shown::Area(area),
+            Plan::Zone { zone, lots, frame } => Shown::Zone { zone, lots, frame },
+            Plan::Site(_, cell) => Shown::Site(cell),
+            Plan::Town(nation, at) => {
+                self.survey = snapshot.survey(nation, at);
+                let survey = self.survey.as_ref();
+                Shown::Town {
+                    cells: survey.map_or(Vec::new(), |s| s.cells.clone()),
+                    fits: survey.is_some_and(|s| s.outcome.is_ok()),
+                }
+            }
             Plan::Road(order) => {
                 let answer = order.plan(snapshot);
                 let marks = order.marks(snapshot, &answer);
@@ -140,6 +185,10 @@ impl Review {
         changed
     }
 
+    pub fn plan(&self) -> Option<&Plan> {
+        self.plan.as_ref()
+    }
+
     /// The planned road and what the current snapshot says to it. `None`
     /// before its first point.
     pub fn planned_road(&self) -> Option<(&Order, &RoadPlan)> {
@@ -147,6 +196,11 @@ impl Review {
             Some(Plan::Road(order)) => Some((order, self.answer.as_ref()?)),
             _ => None,
         }
+    }
+
+    /// What the planned town would find where it is.
+    pub fn survey(&self) -> Option<&Survey> {
+        self.survey.as_ref()
     }
 
     pub fn len(&self) -> usize {

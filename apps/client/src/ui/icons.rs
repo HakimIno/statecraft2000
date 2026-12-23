@@ -2,10 +2,10 @@
 //! atlas rasterises them at the size they are drawn, so they stay sharp.
 use super::pages::Page;
 use crate::{
-    governor::Kind,
     sky::{Hold, Weather},
-    tools::Tool,
+    tools::{Section, Tool},
 };
+use game_core::commands::{Service, Zone};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Icon {
@@ -15,6 +15,7 @@ pub enum Icon {
     Homes,
     Shops,
     Industry,
+    Zones,
     Unzone,
     Clinic,
     Hospital,
@@ -31,7 +32,6 @@ pub enum Icon {
     Works,
     Rivals,
     Records,
-    Build,
     Down,
     Work,
     Material,
@@ -57,6 +57,7 @@ impl Icon {
         Icon::Homes,
         Icon::Shops,
         Icon::Industry,
+        Icon::Zones,
         Icon::Unzone,
         Icon::Clinic,
         Icon::Hospital,
@@ -73,7 +74,6 @@ impl Icon {
         Icon::Works,
         Icon::Rivals,
         Icon::Records,
-        Icon::Build,
         Icon::Down,
         Icon::Work,
         Icon::Material,
@@ -112,6 +112,10 @@ impl Icon {
                 "M3 21 V10.5 L8.5 14 V10.5 L14 14 L15 3 H18.6 L20 14 L21 21 Z \
                  M5.8 16.2 V18.7 H8.3 V16.2 Z M10.6 16.2 V18.7 H13.1 V16.2 Z \
                  M15.4 16.2 V18.7 H17.9 V16.2 Z"
+            }
+            Icon::Zones => {
+                "M3 3 H11 V11 H3 Z M13 3 H21 V11 H13 Z M14.8 4.8 V9.2 H19.2 V4.8 Z \
+                 M3 13 H11 V21 H3 Z M4.8 14.8 V19.2 H9.2 V14.8 Z M13 13 H21 V21 H13 Z"
             }
             Icon::Unzone => {
                 "M3 3 H8 V5 H5 V8 H3 Z M16 3 H21 V8 H19 V5 H16 Z M3 16 H5 V19 H8 V21 H3 Z \
@@ -159,9 +163,6 @@ impl Icon {
             Icon::Economy => {
                 "M3 20 H21 V22 H3 Z M4.5 12.5 H8 V18.5 H4.5 Z M10.2 8 H13.8 V18.5 H10.2 Z \
                  M16 3 H19.5 V18.5 H16 Z"
-            }
-            Icon::Build => {
-                "M12.6 2.6 L21.4 8.4 L19 11.8 L16.4 10.2 L7 21.6 L3 18.4 L12.4 7 L10.4 5.4 Z"
             }
             Icon::Works => {
                 "M12 2 L21.5 7.4 V9.6 H2.5 V7.4 Z M4.6 11 H7.8 V17.4 H4.6 Z \
@@ -262,22 +263,23 @@ impl From<Tool> for Icon {
         match tool {
             Tool::Road(_) => Icon::Road,
             Tool::RemoveRoad => Icon::RemoveRoad,
-            Tool::Zone => Icon::Homes,
-            Tool::ZoneShops => Icon::Shops,
-            Tool::ZoneIndustry => Icon::Industry,
-            Tool::Unzone => Icon::Unzone,
-            Tool::Clinic => Icon::Clinic,
-            Tool::Hospital => Icon::Hospital,
+            Tool::Zone(Zone::Residential(_)) => Icon::Homes,
+            Tool::Zone(Zone::Commercial) => Icon::Shops,
+            Tool::Zone(Zone::Offices) => Icon::Work,
+            Tool::Zone(Zone::Industrial) => Icon::Industry,
+            Tool::Zone(Zone::Unzoned) => Icon::Unzone,
+            Tool::Service(Service::Clinic) => Icon::Clinic,
+            Tool::Service(Service::Hospital) => Icon::Hospital,
         }
     }
 }
 
-impl From<Kind> for Icon {
-    fn from(kind: Kind) -> Self {
-        match kind {
-            Kind::Homes => Icon::Homes,
-            Kind::Shops => Icon::Shops,
-            Kind::Industry => Icon::Industry,
+impl From<Section> for Icon {
+    fn from(section: Section) -> Self {
+        match section {
+            Section::Roads => Icon::Road,
+            Section::Zones => Icon::Zones,
+            Section::Services => Icon::Clinic,
         }
     }
 }

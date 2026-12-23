@@ -153,7 +153,7 @@ pub fn fill(
         let country = Country::of(land.owner);
         let model = match plan.at(cell) {
             CellUse::Unzoned => choose(country, street, around[i], [x, z]),
-            plan if plan.is_paved() => None,
+            plan if plan.is_public() => None,
             // A zoned lot by a street waits for a builder. Most stay bare, so
             // the zone still shows.
             _ => (street && (x + 2 * z).is_multiple_of(5)).then_some(Model::BuildingPlot),
@@ -197,12 +197,24 @@ fn lay(
     catalog: &Catalog,
     model: Model,
     plot: Plot,
+    place: (Country, ChunkView),
+) {
+    crate::city::lot(&mut part.instances, plot, model.has_lawn());
+    stand(part, catalog, model, plot, scene::relief(plot), place);
+}
+
+/// A model on level ground of its own and what is marked on it. The ground is
+/// filled up from `low` to `high`, if that is higher.
+pub fn stand(
+    part: &mut Drawing,
+    catalog: &Catalog,
+    model: Model,
+    plot: Plot,
+    (low, high): (f32, f32),
     (country, view): (Country, ChunkView),
 ) {
     let near = view.detail == Detail::Near;
     let out = &mut part.instances;
-    crate::city::lot(out, plot, model.has_lawn());
-    let (_, mut high) = scene::relief(plot);
     // Its large parts cost little from afar. Farther still the bare ground
     // and two trees stand for it.
     let all = view.trees == Trees::All;
@@ -219,7 +231,12 @@ fn lay(
         };
         let start = out.len();
         scene::building(out, catalog, look, plot.at, true);
-        high = scene::settle(&mut out[start..], plot);
+        if high <= low {
+            let mut at = start..;
+            let plinth = at.find(|&i| out[i].key == VisualKey::Foundation);
+            out.remove(plinth.expect("a building has a plinth"));
+        }
+        scene::lift(&mut out[start..], low, high);
         scene::turn(&mut out[start..], plot);
     }
     let mut trees = 0;
@@ -333,7 +350,7 @@ mod tests {
         let snapshot = Simulation::from_toml(simulation::TERM_SCENARIO, None)
             .unwrap()
             .snapshot();
-        let centre = crate::menu::town_centre(&snapshot, NationId::new(1).unwrap());
+        let centre = crate::menu::town(&snapshot, NationId::new(1).unwrap());
         let (x, z) = centre.coordinates();
         let focus = terrain::point(x as f32 * 16.0, z as f32 * 16.0);
         let camera = Camera::new(focus, 90.0, 1600, 900);

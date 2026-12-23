@@ -2,7 +2,7 @@ use crate::{Escrow, HousingType, Nation, Simulation, developer::Site, economy::F
 use game_core::{
     NationId, Tick,
     commands::{ActorId, Fact, Rejection, RequestId},
-    grid::Cell,
+    grid::{Cell, CellUse, Density},
 };
 use std::sync::Arc;
 
@@ -100,7 +100,13 @@ impl Simulation {
         self.scenario.check_site(i, n, site.cell)?;
         // Land value decides what stands on the lot and what each home fetches.
         let value = self.scenario.land_value(i, n, site.cell).value_ppm;
-        let building = rules.type_at(value);
+        let density = match self.land_use.at(site.cell) {
+            CellUse::Residential(density) => density,
+            _ => Density::High,
+        };
+        let building = rules
+            .type_at(value, density)
+            .ok_or(Rejection::LandTooCheap)?;
         // A funded project may draw workers away from regular jobs when the rules allow it.
         let free = if rules.hires_from_jobs {
             n.workers - n.employment().construction
@@ -148,7 +154,12 @@ impl Simulation {
         cell: Cell,
     ) -> Result<(), Rejection> {
         let i = self.developer_slot(id.actor, nation)?;
-        let site = self.current_site(i).filter(|s| s.cell == cell);
+        let site = match self.land_use.at(cell) {
+            CellUse::Residential(density) => self.zoned_site(i, density),
+            _ if self.scenario.zoning.is_some() => None,
+            _ => self.listed_site(i),
+        };
+        let site = site.filter(|s| s.cell == cell);
         let HousingPlan {
             funding,
             finish_at,

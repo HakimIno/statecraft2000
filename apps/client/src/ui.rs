@@ -20,7 +20,7 @@ pub use gpu::{Painter, view_format};
 pub use kit::{Size, Ui};
 pub use pages::Page;
 pub use screens::{start_cover, start_screen};
-pub use words::{road_name, work_name};
+pub use words::{road_name, work_name, zone_name};
 
 use crate::{
     governor::NationSummary,
@@ -31,11 +31,11 @@ use crate::{
     portraits::Picture,
     saves::Slot,
     sky::{Report, Wish},
-    tools::Tool,
+    tools::{Section, Tool},
 };
 use game_core::{
     NationId,
-    commands::{Command, Event, Rejection, Tax},
+    commands::{Command, Event, Rejection, Tax, Zone},
 };
 use simulation::PermitRules;
 
@@ -57,6 +57,8 @@ pub enum Action {
     SetSky(Wish),
     /// Close the selected lot.
     Deselect,
+    /// Look at a good place for a new town.
+    ShowSite,
     /// Pause and open the game menu.
     OpenMenu,
     /// Save slots are numbered from 1.
@@ -118,6 +120,10 @@ pub struct LiveState<'a> {
     pub tool: Option<Tool>,
     /// The road that the player is drawing.
     pub sketch: Option<Sketch>,
+    /// The lots that a zone tool would paint.
+    pub painted: Option<Painted>,
+    /// The player has no town yet and looks for a place.
+    pub founding: Option<Founding>,
     /// Per new road cell and per zoning command. None without zoning rules.
     pub zoning_costs: Option<(u64, u64)>,
     /// Public works rules and the material price, when roads are projects.
@@ -138,6 +144,36 @@ pub struct Sketch {
     pub bridge: u32,
     pub cost_minor: u64,
     pub ticks: u64,
+    pub refused: Option<Rejection>,
+}
+
+/// Lots that a zone tool would paint, counted beside the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Painted {
+    /// The pointer in window pixels.
+    pub at: [f32; 2],
+    pub zone: Zone,
+    /// None where a drag finds no lot beside a road.
+    pub lots: u32,
+}
+
+/// The search for a place to found a town.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Founding {
+    /// Families that wait for it.
+    pub families: u32,
+    /// The place under the pointer.
+    pub site: Option<Site>,
+}
+
+/// What a town would find at one place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Site {
+    /// The pointer in window pixels.
+    pub at: [f32; 2],
+    /// Level land around it, in millionths of all the ground there.
+    pub open_ppm: u32,
+    pub water: bool,
     pub refused: Option<Rejection>,
 }
 
@@ -211,7 +247,9 @@ pub struct Panel {
     /// Drafts in tenths of a percent for income and property tax.
     draft_tax: [Option<u64>; 2],
     draft_loan: u64,
-    /// The player put the tray of things to build away.
+    /// What the tray offers to build.
+    pub section: Section,
+    /// The player put the tray away.
     pub folded: bool,
 }
 

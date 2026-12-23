@@ -28,7 +28,8 @@ In `[housing]`, the optional `[[housing.types]]` list gives the buildings that
 [land value](../systems/construction.md#employment-and-investment) calls for. It
 needs `[land_value]`. Each entry has `min_value_ppm`, `slots`, `material_units`,
 `workers`, `duration_ticks` and `expected_per_slot_minor`. The first minimum is
-zero and they rise along the list. Quantities are positive and their products
+zero and they rise along the list. Either every entry or none has a `density` of `low`,
+`medium` or `high`. Then they are listed in that order and minimums rise within each. Quantities are positive and their products
 must not overflow.
 
 The optional `[town]` table places the [opening city](../systems/world.md#opening-city),
@@ -53,7 +54,8 @@ migration](../systems/population.md). Its yearly rates are parts per million,
 each at most 1,000,000. A cohort's deaths and ageing together stay within that
 bound. `migrant_household` has at least one adult. Each nation then lists
 `children` and `seniors`, which must leave adults for at least its workers.
-Without the table, those keys must be absent or zero.
+Without the table, those keys must be absent or zero. `newcomers`, zero by default, is how many
+households may look for work at once.
 
 In `[housing]`, a developer may give a `site_area` of `min`, `end` and
 `risk_minor` instead of, or besides, `sites`. Optional `hires_from_jobs`
@@ -93,10 +95,14 @@ The optional `[migration]` table needs `[population]` and `[budget]`. It gives
 `abroad_lead_ppm` and `grant_months`, and `grant` with `initial_minor`,
 `min_minor`, `max_minor`, `administration_minor`, `delay_ticks` and
 `cooldown_ticks` under the permit fee rules. The optional `[[milestones]]` list
-needs `[population]`. Each of at most eight has a `name`, a `residents_ppm`
-above 1,000,000 that rises along the list, and optionally `unlocks` with
+needs `[population]`. Each of at most eight has a `name`, either a `residents_ppm`
+above 1,000,000 or a count of `residents` above every opening, the same key for all and rising along
+the list, and optionally `unlocks` with `medium_homes`, `high_homes`, `offices`,
 `hospital` or `relocation_grant`. Each unlock appears once and its rules must
 exist. See [goals and migration](../systems/goals.md).
+
+The optional `[par]` table needs `[budget]`. It gives positive `homes`, `jobs`, `income_minor` for each
+household and `finances_minor`, which score half of the [points](../systems/game-frame.md).
 
 The optional `[business]` table needs `[zoning]`, `[budget]` and
 `[permit_fee]`. It gives positive `units_per_worker`, `target_cover_months`
@@ -104,7 +110,8 @@ and `cooldown_ticks`, `sales_cover_ppm` at most 1,000,000, and `commerce`
 and `industry` rules. Each set of rules has positive `jobs`, `material_units`,
 `workers`, `wage_per_worker_minor`, `duration_ticks`,
 `expected_per_job_minor` and `minimum_margin_minor`, whose products must not
-overflow. `[[business.developers]]` lists one `nation_id` and `actor` per
+overflow. Optional `offices` rules of the same form apply to land for offices. `vacancy_jobs`, zero by
+default, is the least that `vacancy_ppm` allows. `[[business.developers]]` lists one `nation_id` and `actor` per
 nation in nation order. Actors must differ from governors and housing
 developers. `[[zoning.commercial]]` and `[[zoning.industrial]]` rectangles
 follow the residential form. See [firms](../systems/business.md).
@@ -114,16 +121,20 @@ from 1 to 1,000,000, `min_price_minor` and `max_price_minor` around the
 material price, with a positive minimum, and `reserve_months`. Rule costs are
 then bounded at the maximum price. See [prices and trade](../systems/business.md#prices-and-trade).
 
+The optional `[founding]` table needs `[zoning]` and no `[town]`: each governor
+[founds a town](../systems/founding.md). It gives `exit_cells`, from 1 to 32, the length of the streets that
+leave the square.
+
 The optional `[land_value]` table needs `[zoning]` and `[housing]`. It gives
 `base_ppm`, `jobs_ppm`, `clinic_ppm` and `industry_ppm`; `jobs_radius_cells`,
 `clinic_radius_cells` and `industry_radius_cells` from 1 to 120; and a
-positive `jobs_for_full`. `jobs_full_ppm`, zero by default, is at most
-1,000,000. Base plus both bonuses is at most 4,000,000, and the
+positive `jobs_for_full`. `water_ppm` and `water_radius_cells`, from 1 to 80, are optional and come together. `jobs_full_ppm`, zero by default, is at most
+1,000,000. Base plus all bonuses is at most 4,000,000, and the
 industry penalty at most the base. See [land value](../systems/land-value.md).
 
 The optional `[zoning]` table enables [roads and zones](../systems/land-use.md).
-It needs a `[town]` with structures for every nation and forbids developer
-`sites` and `site_area`. `road_cell_minor` and `zone_minor` are positive;
+It needs a `[town]` with streets for every nation and forbids developer
+`sites` and `site_area`. `road_cell_minor` is positive and `zone_minor` may be zero;
 `risk_minor` applies to every zoned parcel. Each `[[zoning.residential]]`
 entry gives a `nation_id` and an end-exclusive `min`/`end` rectangle wholly
 on that nation's land. Drawn streets or town gaps become road; the rectangles become

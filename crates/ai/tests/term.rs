@@ -2,9 +2,9 @@ use ai::{Driver, finish_term, run_term};
 use game_core::{
     calendar::TERM_END,
     commands::{ActorId, Rejection},
-    grid::{Cell, CellUse},
+    grid::{Cell, CellUse, Density},
 };
-use simulation::{Simulation, TERM_SCENARIO};
+use simulation::{NEW_CITY_SCENARIO, Simulation, TERM_SCENARIO};
 
 fn cell(x: u32, z: u32) -> Cell {
     Cell::new(x, z).unwrap()
@@ -70,7 +70,7 @@ fn four_ai_nations_finish_the_term_and_build_on_land_they_zoned() {
         assert!(
             n.buildings
                 .iter()
-                .any(|b| opening.at(b.cell) != CellUse::Residential),
+                .any(|b| opening.at(b.cell) != CellUse::Residential(Density::High)),
             "nation {} built only on opening zones",
             id.get()
         );
@@ -127,7 +127,8 @@ fn zoning_nations_double_while_an_idle_one_waits_for_land() {
 
     let mut idle = Simulation::from_toml(TERM_SCENARIO, None).unwrap();
     let home = opening.nations()[0];
-    let zoned = |x, z| opening.opening_land_use().at(cell(x, z)) == CellUse::Residential;
+    let zoned =
+        |x, z| opening.opening_land_use().at(cell(x, z)) == CellUse::Residential(Density::High);
     let lots = (0..500).flat_map(|z| (0..500).map(move |x| (x, z)));
     let lots = lots.filter(|&(x, z)| zoned(x, z)).count();
     while idle.snapshot().tick() < TERM_END {
@@ -141,7 +142,7 @@ fn zoning_nations_double_while_an_idle_one_waits_for_land() {
         after
             .buildings
             .iter()
-            .all(|b| opening.opening_land_use().at(b.cell) == CellUse::Residential)
+            .all(|b| opening.opening_land_use().at(b.cell) == CellUse::Residential(Density::High))
     );
     assert!(after.residents * 3 < 4 * opening.nation(home).unwrap().residents);
     assert!(s.demand(home).unwrap().homes > 100);
@@ -215,4 +216,35 @@ fn a_seat_is_only_taken_for_the_listed_nations() {
             .iter()
             .all(|&(n, a)| Some(a) == s.nation(n).unwrap().governor.map(ActorId))
     );
+}
+
+/// Four cities from one road each. None may stall for want of lots, and none
+/// may leave the others behind.
+#[test]
+fn four_ai_nations_each_found_a_town_and_raise_a_city() {
+    let (sim, driver) = run_term(NEW_CITY_SCENARIO, None).unwrap();
+    let s = sim.snapshot();
+    assert_eq!((s.tick(), driver.refused()), (TERM_END, 0));
+    let residents: Vec<u32> = s
+        .nations()
+        .iter()
+        .map(|&id| s.nation(id).unwrap().residents)
+        .collect();
+    let (least, most) = (residents.iter().min(), residents.iter().max());
+    assert!(least > Some(&7_000), "{residents:?}");
+    assert!(most.unwrap() * 2 < least.unwrap() * 3, "{residents:?}");
+    for &id in s.nations() {
+        let n = s.nation(id).unwrap();
+        assert_eq!(n.budget.unwrap().ended_at, None);
+        assert!(n.milestones.len() >= 5, "nation {}", id.get());
+        let uses = |zone: CellUse| {
+            let homes = n.buildings.iter().map(|b| b.cell);
+            let work = n.workplaces.iter().map(|w| w.cell);
+            homes.chain(work).any(|c| s.land_use().at(c) == zone)
+        };
+        for density in Density::ALL {
+            assert!(uses(CellUse::Residential(density)), "{density:?}");
+        }
+        assert!(uses(CellUse::Offices) && uses(CellUse::Commercial));
+    }
 }

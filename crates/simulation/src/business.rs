@@ -32,7 +32,15 @@ pub struct BusinessRules {
     /// default: only idle workers count.
     #[serde(default)]
     pub vacancy_ppm: u64,
+    /// The allowance is never fewer jobs than this, so that a small town gets
+    /// work before people. Zero by default.
+    #[serde(default)]
+    pub vacancy_jobs: u32,
+    /// What commerce builds on land for shops.
     pub commerce: WorkplaceRules,
+    /// What it builds on land for offices. The same as shops by default.
+    #[serde(default)]
+    offices: Option<WorkplaceRules>,
     pub industry: WorkplaceRules,
     developers: [BusinessDeveloper; 4],
 }
@@ -88,6 +96,11 @@ impl WorkplaceRules {
 }
 
 impl BusinessRules {
+    /// Commerce builds something else on land for offices than on land for shops.
+    pub fn has_offices(&self) -> bool {
+        self.offices.is_some()
+    }
+
     pub(crate) fn validate(
         &self,
         nations: &[Nation; 4],
@@ -96,6 +109,9 @@ impl BusinessRules {
     ) -> Result<(), String> {
         self.commerce.validate("commerce", price)?;
         self.industry.validate("industry", price)?;
+        if let Some(offices) = &self.offices {
+            offices.validate("offices", price)?;
+        }
         if self.units_per_worker == 0 || self.target_cover_months == 0 || self.cooldown_ticks == 0 {
             return Err(
                 "business: units_per_worker, target_cover_months and cooldown_ticks must be positive"
@@ -133,10 +149,19 @@ impl BusinessRules {
         Ok(())
     }
 
+    /// The usual workplace of a sector.
     pub fn sector(&self, sector: Sector) -> &WorkplaceRules {
         match sector {
             Sector::Commerce => &self.commerce,
             Sector::Industry => &self.industry,
+        }
+    }
+
+    /// The workplace that a sector builds in one of its zones.
+    pub fn in_zone(&self, sector: Sector, zone: CellUse) -> &WorkplaceRules {
+        match (&self.offices, zone) {
+            (Some(offices), CellUse::Offices) => offices,
+            _ => self.sector(sector),
         }
     }
 }
@@ -290,6 +315,8 @@ pub(super) struct WorkplacePlan {
     quote: crate::trade::MaterialQuote,
     pub cell: Cell,
     pub margin_minor: u64,
+    jobs: u32,
+    workers: u32,
     fee: u64,
     materials: u64,
     total: u64,
@@ -315,26 +342,28 @@ impl Simulation {
             .ok_or(Rejection::Unauthorized)
     }
 
-    fn zone_of(sector: Sector) -> CellUse {
+    fn zones_of(sector: Sector) -> &'static [CellUse] {
         match sector {
-            Sector::Commerce => CellUse::Commercial,
-            Sector::Industry => CellUse::Industrial,
+            Sector::Commerce => &[CellUse::Commercial, CellUse::Offices],
+            Sector::Industry => &[CellUse::Industrial],
         }
     }
 
-    /// Quote again at execution against live demand, inventory and labour.
-    pub(super) fn workplace_plan(
+    /// Quote again at execution against live demand, inventory and labour. Of
+    /// the best lots of a sector's zones, the one with the fewest workplaces of
+    /// its kind under way that can be built on. An order names the lot.
+    fn workplace_plan(
         &self,
         i: usize,
         start: Tick,
         sector: Sector,
+        named: Option<Cell>,
     ) -> Result<WorkplacePlan, Rejection> {
         let rules = self
             .scenario
             .business
             .as_ref()
             .ok_or(Rejection::Unauthorized)?;
-        let w = rules.sector(sector);
         let n = &self.nations[i];
         if n.term_ended() {
             return Err(Rejection::TermEnded);
@@ -357,9 +386,40 @@ impl Simulation {
             return Err(Rejection::NoDemand);
         }
         // Demand comes first, so a missing site means demand without land.
-        let cell = self
-            .first_candidate(i, Self::zone_of(sector))
-            .ok_or(Rejection::NoEligibleSite)?;
+        let live = |zone| {
+            let projects = n.business_projects.iter();
+            projects
+                .filter(|p| self.land_use.at(p.cell) == zone)
+                .count()
+        };
+        let mut sites: Vec<_> = Self::zones_of(sector)
+            .iter()
+            .filter_map(|&zone| Some((live(zone), zone, self.first_candidate(i, zone)?)))
+            .filter(|&(_, _, cell)| named.is_none_or(|n| n == cell))
+            .collect();
+        sites.sort_by_key(|&(live, _, _)| live);
+        let mut refused = Rejection::NoEligibleSite;
+        for (k, &(_, zone, cell)) in sites.iter().enumerate() {
+            match self.workplace_on(i, start, sector, zone, cell) {
+                Ok(plan) => return Ok(plan),
+                Err(why) if k == 0 => refused = why,
+                Err(_) => {}
+            }
+        }
+        Err(refused)
+    }
+
+    fn workplace_on(
+        &self,
+        i: usize,
+        start: Tick,
+        sector: Sector,
+        zone: CellUse,
+        cell: Cell,
+    ) -> Result<WorkplacePlan, Rejection> {
+        let rules = self.scenario.business.as_ref().expect("checked");
+        let w = rules.in_zone(sector, zone);
+        let n = &self.nations[i];
         self.scenario.check_site(i, n, cell)?;
         let construction = n.employment().construction;
         if n.workers - construction < w.workers {
@@ -378,6 +438,7 @@ impl Simulation {
                     .map(|p| p.jobs)
                     .sum();
                 let allowance = (u64::from(n.workers) * rules.vacancy_ppm / PPM) as u32;
+                let allowance = allowance.max(rules.vacancy_jobs);
                 n.employment().available.saturating_add(
                     allowance
                         .saturating_sub(n.vacant_jobs())
@@ -414,6 +475,8 @@ impl Simulation {
             quote,
             cell,
             margin_minor,
+            jobs: w.jobs,
+            workers: w.workers,
             fee,
             materials,
             total,
@@ -434,20 +497,15 @@ impl Simulation {
         sector: Sector,
     ) -> Result<(), Rejection> {
         let i = self.business_slot(id.actor, nation)?;
-        let plan = self.workplace_plan(i, tick, sector)?;
-        if plan.cell != cell {
-            return Err(Rejection::NoEligibleSite);
-        }
-        let rules = self.scenario.business.as_ref().expect("planned");
-        let w = rules.sector(sector);
+        let plan = self.workplace_plan(i, tick, sector, Some(cell))?;
         let project = WorkplaceProject {
             id,
             cell,
             sector,
             started_at: tick,
             finish_at: plan.finish_at,
-            jobs: w.jobs,
-            workers: w.workers,
+            jobs: plan.jobs,
+            workers: plan.workers,
             fee_minor: plan.fee,
             materials_minor: plan.materials,
             escrow: plan.escrow,
@@ -539,7 +597,7 @@ impl Simulation {
             let nation = self.nations[i].id;
             let mut proposed = false;
             for (k, sector) in [Sector::Industry, Sector::Commerce].into_iter().enumerate() {
-                let decision = match self.workplace_plan(i, at, sector) {
+                let decision = match self.workplace_plan(i, at, sector, None) {
                     Ok(_) if proposed => Err(Rejection::AlreadyPending),
                     Ok(plan) => self
                         .queue_command(

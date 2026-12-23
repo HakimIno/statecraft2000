@@ -2,7 +2,8 @@
 use crate::{format::grouped, lang::t};
 use game_core::{
     NationId, Tick,
-    commands::{Rejection, Service, Tax},
+    commands::{Rejection, Sector, Service, Tax, Zone},
+    grid::Density,
 };
 use simulation::{DeveloperDecision, Snapshot, Unlock};
 
@@ -25,6 +26,16 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Whose demand a zone answers. Shops and offices share theirs.
+    pub fn of(zone: Zone) -> Option<Self> {
+        match zone {
+            Zone::Residential(_) => Some(Self::Homes),
+            Zone::Commercial | Zone::Offices => Some(Self::Shops),
+            Zone::Industrial => Some(Self::Industry),
+            Zone::Unzoned => None,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Homes => t!("zone.homes"),
@@ -95,6 +106,15 @@ pub struct GoalSummary {
     pub residents: u64,
     pub unlocks: Option<Unlock>,
     pub reached_at: Option<Tick>,
+}
+
+/// What a new town does before its first goal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FirstSteps {
+    /// Homes built, and the families that began without one.
+    pub homes: (u32, u32),
+    /// A shop is open.
+    pub shop: bool,
 }
 
 /// One row of the ranking.
@@ -205,6 +225,10 @@ pub struct NationSummary {
     pub rivals: Vec<RivalSummary>,
     /// Population milestones in order.
     pub goals: Vec<GoalSummary>,
+    /// Only in a town that its governor founded, until the first goal.
+    pub first_steps: Option<FirstSteps>,
+    /// Which zones it may lay out.
+    pub zones: Vec<(Zone, Access)>,
     pub hospital: Access,
     pub grant_access: Access,
     pub grant: Option<GrantSummary>,
@@ -268,6 +292,14 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
                 reached_at: g.reached_at,
             })
             .collect(),
+        first_steps: snapshot
+            .settlers(nation)
+            .filter(|_| n.milestones.is_empty() && n.founded.is_some())
+            .map(|families| FirstSteps {
+                homes: (n.housing_slots.min(families), families),
+                shop: n.workplaces.iter().any(|w| w.sector == Sector::Commerce),
+            }),
+        zones: zones(snapshot, nation),
         hospital: access(
             snapshot,
             nation,
@@ -329,6 +361,33 @@ fn access(snapshot: &Snapshot, nation: NationId, what: Unlock, exists: bool) -> 
         .map_or(Access::Open, |g| {
             Access::Locked(g.name.to_owned(), g.residents)
         })
+}
+
+/// Densities and offices are there when the scenario tells them apart.
+fn zones(snapshot: &Snapshot, nation: NationId) -> Vec<(Zone, Access)> {
+    let homes = Density::ALL.map(|density| {
+        let exists = density == Density::Low || snapshot.homes_by_density();
+        (Zone::Residential(density), exists)
+    });
+    let business = snapshot.business_rules();
+    let work = [
+        (Zone::Commercial, business.is_some()),
+        (Zone::Offices, business.is_some_and(|b| b.has_offices())),
+        (Zone::Industrial, business.is_some()),
+    ];
+    homes
+        .into_iter()
+        .chain(work)
+        .chain([(Zone::Unzoned, true)])
+        .map(|(zone, exists)| {
+            let access = match Unlock::of(zone) {
+                Some(what) => access(snapshot, nation, what, exists),
+                None if exists => Access::Open,
+                None => Access::Absent,
+            };
+            (zone, access)
+        })
+        .collect()
 }
 
 fn rivals(snapshot: &Snapshot) -> Vec<RivalSummary> {
@@ -443,6 +502,7 @@ pub fn zone_status(kind: Kind, decision: Option<DeveloperDecision>) -> (&'static
         (NoDemand, Kind::Homes) => (t!("developer.no_demand_homes"), Tone::Idle),
         (NoDemand, Kind::Shops) => (t!("developer.no_demand_shops"), Tone::Idle),
         (NoDemand, Kind::Industry) => (t!("developer.no_demand_industry"), Tone::Idle),
+        (LandTooCheap, _) => (t!("developer.cheap_homes"), Tone::Blocked),
         (NoEligibleSite, Kind::Homes) => (t!("developer.no_site_homes"), Tone::Blocked),
         (NoEligibleSite, Kind::Shops) => (t!("developer.no_site_shops"), Tone::Blocked),
         (NoEligibleSite, Kind::Industry) => (t!("developer.no_site_industry"), Tone::Blocked),
@@ -541,7 +601,7 @@ pub fn rejection_text(reason: Rejection) -> &'static str {
         Rejection::InsufficientWorkers => t!("reason.workers"),
         Rejection::BelowMargin => t!("reason.margin"),
         Rejection::Overflow => t!("reason.overflow"),
-        Rejection::InvalidArea => t!("reason.area"),
+        Rejection::LandTooCheap => t!("reason.cheap"),
         Rejection::NotConnected => t!("reason.not_connected"),
         Rejection::DebtLimit => t!("reason.debt_limit"),
         Rejection::FiscalCrisis => t!("reason.crisis"),
@@ -552,6 +612,7 @@ pub fn rejection_text(reason: Rejection) -> &'static str {
         Rejection::TooClose => t!("reason.too_close"),
         Rejection::NoLanding => t!("reason.no_landing"),
         Rejection::BridgeTooLong => t!("reason.bridge_long"),
+        Rejection::Cramped => t!("reason.cramped"),
     }
 }
 

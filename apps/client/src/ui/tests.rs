@@ -11,13 +11,28 @@ use crate::{
     review::Review,
     scene::ViewParams,
     sky::{Hold, Place, Sky, Weather, Wish},
-    tools::Tool,
+    tools::{Section, Tool},
 };
-use game_core::{grid::Cell, road::RoadKind};
+use game_core::{
+    commands::{Service, Zone},
+    grid::{Cell, Density},
+    road::RoadKind,
+};
 use simulation::Simulation;
 use std::time::Duration;
 
 const SIZE: [u32; 2] = [1280, 720];
+
+/// Every tool that the scenarios of these tests offer.
+fn tools() -> Vec<Tool> {
+    let homes = |tool: &Tool| match tool {
+        Tool::Zone(Zone::Residential(density)) => *density == Density::Low,
+        Tool::Zone(Zone::Offices) => false,
+        _ => true,
+    };
+    let all = Section::ALL.into_iter().flat_map(Section::tools);
+    all.filter(homes).collect()
+}
 
 /// A played term with the interface over it.
 struct Game {
@@ -34,7 +49,11 @@ struct Game {
 
 impl Game {
     fn new() -> Self {
-        let make = || Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        Self::of(simulation::TERM_SCENARIO)
+    }
+
+    fn of(scenario: &'static str) -> Self {
+        let make = || Simulation::from_toml(scenario, None).unwrap();
         let live = Live::with_ai(make, None, AiSeats::Rivals).unwrap();
         let camera = crate::Camera::new([1100.0, 0.0, 1400.0], 135.0, SIZE[0], SIZE[1]);
         let params = ViewParams::from_camera(&camera);
@@ -44,7 +63,7 @@ impl Game {
             review: Review::new(vec![live.snapshot()], params, None),
             sky: Sky::new(Place::at(&live.snapshot(), Cell::new(60, 60).unwrap())),
             live,
-            menu: Menu::new(simulation::TERM_SCENARIO, "no-such-directory".into()).unwrap(),
+            menu: Menu::new(scenario, "no-such-directory".into()).unwrap(),
             size: SIZE,
             tool: None,
             pointer: (0.0, 0.0),
@@ -154,8 +173,14 @@ fn a_tax_rate_is_set_with_the_stepper_and_its_button() {
 fn the_tray_offers_every_unlocked_tool_and_can_be_put_away() {
     let mut g = Game::new();
     let tile = |tool: Tool| id(("tool", Some(tool)));
-    for tool in Tool::ALL {
-        if tool == Tool::Hospital {
+    let section = |s: Section| id(("section", s));
+    // Roads lie open at the start.
+    for tool in tools() {
+        if g.panel.section != tool.section() {
+            assert_eq!(g.click(section(tool.section())), []);
+            g.settle();
+        }
+        if tool == Tool::Service(Service::Hospital) {
             assert_eq!(g.ui.find(tile(tool)), None, "locked until a milestone");
         } else {
             assert_eq!(g.click(tile(tool)), [Action::SetTool(Some(tool))]);
@@ -164,11 +189,12 @@ fn the_tray_offers_every_unlocked_tool_and_can_be_put_away() {
     let put_away = [Action::SetTool(None)];
     let avenue = Tool::Road(RoadKind::Avenue);
     g.tool = Some(avenue);
+    g.settle();
     assert_eq!(g.click(tile(avenue)), put_away, "a second click");
     assert_eq!(g.click(id(("tool", None::<Tool>))), put_away);
     assert_eq!(g.click(id("land value")), [Action::ToggleLandValue]);
     // The tray closes with the tool in it, and opens for one in hand.
-    assert_eq!(g.click(id("build")), put_away);
+    assert_eq!(g.click(section(Section::Roads)), put_away);
     g.tool = None;
     g.settle();
     assert_eq!(g.ui.find(tile(avenue)), None);
@@ -177,7 +203,7 @@ fn the_tray_offers_every_unlocked_tool_and_can_be_put_away() {
     assert!(g.ui.find(tile(avenue)).is_some());
     g.tool = None;
     g.settle();
-    assert_eq!(g.click(id("build")), []);
+    assert_eq!(g.click(section(Section::Roads)), []);
     g.settle();
     assert!(g.ui.find(tile(avenue)).is_some());
 }
@@ -274,6 +300,80 @@ fn sheets_stay_apart_at_every_window_size() {
     }
 }
 
+/// No sheet leaves the window or covers another, and no text runs into text.
+fn assert_tidy(g: &Game, what: &str) {
+    let window = g.ui.window();
+    let sheets = g.ui.sheets();
+    for (i, a) in sheets.iter().enumerate() {
+        let inside = a.meet(window);
+        assert!(
+            a.w - inside.w < 0.5 && a.h - inside.h < 0.5,
+            "{what}: {a:?} leaves the window"
+        );
+        for b in &sheets[..i] {
+            let shared = a.meet(*b);
+            assert!(shared.w * shared.h < 1.0, "{what}: {a:?} covers {b:?}");
+        }
+    }
+    assert_eq!(g.ui.crowded(), [""; 0], "{what}");
+}
+
+#[test]
+fn a_new_game_asks_for_a_place_and_then_shows_the_first_steps() {
+    use crate::review::Plan;
+    use game_core::commands::Command;
+    let mut g = Game::of(simulation::NEW_CITY_SCENARIO);
+    let nation = g.live.player();
+    let at = g.review.snapshot().promising_site(nation).unwrap();
+    let abroad = Cell::new(900, 900).unwrap();
+    let sizes = [[1280, 720], [900, 600], [1600, 900], [1024, 1366]];
+    let each = || {
+        let langs = Lang::ALL.into_iter().rev();
+        langs.flat_map(move |l| sizes.map(|s| (l, s)))
+    };
+    for (lang, size) in each() {
+        lang::set(lang);
+        g.size = size;
+        for (site, pointer) in [
+            (None, (0.0, 0.0)),
+            (Some(at), (500.0, 300.0)),
+            (Some(abroad), (size[0] as f32 - 1.0, 1.0)),
+        ] {
+            g.review.set_plan(site.map(|at| Plan::Town(nation, at)));
+            g.pointer = pointer;
+            g.settle();
+            let what = format!("{} {size:?} {site:?}", lang.code());
+            assert_tidy(&g, &what);
+            let label = g.ui.loose();
+            assert_eq!(label.is_empty(), site.is_none(), "{what}: {label:?}");
+            let window = g.ui.window();
+            for (r, text) in &label {
+                assert!(r.x >= 0.0 && r.right() <= window.w, "{what}: {text:?}");
+                assert!(r.y >= 0.0 && r.bottom() <= window.h, "{what}: {text:?}");
+            }
+        }
+        // Nothing to govern shows yet.
+        assert!(g.ui.find(id(Page::Treasury)).is_none());
+    }
+    assert_eq!(g.click(id("show site")), [Action::ShowSite]);
+
+    g.review.set_plan(None);
+    g.live.submit(Command::FoundTown { nation, at }).unwrap();
+    g.run_to(20);
+    let steps = |g: &Game| {
+        let data = PanelData::new(g.review.snapshot(), Some(&g.live));
+        data.summary.unwrap().first_steps
+    };
+    assert_eq!(steps(&g).unwrap().homes, (0, 40));
+    for (lang, size) in each() {
+        lang::set(lang);
+        g.size = size;
+        g.settle();
+        assert_tidy(&g, &format!("{} {size:?} first steps", lang.code()));
+    }
+    assert!(g.ui.find(id("show site")).is_none());
+}
+
 #[test]
 fn a_tools_card_keeps_off_an_open_page() {
     let mut g = Game::new();
@@ -281,7 +381,9 @@ fn a_tools_card_keeps_off_an_open_page() {
     g.panel.page = Some(Page::Treasury);
     g.review.select(g.menu.cards().first().map(|c| c.town));
     // A hospital is still locked and has no card.
-    let tools = Tool::ALL.into_iter().filter(|t| *t != Tool::Hospital);
+    let tools = tools()
+        .into_iter()
+        .filter(|t| *t != Tool::Service(Service::Hospital));
     // Over its tile in the first window, and beside the tray in the others.
     let sizes = [[1280, 720], [1600, 900], [2560, 1440]];
     for (tool, size) in tools.flat_map(|t| sizes.map(|s| (t, s))) {
@@ -294,7 +396,10 @@ fn a_tools_card_keeps_off_an_open_page() {
         for (i, a) in sheets.iter().enumerate() {
             for b in &sheets[..i] {
                 let shared = a.meet(*b);
-                assert!(shared.w * shared.h < 1.0, "{tool:?}: {a:?} covers {b:?}");
+                assert!(
+                    shared.w * shared.h < 1.0,
+                    "{size:?} {tool:?}: {a:?} covers {b:?}"
+                );
             }
         }
     }
@@ -423,7 +528,7 @@ fn text_keeps_apart_in_every_language() {
             g.settle();
             assert_eq!(g.ui.crowded(), [""; 0], "{} {page:?}", lang.code());
         }
-        for tool in Tool::ALL {
+        for tool in tools() {
             g.tool = Some(tool);
             g.settle();
             assert_eq!(g.ui.crowded(), [""; 0], "{} {tool:?}", lang.code());
@@ -441,7 +546,7 @@ fn a_tiny_window_still_draws() {
     let mut g = Game::new();
     g.run_to(20);
     g.review.select(g.menu.cards().first().map(|c| c.town));
-    g.tool = Some(Tool::Zone);
+    g.tool = Some(Tool::Zone(Zone::Commercial));
     for size in [[1, 1], [160, 90], [300, 150]] {
         g.size = size;
         for page in Page::ALL {

@@ -44,6 +44,9 @@ pub struct LandRun {
 #[serde(deny_unknown_fields)]
 pub struct NationView {
     pub id: NationId,
+    /// Where the nation founded its town. Absent before, and where the
+    /// scenario gives the towns.
+    pub town: Option<Cell>,
     pub residents: u32,
     pub children: u32,
     pub seniors: u32,

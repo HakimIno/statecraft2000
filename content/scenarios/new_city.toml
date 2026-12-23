@@ -1,0 +1,294 @@
+# The term as it is played: 20 years from 1 January 2000. Every nation starts
+# with open land and forty households of settlers without a home. The player
+# founds the town, lays roads and zones lots beside them. Ten ticks are one day: durations below are in ticks.
+schema_version = 1
+seed = 42
+# Real ground: heights, water and borders. See content/maps.
+map = "four_seas"
+
+[permit_fee]
+initial_minor = 5000
+min_minor = 0
+max_minor = 50000
+administration_minor = 2000
+delay_ticks = 300
+cooldown_ticks = 900
+
+# What goes up follows the density of the zone, and within it the value of the
+# land. Fee, risk and margin are for 20 homes and scale with size.
+[housing]
+slots = 20
+material_units = 24
+workers = 12
+wage_per_worker_minor = 1000
+duration_ticks = 600
+cooldown_ticks = 20
+max_projects = 12
+expected_per_slot_minor = 4400
+minimum_margin_minor = 5000
+hires_from_jobs = true
+
+[[housing.types]] # a pair of houses
+density = "low"
+min_value_ppm = 0
+slots = 2
+material_units = 2
+workers = 2
+duration_ticks = 200
+expected_per_slot_minor = 5000
+
+[[housing.types]] # a row of houses
+density = "low"
+min_value_ppm = 900000
+slots = 6
+material_units = 7
+workers = 4
+duration_ticks = 300
+expected_per_slot_minor = 4800
+
+[[housing.types]] # apartments
+density = "medium"
+min_value_ppm = 860000
+slots = 20
+material_units = 24
+workers = 10
+duration_ticks = 500
+expected_per_slot_minor = 4400
+
+[[housing.types]] # a tower
+density = "high"
+min_value_ppm = 1000000
+slots = 60
+material_units = 75
+workers = 24
+duration_ticks = 900
+expected_per_slot_minor = 4200
+
+[[housing.developers]]
+nation_id = 1
+actor = 201
+
+[[housing.developers]]
+nation_id = 2
+actor = 202
+
+[[housing.developers]]
+nation_id = 3
+actor = 203
+
+[[housing.developers]]
+nation_id = 4
+actor = 204
+
+# Zoning is free.
+[zoning]
+road_cell_minor = 5000
+zone_minor = 0
+risk_minor = 1000
+
+# Each governor chooses where the town begins: a square with the town hall, a
+# street around it and one that leaves on each side.
+[founding]
+exit_cells = 5
+
+# Land grows dear where many work. A small town reaches the whole bonus with
+# most of its jobs nearby. A view of the water is worth something from the start.
+[land_value]
+base_ppm = 800000
+jobs_radius_cells = 35
+jobs_for_full = 800
+jobs_full_ppm = 400000
+jobs_ppm = 400000
+clinic_radius_cells = 25
+clinic_ppm = 100000
+industry_radius_cells = 6
+industry_ppm = 250000
+water_radius_cells = 6
+water_ppm = 80000
+
+[budget]
+wage_minor = 1000
+rent_per_slot_minor = 100
+consumption_ppm = 300000
+road_upkeep_minor = { lane = 40, street = 60, avenue = 140 }
+bridge_upkeep_minor = { lane = 160, street = 240, avenue = 560 }
+interest_ppm = 50000
+debt_base_minor = 3000000
+debt_revenue_multiple = 2
+crisis_months = 12
+income_tax = { initial_ppm = 100000, min_ppm = 0, max_ppm = 400000, administration_minor = 2000, delay_ticks = 300, cooldown_ticks = 900 }
+property_tax = { initial_ppm = 10000, min_ppm = 0, max_ppm = 50000, administration_minor = 2000, delay_ticks = 300, cooldown_ticks = 900 }
+
+[public_works]
+workers = 8
+roads = { lane = { material_units = 1, wage_minor = 1000, ticks = 2 }, street = { material_units = 1, wage_minor = 2500, ticks = 3 }, avenue = { material_units = 3, wage_minor = 5500, ticks = 6 } }
+bridges = { lane = { material_units = 4, wage_minor = 8000, ticks = 20 }, street = { material_units = 6, wage_minor = 16000, ticks = 30 }, avenue = { material_units = 14, wage_minor = 34000, ticks = 55 } }
+clinic = { material_units = 60, wage_minor = 60000, duration_ticks = 900, capacity = 3000, staff_minor = 30000, death_reduction_ppm = 300000 }
+hospital = { material_units = 200, wage_minor = 400000, duration_ticks = 1800, capacity = 12000, staff_minor = 160000 }
+
+[business]
+units_per_worker = 1
+target_cover_months = 24
+sales_cover_ppm = 600000
+cooldown_ticks = 20
+max_projects = 6
+vacancy_ppm = 40000
+vacancy_jobs = 40
+commerce = { jobs = 10, material_units = 8, workers = 4, wage_per_worker_minor = 1000, duration_ticks = 300, expected_per_job_minor = 4500, minimum_margin_minor = 5000 }
+offices = { jobs = 60, material_units = 60, workers = 20, wage_per_worker_minor = 1000, duration_ticks = 700, expected_per_job_minor = 2800, minimum_margin_minor = 10000 }
+industry = { jobs = 20, material_units = 24, workers = 8, wage_per_worker_minor = 1000, duration_ticks = 400, expected_per_job_minor = 4500, minimum_margin_minor = 5000 }
+
+[[business.developers]]
+nation_id = 1
+actor = 301
+
+[[business.developers]]
+nation_id = 2
+actor = 302
+
+[[business.developers]]
+nation_id = 3
+actor = 303
+
+[[business.developers]]
+nation_id = 4
+actor = 304
+
+[trade]
+price_step_ppm = 10000
+min_price_minor = 1450
+max_price_minor = 3000
+reserve_months = 24
+
+[population]
+birth_ppm = 17000
+child_death_ppm = 500
+adult_death_ppm = 2000
+senior_death_ppm = 45000
+child_ageing_ppm = 55556
+adult_ageing_ppm = 21277
+departure_ppm = 250000
+unemployment_threshold_ppm = 60000
+newcomers = 40
+immigration_ppm = 9000000
+migrant_household = { adults = 2, children = 1 }
+
+[migration]
+relocation_ppm = 200000
+abroad_lead_ppm = 500000
+service_ppm = 100000
+grant_months = 12
+grant = { initial_minor = 0, min_minor = 0, max_minor = 3000, administration_minor = 5000, delay_ticks = 300, cooldown_ticks = 900 }
+
+# Goals are counts of residents. Each gives something new to build.
+[[milestones]]
+name = "Village"
+residents = 400
+unlocks = "medium_homes"
+
+[[milestones]]
+name = "Township"
+residents = 1000
+unlocks = "offices"
+
+[[milestones]]
+name = "Town"
+residents = 2200
+unlocks = "high_homes"
+
+[[milestones]]
+name = "Large Town"
+residents = 4000
+unlocks = "hospital"
+
+[[milestones]]
+name = "City"
+residents = 7000
+unlocks = "relocation_grant"
+
+[[milestones]]
+name = "Metropolis"
+residents = 12000
+
+# What scores half of the points. Every nation starts from almost nothing.
+[par]
+homes = 1500
+jobs = 2700
+income_minor = 1500
+finances_minor = 2000000
+
+[material]
+key = "construction_material"
+price_minor = 1500
+
+[[nations]]
+id = 1
+governor = 101
+residents = 120
+children = 30
+seniors = 6
+households = 40
+workers = 76
+jobs = 0
+housing_slots = 0
+treasury_minor = 2000000
+employers_minor = 60000000
+creditors_minor = 200000000
+developer_minor = 6000000
+supplier_minor = 1000000
+households_minor = 400000
+stock = { material = "construction_material", units = 1200 }
+
+[[nations]]
+id = 2
+governor = 102
+residents = 120
+children = 30
+seniors = 6
+households = 40
+workers = 76
+jobs = 0
+housing_slots = 0
+treasury_minor = 2000000
+employers_minor = 60000000
+creditors_minor = 200000000
+developer_minor = 6000000
+supplier_minor = 1000000
+households_minor = 400000
+stock = { material = "construction_material", units = 1200 }
+
+[[nations]]
+id = 3
+governor = 103
+residents = 120
+children = 30
+seniors = 6
+households = 40
+workers = 76
+jobs = 0
+housing_slots = 0
+treasury_minor = 2000000
+employers_minor = 60000000
+creditors_minor = 200000000
+developer_minor = 6000000
+supplier_minor = 1000000
+households_minor = 400000
+stock = { material = "construction_material", units = 1200 }
+
+[[nations]]
+id = 4
+governor = 104
+residents = 120
+children = 30
+seniors = 6
+households = 40
+workers = 76
+jobs = 0
+housing_slots = 0
+treasury_minor = 2000000
+employers_minor = 60000000
+creditors_minor = 200000000
+developer_minor = 6000000
+supplier_minor = 1000000
+households_minor = 400000
+stock = { material = "construction_material", units = 1200 }

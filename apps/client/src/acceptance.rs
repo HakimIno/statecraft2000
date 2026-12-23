@@ -268,7 +268,7 @@ fn a_growing_town_can_be_drawn_at_every_stage() {
         }
         let snapshot = live.snapshot();
         for nation in 1..=4 {
-            let town = crate::menu::town_centre(&snapshot, NationId::new(nation).unwrap());
+            let town = crate::menu::town(&snapshot, NationId::new(nation).unwrap());
             let camera = Camera::new(crate::focus_point(town), 75., 1600, 900);
             let params = ViewParams::from_camera(&camera);
             let scene = scene::build(&snapshot, &mut land, &params, None);
