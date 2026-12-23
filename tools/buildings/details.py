@@ -122,6 +122,19 @@ def glyph(m, f, u, v, size, ink, n):
         m.bar(f, u + size * x, u + size * x + t, v, v + size, n, n + 0.028, ink, ends=False, under=False)
 
 
+def cloth_glyph(m, f, u, v, size, ink, held, hold="banner", n=0.0):
+    """A character painted on a sheet that hangs from `held`. It shows on both
+    sides."""
+    strokes = [(-0.5 + a, 0.5 - a, y, y + 0.13) for y in m.random.sample((0.02, 0.28, 0.55, 0.85), 3) for a in (m.random.choice((0, 0, 0.2)),)]
+    strokes += [(x, x + 0.13, 0, 1) for x in m.random.sample((-0.45, -0.1, 0.1, 0.32), 2)]
+    for a, b, low, high in strokes:
+        for side in (-0.007, 0.007):
+            span = (u + size * a, u + size * b)
+            # Away from the pole, like the banner.
+            span = span if held[0] < u else span[::-1]
+            m.cloth(f, *span, v + size * low, v + size * high, ink, hold, n + side, held, 0.12)
+
+
 def blade(m, f, u, v, h, tone, out=1.05, ink=None, wide=0.16):
     """A sign that sticks out over the pavement."""
     m.bar(f, u - wide / 2, u + wide / 2, v, v + h, 0.1, out, tone, back=True)
@@ -179,7 +192,7 @@ def laundry(m, f, u0, u1, v, n):
     x = u0 + 0.1
     while x < u1 - 0.35:
         w, drop = m.random.uniform(0.28, 0.5), m.random.uniform(0.45, 0.8)
-        m.bar(f, x, x + w, v - drop, v, n + 0.01, n + 0.04, m.random.choice(CLOTHES), back=True)
+        m.cloth(f, x, x + w, v - drop, v + 0.02, m.random.choice(CLOTHES), n=n + 0.035)
         x += w + 0.08
 
 

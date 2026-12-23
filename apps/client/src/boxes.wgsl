@@ -105,76 +105,6 @@ fn missing(c: vec4<f32>) -> bool {
     return all(c.rgb == vec3(0.8, 0., 0.8));
 }
 
-// Ground height with the same diagonal as the client's terrain module.
-fn ground_at(p: vec2<f32>) -> f32 {
-    let t = clamp(p / 16., vec2(0.), vec2(1000.));
-    let k = min(floor(t), vec2(999.));
-    let f = t - k;
-    let c = vec2<i32>(k);
-    let a = elevation(c);
-    let b = elevation(c + vec2(1,0));
-    let d = elevation(c + vec2(0,1));
-    let e = elevation(c + vec2(1,1));
-    if f.x + f.y <= 1. { return a + f.x*(b-a) + f.y*(d-a); }
-    return e + (1.-f.x)*(d-e) + (1.-f.y)*(b-e);
-}
-
-// The low byte of a walker's kind is 41. The next bits tell whether its stream
-// begins or ends here and whether this is a bridge, and the high half which stream
-// it is. In place of a box come the
-// ways from the start of a curve to its other two points, metres along the
-// stream, and half of the tar at both ends of the curve. The client places
-// vehicles itself. Matches `render::walker`.
-struct Walk {
-    at: vec2<f32>,  // on the ground
-    way: vec2<f32>,
-    step: f32,      // metres walked
-    id: f32,        // stable index of the walker in its stream
-    size: f32,      // zero out of sight
-    ground: f32,    // the height to stand on
-};
-
-// Walkers of a stream keep their distance. A cell knows how many metres of the
-// stream lie before it, so a walker leaves one cell as it enters the next.
-// Ambient only: no simulated trips.
-fn walk(v: ModelIn) -> Walk {
-    let stream = f32(v.kind >> 16u) + 16.;
-    let p = v.half_size.xz;
-    // Without a colour there is no curve to follow, but still someone there.
-    let bare = missing(v.color);
-    let b = select(v.color.xy, p*2., bare);
-    let length = select(v.color.z, max(distance(b, vec2(0.)), 1.), bare);
-    let x = g.forward.w*1.3 + hash(vec2(stream, 3.))*v.contact - v.half_size.y;
-    let id = floor(x / v.contact);
-    let into = x - id*v.contact;
-    let t = min(into/length, 1.);
-    // Matches `Hop::course`.
-    let way = normalize(p*(1. - t) + (b - p)*t);
-    let at = v.center.xz + 2.*t*(1. - t)*p + t*t*b;
-    let right = vec2(-way.y, way.x);
-    // Where a stream begins or ends its walkers grow and shrink out of sight.
-    let start = select(1., smoothstep(0., 6., into), (v.kind & 256u) != 0u);
-    let end = select(1., smoothstep(0., 6., length - into), (v.kind & 512u) != 0u);
-    // On a bridge the last number is the place of the rest. Matches
-    // `Shape::deck`.
-    let deck = (v.kind & 1024u) != 0u && !bare;
-    var out_ = select(v.color.w, v.center.y, bare);
-    var high = vec3(0.);
-    if deck {
-        let rest = shapes[u32(v.color.w + 0.5)].ends;
-        high = rest.xyz;
-        out_ = rest.w;
-    }
-    let tar = mix(v.center.y, out_, t);
-    // In the middle of the sidewalk, which is narrow beside a lane.
-    let roomy = clamp(tar*0.22, 0.5, 0.95);
-    let apart = tar + roomy + 0.5*roomy*(hash(vec2(id, stream)) - 0.5);
-    let place = at + right*apart;
-    let up = mix(mix(high.x, high.y, t), mix(high.y, high.z, t), t);
-    return Walk(place, way, x, id, select(0., start*end, into < length),
-                select(ground_at(place), up, deck));
-}
-
 struct Placed {
     pos: vec3<f32>,
     normal: vec3<f32>,
@@ -357,15 +287,76 @@ fn painted(c: f32) -> vec3<f32> {
     return pow(bytes/255., vec3(2.2));
 }
 
+// Flags, banners and washing. Corners tell how far they are from the pole and
+// below the top, in metres, and `finish.z` how the sheet is held. Matches
+// `models.rs`.
+const CLOTH: u32 = 8u;
+const FLAG: u32 = 0u;
+const BANNER: u32 = 1u;
+// Where the wind blows, the way that trees sway.
+const WIND: vec3<f32> = vec3(0.93, 0., 0.37);
+
+// A place on a sheet from the corner `start` that it hangs from. `out` is where
+// its front faces.
+fn sheet(hold: u32, u: f32, down: f32, start: vec3<f32>, out: vec3<f32>) -> vec3<f32> {
+    let t = g.forward.w;
+    let up = vec3(0., 1., 0.);
+    // Gusts cross the town. No two sheets move alike.
+    let place = dot(start.xz, vec2(0.021, 0.034));
+    let gust = 0.5 + 0.28*sin(t*0.43 - place) + 0.22*sin(t*1.07 - place*2.3 + 1.7);
+    let own = dot(start.xz, vec2(2.1, 3.7));
+    if hold == FLAG {
+        // It turns with the wind. Waves run from the pole to the free end, which
+        // hangs lower when the wind drops.
+        let turn = 0.20*sin(t*0.37 - place) + 0.09*sin(t*1.3 + own);
+        let along = vec3(WIND.x*cos(turn) - WIND.z*sin(turn), 0., WIND.x*sin(turn) + WIND.z*cos(turn));
+        let a = 5.0*u + 1.5*down - 8.6*t + own;
+        let b = 8.9*u - 2.3*down - 12.7*t + own*1.7;
+        let wave = mix(0.085, 0.13, gust)*(1. - exp(-2.2*u))*(sin(a) + 0.32*sin(b));
+        let limp = mix(0.20, 0.07, gust);
+        return start + along*u*0.9 + cross(along, up)*wave - up*(down + limp*u*u);
+    }
+    let right = cross(up, out);
+    let push = dot(WIND, out)*gust;
+    var free = down/(down + 0.35);
+    var wave = 0.;
+    if hold == BANNER {
+        free = down/(down + 0.5)*u/(u + 0.25);
+        wave = 0.13*(sin(3.1*down + 2.4*u - 4.3*t + own) + 0.35*sin(5.6*down - 3.1*u - 6.9*t + own*1.7)) + 0.22*push;
+    } else {
+        // Washing keeps the folds that it dries in.
+        wave = 0.05*sin(3.3*down + 2.0*u - 3.1*t + own) + 0.035*sin(11.*u + own*3.) + 0.16*push;
+    }
+    wave *= free*mix(0.55, 1., gust);
+    // What swings out also rises.
+    return start + right*u + out*wave - up*(down - 0.5*wave*wave/max(down, 0.3));
+}
+
+// A corner of a model where it stands. Only cloth moves.
+fn blown(v: ModelIn) -> Placed {
+    let by = angle(v.kind);
+    let at = v.center + turned(v.position, by);
+    let n = turned(v.normal.xyz, by);
+    if v.finish.y != CLOTH { return Placed(at, n); }
+    let out = normalize(n);
+    let u = v.uv.x;
+    let down = v.uv.y;
+    let start = at - cross(vec3(0., 1., 0.), out)*u + vec3(0., down, 0.);
+    let pos = sheet(v.finish.z, u, down, start, out);
+    let over = sheet(v.finish.z, u + 0.02, down, start, out) - pos;
+    let below = sheet(v.finish.z, u, down + 0.02, start, out) - pos;
+    return Placed(pos, normalize(cross(below, over)));
+}
+
 @vertex
 fn vs_model_caster(v: ModelIn) -> @builtin(position) vec4<f32> {
-    return sun_clip(v.center + turned(v.position, angle(v.kind)));
+    return sun_clip(blown(v).pos);
 }
 
 @vertex
 fn vs_model(v: ModelIn) -> ModelOut {
-    let by = angle(v.kind);
-    let world = v.center + turned(v.position, by);
+    let stands = blown(v);
+    let world = stands.pos;
     // Glass and screens hold numbers in place of a colour.
     let shade = select(pow(v.shade.rgb, vec3(2.2)), v.shade.rgb, v.finish.y == 4u || v.finish.y == 5u);
     var tint = vec4(1.);
@@ -385,7 +376,7 @@ fn vs_model(v: ModelIn) -> ModelOut {
     // Two floors of the same make have other rooms behind their windows.
     let seed = fract(hash(v.center.xz) + v.contact*0.618);
     let height = v.contact*3. + v.position.y + v.half_size.y;
-    return ModelOut(g.view_proj * vec4(world, 1.), turned(v.normal.xyz, by), tint, world,
+    return ModelOut(g.view_proj * vec4(world, 1.), stands.normal, tint, world,
                     vec4(shade, v.shade.a), seed, height, v.uv, v.finish, pane);
 }
 
@@ -616,6 +607,54 @@ fn bumped(n: vec3<f32>, world: vec3<f32>, uv: vec2<f32>, xy: vec2<f32>) -> vec3<
     return normalize((t*xy.x - s*xy.y)*scale + n*sqrt(max(0.05,1.-dot(xy,xy))));
 }
 
+// Light on a sheet of cloth, and the sun that shines through it.
+fn woven(i: ModelOut, facing: vec3<f32>) -> vec3<f32> {
+    var c = i.shade.rgb;
+    let soft = max(scale_at(i.world), 0.002);
+    // Small creases fan out from the corner that carries the sheet.
+    let fan = atan2(i.uv.y + 0.15, i.uv.x + 0.15);
+    let far = length(i.uv);
+    let crease = noise(vec2(fan*9., far*1.6 + i.seed*31.)) - 0.5;
+    let puck = noise(i.uv*vec2(5., 7.) + i.seed*57.) - 0.5;
+    let close = 1. - smoothstep(0.01, 0.06, soft);
+    var fold = crease*0.55 + puck*0.25;
+    if i.finish.z != FLAG && i.finish.z != BANNER {
+        // Washing falls in upright folds, deeper toward its foot.
+        let lie = i.uv.x + dot(c, vec3(3.1, 5.3, 7.7)) + i.seed;
+        let deep = min(0.35 + i.uv.y, 1.)*close;
+        fold += (0.75*sin(lie*27.) + 0.45*sin(lie*47. + 1.3))*deep;
+        // Worn cotton is never as bright as fresh paint.
+        c *= 0.80 - 0.12*deep*(sin(lie*27. + 1.) + 0.6*sin(lie*47. + 2.3));
+    }
+    let n = normalize(facing + cross(vec3(0., 1., 0.), facing)*fold*close);
+    if i.finish.z == FLAG {
+        // The town's own sign: three towers in a ring, on a flag of 1.6 by 1.06 m.
+        let p = vec2(i.uv.x - 0.82, 0.53 - i.uv.y);
+        let ring = abs(length(p) - 0.27) - 0.022;
+        let q = abs(vec3(p.x + 0.115, p.x, p.x - 0.115)) - 0.040;
+        let foot = -0.13 - p.y;
+        let tower = max(q, max(vec3(foot), p.y - vec3(0.03, 0.16, 0.09)));
+        let sign = min(ring, min(tower.x, min(tower.y, tower.z)));
+        let ink = select(vec3(0.80, 0.78, 0.70), vec3(0.85, 0.52, 0.06), c.r > 3.*max(c.g, c.b));
+        c = mix(ink, c, smoothstep(-0.5*soft, 0.5*soft, sign));
+        // A strip of canvas holds the rope.
+        c = mix(vec3(0.72, 0.70, 0.64), c, smoothstep(0.05 - soft, 0.05 + soft, i.uv.x));
+        // The hem is folded over, so less light passes.
+        let edge = min(1.6 - i.uv.x, min(i.uv.y, 1.06 - i.uv.y));
+        c *= mix(1., 0.80 + 0.20*smoothstep(0.022, 0.022 + soft, edge), close);
+    }
+    // Threads, while a pixel is finer than they are.
+    let thread = 1. - smoothstep(0.0008, 0.0022, scale_at(i.world));
+    c *= 1. + 0.13*thread*sin(i.uv.x*900.)*sin(i.uv.y*900.);
+    let sun = dot(n, g.sun.xyz);
+    // The side in the sun decides whether something else shades it.
+    let vis = visibility(i.world, select(-n, n, sun > 0.));
+    open_sky *= i.shade.a;
+    let through = SUNLIGHT*g.sun.w*vis*max(-sun, 0.);
+    let glow = c*mix(c, vec3(1.), 0.45);
+    return c*(ambient(n) + sunshine(n, vis)) + glow*(through*0.5 + ambient(-n)*0.12);
+}
+
 @fragment
 fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     look_around(i.clip);
@@ -651,6 +690,7 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
         return vec4(air(c,i.world),1.);
     }
     if i.finish.y == LAMP { return vec4(air(i.shade.rgb*2.6,i.world),1.); }
+    if i.finish.y == CLOTH { return vec4(air(woven(i,geometric),i.world),1.); }
     let vis = visibility(i.world,geometric);
     let open = i.shade.a*mix(0.72,1.,smoothstep(0.,1.8,i.height));
     if i.finish.y == 4u {
@@ -891,95 +931,144 @@ fn fs_tree(i: TreeOut) -> @location(0) vec4<f32> {
     return vec4(air(lit + sun*wax, i.world), 1.);
 }
 
-// People on the sidewalks. A corner's finish tells what it wears and the limb it
-// swings with: none, a leg or an arm.
-const SHIRTS = array<vec3<f32>, 8>(
-    vec3(0.70,0.68,0.62), vec3(0.05,0.10,0.21), vec3(0.42,0.075,0.055), vec3(0.13,0.18,0.09),
-    vec3(0.60,0.40,0.12), vec3(0.035,0.036,0.042), vec3(0.24,0.38,0.52), vec3(0.62,0.42,0.42));
-const TROUSERS = array<vec3<f32>, 4>(
-    vec3(0.030,0.045,0.085), vec3(0.028,0.028,0.032), vec3(0.26,0.21,0.14), vec3(0.11,0.115,0.12));
+// People, in the clothes of our own models. A corner tells its class: 0 with a
+// colour of its own, or 1 skin, 2 hair, 3 top and 4 bottom, which take the
+// colours of each person. It also tells its limb, and in 85ths how far down the
+// joints of it the corner hangs: up to 1 with the first, then the second, then
+// the last. The client finds the angles. Matches `GpuPerson` and `people.rs`.
+struct PersonIn {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec4<f32>,
+    @location(7) shade: vec4<f32>,    // gamma-encoded rgb, openness
+    @location(9) finish: vec4<u32>,   // class, limb, place along it
+    @location(2) place: vec4<f32>,    // xyz on the ground, w size
+    @location(3) look: vec4<f32>,     // xy forward, z twist, w height of the elbows
+    @location(4) legs: vec4<f32>,     // hip and knee, left and then right
+    @location(5) arms: vec4<f32>,     // shoulder and elbow
+    @location(6) ends: vec4<f32>,     // both feet, both arms to the side
+    @location(8) joints: vec4<f32>,   // heights of hip, knee, ankle and shoulder
+    @location(10) colors: vec4<f32>,  // 24-bit numbers
+};
 
 struct PersonOut {
     @builtin(position) @invariant clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) color: vec3<f32>,
     @location(2) world: vec3<f32>,
+    @location(3) open: f32,
+    @location(4) @interpolate(flat) surface: u32,
 };
 
-// Someone who stays at a place: 0 stands, 1 dances with everyone near and 2 is
-// a child who hops about.
-fn stay(center: vec2<f32>, pose: u32, turn: f32) -> Walk {
-    let way = vec2(sin(turn), cos(turn));
-    let right = vec2(-way.y, way.x);
-    let id = floor(center.x*7.) + floor(center.y*7.)*61.;
-    let own = hash(vec2(id, 5.));
-    let t = g.forward.w;
-    switch pose {
-        case 1u: { return Walk(center + right*0.28*sin(t*2.1), way, t*1.0, id, 1., 0.); }
-        case 2u: {
-            let round = t*(0.9 + 0.5*own) + own*40.;
-            let ahead = vec2(-sin(round), cos(round));
-            return Walk(center + vec2(cos(round), sin(round))*0.7, ahead, t*2.6, id, 0.66, 0.);
-        }
-        default: { return Walk(center, way, 0., id, 1., 0.); }
-    }
+struct Posed {
+    pos: vec3<f32>,
+    normal: vec3<f32>,
+};
+
+// Turn about a joint from side to side. What hangs below swings forward.
+fn bent(q: Posed, height: f32, by: f32) -> Posed {
+    let s = sin(by);
+    let c = cos(by);
+    let p = q.pos - vec3(0., height, 0.);
+    let n = q.normal;
+    return Posed(vec3(p.x, height + p.y*c + p.z*s, p.z*c - p.y*s),
+                 vec3(n.x, n.y*c + n.z*s, n.z*c - n.y*s));
 }
 
-fn person(v: ModelIn) -> PersonOut {
-    let stays = (v.kind & 255u) == 42u;
-    let pose = (v.kind >> 8u) & 3u;
-    var w: Walk;
-    if stays { w = stay(v.center.xz, pose, v.contact); } else { w = walk(v); }
-    let pick = hash(vec2(w.id, f32(v.kind >> 16u) + 16.));
-    let tall = 0.92 + 0.15*fract(pick*31.7);
-    var p = v.position;
-    var n = v.normal.xyz;
-    if v.finish.y > 0u {
-        // Opposite legs and arms swing together, once in two steps.
-        let turn = select(-1., 1., v.finish.y == 1u || v.finish.y == 3u);
-        let leg = v.finish.y < 3u;
-        var a = sin(w.step*4.3/tall + pick*6.)*turn*select(0.42, 0.50, leg);
-        // Dancers keep time and lift their arms, and one who stands sways.
-        if stays && pose == 1u { a = select(1.35 + 0.75*sin(w.step*4.2), 0.32*sin(w.step*4.2)*turn, leg); }
-        if stays && pose == 0u { a = select(0.10 + 0.06*sin(g.forward.w*0.9 + pick*9.), 0.05*turn, leg); }
-        let pivot = select(1.40, 0.90, leg);
-        let s = sin(a);
-        let c = cos(a);
-        p = vec3(p.x*c - (p.y - pivot)*s, pivot + p.x*s + (p.y - pivot)*c, p.z);
-        n = vec3(n.x*c - n.y*s, n.x*s + n.y*c, n.z);
-    }
-    p *= tall*w.size;
-    let right = vec2(-w.way.y, w.way.x);
-    let xz = w.at + w.way*p.x + right*p.z;
-    let base = select(w.ground + 0.06, v.center.y, stays);
-    let world = select(vec3(xz.x, base + p.y, xz.y),
-                       vec3(v.center.x, -1e4, v.center.z), w.size < 0.05);
-    let flat = w.way*n.x + right*n.z;
-    var color = v.color.rgb;
-    if !missing(v.color) {
-        switch v.finish.x {
-            case 0u: { color = mix(vec3(0.50,0.31,0.21), vec3(0.66,0.45,0.33), fract(pick*13.1)); }
-            case 1u: { color = SHIRTS[u32(pick*7.99)]; }
-            case 2u: { color = TROUSERS[u32(fract(pick*5.7)*3.99)]; }
-            case 3u: { color = mix(vec3(0.03), vec3(0.55), step(0.6, fract(pick*9.3))); }
-            default: { color = mix(vec3(0.012,0.010,0.009), vec3(0.075,0.040,0.020), step(0.75, fract(pick*3.9))); }
+fn posed(v: PersonIn) -> Posed {
+    let limb = v.finish.y;
+    let along = f32(v.finish.z)/85.;
+    let share = clamp(vec3(along, along - 1., along - 2.), vec3(0.), vec3(1.));
+    var q = Posed(v.position, v.normal.xyz);
+    let height = v.position.y;
+    // The left side is +X.
+    let left = limb == 1u || limb == 3u;
+    if limb == 1u || limb == 2u {
+        let leg = select(v.legs.zw, v.legs.xy, left);
+        q = bent(q, v.joints.z, select(v.ends.y, v.ends.x, left)*share.z);
+        q = bent(q, v.joints.y, -leg.y*share.y);
+        q = bent(q, v.joints.x, leg.x*share.x);
+    } else if limb > 2u {
+        let arm = select(v.arms.zw, v.arms.xy, left);
+        q = bent(q, v.look.w, arm.y*share.y);
+        q = bent(q, v.joints.w, arm.x*share.x);
+        let lift = select(v.ends.w, v.ends.z, left)*share.x;
+        if lift != 0. {
+            // To the side, about the middle of the shoulder.
+            let side = select(-1., 1., left);
+            let pivot = vec2(side*0.115*v.joints.w, v.joints.w);
+            let s = sin(lift)*side;
+            let c = cos(lift);
+            let p = q.pos.xy - pivot;
+            q.pos = vec3(pivot + vec2(p.x*c - p.y*s, p.x*s + p.y*c), q.pos.z);
+            q.normal = vec3(q.normal.x*c - q.normal.y*s, q.normal.x*s + q.normal.y*c, q.normal.z);
         }
     }
-    return PersonOut(g.view_proj*vec4(world, 1.), vec3(flat.x, n.y, flat.y), color, world);
+    // The shoulders turn against the hips, and the head looks ahead.
+    let chest = smoothstep(v.joints.x, v.joints.w, height)
+        *(1. - smoothstep(v.joints.w + 0.02, v.joints.w + 0.12, height));
+    let by = v.look.z*select(chest, max(chest, share.x), limb > 2u);
+    let s = sin(by);
+    let c = cos(by);
+    q.pos = vec3(q.pos.x*c + q.pos.z*s, q.pos.y, q.pos.z*c - q.pos.x*s);
+    q.normal = vec3(q.normal.x*c + q.normal.z*s, q.normal.y, q.normal.z*c - q.normal.x*s);
+    // To the way they look.
+    let ahead = vec3(v.look.x, 0., v.look.y);
+    let aside = vec3(v.look.y, 0., -v.look.x);
+    return Posed(v.place.xyz + (aside*q.pos.x + vec3(0., q.pos.y, 0.) + ahead*q.pos.z)*v.place.w,
+                 aside*q.normal.x + vec3(0., q.normal.y, 0.) + ahead*q.normal.z);
 }
 
 @vertex
-fn vs_person(v: ModelIn) -> PersonOut { return person(v); }
+fn vs_person_caster(v: PersonIn) -> @builtin(position) vec4<f32> { return sun_clip(posed(v).pos); }
 
 @vertex
-fn vs_person_caster(v: ModelIn) -> @builtin(position) vec4<f32> { return sun_clip(person(v).world); }
+fn vs_person(v: PersonIn) -> PersonOut {
+    let q = posed(v);
+    var color = pow(v.shade.rgb, vec3(2.2));
+    let worn = v.finish.x;
+    let own = v.colors[max(worn, 1u) - 1u];
+    if worn > 0u {
+        let c = u32(max(own, 0.));
+        color *= pow(vec3(f32(c >> 16u), f32(c >> 8u & 255u), f32(c & 255u))/255., vec3(2.2));
+    }
+    // A palette without people draws them magenta.
+    let bare = v.colors.x < 0.;
+    return PersonOut(g.view_proj*vec4(q.pos, 1.), q.normal, select(color, vec3(0.8, 0., 0.8), bare),
+                     q.pos, v.shade.a, select(worn, 9u, bare));
+}
 
 @fragment
 fn fs_person(i: PersonOut) -> @location(0) vec4<f32> {
     look_around(i.clip);
-    if all(i.color == vec3(0.8, 0., 0.8)) { return vec4(i.color, 1.); }
+    if i.surface == 9u { return vec4(i.color, 1.); }
     let n = normalize(i.normal);
-    return vec4(air(i.color*light(n, i.world), i.world), 1.);
+    let vis = visibility(i.world, n);
+    let view = eye_direction(i.world);
+    let facing = clamp(dot(n, view), 0., 1.);
+    let sun = dot(n, g.sun.xyz);
+    open_sky *= i.open;
+    let light_ = SUNLIGHT*g.sun.w*vis;
+    var c = i.color*diffuse(n, vis)*mix(0.72, 1., i.open);
+    switch i.surface {
+        case 1u: {
+            // Light goes a little way into skin and comes out red.
+            let round = max((sun + 0.35)/1.35, 0.) - max(sun, 0.);
+            c += i.color*vec3(0.85, 0.32, 0.18)*light_*round;
+            c += light_*glint(n, view, 0.55, 0.028)*i.open;
+        }
+        case 2u: {
+            c += light_*glint(n, view, 0.42, 0.05)*i.open*0.8;
+        }
+        case 3u, 4u: {
+            // The nap of cloth catches light at its edge.
+            let nap = pow(1. - facing, 3.);
+            c += (i.color*0.5 + 0.02)*nap*ambient(n);
+        }
+        default: {
+            c += light_*glint(n, view, 0.5, 0.03)*i.open;
+        }
+    }
+    return vec4(air(c, i.world), 1.);
 }
 
 fn levels(cell: vec2<i32>) -> vec2<f32> {

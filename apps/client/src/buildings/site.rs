@@ -39,9 +39,13 @@ impl Ground {
     /// Whether a point lies on it or within some metres of it.
     pub fn covers(&self, [x, z]: [f32; 2], room: f32) -> bool {
         let [x, z] = [x - self.at[0], z - self.at[1]];
+        let half = self.size.map(|s| s * 0.5 + room);
+        // Most points are far away, and turning costs more than this.
+        if x * x + z * z > 1.01 * (half[0] * half[0] + half[1] * half[1]) {
+            return false;
+        }
         let (s, c) = self.turn.sin_cos();
-        (x * c - z * s).abs() < self.size[0] * 0.5 + room
-            && (x * s + z * c).abs() < self.size[1] * 0.5 + room
+        (x * c - z * s).abs() < half[0] && (x * s + z * c).abs() < half[1]
     }
 
     /// Whether both come closer to each other than some metres.

@@ -1,4 +1,4 @@
-//! Trees and people as meshes in the vertex format of buildings. Trees use unit
+//! Trees as meshes in the vertex format of buildings. Trees use unit
 //! coordinates and stand at zero. Near crowns are twigs cut out of a texture
 //! around a dark heart, and far ones plain shapes.
 use crate::models::ModelVertex;
@@ -334,109 +334,12 @@ pub(super) fn palm() -> Shape {
     p.done()
 }
 
-/// Someone who walks toward +X, in metres. The first byte of the finish is what
-/// a corner wears and the second the limb it swings with. Matches `boxes.wgsl`.
-pub(super) fn person() -> Shape {
-    const SKIN: u8 = 0;
-    const SHIRT: u8 = 1;
-    const TROUSERS: u8 = 2;
-    const SHOES: u8 = 3;
-    const HAIR: u8 = 4;
-    let mut p = Plant::default();
-    // Each ring: forward, up, side, half depth, half width.
-    let mut limb = |wears: u8, limb: u8, rings: &[[f32; 5]]| {
-        let start = p.vertices.len();
-        for (i, &[x, y, z, deep, wide]) in rings.iter().enumerate() {
-            p.ring([x, y, z], [deep, wide], 0.15, 1.0, wears, i == 0);
-        }
-        for v in &mut p.vertices[start..] {
-            v.finish[1] = limb;
-        }
-    };
-    for (side, leg, arm) in [(0.09, 1, 4), (-0.09, 2, 3)] {
-        limb(
-            TROUSERS,
-            leg,
-            &[
-                [-0.01, 0.07, side, 0.0, 0.0],
-                [-0.01, 0.07, side, 0.055, 0.05],
-                [0.01, 0.48, side, 0.065, 0.06],
-                [0.0, 0.90, side, 0.10, 0.095],
-            ],
-        );
-        limb(
-            SHOES,
-            leg,
-            &[
-                [0.03, 0.0, side, 0.13, 0.048],
-                [0.03, 0.05, side, 0.13, 0.05],
-                [-0.02, 0.10, side, 0.06, 0.045],
-                [-0.02, 0.10, side, 0.0, 0.0],
-            ],
-        );
-        let out = side * 2.65;
-        limb(
-            SHIRT,
-            arm,
-            &[
-                [0.0, 1.43, out * 0.86, 0.0, 0.0],
-                [0.0, 1.41, out * 0.92, 0.055, 0.05],
-                [-0.01, 1.12, out, 0.045, 0.042],
-                [0.03, 0.90, out, 0.036, 0.034],
-            ],
-        );
-        limb(
-            SKIN,
-            arm,
-            &[
-                [0.03, 0.90, out, 0.032, 0.028],
-                [0.05, 0.82, out, 0.040, 0.024],
-                [0.06, 0.75, out, 0.0, 0.0],
-            ],
-        );
-    }
-    limb(
-        SHIRT,
-        0,
-        &[
-            [0.0, 0.84, 0.0, 0.105, 0.165],
-            [0.0, 1.05, 0.0, 0.10, 0.15],
-            [0.01, 1.30, 0.0, 0.12, 0.19],
-            [0.0, 1.43, 0.0, 0.085, 0.17],
-            [0.0, 1.47, 0.0, 0.05, 0.06],
-        ],
-    );
-    limb(
-        SKIN,
-        0,
-        &[
-            [0.0, 1.44, 0.0, 0.05, 0.05],
-            [0.01, 1.51, 0.0, 0.055, 0.052],
-            [0.03, 1.54, 0.0, 0.08, 0.065],
-            [0.025, 1.62, 0.0, 0.092, 0.075],
-            [0.01, 1.70, 0.0, 0.08, 0.07],
-        ],
-    );
-    limb(
-        HAIR,
-        0,
-        &[
-            [-0.055, 1.52, 0.0, 0.04, 0.06],
-            [-0.03, 1.62, 0.0, 0.080, 0.084],
-            [0.0, 1.70, 0.0, 0.098, 0.084],
-            [0.0, 1.755, 0.0, 0.065, 0.055],
-            [0.0, 1.77, 0.0, 0.0, 0.0],
-        ],
-    );
-    p.done()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn plants_and_people_stay_in_the_bounds_that_views_test() {
+    fn plants_stay_in_the_bounds_that_views_test() {
         let near = (0..SPECIES).map(tree);
         let far = (0..SPECIES).map(plain_tree).chain((0..SPECIES).map(speck));
         for (v, i) in near.chain(far).chain([palm()]) {
@@ -447,9 +350,5 @@ mod tests {
                 assert!((-0.15..=1.45).contains(&y), "{:?}", v.position);
             }
         }
-        let (v, _) = person();
-        let top = v.iter().map(|v| v.position[1]).fold(0.0, f32::max);
-        assert!((1.7..1.8).contains(&top));
-        assert!(v.iter().all(|v| v.finish[0] <= 4 && v.finish[1] <= 4));
     }
 }

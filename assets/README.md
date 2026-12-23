@@ -54,6 +54,11 @@ with a tile size in `METRES`, and a line in
 floor. `display` hangs a flat video wall on a front. For a bent one call `screen`
 for each part of it and `shows` for its shape from afar.
 
+`cloth` makes a flag, a banner or a piece of washing. Model it flat: the client moves it in
+the wind. `hold` says what carries it: `"flag"` a pole, `"banner"` a pole and a rod along the
+top, `"hung"` a line. Write on a banner with `cloth_glyph`, which moves along with it. A box
+as thin as cloth stays as stiff as a board.
+
 ## Video walls
 
 Graphics owns the clips in [runtime/screens](runtime/screens/)
@@ -111,6 +116,35 @@ To add one, write a function and add it to its file's `DESIGNS`. Then add a line
 `designs!` in [vehicles.rs](../apps/client/src/vehicles.rs), and in
 [traffic.rs](../apps/client/src/traffic.rs) its share in each country and its colours.
 A test fails if no country uses it.
+
+## People
+
+Graphics owns the 16 people in [runtime/people](runtime/people/), made by our
+own [scripts](../tools/people) ([ADR 0044](../docs/adr/0044-people-of-our-own.md)). The client embeds them. Do
+not edit them by hand: the next build overwrites them.
+
+| File | Holds |
+| --- | --- |
+| [people.py](../tools/people/people.py) | The designs |
+| [wardrobe.py](../tools/people/wardrobe.py) | Faces, hair, hands, clothes, shoes and bags |
+| [flesh.py](../tools/people/flesh.py) | The shared kit: soft shapes, bodies, meshes and joints |
+
+They use the same environment as the buildings.
+
+```sh
+tools/buildings/.venv/bin/python tools/people/build.py
+tools/buildings/.venv/bin/python tools/people/build.py clerk dress --preview previews
+tools/buildings/.venv/bin/python tools/people/build.py clerk --face --preview previews
+```
+
+The first line builds everyone in about a minute, the second two designs with pictures of each,
+and the third shows the face from close by. `--far` shows the plain model for the distance. The build
+fails if a model has too many triangles. Pictures show skin, hair, tops and trousers in one
+sample colour each. The client picks the real ones.
+
+To add someone, write a function and add it to `DESIGNS`. Then add a line to `designs!` in
+[people.rs](../apps/client/src/people.rs), and in [crowd.rs](../apps/client/src/crowd.rs) how
+often they come and their colours. A test fails if nobody or a colour is never seen.
 
 ## Downtown City assets
 

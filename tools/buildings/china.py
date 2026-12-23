@@ -158,11 +158,12 @@ def china_shop(m):
     for s in (-1, 1):
         # Tall cloth banners at the kerb.
         x = s * 6.7
-        m.tube([(x, -6.0, 0), (x, -6.0, 5.2)], 0.05, WALNUT, 5)
+        m.tube([(x, -6.0, 0), (x, -6.0, 5.2)], 0.05, WALNUT, 6)
+        m.tube([(x + s * 0.12, -6.0, 5.03), (x - s * 0.9, -6.0, 5.03)], 0.025, WALNUT, 5)
         flag = Frame((x, -6.0, 0), 0)
-        m.bar(flag, *sorted((0, -s * 0.8)), 2.0, 5.0, -0.02, 0.02, TONES[1] if s > 0 else TONES[0], back=True)
+        m.cloth(flag, 0, -s * 0.84, 2.0, 5.02, TONES[1] if s > 0 else TONES[0], "banner")
         for k in range(3):
-            glyph(m, flag, -s * 0.4, 4.2 - k * 0.8, 0.5, RED if s > 0 else TONES[1], 0.02)
+            cloth_glyph(m, flag, -s * 0.44, 4.2 - k * 0.8, 0.5, RED if s > 0 else TONES[1], (0, 5.02))
     for x in (-3.4, 3.4):
         m.cylinder(x, -5.6, 0.12, 0.85, 0.5, WALNUT, 12)
         for k in range(4):

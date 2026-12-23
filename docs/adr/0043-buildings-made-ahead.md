@@ -47,5 +47,6 @@ the protocol.
 - A new road in view still makes the frame work out the chunks around it. That was not measured.
 - The card holds the shapes of the whole opening map, about 54 MiB in 12 pages. In play that is up
   to 46 MiB more than before.
-- While a building site grows, the client rebuilds its whole chunk with streets, gardens and trees,
-  about 6 ms each time. That halt is another one and remains.
+- While a building site grew, the client made its whole chunk again with streets, gardens and
+  trees. That was another halt. Since then a chunk is kept in
+  [four parts](../systems/client.md#drawing-a-frame), and a storey more makes only its buildings again.

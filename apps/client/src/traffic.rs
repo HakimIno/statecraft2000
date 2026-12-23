@@ -337,13 +337,14 @@ pub fn parked(country: Country, own: u32, position: Vec3, turn: f32) -> Driven {
 }
 
 /// Scramble a number. The same vehicle comes out the same everywhere.
-fn scramble(mut x: u64) -> u64 {
+pub fn scramble(mut x: u64) -> u64 {
     x = (x ^ x >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     x = (x ^ x >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
     x ^ x >> 31
 }
 
-fn smooth(t: f32) -> f32 {
+/// An even step from 0 to 1.
+pub fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }

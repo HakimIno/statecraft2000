@@ -168,12 +168,20 @@ pub fn populate(
 
 /// Take out what would grow on a road or on a built lot.
 fn thin(out: &mut Vec<Instance>, first: usize, roads: &Roads, built: &[Plot], sites: &[Placed]) {
+    // Few lots lie near a tree, so they are looked up from west to east.
+    let mut built = built.to_vec();
+    built.sort_unstable_by(|a, b| a.at[0].total_cmp(&b.at[0]));
     let mut at = first;
     while at < out.len() {
         let ([x, _, z], [r, ..]) = (out[at].center, out[at].half);
-        let on_lot = |p: &Plot| p.covers([x, z], 7.6 + 0.3 * r);
+        let half = 7.6 + 0.3 * r;
+        // The corner of a turned lot reaches farthest.
+        let reach = half * 1.5;
+        let start = built.partition_point(|p| p.at[0] < x - reach);
+        let mut near = built[start..].iter().take_while(|p| p.at[0] <= x + reach);
+        let on_lot = |p: &Plot| p.covers([x, z], half);
         let on_site = |s: &Placed| s.ground.covers([x, z], 0.4 + 0.3 * r);
-        let open = !built.iter().any(on_lot) && !sites.iter().any(on_site);
+        let open = !near.any(on_lot) && !sites.iter().any(on_site);
         if open && roads.free(x, z, 0.5 * r) {
             at += 1;
         } else {

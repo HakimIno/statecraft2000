@@ -2,7 +2,7 @@
 use crate::{
     models::Country,
     roads::{Furniture, Hop, Plot, Roads},
-    scene::{Instance, Layer, Piece, VisualKey as K, Walker, boxed},
+    scene::{Drawing, Inputs, Instance, Layer, VisualKey as K, Walker, boxed},
     terrain, traffic,
 };
 use game_core::grid::Cell;
@@ -215,20 +215,30 @@ pub fn street_light(out: &mut Vec<Instance>, [x, y, z]: [f32; 3], turn: f32) {
     crate::scene::turn(&mut out[start..], Plot { at: [x, z], turn });
 }
 
-/// The gap between walkers in a stream, in metres. Busier chunks are denser.
-/// A gap is always longer than the road through one cell, so a cell draws at
-/// most one walker per stream.
+/// Metres from one walker in a stream to the next, on average. Busier chunks are
+/// denser.
 pub fn spacing(activity: usize) -> u8 {
     120usize.saturating_sub(activity).max(Hop::LONGEST as usize) as u8
 }
 
-/// Traffic, lights and street trees along a chunk's roads. `activity` sets how
-/// busy the streets look, and `country` tells what drives there.
-pub fn streets(out: &mut Piece, roads: &Roads, activity: usize, country: impl Fn(Cell) -> Country) {
-    let spacing = spacing(activity);
-    let busy = traffic::busy(activity);
-    let local = roads.local(out.view().index);
-    let sites = out.sites().clone();
+/// How busy the streets of a chunk look by the number of its structures: metres
+/// between people, and the share of places with a vehicle.
+pub fn bustle(structures: usize) -> (u8, u16) {
+    (spacing(structures), traffic::busy(structures))
+}
+
+/// Traffic, lights and street trees along a chunk's roads. `country` tells what
+/// drives there.
+pub fn streets(
+    out: &mut Drawing,
+    roads: &Roads,
+    place: &Inputs,
+    country: impl Fn(Cell) -> Country,
+) {
+    // Busier blocks draw more traffic. Presentation only.
+    let (spacing, busy) = bustle(place.standing().count());
+    let local = roads.local(place.view().index);
+    let sites = place.sites();
     for &(cell, passage) in &local.passages {
         for outer in [false, true] {
             if !outer || passage.hop.is_wide() {
@@ -244,7 +254,6 @@ pub fn streets(out: &mut Piece, roads: &Roads, activity: usize, country: impl Fn
             out.walkers.push(Walker {
                 hop: passage.hop,
                 spacing,
-                deck: 0,
             });
         }
     }

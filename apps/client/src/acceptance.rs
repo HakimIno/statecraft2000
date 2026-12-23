@@ -241,7 +241,11 @@ fn first_playable_scenario_through_the_client() {
     // Instanced placeholders, and the same scenario with no visual assets.
     let (boxes, _) = render::gpu_instances(review.scene(), &Palette::placeholder());
     let (bare, _) = render::gpu_instances(review.scene(), &Palette::empty());
-    assert_eq!(boxes.len(), review.scene().instances.len());
+    // People are no boxes. The crowd draws them.
+    let person = |i: &&scene::Instance| matches!(i.key, scene::VisualKey::Person { .. });
+    let instances = &review.scene().instances;
+    let people = instances.iter().filter(person).count();
+    assert_eq!(boxes.len() + people, instances.len());
     for (a, b) in boxes.iter().zip(&bare) {
         assert_eq!((a.center, a.half), (b.center, b.half));
         assert_eq!(b.color, FALLBACK);

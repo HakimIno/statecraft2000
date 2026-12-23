@@ -406,18 +406,6 @@ fn arm(net: &Net, strand: &Strand, index: usize, back: bool) -> Arm {
 }
 
 impl Shape {
-    /// What a walker on a bridge needs besides its own line: the heights of
-    /// that line's points and half of the tar where it leaves.
-    pub fn deck(hop: &super::Hop) -> Option<Self> {
-        let [a, p, b] = hop.deck?;
-        Some(Self {
-            ends: [a, p, b, hop.tar[1]],
-            more: [0.0; 4],
-            look: [0.0; 4],
-            bed: [0.0; 4],
-        })
-    }
-
     /// The same road of a bridge, painted on the ground.
     pub(super) fn ashore(&self, class: Class) -> Self {
         let class = Class {

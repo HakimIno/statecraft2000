@@ -280,6 +280,11 @@ pub const GLASS: u8 = 4;
 /// Shines by itself. In place of red stands what it shows, by halves: a wide
 /// clip, a tall one or running light.
 pub const SCREEN: u8 = 5;
+/// A thin sheet that the wind moves. Its UVs are metres from the pole and below
+/// the top, and the next byte tells how it is held: one of [`HOLDS`].
+pub const CLOTH: u8 = 8;
+/// By a pole and free to turn with the wind, by a pole and its top, by its top.
+const HOLDS: [&str; 3] = ["cloth.flag", "cloth.banner", "cloth.hung"];
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -550,6 +555,9 @@ fn finish(name: &str) -> Result<[u8; 4], String> {
     }
     if name == "screen" {
         return Ok([0, SCREEN, 0, 0]);
+    }
+    if let Some(hold) = HOLDS.iter().position(|h| *h == name) {
+        return Ok([0, CLOTH, hold as u8, 0]);
     }
     let (texture, class) = name.split_once('.').unwrap_or((name, ""));
     let layer = MATERIALS.iter().position(|m| *m == texture);
@@ -823,6 +831,38 @@ mod tests {
     use super::*;
     use game_core::NationId;
 
+    /// The shader finds the corner that a sheet hangs from by going back along
+    /// its UVs. All of a sheet must lead to one, or it would tear.
+    #[test]
+    fn cloth_hangs_from_one_corner() {
+        let catalog = Catalog::load().unwrap();
+        let mut held = [0; HOLDS.len()];
+        for model in Model::ALL {
+            for mesh in &catalog.design(model).meshes {
+                for corners in mesh.indices.as_chunks::<3>().0 {
+                    let corners = corners.map(|i| mesh.vertices[usize::from(i)]);
+                    if corners[0].finish[1] != CLOTH {
+                        continue;
+                    }
+                    held[usize::from(corners[0].finish[2])] += 1;
+                    let from = corners.map(|v| {
+                        let [x, _, z] = [0, 1, 2].map(|a| f32::from(v.normal[a]) / 127.0);
+                        let ([u, down], [px, py, pz]) = (v.uv, v.position);
+                        assert!((-0.01..3.5).contains(&u) && (-0.01..3.5).contains(&down));
+                        [px - z * u, py + down, pz + x * u]
+                    });
+                    for a in 0..3 {
+                        let apart = (from[0][a] - from[1][a])
+                            .abs()
+                            .max((from[0][a] - from[2][a]).abs());
+                        assert!(apart < 0.02, "{model:?} {from:?}");
+                    }
+                }
+            }
+        }
+        assert!(held.iter().all(|&n| n > 0), "{held:?}");
+    }
+
     #[test]
     fn every_building_loads_inside_a_lot_with_known_materials() {
         let catalog = Catalog::load().unwrap();
@@ -998,6 +1038,8 @@ mod tests {
         assert_eq!(finish("ceramic.accent").unwrap(), [15, ACCENT, 0, 0]);
         assert_eq!(finish("glass").unwrap()[1], GLASS);
         assert_eq!(finish("screen").unwrap()[1], SCREEN);
+        assert_eq!(finish("cloth.hung").unwrap(), [0, CLOTH, 2, 0]);
+        assert!(finish("cloth").is_err());
         assert!(finish("marble").is_err() && finish("brick.floor").is_err());
     }
 }

@@ -592,15 +592,12 @@ def china_square(m):
     for s in (-1, 1):
         for k in range(8):
             m.blob(s * 4.6 - 1.9 + k * 0.54, -6.6 + m.random.uniform(-0.15, 0.15), 0.56, 0.33, PETALS[k % 2], 0.8, 1)
-    for k in range(3):
-        x = -0.9 + k * 0.9
-        m.cylinder(x, -7.3, GROUND, 6.4 - abs(k - 1) * 0.6, 0.05, INOX, 8, tip=0.03)
-        tone = (TONES[3], RED, TONES[2])[k]
-        for a, b, h in ((0, 0.5, 0.04), (0.5, 1.0, -0.05)):
-            z = 6.2 - abs(k - 1) * 0.6
-            q = [(x + 0.04 + a, -7.3 + h * (a > 0), z - 0.75), (x + 0.04 + b, -7.3 + h, z - 0.8), (x + 0.04 + b, -7.3 + h, z - 0.05), (x + 0.04 + a, -7.3 + h * (a > 0), z)]
-            m.face(q, tone)
-            m.face(q[::-1], tone)
+    # Far enough apart to clear each other in any wind.
+    for x, high, tone in ((-1.75, 6.15, TONES[3]), (0, 6.75, RED), (1.75, 6.15, TONES[2])):
+        m.cylinder(x, -7.3, GROUND, GROUND + 0.22, 0.2, Finish("stone", 0xB8AFA0), 12)
+        m.cylinder(x, -7.3, GROUND + 0.22, high, 0.05, INOX, 10, tip=0.03)
+        m.blob(x, -7.3, high + 0.05, 0.075, GOLD, 1.0, 2)
+        m.cloth(Frame((x, -7.3, 0), 0), 0, 1.6, high - 1.14, high - 0.08, tone, "flag", step=0.1)
     for x, y in ((-3.9, -4.6), (3.9, -4.6), (-3.9, 5.4), (3.4, 6.9)):
         lamp(m, x, y, GROUND, 4.2)
     for x in (-2.8, 2.8):

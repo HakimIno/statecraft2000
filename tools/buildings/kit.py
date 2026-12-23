@@ -61,6 +61,8 @@ GLASS = "glass"
 # A surface that shines by itself: see `Model.screen`.
 SCREEN = "screen"
 WIDE, TALL, RIBBON = 0, 1, 2
+# Thin sheets that the client moves in the wind: see `Model.cloth`.
+CLOTH = "cloth"
 # The dark behind every wall. It never shows from afar.
 INSIDE = Finish("smooth", 0x15191C)
 
@@ -500,6 +502,25 @@ class Model:
         n, h = way.cross(UP) * out, way * (wide / 2)
         for p, q in ((-h, -h + n), (-h + n, h + n), (h + n, h)):
             self.face([low + p, low + q, high + q, high + p], finish)
+
+    def cloth(self, f, u0, u1, v0, v1, finish, hold="hung", n=0.0, held=None, step=0.16):
+        """A sheet of cloth, flat here and blown by the wind in the client. A
+        "flag" is held by a pole at `u0` and flies with the wind, whichever way
+        it is made. A "banner" is held at `u0` and by its top, and one that is
+        "hung" by its top alone. `held` is the corner that they hang from, for a
+        sign on a sheet that moves along with it."""
+        if u1 < u0:
+            # Seen from the other side it runs to the right.
+            f, n = Frame(f.origin, f.degrees + 180), -n
+            u0, u1, held = -u0, -u1, held and (-held[0], held[1])
+        u, v = held or (u0, v1)
+        across, down = (max(1, math.ceil(size / step - 0.01)) for size in (u1 - u0, v1 - v0))
+        at = [(u0 + (u1 - u0) * i / across, v1 - (v1 - v0) * j / down) for j in range(down + 1) for i in range(across + 1)]
+        row = across + 1
+        faces = [(k, k + row, k + row + 1, k + 1) for j in range(down) for k in range(j * row, j * row + across)]
+        # Metres from the pole and below the top. The exporter turns v over.
+        uv = [[(at[k][0] - u, 1 - (v - at[k][1])) for k in face] for face in faces]
+        self.mesh([f.at(a, b, n) for a, b in at], faces, Finish(f"{CLOTH}.{hold}", finish.colour), True, uv)
 
     def screen(self, corners, uv=((0, 0), (1, 0), (1, 1), (0, 1)), show=WIDE):
         """A surface that shines by itself. A `WIDE` one shows a clip of 16 by 9
@@ -1140,6 +1161,12 @@ def material(name):
     if name == GLASS:
         shader.inputs["Base Color"].default_value = (0.03, 0.055, 0.07, 1)
         shader.inputs["Roughness"].default_value = 0.08
+        return out
+    if name.startswith(CLOTH):
+        tint = nodes.new("ShaderNodeVertexColor")
+        tint.layer_name = "Colour"
+        links.new(tint.outputs["Color"], shader.inputs["Base Color"])
+        shader.inputs["Roughness"].default_value = 0.9
         return out
     if name == SCREEN:
         # Any picture will do for a preview.

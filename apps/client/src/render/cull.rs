@@ -7,7 +7,6 @@ use crate::{
     models::PART_SIZES,
     scene::{SUN, extents},
     shadows::{CASCADES, Cascade},
-    terrain,
 };
 use std::ops::Range;
 
@@ -23,8 +22,6 @@ const CLEARING: f32 = 3.0;
 const SHADOW_TREE: f32 = 2.5;
 /// Instances that are tested as one before each is on its own.
 const BLOCK: usize = 48;
-/// Metres per pixel beyond which people are specks.
-const PERSON_SCALE: f32 = 0.22;
 /// The most that `level` tells apart: parts of buildings, or shapes of trees.
 const LEVELS: usize = 9;
 const _: () = assert!(LEVELS > PART_SIZES.len() && LEVELS >= 3 * SPECIES);
@@ -36,7 +33,6 @@ pub enum Kind {
     Cube,
     Tree,
     Palm,
-    Person,
 }
 
 /// Instances of one mesh in one view.
@@ -75,7 +71,6 @@ impl Solids {
             (Kind::Cube, batches.boxes()..batches.solid),
             (Kind::Tree, batches.solid..batches.trees),
             (Kind::Palm, batches.trees..batches.palms),
-            (Kind::Person, batches.palms..batches.people),
         ];
         let groups: Vec<_> = models
             .chain(rest)
@@ -92,7 +87,7 @@ impl Solids {
             .collect();
         Self {
             blocks,
-            boxes: boxes[..batches.people as usize].to_vec(),
+            boxes: boxes[..batches.palms as usize].to_vec(),
             bounds,
             groups,
         }
@@ -115,6 +110,9 @@ impl Bounds {
     }
 }
 
+/// How far a flag at the edge of its lot may blow out of it, in metres.
+const BLOWN: f32 = 0.8;
+
 fn bounds(kind: Kind, b: &GpuBox) -> Bounds {
     let [x, y, z] = b.center;
     // A shape turned inside out by mistake is still only a wrong shape.
@@ -127,9 +125,15 @@ fn bounds(kind: Kind, b: &GpuBox) -> Bounds {
             super::SLOPING => h + b.contact.abs() * d,
             _ => h,
         };
+        let [w, h, d] = extents([w, h, d], turn);
+        let blown = if let Kind::Model(..) = kind {
+            BLOWN
+        } else {
+            0.0
+        };
         return Bounds {
             center: b.center,
-            half: extents([w, h, d], turn),
+            half: [w + blown, h, d + blown],
         };
     }
     match kind {
@@ -138,20 +142,6 @@ fn bounds(kind: Kind, b: &GpuBox) -> Bounds {
             center: [x, y + 0.65 * h, z],
             half: [1.4 * w.max(d), 0.8 * h, 1.4 * w.max(d)],
         },
-        // Someone who stays, with room for the arms and a step.
-        Kind::Person if b.kind & 255 == super::PERSON => Bounds {
-            center: [x, y + 1.0, z],
-            half: [1.2, 1.2, 1.2],
-        },
-        // The shader moves walkers through their cell and drapes them.
-        Kind::Person => {
-            let (x, z) = (x + b.color[0] * 0.5, z + b.color[1] * 0.5);
-            Bounds {
-                // Up to the road of a bridge.
-                center: [x, terrain::height(x, z) + 3.0, z],
-                half: [16.0, 9.0, 16.0],
-            }
-        }
         _ => Bounds {
             center: b.center,
             half: [w, h, d],
@@ -226,7 +216,7 @@ fn level(kind: Kind, scale: f32, b: &GpuBox) -> usize {
             };
             species + SPECIES * TREE_SCALES.partition_point(|&s| s < scale)
         }
-        Kind::Cube | Kind::Palm | Kind::Person => 0,
+        Kind::Cube | Kind::Palm => 0,
     }
 }
 
@@ -266,10 +256,7 @@ impl Shown {
                     let b = &solids.bounds[at];
                     let Some(scale) = view.scale(b) else { continue };
                     let size = b.half[0].max(b.half[1]).max(b.half[2]);
-                    let speck = match kind {
-                        Kind::Person => scale > PERSON_SCALE,
-                        _ => 2.0 * size < scale * SMALLEST,
-                    };
+                    let speck = 2.0 * size < scale * SMALLEST;
                     let veil = i == 0
                         && matches!(kind, Kind::Tree | Kind::Palm)
                         && scale < CLEARING * camera.pixel_angle();
@@ -309,7 +296,7 @@ impl Shown {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shadows;
+    use crate::{shadows, terrain};
 
     fn cube(center: Vec3, half: f32) -> GpuBox {
         GpuBox {
@@ -327,7 +314,6 @@ mod tests {
             solid: end,
             trees: end,
             palms: end,
-            people: end,
             ..Default::default()
         };
         Solids::new(&boxes, &batches)

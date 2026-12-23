@@ -10,10 +10,11 @@ use crate::{
     roads::{Hop, Local, Patch, Plot, Shape, Span},
     terrain,
     traffic::{Driven, Slot},
+    woods::Lot,
 };
 use game_core::{
     Tick,
-    grid::{Area, CELL_METRES, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, WorldPosition},
+    grid::{Area, CELL_METRES, CELLS_PER_CHUNK, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, WorldPosition},
 };
 use simulation::{Snapshot, Structure, StructureState};
 use std::{ops::Range, sync::Arc};
@@ -93,7 +94,8 @@ pub enum VisualKey {
     /// The paint of [traffic](crate::traffic). Vehicles are not instances of
     /// the scene: the renderer finds where they are for each frame.
     Vehicle,
-    /// Everyone's skin and clothes, which the shader varies.
+    /// The skin and clothes of [the crowd](crate::crowd). Like vehicles, people
+    /// are placed by the renderer for each frame.
     Walker,
     /// Someone on open ground, who stays there. `turn` is in 256ths of a
     /// circle from the south toward the east. Ambient only.
@@ -439,9 +441,6 @@ pub struct Walker {
     pub hop: Hop,
     /// Metres from one to the next.
     pub spacing: u8,
-    /// Which of the scene's shapes holds what else the shader must know on a
-    /// bridge. Matches `Walk` in `boxes.wgsl`.
-    pub deck: u32,
 }
 
 fn cell_origin(cell: Cell) -> (f32, f32) {
@@ -816,21 +815,25 @@ pub fn large(
 
 fn structures(
     tick: Tick,
-    standing: impl Iterator<Item = Structure>,
     roads: &crate::roads::Roads,
     catalog: Option<&Catalog>,
-    view: ChunkView,
-    scene: &mut Piece,
+    made_from: &Inputs,
+    out: &mut Drawing,
 ) {
+    let view = made_from.view;
     let ChunkView { detail, trees, .. } = view;
     // Empty without the catalog.
-    let sites = scene.made_from.sites.clone();
+    let sites = &made_from.sites;
+    let Drawing {
+        instances,
+        pickables,
+        ..
+    } = out;
     for site in sites.iter() {
-        large(site, view, &mut scene.instances, &mut scene.pickables);
+        large(site, view, instances, pickables);
     }
-    let instances = &mut scene.instances;
     let held = |cell| sites.iter().any(|s| s.lots.iter().any(|l| l.0 == cell));
-    for s in standing.filter(|s| !held(s.cell)) {
+    for &s in made_from.standing().filter(|s| !held(s.cell)) {
         let plot = plot(roads, s.cell);
         let [cx, cz] = plot.at;
         // Too small to see from where the woods merge into the land.
@@ -899,7 +902,7 @@ fn structures(
         let high = settle(&mut instances[start..], plot);
         turn(&mut instances[start..], plot);
         let bounds = around(&instances[start..]);
-        scene.pickables.push(Pickable {
+        pickables.push(Pickable {
             bounds,
             cell: s.cell,
             lots: Vec::new(),
@@ -927,9 +930,9 @@ fn structures(
     }
 }
 
-/// Everything drawn in one chunk, and what it was made from.
-pub struct Piece {
-    made_from: Inputs,
+/// Some of what is drawn in one chunk.
+#[derive(Default)]
+pub struct Drawing {
     pub instances: Vec<Instance>,
     pub walkers: Vec<Walker>,
     pub traffic: Vec<Slot>,
@@ -937,23 +940,33 @@ pub struct Piece {
     pub pickables: Vec<Pickable>,
 }
 
+/// Everything drawn in one chunk, and what it was made from. Each part is made
+/// again only if something that it depends on has changed, so a building that
+/// grows by a storey leaves the streets and trees around it alone.
+pub struct Piece {
+    made_from: Inputs,
+    /// Land, zones, streets and bridges.
+    streets: Drawing,
+    buildings: Drawing,
+    /// What fills empty lots, and how each lot is used.
+    open: (Drawing, [Lot; CELLS_PER_CHUNK]),
+    woods: Drawing,
+}
+
 impl Piece {
-    pub fn view(&self) -> ChunkView {
-        self.made_from.view
+    /// In the order in which they are drawn.
+    fn parts(&self) -> [&Drawing; 4] {
+        [&self.streets, &self.buildings, &self.open.0, &self.woods]
     }
 
-    /// The large buildings of the chunk, which may cover more than their lots.
-    pub fn sites(&self) -> &Arc<[buildings::Placed]> {
-        &self.made_from.sites
-    }
-
-    pub fn standing(&self) -> impl Iterator<Item = &Structure> {
-        self.made_from.standing.iter().map(|(s, _)| s)
+    #[cfg(test)]
+    pub fn sites(&self) -> &[buildings::Placed] {
+        self.made_from.sites()
     }
 }
 
 /// All that a piece depends on. Land and the opening towns never change.
-struct Inputs {
+pub struct Inputs {
     view: ChunkView,
     models: bool,
     zones: bool,
@@ -973,17 +986,54 @@ struct Inputs {
 }
 
 impl Inputs {
-    fn same(&self, other: &Self) -> bool {
+    pub fn view(&self) -> ChunkView {
+        self.view
+    }
+
+    /// The large buildings of the chunk, which may cover more than their lots.
+    pub fn sites(&self) -> &[buildings::Placed] {
+        &self.sites
+    }
+
+    pub fn standing(&self) -> impl Iterator<Item = &Structure> {
+        self.standing.iter().map(|(s, _)| s)
+    }
+
+    /// What every part depends on.
+    fn same_place(&self, other: &Self) -> bool {
         self.view == other.view
             && self.models == other.models
-            && self.zones == other.zones
-            && self.selected == other.selected
-            && self.standing == other.standing
-            && self.beside == other.beside
             && (Arc::ptr_eq(&self.sites, &other.sites) || self.sites == other.sites)
-            && self.value == other.value
             && land::same(&self.plan, &other.plan)
             && land::same(&self.roads, &other.roads)
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.same_place(other)
+            && self.same_streets(other)
+            && self.same_buildings(other)
+            && self.same_lots(other)
+    }
+
+    /// For [`Piece::streets`], besides the place.
+    fn same_streets(&self, other: &Self) -> bool {
+        let bustle = |i: &Self| crate::city::bustle(i.standing.len());
+        self.zones == other.zones && self.value == other.value && bustle(self) == bustle(other)
+    }
+
+    /// For [`Piece::buildings`], besides the place.
+    fn same_buildings(&self, other: &Self) -> bool {
+        self.standing == other.standing
+    }
+
+    /// For [`Piece::open`] and the woods, besides the place. Lots do not care
+    /// how many storeys of a building site stand.
+    fn same_lots(&self, other: &Self) -> bool {
+        let own = |s: &Structure| (s.cell, crate::grounds::part_in_town(s));
+        self.selected == other.selected
+            && self.beside == other.beside
+            && self.standing.len() == other.standing.len()
+            && self.standing().map(own).eq(other.standing().map(own))
     }
 }
 
@@ -999,68 +1049,93 @@ fn floors_shown(tick: Tick, s: &Structure) -> u64 {
     }
 }
 
+/// A piece from its inputs. Parts of the one before stay if they still hold.
 fn piece(
     snapshot: &Snapshot,
     land: &mut LandCache,
     made_from: Inputs,
     catalog: Option<&Catalog>,
+    before: Option<Piece>,
 ) -> Piece {
-    let ChunkView {
-        index: chunk,
-        detail,
-        trees,
-    } = made_from.view;
-    let mut out = Piece {
-        instances: land
-            .chunk(snapshot.map(), snapshot.nations(), chunk)
-            .to_vec(),
-        walkers: Vec::new(),
-        traffic: Vec::new(),
-        parked: Vec::new(),
-        pickables: Vec::new(),
+    let before = before.filter(|p| p.made_from.same_place(&made_from));
+    let (mut streets, mut buildings, mut open, mut woods) = (None, None, None, None);
+    if let Some(p) = before {
+        streets = p.made_from.same_streets(&made_from).then_some(p.streets);
+        buildings = p
+            .made_from
+            .same_buildings(&made_from)
+            .then_some(p.buildings);
+        if p.made_from.same_lots(&made_from) {
+            (open, woods) = (Some(p.open), Some(p.woods));
+        }
+    }
+    let streets = streets.unwrap_or_else(|| ground(snapshot, land, &made_from));
+    let roads = &land.roads;
+    let buildings = buildings.unwrap_or_else(|| {
+        let mut out = Drawing::default();
+        structures(snapshot.tick(), roads, catalog, &made_from, &mut out);
+        out
+    });
+    let trees = made_from.view.trees;
+    let selected = made_from.selected;
+    let open = open.unwrap_or_else(|| {
+        let mut out = Drawing::default();
+        let lots = if trees == Trees::None {
+            [Lot::Open; CELLS_PER_CHUNK]
+        } else {
+            crate::grounds::fill(snapshot, catalog, roads, selected, &made_from, &mut out)
+        };
+        (out, lots)
+    });
+    let woods = woods.unwrap_or_else(|| {
+        let mut out = Drawing::default();
+        if trees != Trees::None {
+            crate::woods::populate(
+                snapshot,
+                made_from.view.index,
+                trees == Trees::All,
+                crate::woods::Ground {
+                    lots: &open.1,
+                    beside: &made_from.beside,
+                    roads,
+                    sites: &made_from.sites,
+                },
+                selected,
+                &mut out.instances,
+            );
+        }
+        out
+    });
+    Piece {
         made_from,
+        streets,
+        buildings,
+        open,
+        woods,
+    }
+}
+
+/// Land, zones, streets and bridges of a chunk.
+fn ground(snapshot: &Snapshot, land: &mut LandCache, made_from: &Inputs) -> Drawing {
+    let ChunkView { index, detail, .. } = made_from.view;
+    let mut out = Drawing {
+        instances: land
+            .chunk(snapshot.map(), snapshot.nations(), index)
+            .to_vec(),
+        ..Drawing::default()
     };
-    let zones = out.made_from.zones;
-    let plan = land.plan(snapshot, chunk);
+    let zones = made_from.zones;
+    let plan = land.plan(snapshot, index);
     let shown = plan.iter().filter(|i| zones || i.layer == Layer::Opaque);
     out.instances.extend(shown);
-    out.instances.extend(out.made_from.value.iter().flatten());
+    out.instances.extend(made_from.value.iter().flatten());
     if detail == Detail::Near {
-        // Busier blocks draw more traffic. Presentation only.
-        let activity = out.made_from.standing.len();
         let country = |cell| Country::of(snapshot.map().land(cell).owner);
-        crate::city::streets(&mut out, &land.roads, activity, country);
+        crate::city::streets(&mut out, &land.roads, made_from, country);
     }
-    for bridge in &land.roads.local(chunk).bridges {
-        let here = |[x, z]: [f32; 2]| cell_at(x, z).is_some_and(|c| c.chunk_address().0 == chunk);
+    for bridge in &land.roads.local(index).bridges {
+        let here = |[x, z]: [f32; 2]| cell_at(x, z).is_some_and(|c| c.chunk_address().0 == index);
         crate::bridgework::build(&mut out.instances, bridge, detail, here);
-    }
-    let standing: Vec<_> = out.made_from.standing.iter().map(|(s, _)| *s).collect();
-    let (view, selected) = (out.made_from.view, out.made_from.selected);
-    structures(
-        snapshot.tick(),
-        standing.into_iter(),
-        &land.roads,
-        catalog,
-        view,
-        &mut out,
-    );
-    if trees != Trees::None {
-        let filled = crate::grounds::fill(snapshot, catalog, &land.roads, selected, &mut out);
-        let sites = out.sites().clone();
-        crate::woods::populate(
-            snapshot,
-            chunk,
-            trees == Trees::All,
-            crate::woods::Ground {
-                lots: &filled,
-                beside: &out.made_from.beside,
-                roads: &land.roads,
-                sites: &sites,
-            },
-            selected,
-            &mut out.instances,
-        );
     }
     out
 }
@@ -1110,7 +1185,8 @@ pub fn gather(
         };
         let held = land.pieces.get(&chunk);
         if held.is_none_or(|p| !p.made_from.same(&inputs)) {
-            let piece = piece(snapshot, land, inputs, catalog);
+            let before = land.pieces.remove(&chunk);
+            let piece = piece(snapshot, land, inputs, catalog, before);
             land.pieces.insert(chunk, piece);
             changed = true;
         }
@@ -1138,7 +1214,13 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
     };
     let mut scene = Scene {
         tick,
-        instances: Vec::with_capacity(pieces().map(|p| p.instances.len()).sum::<usize>() + 4),
+        instances: Vec::with_capacity(
+            pieces()
+                .flat_map(Piece::parts)
+                .map(|p| p.instances.len())
+                .sum::<usize>()
+                + 4,
+        ),
         roads: Vec::new(),
         spans: Vec::new(),
         plan: Vec::new(),
@@ -1150,14 +1232,18 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         pickables: Vec::new(),
     };
     for p in pieces() {
-        let start = scene.instances.len();
-        scene.instances.extend_from_slice(&p.instances);
-        for walker in &p.walkers {
-            scene.walkers.push(Walker {
-                deck: scene.shapes.len() as u32,
-                ..*walker
-            });
-            scene.shapes.extend(Shape::deck(&walker.hop));
+        for part in p.parts() {
+            let start = scene.instances.len();
+            scene.instances.extend_from_slice(&part.instances);
+            scene.walkers.extend_from_slice(&part.walkers);
+            scene.traffic.extend_from_slice(&part.traffic);
+            scene.parked.extend_from_slice(&part.parked);
+            scene
+                .pickables
+                .extend(part.pickables.iter().map(|own| Pickable {
+                    parts: own.parts.start + start..own.parts.end + start,
+                    ..own.clone()
+                }));
         }
         if let [.., Some(own), _, _, _, _] = &p.made_from.roads {
             let first = scene.shapes.len() as u32;
@@ -1171,14 +1257,6 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
                 ..*s
             }));
         }
-        scene.traffic.extend_from_slice(&p.traffic);
-        scene.parked.extend_from_slice(&p.parked);
-        scene
-            .pickables
-            .extend(p.pickables.iter().map(|own| Pickable {
-                parts: own.parts.start + start..own.parts.end + start,
-                ..own.clone()
-            }));
     }
     if let Some(cell) = selected {
         // The ring grows outward so it never covers the parcel it marks.
@@ -1345,6 +1423,66 @@ mod tests {
     use crate::camera::Camera;
     use crate::models::Country;
     use game_core::grid::CellUse;
+
+    #[test]
+    fn a_growing_town_looks_as_if_made_at_once_and_keeps_what_stays_the_same() {
+        let mut live = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let camera = Camera::new(terrain::point(1310.0, 1540.0), 60.0, 1600, 900);
+        let view = ViewParams::from_camera(&camera);
+        let (mut town, mut fresh) = (LandCache::default(), LandCache::default());
+        type Kept = ([*const Instance; 4], Vec<(Cell, (bool, bool))>, Vec<Cell>);
+        let kept = |land: &LandCache| -> Vec<Kept> {
+            let of = |v: &ChunkView| {
+                let p = &land.pieces[&v.index];
+                let uses = |s: &Structure| (s.cell, crate::grounds::part_in_town(s));
+                (
+                    p.parts().map(|part| part.instances.as_ptr()),
+                    p.made_from.standing().map(uses).collect(),
+                    p.made_from.beside.clone(),
+                )
+            };
+            view.chunks.iter().map(of).collect()
+        };
+        build(&live.snapshot(), &mut town, &view, None);
+        let (mut grown, mut joined) = (0, 0);
+        for step in 0..160 {
+            // Every storey at first, then until houses are finished.
+            for _ in 0..if step < 120 { 1 } else { 20 } {
+                live.step().unwrap();
+            }
+            let (snapshot, before) = (live.snapshot(), kept(&town));
+            if !gather(&snapshot, &mut town, &view, None, CATALOG.as_ref()) {
+                continue;
+            }
+            for (old, new) in before.iter().zip(kept(&town)) {
+                if (&old.1, &old.2) != (&new.1, &new.2) {
+                    joined += 1;
+                } else if old.0 != new.0 {
+                    // A storey more, and nothing else is made again.
+                    let same = [0, 1, 2, 3].map(|i| old.0[i] == new.0[i]);
+                    assert_eq!(same, [true, false, true, true], "step {step}");
+                    grown += 1;
+                }
+            }
+            fresh.pieces.clear();
+            assert!(
+                join(snapshot.tick(), &town, &view, None)
+                    == build(&snapshot, &mut fresh, &view, None),
+                "step {step}"
+            );
+        }
+        assert!(grown > 3 && joined > 3, "{grown} grew, {joined} joined");
+        // Selecting a lot and letting go of it changes only what fills it.
+        let snapshot = live.snapshot();
+        for selected in [Cell::new(80, 95), None, Cell::new(84, 87), None] {
+            fresh.pieces.clear();
+            assert!(
+                build(&snapshot, &mut town, &view, selected)
+                    == build(&snapshot, &mut fresh, &view, selected),
+                "{selected:?}"
+            );
+        }
+    }
 
     #[test]
     fn cell_and_chunk_boundaries_and_off_map_points() {

@@ -31,9 +31,9 @@ def noren(m, f, u, v, w, tone, drop=0.75, n=0.12):
     parts = max(2, round(w / 0.55))
     for k in range(parts):
         a = u - w / 2 + w * k / parts
-        m.bar(f, a + 0.02, a + w / parts - 0.02, v - drop, v, n + 0.01, n + 0.03, tone, back=True)
+        m.cloth(f, a + 0.02, a + w / parts - 0.02, v - drop, v + 0.01, tone, n=n + 0.045)
         if k % 2 == parts // 2 % 2:
-            glyph(m, f, a + w / parts / 2, v - drop * 0.75, w / parts * 0.62, STONE, n + 0.03)
+            cloth_glyph(m, f, a + w / parts / 2, v - drop * 0.75, w / parts * 0.62, STONE, (a + 0.02, v + 0.01), "hung", n + 0.045)
 
 
 def japan_house(m):
@@ -645,11 +645,12 @@ def japan_shop(m):
     m.box(1.6, -4.7, 0.08, 1.6, 0.4, 0.42, HINOKI)
     # A menu flag at the kerb.
     for k, x in enumerate((-6.6, -5.6)):
-        m.tube([(x, -6.4, 0), (x, -6.4, 2.7)], 0.03, INOX, 4)
+        m.tube([(x, -6.4, 0), (x, -6.4, 2.7)], 0.03, INOX, 6)
+        m.tube([(x - 0.05, -6.4, 2.62), (x + 0.64, -6.4, 2.62)], 0.014, INOX, 4)
         flag = Frame((x, -6.4, 0), 0)
-        m.bar(flag, 0.02, 0.6, 0.8, 2.6, -0.015, 0.015, TONES[0] if k else TONES[1], back=True)
+        m.cloth(flag, 0, 0.6, 0.8, 2.61, TONES[0] if k else TONES[1], "banner")
         for j in range(3):
-            glyph(m, flag, 0.31, 2.05 - j * 0.55, 0.38, STONE if k else RED, 0.015)
+            cloth_glyph(m, flag, 0.33, 2.05 - j * 0.55, 0.38, STONE if k else RED, (0, 2.61))
     pots(m, front, (-5.4, 1.2), 0.08, 0.6, 0.26)
 
 

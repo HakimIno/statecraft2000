@@ -106,7 +106,7 @@ impl Palette {
         map.insert(VisualKey::Preview, srgb(0xffffff, 0.4));
         // Vehicles carry their own colours. The entry only marks them present.
         map.insert(VisualKey::Vehicle, srgb(0xd8d6d0, 1.0));
-        // Base colours. The shader varies clothing per walker.
+        // So do people.
         map.insert(VisualKey::Walker, srgb(0x8c8070, 1.0));
         Self(map)
     }

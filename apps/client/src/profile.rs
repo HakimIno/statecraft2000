@@ -179,7 +179,8 @@ pub fn run(
         let map_overlay = ui::MapOverlay::default();
         renderer.upload(&device, &queue, review.scene(), &palette);
         let (mut sim, mut scene, mut draw, mut frame) = (vec![], vec![], vec![], vec![]);
-        let mut upload = vec![];
+        // Making the scene again after a step that changed it, and sending it.
+        let (mut remade, mut upload) = (vec![], vec![]);
         let mut passes = std::collections::BTreeMap::<&str, Vec<f64>>::new();
         let (mut draws, mut max_items) = (0, 0);
         let mut sent = review.revision();
@@ -194,6 +195,7 @@ pub fn run(
                     sent = review.revision();
                     renderer.upload(&device, &queue, review.scene(), &palette);
                     if i >= WARM_UP {
+                        remade.push((built - t1).as_secs_f64() * 1000.0);
                         upload.push(built.elapsed().as_secs_f64() * 1000.0);
                     }
                 }
@@ -263,7 +265,8 @@ pub fn run(
             print!(" {pass} {:.2},", median(ms));
         }
         if !upload.is_empty() {
-            print!(" | sending the scene {:.2}", median(upload));
+            print!(" | {} times the scene again, ms p50 p95 max", remade.len());
+            print!(" {}, sending it {}", summary(remade), summary(upload));
         }
         println!(" | final tick {}", review.snapshot().tick().get());
     }

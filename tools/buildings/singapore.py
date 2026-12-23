@@ -659,7 +659,7 @@ def singapore_hdb(s):
                     side = Frame(front.at(x, 0, 0.8), front.degrees + 90)
                     for c in range(2):
                         a = -0.45 + c * 0.52
-                        m.bar(side, a, a + 0.42, 0.2, 0.86, -0.012, 0.012, m.random.choice(CLOTHES), back=True)
+                        m.cloth(side, a, a + 0.42, 0.2, 0.86, m.random.choice(CLOTHES))
         for u in [homes[0] - 1.85] + [h + 1.85 for h in homes]:
             u = max(-w / 2 + 0.14, min(w / 2 - 0.14, u))
             m.bar(front, u - 0.14, u + 0.14, 0, floor, 0, 0.8, white, under=False)

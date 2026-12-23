@@ -23,7 +23,7 @@ of eight colours. The project owner asked for many kinds of vehicle.
 4. **The client places vehicles for each frame**, not the shader. It puts both
    axles on the lane and the terrain, so long vehicles turn and tilt as a whole. It
    also leaves out vehicles outside the view and picks the detailed or plain model by size on
-   screen. Walkers stay in the shader.
+   screen. Walkers followed in [0044](0044-people-of-our-own.md).
 5. **One material per surface class**: two paints, matte, glass, chrome and lamp.
    There are no textures. Colour and openness to the sky are in the corners.
 

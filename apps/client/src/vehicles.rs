@@ -92,6 +92,7 @@ impl Vehicle {
 /// are multiplied by the two colours of each vehicle.
 const CLASSES: [&str; 6] = ["paint", "band", "matte", "glass", "chrome", "lamp"];
 
+/// A corner of a vehicle, or of [someone](crate::people).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct VehicleVertex {
@@ -180,9 +181,7 @@ impl Fleet {
         let blob = gltf.blob.as_deref().ok_or("no binary chunk")?;
         let mut reach = [0.0_f32; 3];
         let mut part = |name: &str| -> Result<Part, String> {
-            let node = gltf.nodes().find(|n| n.name() == Some(name));
-            let mesh = node.and_then(|n| n.mesh());
-            let mesh = mesh.ok_or_else(|| format!("no mesh named {name:?}"))?;
+            let mesh = find(&gltf, name)?;
             let (base, first) = (self.vertices.len(), self.indices.len());
             for primitive in mesh.primitives() {
                 self.add(&primitive, blob, base)?;
@@ -202,44 +201,65 @@ impl Fleet {
     }
 
     fn add(&mut self, primitive: &gltf::Primitive, blob: &[u8], base: usize) -> Result<(), String> {
-        if primitive.mode() != gltf::mesh::Mode::Triangles {
-            return Err("non-triangle primitive".into());
-        }
-        let name = primitive.material().name().unwrap_or_default().to_owned();
-        let class = CLASSES.iter().position(|c| *c == name);
-        let class = class.ok_or_else(|| format!("unknown material {name:?}"))? as u8;
-        let reader = primitive.reader(|buffer| match buffer.source() {
-            gltf::buffer::Source::Bin => Some(blob),
-            gltf::buffer::Source::Uri(_) => None,
-        });
-        let positions = reader.read_positions().ok_or("missing positions")?;
-        let normals = reader.read_normals().ok_or("missing normals")?;
-        let colors = reader.read_colors(0).ok_or("missing colours")?;
         let start = self.vertices.len() - base;
-        for ((position, normal), [r, g, b, open]) in
-            positions.zip(normals).zip(colors.into_rgba_f32())
-        {
-            let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+        let (mut own, indices) = corners(primitive, blob, &CLASSES)?;
+        self.vertices.append(&mut own);
+        for i in indices {
+            self.indices
+                .push(u16::try_from(start + i as usize).map_err(|_| "over 65,536 vertices")?);
+        }
+        Ok(())
+    }
+}
+
+/// The mesh of a file's node of this name.
+pub fn find<'a>(gltf: &'a gltf::Gltf, name: &str) -> Result<gltf::Mesh<'a>, String> {
+    let node = gltf.nodes().find(|n| n.name() == Some(name));
+    let mesh = node.and_then(|n| n.mesh());
+    mesh.ok_or_else(|| format!("no mesh named {name:?}"))
+}
+
+/// The corners of a primitive and its indices into them. Its material is one of
+/// the `classes`.
+pub fn corners(
+    primitive: &gltf::Primitive,
+    blob: &[u8],
+    classes: &[&str],
+) -> Result<(Vec<VehicleVertex>, Vec<u32>), String> {
+    if primitive.mode() != gltf::mesh::Mode::Triangles {
+        return Err("non-triangle primitive".into());
+    }
+    let name = primitive.material().name().unwrap_or_default().to_owned();
+    let class = classes.iter().position(|c| *c == name);
+    let class = class.ok_or_else(|| format!("unknown material {name:?}"))? as u8;
+    let reader = primitive.reader(|buffer| match buffer.source() {
+        gltf::buffer::Source::Bin => Some(blob),
+        gltf::buffer::Source::Uri(_) => None,
+    });
+    let positions = reader.read_positions().ok_or("missing positions")?;
+    let normals = reader.read_normals().ok_or("missing normals")?;
+    let colors = reader.read_colors(0).ok_or("missing colours")?;
+    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+    let vertices: Vec<VehicleVertex> = positions
+        .zip(normals)
+        .zip(colors.into_rgba_f32())
+        .map(|((position, normal), [r, g, b, open])| {
             let [r, g, b] = [r, g, b].map(|v| byte(v.powf(1. / 2.2)));
             let [x, y, z] = normal.map(|v| (v * 127.).round() as i8);
-            self.vertices.push(VehicleVertex {
+            VehicleVertex {
                 position,
                 normal: [x, y, z, 0],
                 color: [r, g, b, byte(open)],
                 finish: [class, 0, 0, 0],
-            });
-        }
-        let count = self.vertices.len() - base;
-        for i in reader.read_indices().ok_or("missing indices")?.into_u32() {
-            let index = start + i as usize;
-            if index >= count {
-                return Err("index out of range".into());
             }
-            self.indices
-                .push(u16::try_from(index).map_err(|_| "over 65,536 vertices")?);
-        }
-        Ok(())
+        })
+        .collect();
+    let indices = reader.read_indices().ok_or("missing indices")?.into_u32();
+    let indices: Vec<u32> = indices.collect();
+    if indices.iter().any(|&i| i as usize >= vertices.len()) {
+        return Err("index out of range".into());
     }
+    Ok((vertices, indices))
 }
 
 /// Parsed once from the embedded files.

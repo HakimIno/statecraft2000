@@ -35,6 +35,7 @@ and source link when a system acquires implementation details worth documenting.
 | How roads and bridges look, and where lots lie beside them | [Graphics](agents/GRAPHICS.md) | [Scene](systems/client.md#scene), [roads](adr/0037-roads-that-run-smoothly.md), [bridges](adr/0040-bridges.md) |
 | Drawing, widening and removing roads with the mouse | [Graphics](agents/GRAPHICS.md) | [Map tools](systems/client.md#map-tools), [decision](adr/0039-roads-of-any-course.md) |
 | Vehicle models and ambient traffic | [Graphics](agents/GRAPHICS.md) | [Build and add a vehicle](../assets/README.md#vehicles), [ambient life](systems/client.md#ambient-life), [decision](adr/0032-traffic-of-own-vehicles.md) |
+| Models of people, how they walk and what they wear | [Graphics](agents/GRAPHICS.md) | [Build and add a person](../assets/README.md#people), [ambient life](systems/client.md#ambient-life), [decision](adr/0044-people-of-our-own.md) |
 | Client, UI, visuals, terrain and picking | [Graphics](agents/GRAPHICS.md) | [Phase 7 brief](PHASE_7.md), [review client](systems/client.md), [views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
 | Renderer: passes, light, shadows, culling, foliage | [Graphics](agents/GRAPHICS.md) | [Drawing a frame](systems/client.md#drawing-a-frame), [decision](adr/0034-frame-and-culling.md) |
 | Interface toolkit, screens, fonts and pictograms | [Graphics](agents/GRAPHICS.md) | [Interface](systems/client.md#interface), [decision](adr/0028-own-interface.md) |
@@ -92,3 +93,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0041 • Video walls and towers of unusual shape](adr/0041-video-walls-and-unusual-towers.md)
 - [0042 • Large buildings made by the client](adr/0042-buildings-made-by-the-client.md)
 - [0043 • Buildings made ahead of the view](adr/0043-buildings-made-ahead.md)
+- [0044 • People of our own models](adr/0044-people-of-our-own.md)

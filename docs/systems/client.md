@@ -248,8 +248,19 @@ follow the scale at each fragment.
 [Culling](../../apps/client/src/render/cull.rs) picks instances for the eye and for each shadow
 square, and for each how many of its parts to draw.
 [Scene](../../apps/client/src/scene.rs) keeps one piece per chunk and gives each joined scene a
-revision, and the client sends it to the card only when that changes.
-[Foliage](../../apps/client/src/render/foliage.rs) holds the shapes of trees and people. A card of its own
+revision, and the client sends it to the card only when that changes. A piece has four parts, and
+each is made again only when something that it follows from has changed:
+
+| Part | Follows from the view, the roads, the zones, the large buildings and |
+| --- | --- |
+| Streets: land, zones, lights, traffic, bridges | How many structures stand there, up to where streets look busiest |
+| Buildings | What stands there, and the storeys of building sites |
+| Open lots | Where homes and work stand, tall or not, built lots just outside the chunk, the selection |
+| Woods | The same, and which lots are filled |
+
+So a building site that grows by a storey leaves the other three alone. A test plays the term and
+compares each scene with one made at once.
+[Foliage](../../apps/client/src/render/foliage.rs) holds the shapes of trees. A card of its own
 draws at `High`, others at `Light`. The client prints both at start.
 
 ## Ambient life
@@ -268,9 +279,26 @@ what drives there: each country has its own mix, colours, taxis and buses, and J
 and Singapore keep to the left. [Traffic](../../apps/client/src/traffic.rs) picks a
 vehicle from its stream and place, and the
 [renderer](../../apps/client/src/render/traffic.rs) puts those in view on the road for
-each frame. The shader does the same for walkers and swings their arms and legs.
+each frame.
 
-Trees sway and the river flows. A presentation clock
+There are 16 [models of people](../../assets/README.md#people)
+([ADR 0044](../adr/0044-people-of-our-own.md)). [Crowd](../../apps/client/src/crowd.rs)
+picks a person, their size and their colours from a stream and a place in it, as traffic
+does, and works out how their joints bend. A foot on the ground stays where it is. The
+[renderer](../../apps/client/src/render/crowd.rs) puts those in view on the sidewalk, and the
+shader bends the limbs. Beyond 0.22 m per pixel nobody is drawn.
+
+Flags, shop banners, door curtains and washing are thin sheets that the shader moves
+(`CLOTH` in [models.rs](../../apps/client/src/models.rs), `sheet` in
+[boxes.wgsl](../../apps/client/src/boxes.wgsl)). The place of a corner is worked out from its
+distance to the pole and to the top of the sheet, so what is held stays held. Flags on poles
+all fly the way that the wind blows, however their lot is turned. The others keep their
+place and billow. Their shadows move along, the sun shines through them, and folds, hems and
+threads show up close. A flag may reach 0.8 m out of its lot, which
+[culling](../../apps/client/src/render/cull.rs) allows for. [Making cloth](../../assets/README.md)
+takes one call.
+
+Trees sway, cloth flutters and the river flows. A presentation clock
 drives the motion. It runs on the start screen and in unpaused play, stops on
 pause and is zero in captures. None of this is simulated.
 
@@ -470,7 +498,7 @@ stay free, and a filling goes when its lot is built on, zoned or selected.
 | Zoned, on a street | Building plot on one lot in five | The same |
 
 The design's file marks where trees, parked cars and people stand, and the client
-draws its own there. Cars and people show at near detail. Where one tree
+draws its own there. People stand, dance or play there. Cars and people show at near detail. Where one tree
 stands for a lot, bare ground and two trees stand for the design.
 
 ## Opening city
@@ -553,6 +581,20 @@ machine and settings below but with 270 frames. The runs of each kind agree with
 
 Vehicles cost about 0.2 ms, which is within the noise. Their models take about 4 MiB of GPU memory.
 
+### People
+
+On 23 December 2026 two runs with people and two without, in turn, on the same
+machine at 300 frames. Other programs were compiling, so runs of one kind differ by up to 7 ms at
+p50, even in the term town, where nobody is drawn.
+
+| View | Draws without / with | Without p50 (ms) | With p50 (ms) |
+| --- | ---: | ---: | ---: |
+| Close-up, 114 people | 455 / 505 | 14.8, 15.8 | 15.7, 15.5 |
+| Term centre, 143 people | 754 / 829 | 28.9, 29.3 | 27.2, 30.8 |
+| Term town, nobody | 673 / 673 | 31.0, 29.9 | 27.7, 34.8 |
+
+What people cost is less than the noise. Their models take about 2 MiB of GPU memory.
+
 ### Large buildings, measured
 
 On 23 December 2026 three runs each of `main` at `4ad5e45` and of the same with
@@ -630,8 +672,25 @@ differ in one byte. Standing still, p50 frame in ms:
 The close-up gains 3 ms and most views 1 to 2. The term town gains nothing that shows above the noise.
 
 Most of a frame is the cost of its pixels. The border view takes 3.9 ms at 400 × 225, 5.6 at 800 × 450,
-15.1 at 1600 × 900 and 28.2 at 2400 × 1350, with 10 to 30 draws. When a building site
-in view grows by a storey, its chunk is made again in about 6 ms.
+15.1 at 1600 × 900 and 28.2 at 2400 × 1350, with 10 to 30 draws.
+
+### A growing town
+
+On 23 December 2026 three runs of `8b35b2e` and three of the same with chunks kept in
+[four parts](#drawing-a-frame), in turn, at 1600 × 900 and `High` on the same machine, before
+people had models. The scene changes six times in the 270 frames of each view. ms at p50 / most:
+
+| View | Making the scene before | After | Sending it before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Term centre | 14.9, 11.7, 9.0 / 19.4, 19.1, 13.3 | 8.3, 8.2, 3.2 / 11.0, 10.5, 5.2 | 5.8, 6.5, 4.6 | 3.8, 4.4, 2.5 |
+| Term town | 7.7, 9.5, 11.3 / 15.3, 17.8, 20.9 | 5.6, 10.1, 2.9 / 9.9, 11.5, 4.7 | 4.7, 6.3, 4.6 | 3.0, 4.2, 1.5 |
+
+The processor was hot. It ended the runs at 40 to 53% of its speed, but the last one after at 82%, so
+that one flatters the change. The longest halts and the sending are shorter in every run after than in
+any before. At p50 the term town overlaps. The p50 of whole frames shows no change above the noise.
+
+A step that only adds a storey took about 0.9 ms per chunk in one run with timers, and about 6 before.
+A new project still makes the lots and trees of its chunk again.
 
 ### Screens and towers
 
