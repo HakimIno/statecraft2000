@@ -196,6 +196,8 @@ pub fn run(
                 }
             }
             let t2 = Instant::now();
+            // Traffic, wind and video walls move, as in play.
+            renderer.set_clock(i as f32 * FRAME_STEP.as_secs_f32());
             renderer.render(&device, &queue, &target, &camera);
             let data = PanelData::new(review.snapshot(), Some(&live));
             let input = data.input(

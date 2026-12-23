@@ -363,7 +363,7 @@ the start of a live one.
 
 ## Building models
 
-The [catalog](../../apps/client/src/models.rs) reads our 62
+The [catalog](../../apps/client/src/models.rs) reads our 69
 [models](../../assets/README.md#buildings) once at startup
 ([ADR 0031](../adr/0031-own-building-models.md)). They share 23 textures with the
 roads, lawns and trees. Taller buildings are piled up from a ground
@@ -386,8 +386,30 @@ pane, and no two panes have quite the same tone.
 | 30 or more | Stepped highrise | Tower with a helipad, tiled towers | Glass highrise | Garden tower |
 
 Every country also gets the round, twin and tall flats of Horizon Residences,
-two kinds of office, the works, the clinic and the hospital. Shops, halls and the
-few landmark offices are each country's own.
+its flats like piled boxes, five kinds of office, a twisting landmark tower, the
+works, the clinic and the hospital. Shops, halls and the other landmarks are each
+country's own. China also has a shopping centre, a slab with a round opening and a
+lantern tower. A test keeps any one design below 40% of the large workplaces of
+its opening town.
+
+### Video walls
+
+Some offices, malls and towers carry screens
+([ADR 0041](../adr/0041-video-walls-and-unusual-towers.md)).
+[screens](../../apps/client/src/render/screens.rs) plays short clips in a loop on
+them, and thin lines of light run along edges and grooves. A clip follows the
+presentation clock, so it stops while the game is paused. The cell of a
+building decides which clip it shows, also from afar. Up close the picture falls apart into
+its lamps. A broken clip is left out with a warning, and without any clip the
+screens are dark. [Adding a video](../../assets/README.md#video-walls) needs no code.
+
+`--clock SECONDS` moves the ambient motion of a capture ahead:
+
+```sh
+cargo run --release -p client -- --scenario content/scenarios/term_2000.toml --hold 1 --focus 79 101 --zoom 40 --turn 270 --clock 2 --capture captures
+```
+
+### On a street
 
 Several styles of one size mix along a street by cell. The front faces the road
 that the lot [turned to](#scene). A plinth levels the centred mesh over sloping
@@ -494,6 +516,33 @@ machine and settings below but with 270 frames. The runs of each kind agree with
 | Term centre, 256 vehicles | 79 / 129 | 44.48 / 51.31 | 44.66 / 51.23 |
 
 Vehicles cost about 0.2 ms, which is within the noise. Their models take about 4 MiB of GPU memory.
+
+### Screens and towers
+
+On 23 December 2026 one run of `main` at `bd0768a` and one with [video walls and
+new towers](../adr/0041-video-walls-and-unusual-towers.md), on the opening town of
+`term_2000.toml` among others, at 1600 × 900 and `High` on an AMD Radeon Pro 5300M
+with Metal. Since then the clock runs during the profile, so traffic, wind and clips
+move in the second run and stood still in the first.
+
+| View | Draws before / after | Before p50 / p95 (ms) | After p50 / p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Close-up | 190 / 209 | 22.79 / 24.10 | 23.04 / 24.03 |
+| District | 124 / 134 | 26.19 / 34.67 | 23.61 / 27.91 |
+| Border | 30 / 30 | 14.33 / 15.58 | 14.02 / 15.79 |
+| Whole map | 12 / 12 | 14.80 / 16.41 | 15.24 / 16.33 |
+| Town | 302 / 321 | 32.15 / 33.77 | 31.69 / 35.44 |
+| Term centre | 512 / 572 | 31.31 / 36.30 | 32.13 / 35.16 |
+| Term town | 73 / 73 | 25.60 / 34.16 | 28.33 / 30.05 |
+
+With one run each, differences of a few milliseconds are noise. GPU memory rose by
+12 MiB, 8 of them for the packed clips. The near views miss 60 frames per second
+on this GPU, as before.
+
+Three runs each with the clips playing and stopped, in turn, differ by less than 1 ms
+in the border and town views. The first version unpacked frames on the CPU and
+sent them during play. Then p95 rose from 16 to 28 ms at the border and from 33
+to 44 ms in the town, twice out of two, although unpacking took 0.15 ms.
 
 ### Walls and roofs
 

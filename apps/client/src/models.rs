@@ -52,6 +52,12 @@ designs! {
     ChinaShop "china_shop",
     ChinaHall "china_hall",
     ChinaSpire "china_spire",
+    /// A slab with a round opening high up, like a garden's moon gate.
+    ChinaGate "china_gate",
+    /// A lantern of crossed steel tubes round a video skin.
+    ChinaBeacon "china_beacon",
+    /// A shopping centre whose round corner is one video wall.
+    ChinaMall "china_mall",
     // Japan: a tiled house, town houses, a housing slab, stacked signs.
     JapanHouse "japan_house",
     /// A maker's house with panels on its one slope.
@@ -111,6 +117,14 @@ designs! {
     Tower "tower",
     Office "office",
     Bureau "bureau",
+    /// Three lobes of glass that turn as they rise.
+    Helix "helix",
+    /// A crystal of eight tall triangles.
+    Prism "prism",
+    /// Offices behind a video wall in a white frame.
+    Vision "vision",
+    /// Homes like a pile of boxes, each pushed another way.
+    Pixel "pixel",
     /// Brick works with a chimney and silos.
     Factory "factory",
     /// A steel-clad hall with tanks.
@@ -226,8 +240,9 @@ impl Model {
     pub fn use_(self) -> Use {
         use Model::*;
         match self {
-            Office | Bureau | ChinaShop | ChinaHall | ChinaSpire | JapanShop | JapanHall
-            | JapanSpire | KoreaShop | KoreaHall | KoreaSpire | SingaporeShop | SingaporeHall
+            Office | Bureau | Helix | Prism | Vision | ChinaShop | ChinaHall | ChinaSpire
+            | ChinaGate | ChinaBeacon | ChinaMall | JapanShop | JapanHall | JapanSpire
+            | KoreaShop | KoreaHall | KoreaSpire | SingaporeShop | SingaporeHall
             | SingaporeSpire => Use::Work,
             Factory | Plant | Clinic | Hospital => Use::Service,
             _ => Use::Homes,
@@ -262,6 +277,9 @@ pub const ROOF: u8 = 2;
 pub const ACCENT: u8 = 3;
 /// Colours hold a room number and the pane's size over 16 m instead.
 pub const GLASS: u8 = 4;
+/// Shines by itself. In place of red stands what it shows, by halves: a wide
+/// clip, a tall one or running light.
+pub const SCREEN: u8 = 5;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -281,6 +299,15 @@ pub struct ModelVertex {
 /// a wall panel as large as it is high.
 pub const PART_SIZES: [f32; 7] = [0.03, 0.06, 0.12, 0.22, 0.4, 0.8, 1.6];
 
+/// What a distant block stands for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Part {
+    Wall,
+    Roof,
+    /// A video wall.
+    Screen,
+}
+
 /// What gives a distant block its colour.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Coat {
@@ -296,7 +323,7 @@ pub enum Coat {
 pub struct Block {
     pub center: Vec3,
     pub half: Vec3,
-    pub roof: bool,
+    pub part: Part,
     pub coat: Coat,
 }
 
@@ -493,6 +520,9 @@ fn finish(name: &str) -> Result<[u8; 4], String> {
     if name == "glass" {
         return Ok([0, GLASS, 0, 0]);
     }
+    if name == "screen" {
+        return Ok([0, SCREEN, 0, 0]);
+    }
     let (texture, class) = name.split_once('.').unwrap_or((name, ""));
     let layer = MATERIALS.iter().position(|m| *m == texture);
     let class = match class {
@@ -507,8 +537,8 @@ fn finish(name: &str) -> Result<[u8; 4], String> {
 }
 
 /// `far wall 0 wall`, or `far floor 1 wall 0 e9e6db` in a design made in
-/// pieces: whether it is a roof, and its colour.
-fn block_name(name: &str) -> Result<(bool, Coat), String> {
+/// pieces: what it stands for, and its colour.
+fn block_name(name: &str) -> Result<(Part, Coat), String> {
     let mut words = name.rsplit(' ');
     let coat = match words.next().unwrap_or_default() {
         "wall" => Coat::Wall,
@@ -516,7 +546,12 @@ fn block_name(name: &str) -> Result<(bool, Coat), String> {
         "accent" => Coat::Accent,
         hex => Coat::Own(u32::from_str_radix(hex, 16).map_err(|_| format!("no colour: {name:?}"))?),
     };
-    Ok((words.nth(1) == Some("roof"), coat))
+    let part = match words.nth(1) {
+        Some("roof") => Part::Roof,
+        Some("screen") => Part::Screen,
+        _ => Part::Wall,
+    };
+    Ok((part, coat))
 }
 
 /// The mesh a node belongs to: the ground floor or the whole building, a
@@ -597,11 +632,11 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
         for primitive in mesh.primitives() {
             let own = primitive.bounding_box();
             if block.is_some() {
-                let (roof, coat) = block_name(name)?;
+                let (part, coat) = block_name(name)?;
                 meshes[piece].far.push(Block {
                     center: [0, 1, 2].map(|a| (own.min[a] + own.max[a]) * 0.5),
                     half: [0, 1, 2].map(|a| (own.max[a] - own.min[a]) * 0.5),
-                    roof,
+                    part,
                     coat,
                 });
                 continue;
@@ -719,7 +754,8 @@ fn add_primitive(
     }
     let finish = finish(primitive.material().name().unwrap_or_default())?;
     // Room numbers and sizes stay linear. Colours keep more dark steps.
-    let gamma = if finish[1] == GLASS { 1. } else { 1. / 2.2 };
+    let plain = matches!(finish[1], GLASS | SCREEN);
+    let gamma = if plain { 1. } else { 1. / 2.2 };
     let reader = primitive.reader(|buffer| match buffer.source() {
         gltf::buffer::Source::Bin => Some(blob),
         gltf::buffer::Source::Uri(_) => None,
@@ -790,10 +826,16 @@ mod tests {
             let glazed = vertices.any(|v| v.finish[1] == GLASS);
             let bare = matches!(model, Model::KoreaHouse | Model::SingaporeShop);
             assert_eq!(glazed, !bare, "{model:?}");
+            // Whoever shows a clip shows it from afar too. Running light is
+            // too fine for that.
+            let mut vertices = design.meshes.iter().flat_map(|m| &m.vertices);
+            let clip = vertices.any(|v| v.finish[1] == SCREEN && v.color[0] < 200);
+            let wall = design.far(8).any(|b| b.part == Part::Screen);
+            assert_eq!(clip, wall, "{model:?}");
             // The distant blocks stand on the ground, inside the building.
             let floors = 8;
             let height = design.height(floors);
-            assert!((6.0..=65.0).contains(&height), "{model:?} is {height} m");
+            assert!((6.0..=125.0).contains(&height), "{model:?} is {height} m");
             let low = |b: &Block| b.center[1] - b.half[1];
             assert!(design.far(floors).any(|b| low(&b) < 3.), "{model:?} floats");
             let half = design.meshes[0].half;
@@ -893,10 +935,18 @@ mod tests {
 
     #[test]
     fn blocks_name_their_kind_and_colour() {
-        assert_eq!(block_name("far wall 0 wall").unwrap(), (false, Coat::Wall));
-        assert_eq!(block_name("far roof 2 roof").unwrap(), (true, Coat::Roof));
+        assert_eq!(
+            block_name("far wall 0 wall").unwrap(),
+            (Part::Wall, Coat::Wall)
+        );
+        assert_eq!(
+            block_name("far roof 2 roof").unwrap(),
+            (Part::Roof, Coat::Roof)
+        );
+        let screen = block_name("far screen 3 000000").unwrap();
+        assert_eq!(screen, (Part::Screen, Coat::Own(0)));
         let floor = block_name("far floor 1 wall 0 e9e6db").unwrap();
-        assert_eq!(floor, (false, Coat::Own(0xe9e6db)));
+        assert_eq!(floor, (Part::Wall, Coat::Own(0xe9e6db)));
         assert!(block_name("far wall one").is_err());
         assert_eq!(piece_name("base wall 0 ffffff"), Some(0));
         assert_eq!(piece_name("floor 2 wall 0 ffffff"), Some(3));
@@ -919,6 +969,7 @@ mod tests {
         assert_eq!(finish("tiles.roof").unwrap(), [6, ROOF, 0, 0]);
         assert_eq!(finish("ceramic.accent").unwrap(), [15, ACCENT, 0, 0]);
         assert_eq!(finish("glass").unwrap()[1], GLASS);
+        assert_eq!(finish("screen").unwrap()[1], SCREEN);
         assert!(finish("marble").is_err() && finish("brick.floor").is_err());
     }
 }

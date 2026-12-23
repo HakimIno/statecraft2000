@@ -9,12 +9,14 @@ use game_core::{
 };
 use simulation::{Structure, StructureState};
 
-/// The colours of one building, as sRGB numbers.
+/// The colours of one building, as sRGB numbers, and what its screens show.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct Paint {
     pub wall: u32,
     pub roof: u32,
     pub accent: u32,
+    /// Picks the clip of its video walls and the colour of its lights.
+    pub show: u8,
 }
 
 impl Paint {
@@ -179,6 +181,18 @@ static COMPANIES: &[Company] = &[
             whole(Landmark, M::ChinaSpire, CHINA_WALLS),
         ],
     },
+    Company {
+        name: "Jiangwan Plazas",
+        country: Some(Country::China),
+        roofs: GREY_TILES,
+        offers: &[
+            whole(Hall, M::ChinaMall, OFFICE_WALLS),
+            whole(Office, M::Office, OFFICE_WALLS),
+            whole(Office, M::ChinaGate, OFFICE_WALLS),
+            whole(Landmark, M::ChinaGate, OFFICE_WALLS),
+            whole(Landmark, M::ChinaBeacon, OFFICE_WALLS),
+        ],
+    },
     // Japan
     Company {
         name: "Hinoki House",
@@ -339,6 +353,8 @@ static COMPANIES: &[Company] = &[
             whole(Tower, M::Crescent, OFFICE_WALLS),
             whole(Tower, M::TwinTower, OFFICE_WALLS),
             whole(Highrise, M::Tower, OFFICE_WALLS),
+            stack(Tower, M::Pixel, (9, 15), OFFICE_WALLS),
+            stack(Highrise, M::Pixel, (17, 26), OFFICE_WALLS),
         ],
     },
     Company {
@@ -348,6 +364,17 @@ static COMPANIES: &[Company] = &[
         offers: &[
             whole(Office, M::Office, OFFICE_WALLS),
             whole(Office, M::Bureau, OFFICE_WALLS),
+            whole(Office, M::Prism, OFFICE_WALLS),
+        ],
+    },
+    Company {
+        name: "Aurora Towers",
+        country: None,
+        roofs: GREY_TILES,
+        offers: &[
+            whole(Office, M::Vision, OFFICE_WALLS),
+            whole(Office, M::Prism, OFFICE_WALLS),
+            whole(Landmark, M::Helix, OFFICE_WALLS),
         ],
     },
     Company {
@@ -413,6 +440,7 @@ fn build(country: Country, job: Job, cell: Cell) -> Look {
             wall: *choose(offer.walls, pick(2)),
             roof: *choose(company.roofs, pick(3)),
             accent: *choose(ACCENTS, pick(4)),
+            show: pick(5) as u8,
         },
         company: company.name,
     }
@@ -439,11 +467,12 @@ pub fn look(s: &Structure) -> Option<Look> {
             Service::Clinic => Clinic,
             Service::Hospital => Hospital,
         },
-        // Places with few jobs are shops. The largest differ in kind.
+        // Places with few jobs are shops. The largest differ in kind, and those
+        // of the centre, with the most jobs, make the skyline.
         StructureState::Workplace { jobs } => match (jobs, hash(x, z, 3) % 12) {
             (0..=20, _) => Shop,
-            (_, 0) => Landmark,
-            (_, 1..=5) => Hall,
+            (100.., 0..=3) => Landmark,
+            (_, 0..=2) | (100.., 4..=6) => Hall,
             _ => Office,
         },
     };
@@ -467,6 +496,7 @@ pub fn typical(model: Model) -> Look {
             wall: offer.walls[0],
             roof: company.roofs[0],
             accent: ACCENTS[0],
+            show: 0,
         },
         company: company.name,
     }
@@ -475,7 +505,7 @@ pub fn typical(model: Model) -> Look {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::Catalog;
+    use crate::models::{Catalog, Part};
     use std::collections::BTreeSet;
 
     fn town() -> impl Iterator<Item = Cell> {
@@ -537,8 +567,49 @@ mod tests {
                     offer.model
                 );
                 let height = design.height(offer.floors.1);
-                assert!(height <= 100.0, "{:?} is {height} m", offer.model);
+                assert!(height <= 125.0, "{:?} is {height} m", offer.model);
             }
+        }
+    }
+
+    #[test]
+    fn a_centre_mixes_many_shapes_and_shows_every_clip() {
+        let catalog = Catalog::load().unwrap();
+        let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let snapshot = sim.snapshot();
+        let world = snapshot.world_view();
+        let large = |s: &Structure| match s.state {
+            StructureState::Workplace { jobs } => {
+                jobs > 20 && Country::of(s.owner) == Country::China
+            }
+            _ => false,
+        };
+        let places: Vec<_> = (0..game_core::grid::CHUNK_COUNT)
+            .flat_map(|chunk| world.structures_in_chunk(chunk))
+            .filter(large)
+            .collect();
+        let looks: Vec<_> = places.iter().filter_map(look).collect();
+        let shapes: BTreeSet<_> = looks.iter().map(|l| l.model).collect();
+        assert!(shapes.len() >= 9, "{shapes:?}");
+        // No one design makes the skyline.
+        for shape in &shapes {
+            let share = looks.iter().filter(|l| l.model == *shape).count() * 100 / looks.len();
+            assert!(share <= 40, "{shape:?} {share}%");
+        }
+        let walls = |l: &&Look| {
+            let mut far = catalog.design(l.model).far(l.floors);
+            far.any(|b| b.part == Part::Screen)
+        };
+        let lit: Vec<_> = looks.iter().filter(walls).collect();
+        assert!(
+            lit.len() * 10 > looks.len(),
+            "{} of {}",
+            lit.len(),
+            looks.len()
+        );
+        for clips in 2..=8 {
+            let shown: BTreeSet<_> = lit.iter().map(|l| l.paint.show % clips).collect();
+            assert_eq!(shown.len(), clips as usize);
         }
     }
 

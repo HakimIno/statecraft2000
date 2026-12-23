@@ -68,7 +68,7 @@ use winit::{
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile]\n\
+[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock SECONDS] [--panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile]\n\
 ROAD is lane, street, avenue or remove, and POINTS are cells such as 70.5,119:75,126. \
 --order gives the order at the start of a live capture, --draw shows it being drawn.\n\
 Without a development flag the client opens the start screen.";
@@ -155,6 +155,8 @@ struct Options {
     turn: f32,
     tilt: f32,
     capture: Option<PathBuf>,
+    /// Seconds of ambient motion before a capture.
+    clock: f32,
     panel: bool,
     /// The page open in captures with the interface.
     page: Option<ui::Page>,
@@ -186,6 +188,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         turn: 0.0,
         tilt: 0.0,
         capture: None,
+        clock: 0.0,
         panel: false,
         page: None,
         land_value: false,
@@ -279,6 +282,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             }
             "--draw" => options.draw = Some(course(&next("road")?, &next("points")?)?),
             "--no-assets" => options.no_assets = true,
+            "--clock" => options.clock = next("seconds of motion")?.parse()?,
             "--profile" => options.profile = true,
             "--capture" => options.capture = Some(next("capture directory")?.into()),
             "--size" => {
@@ -398,6 +402,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 &dir,
                 options.panel.then(|| ui::Panel::on(options.page)),
                 options.draw,
+                options.clock,
                 options.no_assets,
             )
         }
@@ -492,6 +497,7 @@ fn capture_all(
     dir: &std::path::Path,
     mut panel: Option<ui::Panel>,
     draw: Option<Course>,
+    clock: f32,
     no_assets: bool,
 ) -> Result<(), Box<dyn Error>> {
     // Captures never ease: they draw where the camera is heading.
@@ -512,6 +518,7 @@ fn capture_all(
         Ui::default(),
         Painter::new(&device, render::CAPTURE_FORMAT, &portraits),
     );
+    renderer.set_clock(clock);
     let palette = palette(no_assets);
     std::fs::create_dir_all(dir)?;
     let (w, h) = camera.viewport();

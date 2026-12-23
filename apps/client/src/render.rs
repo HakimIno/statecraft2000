@@ -3,6 +3,7 @@ mod cull;
 mod foliage;
 mod frame;
 mod materials;
+mod screens;
 pub mod timing;
 mod traffic;
 use crate::{
@@ -20,6 +21,7 @@ pub use cull::Kind;
 use cull::{Draw, Shown, Solids};
 pub use frame::Quality;
 use frame::{Frame, LIGHT, SAMPLES};
+use screens::Screens;
 use timing::Timing;
 use traffic::Traffic;
 use wgpu::util::DeviceExt;
@@ -33,6 +35,8 @@ const ROAD: u32 = 64;
 const DECK: u32 = 65;
 /// Boxes that climb along their length.
 const SLOPING: u32 = 17;
+/// A video wall from afar.
+const SCREEN: u32 = 18;
 /// The road lies this far above the ground.
 const ROAD_TOP: f32 = 0.06;
 /// A planned road lies over those that are there.
@@ -167,8 +171,16 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                 paint.wall as f32,
                 paint.roof as f32,
                 paint.accent as f32,
-                1.0,
+                f32::from(paint.show),
             ],
+            // Which clip runs on it.
+            (
+                _,
+                VisualKey::Distant {
+                    face: Face::Screen,
+                    colour,
+                },
+            ) => [colour as f32, 0.0, 0.0, 1.0],
             (_, VisualKey::Distant { colour, .. }) => srgb(colour, 1.0),
             (colour, _) => colour,
         },
@@ -194,6 +206,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                 Face::Work => 6,
                 Face::Plain => 0,
                 Face::Roof => 16,
+                Face::Screen => SCREEN,
             },
             _ => 0,
         } | if matches!(i.key, VisualKey::Person { .. }) {
@@ -474,6 +487,7 @@ pub struct Renderer {
     depth_model: wgpu::RenderPipeline,
     depth_vehicle: wgpu::RenderPipeline,
     materials: wgpu::BindGroup,
+    screens: Screens,
     shadow_solid: wgpu::RenderPipeline,
     shadow_tree: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
@@ -585,7 +599,8 @@ impl Renderer {
         let bind_group = Self::bind(device, &layout, [&globals, &heights, &shapes]);
         let shadows = Shadows::new(device, quality.shadow_size());
         let frame = Frame::new(device, &layout, format, quality);
-        let (surface_layout, materials) = materials::upload(device, queue);
+        let screens = Screens::new(device);
+        let (surface_layout, materials) = materials::upload(device, queue, &screens);
         let depth_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("caster"),
             bind_group_layouts: &[
@@ -753,6 +768,7 @@ impl Renderer {
             models: Models::new(device),
             shadows,
             materials,
+            screens,
             cube: Mesh::new(device, cube()),
             grid: Mesh::new(device, grid()),
             trees: [foliage::tree, foliage::plain_tree, foliage::speck]
@@ -779,7 +795,7 @@ impl Renderer {
         }
     }
 
-    /// Presentation seconds for ambient motion. Captures keep zero.
+    /// Presentation seconds for ambient motion. Captures keep zero unless asked.
     pub fn set_clock(&mut self, seconds: f32) {
         self.clock = seconds;
     }
@@ -811,7 +827,12 @@ impl Renderer {
             + self.traffic.bytes()
             + self.shapes.size()
             + (size_of::<Globals>() + terrain::GRID.len() * size_of::<f32>()) as u64;
-        instances + mesh + self.frame.bytes() + self.shadows.bytes() + materials::BYTES
+        instances
+            + mesh
+            + self.frame.bytes()
+            + self.shadows.bytes()
+            + materials::BYTES
+            + self.screens.bytes()
     }
 
     fn bind(
@@ -1034,6 +1055,7 @@ impl Renderer {
         }
         queue.write_buffer(&self.visible, 0, bytemuck::cast_slice(&self.shown.boxes));
         let mut encoder = device.create_command_encoder(&Default::default());
+        self.screens.play(queue, &mut encoder, self.clock);
         for (i, _) in cascades.iter().enumerate().filter(|(_, c)| c.radius > 0.0) {
             let layer = &self.shadows.layers[i];
             let mut pass = Self::depth_pass(&mut encoder, "shadows", layer, 1.0, &self.timing);

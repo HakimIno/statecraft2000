@@ -58,6 +58,9 @@ SHRUB = Finish("leaves", 0x6F9140)
 SOIL = Finish("smooth", 0x4A382B)
 SOLAR = Finish("solar")
 GLASS = "glass"
+# A surface that shines by itself: see `Model.screen`.
+SCREEN = "screen"
+WIDE, TALL, RIBBON = 0, 1, 2
 # The dark behind every wall. It never shows from afar.
 INSIDE = Finish("smooth", 0x15191C)
 
@@ -462,6 +465,69 @@ class Model:
         for k in range(rows + 1):
             v = v0 + (v1 - v0) * k / rows
             self.bar(f, u0, u1, v - half, v + half, n, n + out * 0.8, bar, ends=False)
+
+    def curtain(self, rings, band, bar=None, share=0.2, rooms=3, sides=None, fin=0.16, every=1, skip=()):
+        """A glass skin between the outlines `[(z, footprint), ...]`, one for each
+        floor from the bottom up. They have equally many corners but may turn,
+        grow and shift, so a tower can twist or lean. `band` covers the lowest
+        `share` of a floor. `bar` stands on every `every`th corner and comes out by
+        `fin`. `sides` limits the skin to some sides, and `skip` leaves the glass
+        of others to something else."""
+        for (z, low), (y, high) in zip(rings, rings[1:]):
+            count = len(low)
+            a = [Vector((*p, z)) for p in low]
+            b = [Vector((*p, y)) for p in high]
+            for i in range(count) if sides is None else sides:
+                j = (i + 1) % count
+                if i % rooms == 0 or sides is not None and i == sides[0]:
+                    room = self.random.randrange(16)
+                if i not in skip:
+                    p, q = a[i].lerp(b[i], share), a[j].lerp(b[j], share)
+                    self.face([a[i], a[j], q, p], band)
+                    # The bays of a room show parts of one window.
+                    k, wide = i % rooms, (q - p).length * rooms
+                    uv = [(k / rooms, 0), ((k + 1) / rooms, 0), ((k + 1) / rooms, 1), (k / rooms, 1)]
+                    pick = (room * 16 + self.random.randrange(16)) / 255
+                    tall = (b[i] - p).length
+                    self.face([p, q, b[j], b[i]], Finish(GLASS), uv, (pick, min(wide / 16, 1), min(tall / 16, 1)))
+                if bar and i % every == 0:
+                    way = ((a[j] - a[i]).normalized() + (a[i] - a[i - 1]).normalized()).normalized()
+                    self.fin(a[i], b[i], way, fin, bar)
+
+    def fin(self, low, high, way, out, finish, wide=0.12):
+        """A slim upright from one point to another on a skin that runs `way`."""
+        finish = small(finish)
+        n, h = way.cross(UP) * out, way * (wide / 2)
+        for p, q in ((-h, -h + n), (-h + n, h + n), (h + n, h)):
+            self.face([low + p, low + q, high + q, high + p], finish)
+
+    def screen(self, corners, uv=((0, 0), (1, 0), (1, 1), (0, 1)), show=WIDE):
+        """A surface that shines by itself. A `WIDE` one shows a clip of 16 by 9
+        and a `TALL` one of 9 by 16, and `uv` tells which part. On a `RIBBON`
+        light runs along v, which counts metres."""
+        self.face(corners, Finish(SCREEN), list(uv), (show / 2, 0, 0))
+
+    def display(self, f, u0, u1, v0, v1, n=0.0, deep=0.35, frame=DARK, rim=0.16):
+        """A flat video wall in a frame. The clip fills it and loses its edges
+        where the shape is another."""
+        w, h = u1 - u0, v1 - v0
+        show, shape = (WIDE, 16 / 9) if w >= h else (TALL, 9 / 16)
+        a, b = min(1, w / h / shape) / 2, min(1, shape * h / w) / 2
+        self.bar(f, u0 - rim, u1 + rim, v0 - rim, v1 + rim, n, n + deep, frame)
+        front = n + deep + 0.03
+        self.screen(
+            [f.at(u0, v0, front), f.at(u1, v0, front), f.at(u1, v1, front), f.at(u0, v1, front)],
+            [(0.5 - a, 0.5 - b), (0.5 + a, 0.5 - b), (0.5 + a, 0.5 + b), (0.5 - a, 0.5 + b)],
+            show,
+        )
+        for a, b, c, d in ((u0 - rim, u1 + rim, v1, v1 + rim), (u0 - rim, u1 + rim, v0 - rim, v0), (u0 - rim, u0, v0, v1), (u1, u1 + rim, v0, v1)):
+            self.bar(f, a, b, c, d, n + deep, n + deep + 0.1, frame)
+        self.shows(f, u0, u1, v0, v1, n + deep)
+
+    def shows(self, f, u0, u1, v0, v1, n):
+        """The block that stands for a screen from afar. `f` faces along an axis."""
+        p, q = f.at(u0, 0, n - 0.3), f.at(u1, 0, n + 0.05)
+        self.far.append(("screen", (p.x + q.x) / 2, (p.y + q.y) / 2, abs(p.x - q.x), abs(p.y - q.y), v0, v1))
 
     def window(self, f, u, v, s, reveal):
         """Frame, glass and trim of one opening. The wall leaves the hole."""
@@ -869,7 +935,7 @@ class Model:
         colours, or the colour of the finish that covers most of them."""
         areas = {}
         for face, finish, *_ in self.faces:
-            if finish.material == GLASS or finish.colour == INSIDE.colour:
+            if finish.material in (GLASS, SCREEN) or finish.colour == INSIDE.colour:
                 continue
             normal = Vector((0, 0, 0))
             ring = [self.points[i] for i in face]
@@ -888,12 +954,12 @@ class Model:
         """The distant blocks as objects, named by what they stand for and how
         they are coloured."""
         out = []
-        paints = {kind: self.paint(kind == "roof") for kind in ("wall", "roof")}
+        paints = {kind: self.paint(kind == "roof") for kind in ("wall", "roof")} | {"screen": "000000"}
         # From afar a small part is a few pixels, and every block counts. A
         # chimney or a spire stays, since it makes the outline.
         size = lambda b: b[3] * b[4] * (b[6] - b[5])
         largest = max(map(size, self.far), default=0)
-        kept = [b for b in self.far if size(b) >= 0.12 * largest]
+        kept = [b for b in self.far if size(b) >= 0.12 * largest or b[0] == "screen"]
         for b in sorted(self.far, key=lambda b: b[6]):
             if b not in kept and b[6] > max(k[6] for k in kept) + 1.5:
                 kept.append(b)
@@ -1074,6 +1140,13 @@ def material(name):
     if name == GLASS:
         shader.inputs["Base Color"].default_value = (0.03, 0.055, 0.07, 1)
         shader.inputs["Roughness"].default_value = 0.08
+        return out
+    if name == SCREEN:
+        # Any picture will do for a preview.
+        place = nodes.new("ShaderNodeUVMap")
+        links.new(place.outputs["UV"], shader.inputs["Emission Color"])
+        shader.inputs["Base Color"].default_value = (0, 0, 0, 1)
+        shader.inputs["Emission Strength"].default_value = 1.0
         return out
     base, _, kind = name.partition(".")
     tint = nodes.new("ShaderNodeVertexColor")

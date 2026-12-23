@@ -5,7 +5,7 @@ use crate::{
     camera::{Camera, Ray, Vec3},
     companies::{self, Look, Paint},
     land::{self, LandCache, Neighbourhood},
-    models::{CATALOG, Catalog, Country, Model, Pose, Use},
+    models::{CATALOG, Catalog, Country, Model, Part, Pose, Use},
     roads::{Hop, Local, Patch, Plot, Shape, Span},
     terrain,
     traffic::{Driven, Slot},
@@ -106,6 +106,8 @@ pub enum Face {
     Plain,
     /// A pitched roof.
     Roof,
+    /// A video wall. The number of its clip stands in place of a colour.
+    Screen,
 }
 
 impl VisualKey {
@@ -638,12 +640,16 @@ pub fn building(
     if !near {
         for block in design.far(look.floors) {
             let face = match look.model.use_() {
-                _ if block.roof => Face::Roof,
+                _ if block.part == Part::Roof => Face::Roof,
+                _ if block.part == Part::Screen => Face::Screen,
                 Use::Homes => Face::Homes,
                 Use::Work => Face::Work,
                 Use::Service => Face::Plain,
             };
-            let colour = look.paint.of(block.coat);
+            let colour = match block.part {
+                Part::Screen => look.paint.show.into(),
+                _ => look.paint.of(block.coat),
+            };
             stand(
                 block.center,
                 block.half,

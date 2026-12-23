@@ -1,4 +1,6 @@
-//! Two filtered arrays shared by every building model.
+//! Two filtered arrays shared by every building model, and the clips on the
+//! video walls.
+use super::screens::Screens;
 use crate::material_maps::{LEVELS, MATERIALS, SIDE};
 use wgpu::{
     util::{DeviceExt, TextureDataOrder},
@@ -9,7 +11,7 @@ const COLOR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/color.bin"));
 const DETAIL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/surface.bin"));
 pub const BYTES: u64 = (COLOR.len() + DETAIL.len()) as u64;
 
-pub fn upload(device: &Device, queue: &Queue) -> (BindGroupLayout, BindGroup) {
+pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLayout, BindGroup) {
     let array = |label, format, bytes: &[u8]| {
         device
             .create_texture_with_data(
@@ -53,6 +55,7 @@ pub fn upload(device: &Device, queue: &Queue) -> (BindGroupLayout, BindGroup) {
         anisotropy_clamp: 8,
         ..Default::default()
     });
+    let [wide, tall] = screens.views();
     let binding = |binding, ty| BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::FRAGMENT,
@@ -70,6 +73,8 @@ pub fn upload(device: &Device, queue: &Queue) -> (BindGroupLayout, BindGroup) {
             binding(0, map),
             binding(1, map),
             binding(2, BindingType::Sampler(SamplerBindingType::Filtering)),
+            binding(3, map),
+            binding(4, map),
         ],
     });
     let group = device.create_bind_group(&BindGroupDescriptor {
@@ -87,6 +92,14 @@ pub fn upload(device: &Device, queue: &Queue) -> (BindGroupLayout, BindGroup) {
             BindGroupEntry {
                 binding: 2,
                 resource: BindingResource::Sampler(&sampler),
+            },
+            BindGroupEntry {
+                binding: 3,
+                resource: BindingResource::TextureView(&wide),
+            },
+            BindGroupEntry {
+                binding: 4,
+                resource: BindingResource::TextureView(&tall),
             },
         ],
     });

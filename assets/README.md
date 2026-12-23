@@ -3,7 +3,7 @@
 ## Buildings
 
 Graphics owns the building models in [runtime/buildings](runtime/buildings/):
-62 GLBs and 23 [materials](runtime/buildings/textures/), all made by our own
+69 GLBs and 23 [materials](runtime/buildings/textures/), all made by our own
 [scripts](../tools/buildings) ([ADR 0031](../docs/adr/0031-own-building-models.md),
 [ADR 0033](../docs/adr/0033-stacked-buildings-and-companies.md),
 [ADR 0035](../docs/adr/0035-open-ground-on-empty-lots.md)).
@@ -13,6 +13,7 @@ The client embeds them. Do not edit them by hand: the next build overwrites them
 | --- | --- |
 | [china.py](../tools/buildings/china.py), [japan.py](../tools/buildings/japan.py), [korea.py](../tools/buildings/korea.py), [singapore.py](../tools/buildings/singapore.py) | Homes, shops, halls and landmarks of each country |
 | [blocks.py](../tools/buildings/blocks.py), [works.py](../tools/buildings/works.py) | Flats, offices, works, clinics and hospitals found everywhere |
+| [skyline.py](../tools/buildings/skyline.py) | Towers of unusual shape and buildings with video walls |
 | [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
 | [homes.py](../tools/buildings/homes.py) | Spare designs that the game does not use |
 
@@ -44,6 +45,37 @@ starts with `ground`, which fills the lot, and has no company: it gets a place i
 person that the client draws. A new texture is a function in [textures.py](../tools/buildings/textures.py)
 with a tile size in `METRES`, and a line in
 [material_maps.rs](../apps/client/src/material_maps.rs) in the same order.
+
+`curtain` lays a glass skin between outlines that may turn or shrink from floor to
+floor. `display` hangs a flat video wall on a front. For a bent one call `screen`
+for each part of it and `shows` for its shape from afar.
+
+## Video walls
+
+Graphics owns the clips in [runtime/screens](runtime/screens/)
+([ADR 0041](../docs/adr/0041-video-walls-and-unusual-towers.md)). Our own six come from
+[build.py](../tools/screens/build.py), in the same environment as the buildings.
+
+To show a video of yours in the city, run from the repository root:
+
+```sh
+tools/buildings/.venv/bin/python tools/screens/build.py --video ad.mp4 my_ad --preview previews
+tools/buildings/.venv/bin/python tools/screens/build.py --video ad.mp4 my_tall_ad --tall --start 3 --seconds 8
+cargo run --release -p client
+```
+
+The first line makes a wide clip of 6 s, the second an upright one from second 3 to
+11. The picture fills the screen and loses what sticks out. The end fades into the
+start, sound is dropped, and 20 s is the limit. To take a clip off the
+screens, delete its `.reel` file and build again. Only use videos that you may show.
+
+```sh
+tools/buildings/.venv/bin/python tools/screens/build.py
+tools/buildings/.venv/bin/python tools/screens/build.py koi dragon --quick --preview previews
+```
+
+These render our own clips, all of them or a few frames of two. To add one, write a
+function and add it to `CLIPS`.
 
 ## Vehicles
 

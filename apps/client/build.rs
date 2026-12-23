@@ -49,6 +49,25 @@ fn chain(out: &mut Vec<u8>, mut data: Vec<[u8; 4]>, color: bool) {
     }
 }
 
+/// A list of every clip for the video walls, so that a new file needs no code.
+fn reels() -> String {
+    let folder = fs::canonicalize("../../assets/runtime/screens").expect("a folder of clips");
+    println!("cargo:rerun-if-changed={}", folder.display());
+    let files = fs::read_dir(&folder).expect("a folder of clips");
+    let mut files: Vec<_> = files
+        .map(|f| f.unwrap().path())
+        .filter(|f| f.extension().is_some_and(|e| e == "reel"))
+        .collect();
+    files.sort();
+    let each = files.iter().map(|f| {
+        println!("cargo:rerun-if-changed={}", f.display());
+        let name = f.file_stem().unwrap().to_str().expect("a plain name");
+        format!("({name:?}, include_bytes!({f:?})),")
+    });
+    let list: String = each.collect();
+    format!("const REELS: &[(&str, &[u8])] = &[{list}];")
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=src/material_maps.rs");
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
@@ -60,4 +79,5 @@ fn main() {
     }
     fs::write(dir.join("color.bin"), color).unwrap();
     fs::write(dir.join("surface.bin"), surface).unwrap();
+    fs::write(dir.join("reels.rs"), reels()).unwrap();
 }

@@ -15,6 +15,9 @@ struct Shape {
 @group(2) @binding(0) var albedo_ao: texture_2d_array<f32>;
 @group(2) @binding(1) var normal_rm: texture_2d_array<f32>;
 @group(2) @binding(2) var material_filter: sampler;
+// The clips on video walls, a layer for each.
+@group(2) @binding(3) var wide_clips: texture_2d_array<f32>;
+@group(2) @binding(4) var tall_clips: texture_2d_array<f32>;
 
 // The low half of `kind` tells what it is, and the high half how far it is
 // turned about the vertical. `half_size` is measured before the turn.
@@ -93,6 +96,8 @@ fn turf_at(p: vec2<f32>) -> vec3<f32> {
 // Boxes that climb along their length, and the roads on a cell and on a piece of
 // a bridge. Match `render.rs`.
 const SLOPING: u32 = 17u;
+// A video wall from afar. Matches `render.rs`.
+const SCREEN: u32 = 18u;
 const ROAD: u32 = 64u;
 const DECK: u32 = 65u;
 
@@ -202,6 +207,43 @@ fn solid_position(v: VertexIn) -> Placed {
     return Placed(q, n);
 }
 
+// Video walls shine by themselves, bright enough for a sunny day.
+const SCREENLIGHT: f32 = 1.75;
+
+// Light that runs along a line of lamps, `run` metres from its start. Each
+// building has a colour of its own.
+fn running(run: f32, show: u32) -> vec3<f32> {
+    var tones = array(vec3(0.10,0.75,1.00), vec3(1.00,0.52,0.10), vec3(1.00,0.12,0.45),
+                      vec3(0.15,0.95,0.55), vec3(0.45,0.30,1.00));
+    let a = tones[show % 5u];
+    let b = tones[(show/5u + show + 1u) % 5u];
+    let wave = 0.5 + 0.5*sin(run*0.16 - g.forward.w*0.9);
+    let pulse = pow(0.5 + 0.5*sin(run*0.42 - g.forward.w*3.1), 6.);
+    return mix(a, b, wave)*(1. + 0.5*wave) + vec3(0.45)*pulse;
+}
+
+// What a video wall shows at a place on its clip, which starts at the top left.
+// `step_u` and `step_v` tell how the place moves from pixel to pixel.
+fn clip_at(uv: vec2<f32>, show: u32, tall: bool, step_u: vec2<f32>, step_v: vec2<f32>) -> vec3<f32> {
+    let size = select(vec2(256.,144.), vec2(144.,256.), tall);
+    // A wall may show a clip several times over, without a seam between them.
+    let at = clamp(fract(uv), 0.5/size, 1. - 0.5/size);
+    var c: vec3<f32>;
+    if tall {
+        c = textureSampleGrad(tall_clips, material_filter, at, show % textureNumLayers(tall_clips), step_u, step_v).rgb;
+    } else {
+        c = textureSampleGrad(wide_clips, material_filter, at, show % textureNumLayers(wide_clips), step_u, step_v).rgb;
+    }
+    // Up close the picture falls apart into its lamps.
+    let wide = max(length(step_u*size), length(step_v*size));
+    let close = 1. - smoothstep(0.16, 0.42, wide);
+    if close > 0. {
+        let lamp = 1. - smoothstep(0.24, 0.52, length(fract(uv*size) - 0.5));
+        c *= mix(1., 0.22 + 1.35*lamp, close);
+    }
+    return c*SCREENLIGHT;
+}
+
 @vertex
 fn vs_caster(v: VertexIn) -> @builtin(position) vec4<f32> {
     return sun_clip(v.center + turned(solid_position(v).pos, angle(v.kind)));
@@ -226,6 +268,19 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     let y = i.local.y + i.size.y;
     var occlusion = mix(1., clamp(0.60 + y*0.13,0.60,1.),select(i.contact,1.,shell));
     var c = i.color.rgb;
+    if i.kind == SCREEN {
+        // The block faces along its axes. Only its walls shine.
+        let side = turned(n, -i.turn);
+        if abs(side.y) > 0.5 { return vec4(air(vec3(0.02),i.world), 1.); }
+        let along = abs(side.x) > 0.5;
+        let half = select(i.size.x, i.size.z, along);
+        let u = select(i.local.x*sign(side.z), -i.local.z*sign(side.x), along);
+        let uv = vec2(u/half, -i.local.y/i.size.y)*0.5 + 0.5;
+        // Seen from afar its slant hardly matters.
+        let pixel = scale_at(i.world)*0.5;
+        return vec4(air(clip_at(uv, u32(i.color.r + 0.5), i.size.y > half, vec2(pixel/half, 0.),
+                                vec2(0., pixel/i.size.y)), i.world), 1.);
+    }
     if i.kind == 16u { occlusion = 1.; }
     if shell {
         let seed = i.contact;
@@ -268,13 +323,13 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
 // colour, how open it is to the sky, a texture layer and a surface class.
 // Instances hold the centre of the bounds, their turn in the high half of
 // `kind`, the floors below in `contact`, and the colours of walls, roof and
-// accents as 24-bit numbers in `color`.
+// accents as 24-bit numbers in `color`, with the number of a clip.
 struct ModelIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec4<f32>,
     @location(7) shade: vec4<f32>, // gamma-encoded rgb, openness
     @location(8) uv: vec2<f32>,
-    @location(9) finish: vec4<u32>, // layer, class: 0 plain, 1 wall, 2 roof, 3 accent, 4 glass
+    @location(9) finish: vec4<u32>, // layer, class: 0 plain, 1 wall, 2 roof, 3 accent, 4 glass, 5 screen
     @location(2) center: vec3<f32>,
     @location(3) contact: f32,
     @location(4) half_size: vec3<f32>,
@@ -287,7 +342,7 @@ struct ModelOut {
     @location(0) normal: vec3<f32>,
     @location(1) @interpolate(flat) tint: vec4<f32>, // what the builder paints it
     @location(2) world: vec3<f32>,
-    @location(3) shade: vec4<f32>, // linear rgb, or a glass pane's room and size
+    @location(3) shade: vec4<f32>, // linear rgb, or a glass pane's room and size, or what a screen shows
     @location(4) @interpolate(flat) seed: f32,
     @location(5) height: f32,
     @location(6) uv: vec2<f32>,
@@ -303,8 +358,8 @@ fn vs_model_caster(v: ModelIn) -> @builtin(position) vec4<f32> {
 fn vs_model(v: ModelIn) -> ModelOut {
     let by = angle(v.kind);
     let world = v.center + turned(v.position, by);
-    let glass = v.finish.y == 4u;
-    let shade = select(pow(v.shade.rgb, vec3(2.2)), v.shade.rgb, glass);
+    // Glass and screens hold numbers in place of a colour.
+    let shade = select(pow(v.shade.rgb, vec3(2.2)), v.shade.rgb, v.finish.y >= 4u);
     var tint = vec4(1.);
     if missing(v.color) {
         tint = v.color;
@@ -312,6 +367,8 @@ fn vs_model(v: ModelIn) -> ModelOut {
         let c = u32(v.color[v.finish.y - 1u]);
         let bytes = vec3(f32(c >> 16u), f32((c >> 8u) & 255u), f32(c & 255u));
         tint = vec4(pow(bytes/255., vec3(2.2)), 1.);
+    } else if v.finish.y == 5u {
+        tint.a = v.color.w;
     }
     // Two floors of the same make have other rooms behind their windows.
     let seed = fract(hash(v.center.xz) + v.contact*0.618);
@@ -418,7 +475,19 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
     let detail = textureSampleBias(normal_rm,material_filter,uv,layer,-0.5);
     let geometric = normalize(i.normal)*select(-1.,1.,front);
     let relief = bumped(geometric,i.world,i.uv,detail.rg*2.-1.);
+    let step_u = dpdx(i.uv);
+    let step_v = dpdy(i.uv);
     if missing(i.tint) { return i.tint; }
+    if i.finish.y == 5u {
+        let show = u32(i.tint.a + 0.5);
+        // Halves: a wide clip, a tall one, running light.
+        let what = u32(i.shade.r*2. + 0.5);
+        // The dark front still catches a little of the sky.
+        var c = ambient(geometric)*0.03;
+        if what == 2u { c += running(1. - i.uv.y, show); }
+        else { c += clip_at(i.uv, show, what == 1u, step_u, step_v); }
+        return vec4(air(c,i.world),1.);
+    }
     let vis = visibility(i.world,geometric);
     let open = i.shade.a*mix(0.72,1.,smoothstep(0.,1.8,i.height));
     if i.finish.y == 4u {

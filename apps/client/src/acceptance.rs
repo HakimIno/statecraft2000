@@ -101,7 +101,9 @@ fn first_playable_scenario_through_the_client() {
         .unwrap();
     let mut centre = crate::focus_point(workplace.cell);
     centre[1] += 3.0;
-    let street = Camera::new(centre, 60.0, 1600, 900);
+    // A tower hides it from the south-east, so look from the other side.
+    let mut street = Camera::new(centre, 60.0, 1600, 900);
+    street.orbit(std::f32::consts::PI, 0.0);
     let mut land = LandCache::default();
     let view = ViewParams::from_camera(&street);
     let local = scene::build(&start, &mut land, &view, None);
