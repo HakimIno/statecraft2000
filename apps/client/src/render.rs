@@ -59,12 +59,13 @@ struct Globals {
     sun: [f32; 4],
     /// Ambient sky, and metres per pixel for each metre from the eye.
     sky: [f32; 4],
+    /// Light from the ground, and seconds for wind and water.
     ground: [f32; 4],
     focus: [f32; 4],
     /// Eye position and haze distance.
     eye: [f32; 4],
     /// Scaled view axes for rebuilding rays, the focus's clip-space x,
-    /// the view distance and the animation clock in seconds.
+    /// the view distance and the seconds of people and traffic.
     right: [f32; 4],
     up: [f32; 4],
     forward: [f32; 4],
@@ -488,6 +489,7 @@ pub struct Renderer {
     room: usize,
     /// Seconds of presentation time for ambient animation. Never gameplay.
     clock: f32,
+    weather: f32,
 }
 
 impl Renderer {
@@ -503,6 +505,7 @@ impl Renderer {
                 concat!(
                     include_str!("render/globals.wgsl"),
                     include_str!("render/light.wgsl"),
+                    include_str!("render/water.wgsl"),
                     include_str!("boxes.wgsl")
                 )
                 .into(),
@@ -514,9 +517,14 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let waters: Vec<[f32; 4]> = terrain::GRID
+            .iter()
+            .zip(terrain::WAYS.iter())
+            .map(|(&[ground, water], &[x, z])| [ground, water, x, z])
+            .collect();
         let heights = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("ground and water"),
-            contents: bytemuck::cast_slice(terrain::GRID.as_slice()),
+            contents: bytemuck::cast_slice(&waters),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -749,12 +757,14 @@ impl Renderer {
             visible: Self::instance_buffer(device, capacity),
             room: capacity,
             clock: 0.0,
+            weather: 0.0,
         }
     }
 
-    /// Presentation seconds for ambient motion. Captures keep zero.
-    pub fn set_clock(&mut self, seconds: f32) {
-        self.clock = seconds;
+    /// Presentation seconds: of people and traffic, which stop with the game,
+    /// and of wind and water, which never do.
+    pub fn set_clocks(&mut self, town: f32, weather: f32) {
+        (self.clock, self.weather) = (town, weather);
     }
 
     /// Of the last frame.
@@ -977,7 +987,7 @@ impl Renderer {
             view_proj: camera.view_proj(),
             sun: [sun[0], sun[1], sun[2], 2.15],
             sky: [0.52, 0.62, 0.78, camera.pixel_angle()],
-            ground: [0.40, 0.365, 0.31, 0.0],
+            ground: [0.40, 0.365, 0.31, self.weather],
             focus: [focus[0], focus[1], focus[2], camera.half_height()],
             eye: [
                 view.eye[0],

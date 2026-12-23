@@ -22,6 +22,7 @@ cargo run -p client -- --permit-fee 1 2000 --hold 60,100,141
 cargo run -p client -- --permit-fee 1 2000 --capture captures
 cargo run -p client -- --hold 141 --focus 500 500 --zoom 450 --capture border
 cargo run --release -p client -- --live --hold 300 --focus 80 89 --zoom 14 --tilt -6 --turn 20 --capture street
+cargo run --release -p client -- --hold 1 --focus 30 95 --zoom 60 --clock 20,20.5,21 --capture beach
 cargo run -p client -- --permit-fee 1 2000 --live --hold 30,100,141 --capture governor --panel --size 1600x1500
 ```
 
@@ -38,7 +39,8 @@ sets half the view height at the focus in metres (28 by default for review,
 the opening view and `--tilt DEG` lowers it toward the horizon when negative. `--size WxH` sets the capture size (default 1600x900). With `--live`, captures pace the session in
 50 ms frames to each held tick. `--panel` draws the interface into them,
 and `--page NAME` opens one of its pages. Captures are written as `tick-NNNN.png`, one
-for each held tick, with the same camera, selection and lighting.
+for each held tick, with the same camera, selection and lighting. `--clock S1,S2,..` sets
+the seconds of [motion](#ambient-life). Several write `tick-NNNN-MMM.png`, one for each.
 
 | Concern | Rule |
 | --- | --- |
@@ -178,7 +180,7 @@ one rectangle of a shared 40 × 40 cell mesh. A chunk with water adds one sheet
 at the water's level, which the ground hides where it is higher. What lies deep under
 water is not drawn as land. The [shader](../../apps/client/src/boxes.wgsl) tints land by
 nation, lays sand by the water, bare rock where it is steep and snow on the peaks. It
-colours water by its depth, and draws open sea outside the map. Surf breaks only at sea level.
+draws open sea outside the map.
 Colours have no authority. Only the snapshot decides whether the player can build, and
 the inspector says when a lot is water or too steep.
 
@@ -232,7 +234,7 @@ follow the scale at each fragment.
 | Shadows | Three squares around the view, each coarser and wider | [shadows.rs](../../apps/client/src/shadows.rs) |
 | Depth | What lies in front, at 4× MSAA, with leaves cut out | [frame.rs](../../apps/client/src/render/frame.rs) |
 | Openness | How much sky each point sees among its neighbours | [occlusion.wgsl](../../apps/client/src/render/occlusion.wgsl) |
-| Scene | Light and colour in high range | [boxes.wgsl](../../apps/client/src/boxes.wgsl), [light.wgsl](../../apps/client/src/render/light.wgsl) |
+| Scene | Light and colour in high range | [boxes.wgsl](../../apps/client/src/boxes.wgsl), [light.wgsl](../../apps/client/src/render/light.wgsl), [water.wgsl](../../apps/client/src/render/water.wgsl) |
 | Picture | Edges resolved, glow, exposure, film curve, sharpening | [post.wgsl](../../apps/client/src/render/post.wgsl) |
 
 [Culling](../../apps/client/src/render/cull.rs) picks instances for the eye and for each shadow
@@ -260,15 +262,28 @@ vehicle from its stream and place, and the
 [renderer](../../apps/client/src/render/traffic.rs) puts those in view on the road for
 each frame. The shader does the same for walkers and swings their arms and legs.
 
-Trees sway and the river flows. A presentation clock
-drives the motion. It runs on the start screen and in unpaused play, stops on
-pause and is zero in captures. None of this is simulated.
+Two presentation clocks drive the motion. People and traffic stop on pause. Trees,
+clouds and water never do. Captures hold both at zero, or take a picture at each
+second that `--clock` lists. None of this is simulated.
 
 An active project at near detail draws a foundation, floor slabs,
 columns, a core and scaffold. Built floors come from the view tick and the
 project's start and finish ticks. The size of its crew gives the planned height:
 two, five or twelve floors, with a crane above two. Only `StructureState::Completed` draws the
 finished block. Every structure stays inside its 16 × 16 m lot, which turns with its road.
+
+### Water
+
+One [shader](../../apps/client/src/render/water.wgsl) draws the sea, rivers and lakes, inside the map and
+outside. A slow swell moves the sheet itself. On it run thirteen lengths of wave, from
+280 m to under a metre, each at the speed that it has in deep water. Waves smaller than
+a pixel only roughen the reflection. Whitecaps follow the gusts. By the coast lines of surf
+roll in, break and wash up the sand. Shallow water shows its bed and threads of light.
+
+[Terrain](../../apps/client/src/terrain.rs) works out a way for each point of the relief: up the beach by
+the open sea, and downstream in a river. The current follows the banks, and runs faster
+and whiter where it falls. A coast without open water in front has no surf. Lakes have only
+ripples and breaths of wind. The simulation knows nothing of waves or currents.
 
 ## Scenarios
 
@@ -416,7 +431,7 @@ cargo run --release -p client -- --permit-fee 1 2000 --profile [--no-assets] [--
 ```
 
 The profile renders offscreen with the interface and its longest page at 60 frames per second, so it
-covers 200 ticks in seven views. Two show the drawn town of `term_2000.toml`. It times the host step (played and baseline
+covers 200 ticks in eight views. Three show nation 1 of `term_2000.toml`: its town twice, and its coast. It times the host step (played and baseline
 sessions), scene rebuild and render with the interface, waiting for the GPU each
 frame. It measures the small policy fixture, not the loaded
 [headless benchmark](../PHASE_6_5.md).

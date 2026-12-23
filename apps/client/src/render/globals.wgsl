@@ -14,12 +14,12 @@ struct Globals {
     view_proj: mat4x4<f32>,
     sun: vec4<f32>,     // xyz toward the sun, w intensity
     sky: vec4<f32>,     // w metres per pixel per metre from the eye
-    ground: vec4<f32>,
+    ground: vec4<f32>,  // w seconds for wind and water, which never pause
     focus: vec4<f32>,   // xyz camera focus, w half height
     eye: vec4<f32>,     // xyz eye, w haze distance
     right: vec4<f32>,   // xyz right * tan, w clip-space x of the focus
     up: vec4<f32>,      // xyz up * tan, w view distance
-    forward: vec4<f32>, // xyz forward, w seconds for ambient motion
+    forward: vec4<f32>, // xyz forward, w seconds for people and traffic
     cascades: array<Cascade, CASCADES>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;

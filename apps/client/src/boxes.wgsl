@@ -1,8 +1,9 @@
 // Everything that stands or lies in the scene. The globals and the light come
-// from `render/globals.wgsl` and `render/light.wgsl`, joined in front of this.
-// The ground at each corner of a cell, and the level of water there. Matches
-// `terrain::GRID`.
-@group(0) @binding(1) var<storage, read> heights: array<vec2<f32>>;
+// from `render/globals.wgsl` and `render/light.wgsl`, and the water from
+// `render/water.wgsl`, joined in front of this.
+// The ground at each corner of a cell, the level of water there and which way
+// it moves. Matches `terrain::GRID` and `terrain::WAYS`.
+@group(0) @binding(1) var<storage, read> heights: array<vec4<f32>>;
 // One shape of the road surface. Matches `Shape` in `roads/surface.rs`, which
 // tells what the numbers mean.
 struct Shape {
@@ -541,8 +542,8 @@ fn tree_vertex(v: ModelIn) -> TreeOut {
     let p = v.position;
     // A light breeze bends the crown, never the foot of the trunk, and stirs
     // the twigs.
-    let sway = sin(g.forward.w * 1.1 + seed * 6.2832) * 0.035 * max(p.y + 0.3, 0.) * v.half_size.y;
-    let stir = select(0., 0.035*sin(g.forward.w*2.7 + p.x*9. + p.z*13. + seed*40.), v.finish.x == TWIG);
+    let sway = sin(g.ground.w * 1.1 + seed * 6.2832) * 0.035 * max(p.y + 0.3, 0.) * v.half_size.y;
+    let stir = select(0., 0.035*sin(g.ground.w*2.7 + p.x*9. + p.z*13. + seed*40.), v.finish.x == TWIG);
     let xz = v.center.xz + rot * (p.xz * v.half_size.xz) + vec2(sway + stir, sway * 0.4);
     let n = rot * v.normal.xz;
     let world = vec3(xz.x, v.center.y + p.y * v.half_size.y + stir, xz.y);
@@ -708,7 +709,7 @@ fn fs_person(i: PersonOut) -> @location(0) vec4<f32> {
     return vec4(air(i.color*light(n, i.world), i.world), 1.);
 }
 
-fn levels(cell: vec2<i32>) -> vec2<f32> {
+fn levels(cell: vec2<i32>) -> vec4<f32> {
     let q = clamp(cell, vec2(0), vec2(1000));
     return heights[q.y * 1001 + q.x];
 }
@@ -717,7 +718,8 @@ fn elevation(cell: vec2<i32>) -> f32 { return levels(cell).x; }
 
 const WATER: u32 = 3u;
 
-// Land and water carry in `local.x` how far they lie above the other.
+// Land and water carry in `local.x` how far they lie above the other, and then
+// the way of the water. Water has its level in `normal.x`.
 // Each merged rectangle covers at most one chunk, and a turned one is cut out of
 // the cells that it touches. Use the same world grid on either side of a chunk
 // seam. Extra vertices collapse onto the far edge.
@@ -733,15 +735,17 @@ fn vs_ground(v: VertexIn) -> VertexOut {
     let level = levels(p);
     let kind = v.kind & 0xffffu;
     if kind == WATER {
-        let pos = vec3(cell.x*16., level.y + v.center.y + v.half_size.y, cell.y*16.);
-        return vertex(v, pos, vec3(0.,1.,0.), vec3(level.y - level.x, 0., 0.));
+        let at = cell*16.;
+        let pos = vec3(at.x, level.y + swell(at, level.y) + v.center.y + v.half_size.y, at.y);
+        return vertex(v, pos, vec3(level.y, 1., 0.), vec3(level.y - level.x, level.zw));
     }
-    let h = level.x;
+    // Nobody sees the bottom of deep water, but for its rim from outside the map.
+    let h = max(level.x, level.y - 1.);
     let dx = elevation(p-vec2(1,0)) - elevation(p+vec2(1,0));
     let dz = elevation(p-vec2(0,1)) - elevation(p+vec2(0,1));
     let pos = vec3(cell.x*16., h + v.center.y + v.half_size.y, cell.y*16.);
     let n = vec3(dx,32.,dz);
-    if kind == 1u || kind == 2u { return vertex(v, pos, n, vec3(level.x - level.y, 0., 0.)); }
+    if kind == 1u || kind == 2u { return vertex(v, pos, n, vec3(level.x - level.y, level.zw)); }
     return vertex(v,pos,n,turned(pos - v.center, -by));
 }
 
@@ -803,6 +807,13 @@ fn landscape(i: VertexOut) -> vec3<f32> {
     c *= tint;
     c = mix(c, vec3(0.24,0.32,0.34), alpine * strategic * 0.21);
     if i.kind == 2u { c *= vec3(0.87,0.97,0.94); }
+    if above < 0.95 && i.world.y < 1.2 {
+        let wash = swash(p, above, i.local.yz, scale);
+        let ray = reflect(-eye_direction(i.world), n);
+        let mirror = clear_sky(normalize(vec3(ray.x, max(ray.y, 0.05), ray.z)));
+        c = mix(c, c*0.68 + mirror*0.075, wash.x);
+        c = mix(c, vec3(0.84,0.88,0.88)*light(n, i.world), 0.92*wash.y);
+    }
     return c;
 }
 
@@ -975,6 +986,9 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
     let ground = i.kind == 7u || i.kind == 14u;
     if (i.kind == 0u || ground) && any(abs(i.local.xz) > i.size.xz) { discard; }
     if missing(i.color) { return i.color; }
+    if (i.kind == 1u || i.kind == 2u) && i.local.x < -5. {
+        return vec4(air(sea(Water(i.world, OFFSHORE, i.world.y, vec2(0.)), 1.), i.world), 1.);
+    }
     if i.kind == 1u || i.kind == 2u {
         return vec4(air(landscape(i),i.world),1.);
     }
@@ -982,7 +996,8 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
         // It lies open, and must match the sea outside the map.
         open_sky = 1.;
         let vis = visibility(i.world, vec3(0.,1.,0.));
-        return vec4(air(sea(i.world, sounding(i.world.xz, i.local.x), vis), i.world), 1.);
+        let water = Water(i.world, i.local.x, i.normal.x, i.local.yz);
+        return vec4(air(sea(water, vis), i.world), 1.);
     }
     if ground { return lot(i); }
     if i.kind == 64u { return road(i); }

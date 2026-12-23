@@ -65,7 +65,7 @@ use winit::{
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile]\n\
+[--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile]\n\
 Without a development flag the client opens the start screen.";
 const HOME_HALF_HEIGHT: f32 = 28.0;
 /// The dense riverside town, for review and the client profile.
@@ -121,6 +121,8 @@ struct Options {
     turn: f32,
     tilt: f32,
     capture: Option<PathBuf>,
+    /// Seconds of ambient motion that captures show, one picture for each.
+    clocks: Vec<f32>,
     panel: bool,
     /// The page open in captures with the interface.
     page: Option<ui::Page>,
@@ -148,6 +150,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         turn: 0.0,
         tilt: 0.0,
         capture: None,
+        clocks: vec![0.0],
         panel: false,
         page: None,
         land_value: false,
@@ -236,6 +239,12 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             "--no-assets" => options.no_assets = true,
             "--profile" => options.profile = true,
             "--capture" => options.capture = Some(next("capture directory")?.into()),
+            "--clock" => {
+                options.clocks = next("seconds of motion")?
+                    .split(',')
+                    .map(str::parse)
+                    .collect::<Result<_, _>>()?;
+            }
             "--size" => {
                 let text = next("size")?;
                 let (w, h) = text.split_once('x').ok_or("size must be WxH")?;
@@ -331,9 +340,12 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some(dir) => capture_all(
             review,
             live,
-            &options.holds,
             camera,
-            &dir,
+            &Shots {
+                dir: &dir,
+                holds: &options.holds,
+                clocks: &options.clocks,
+            },
             options.panel.then(|| ui::Panel::on(options.page)),
             options.no_assets,
         ),
@@ -416,15 +428,21 @@ fn capture_start(
     Ok(())
 }
 
+/// Which pictures a capture takes, and where it puts them.
+struct Shots<'a> {
+    dir: &'a std::path::Path,
+    holds: &'a [u64],
+    clocks: &'a [f32],
+}
+
 /// Same camera, selection, lighting and scale for every capture.
 /// A live session is paced in 50 ms frames to each held tick. With a panel
 /// the interface is drawn too.
 fn capture_all(
     mut review: Review,
     mut live: Option<Live>,
-    holds: &[u64],
     mut camera: Camera,
-    dir: &std::path::Path,
+    shots: &Shots<'_>,
     mut panel: Option<ui::Panel>,
     no_assets: bool,
 ) -> Result<(), Box<dyn Error>> {
@@ -447,9 +465,9 @@ fn capture_all(
         Painter::new(&device, render::CAPTURE_FORMAT, &portraits),
     );
     let palette = palette(no_assets);
-    std::fs::create_dir_all(dir)?;
+    std::fs::create_dir_all(shots.dir)?;
     let (w, h) = camera.viewport();
-    let mut holds = holds.to_vec();
+    let mut holds = shots.holds.to_vec();
     holds.sort_unstable();
     holds.dedup();
     // Held snapshot index in review mode, or the tick to pace to in live mode.
@@ -489,17 +507,26 @@ fn capture_all(
             None,
             &overlay_data,
         );
-        let pixels = render::capture(&device, &queue, &mut renderer, &camera, |target| {
-            if let Some(panel) = &mut panel {
-                ui.still([w, h], CAPTURE_PIXELS_PER_POINT, |ui| {
-                    panel.show(ui, &input)
-                });
-                painter.paint(&device, &queue, target, &mut ui);
-            }
-        })?;
-        let path = dir.join(format!("tick-{:04}.png", review.snapshot().tick().get()));
-        std::fs::write(&path, png::encode_rgba(w, h, &pixels))?;
-        println!("{}", path.display());
+        for (moment, &seconds) in shots.clocks.iter().enumerate() {
+            renderer.set_clocks(seconds, seconds);
+            let pixels = render::capture(&device, &queue, &mut renderer, &camera, |target| {
+                if let Some(panel) = &mut panel {
+                    ui.still([w, h], CAPTURE_PIXELS_PER_POINT, |ui| {
+                        panel.show(ui, &input)
+                    });
+                    painter.paint(&device, &queue, target, &mut ui);
+                }
+            })?;
+            let tick = review.snapshot().tick().get();
+            let moment = if shots.clocks.len() > 1 {
+                format!("-{moment:03}")
+            } else {
+                String::new()
+            };
+            let path = shots.dir.join(format!("tick-{tick:04}{moment}.png"));
+            std::fs::write(&path, png::encode_rgba(w, h, &pixels))?;
+            println!("{}", path.display());
+        }
         if let Some(text) = review.describe() {
             println!("  {text}");
         }
@@ -743,9 +770,12 @@ struct App {
     /// Edge scrolling needs the pointer over a focused window.
     pointer_inside: bool,
     focused: bool,
-    /// Presentation seconds for ambient motion, and the wall time it last
-    /// advanced. It runs on the start screen and in unpaused play.
+    /// Presentation seconds of people and traffic. They run on the start
+    /// screen and in unpaused play.
     clock: f32,
+    /// Those of wind and water, which run whenever a frame is drawn, and the
+    /// wall time that both last advanced.
+    weather: f32,
     last_clock: Option<Instant>,
 }
 
@@ -780,16 +810,20 @@ impl App {
             pointer_inside: false,
             focused: true,
             clock: 0.0,
+            weather: 0.0,
             last_clock: None,
         }
     }
 
-    /// Traffic and wind move on the start screen and in unpaused play.
+    /// Whether anything in the picture moves by itself. A review of held
+    /// snapshots stays still.
     fn ambient(&self) -> bool {
-        match &self.live {
-            Some(live) => !live.paused(),
-            None => self.menu.is_some(),
-        }
+        self.live.is_some() || self.menu.is_some()
+    }
+
+    /// Traffic and people stop with the game. Wind and water go on.
+    fn bustling(&self) -> bool {
+        self.live.as_ref().is_none_or(|live| !live.paused())
     }
 
     fn advance_clock(&mut self) {
@@ -798,13 +832,16 @@ impl App {
             let seconds = self
                 .last_clock
                 .map_or(0.0, |t| (now - t).as_secs_f32().min(0.1));
-            self.clock = (self.clock + seconds) % 3600.0;
+            self.weather = (self.weather + seconds) % 3600.0;
+            if self.bustling() {
+                self.clock = (self.clock + seconds) % 3600.0;
+            }
             self.last_clock = Some(now);
         } else {
             self.last_clock = None;
         }
         if let Some(gfx) = &mut self.gfx {
-            gfx.renderer.set_clock(self.clock);
+            gfx.renderer.set_clocks(self.clock, self.weather);
         }
     }
 
