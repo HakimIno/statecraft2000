@@ -85,7 +85,11 @@ fn storeys(site: &Site, form: Form, skin_storey: f32, h: u32) -> u8 {
     };
     let wanted = match form {
         Form::Crystal | Form::Taper | Form::Twins | Form::Lattice => wanted + 4.0,
-        Form::Twist => wanted + 8.0,
+        Form::Twist | Form::Beacon | Form::Pagoda | Form::Skydeck => wanted + 8.0,
+        Form::Sail | Form::Waist | Form::Portal => wanted + 6.0,
+        // A globe on a base of shops, or two high on a mast.
+        Form::Orb => [4.0, 24.0][usize::from(busy > 900.0 && spread > 0.4)],
+        Form::Capsule => wanted.clamp(6.0, 14.0),
         Form::Mall => 4.0 + 2.0 * spread,
         Form::Court => wanted * 0.6,
         _ => wanted,
@@ -99,7 +103,11 @@ fn storeys(site: &Site, form: Form, skin_storey: f32, h: u32) -> u8 {
     };
     let side = 0.65 * shaft[0].min(shaft[1]) + 0.35 * shaft[0].max(shaft[1]).min(32.0);
     // A landmark may be a slimmer one.
-    let slim = if form == Form::Twist { 6.0 } else { 4.0 } + 2.0 * (h >> 8 & 255) as f32 / 255.0;
+    let landmark = matches!(
+        form,
+        Form::Twist | Form::Beacon | Form::Pagoda | Form::Waist | Form::Sail | Form::Orb
+    );
+    let slim = if landmark { 6.0 } else { 4.0 } + 2.0 * (h >> 8 & 255) as f32 / 255.0;
     let most = (side * slim).min(112.0) / skin_storey;
     let floors = wanted.min(most).max(3.0);
     let off = |s: &&u8| (f32::from(**s) - floors).abs();
@@ -116,6 +124,32 @@ fn colours(scheme: &Scheme, h: u32) -> Paint {
         roof: *one(scheme.glass, h >> 8),
         accent: *one(scheme.trims, h >> 16),
         show: (h >> 24) as u8,
+    }
+}
+
+/// One of the buildings that an offer can lead to, on a site of a size that
+/// suits it. For pictures of every form.
+pub fn sample(country: Country, offer: &Offer, k: usize) -> Choice {
+    let scheme = offer.schemes[k % offer.schemes.len()];
+    let [w, d] = offer.form.least();
+    let large = [(w + 9).clamp(21, 45), (d + 7).clamp(21, 28)];
+    let slim = offer.form == Form::Pencil;
+    let h = hash(offer.form as u32, k as u32, 77 + country as u32);
+    Choice {
+        blueprint: Blueprint {
+            country,
+            form: offer.form,
+            skin: scheme.skin,
+            stuff: scheme.stuff,
+            size: if k == 0 && !slim { large } else { [w, d] },
+            floors: match (offer.form.homes(), offer.from > 0) {
+                (true, _) => [18, 11][k % 2],
+                (_, true) => [21, 18][k % 2],
+                _ => [14, 8][k % 2],
+            },
+            version: (k % 2) as u8,
+        },
+        paint: colours(scheme, h),
     }
 }
 
@@ -312,6 +346,22 @@ mod tests {
         assert!(held > 500 && estates > 100, "{held} {estates}");
         assert!(alike * 40 < held, "{alike} of {held} neighbours look alike");
         assert!(forms.len() >= 30, "{forms:?}");
+    }
+
+    #[test]
+    fn towns_have_buildings_that_are_one_screen() {
+        let mut found = std::collections::BTreeMap::new();
+        for choice in town().iter().flat_map(|sites| all(sites)) {
+            let b = choice.blueprint;
+            let screen = matches!(b.form, Form::Beacon | Form::Orb);
+            *found.entry(b.country).or_insert(0) += u32::from(screen);
+        }
+        assert!(
+            found.len() == 4 && found.values().all(|n| *n > 0),
+            "{found:?}"
+        );
+        // They stay landmarks.
+        assert!(found.values().all(|n| *n <= 20), "{found:?}");
     }
 
     #[test]

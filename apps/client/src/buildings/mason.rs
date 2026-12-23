@@ -19,6 +19,8 @@ pub const FACADE: u8 = 6;
 pub const LAMP: u8 = 7;
 /// Marks a facade in the accent colour, beside its skin.
 pub const SECOND: u8 = 16;
+/// Marks a screen that is a whole wall, in the place of a skin.
+pub const WHOLE: u8 = 1;
 
 /// A material: its texture, how many metres one repeat covers, and its colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,6 +58,13 @@ impl Cover {
     pub const GRASS: Self = Self::of(17, 5.0);
     pub const PAINTED: Self = Self::of(20, 3.0);
     pub const PANEL: Self = Self::of(21, 3.0);
+    pub const TILES: Self = Self::of(6, 2.4);
+    pub const SEAM: Self = Self::of(8, 2.0);
+    pub const FELT: Self = Self::of(22, 4.0);
+    pub const GRANITE: Self = Self::of(27, 3.2);
+    pub const TRAVERTINE: Self = Self::of(28, 3.2);
+    pub const GLAZED: Self = Self::of(29, 1.6);
+    pub const RIBBED: Self = Self::of(30, 2.4);
 
     pub const fn colour(self, rgb: u32) -> Self {
         let shade = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
@@ -168,6 +177,12 @@ fn runs(o: &[Point]) -> Vec<Run> {
     starts.iter().zip(ends).map(run).collect()
 }
 
+/// How far the tallest side goes up between two rings.
+fn rise(low: &[Vec3], high: &[Vec3]) -> f32 {
+    let rise = high.iter().zip(low).map(|(h, l)| h[1] - l[1]);
+    rise.fold(0.0_f32, f32::max).max(0.01)
+}
+
 /// Fit whole parts of about the wanted size into a length.
 fn fitted(length: f32, part: f32) -> f32 {
     (length / part).round().max(1.0)
@@ -212,18 +227,34 @@ impl Mason {
     /// of a skin fit whole into every stretch between two corners.
     pub fn loft(&mut self, o: &[Point], low: &[Vec3], high: &[Vec3], c: Cover) {
         let skin = (c.class == FACADE).then(|| Skin::ALL[usize::from(c.skin & 15)].layout());
-        let rise = high.iter().zip(low).map(|(h, l)| h[1] - l[1]);
-        let rise = rise.fold(0.0_f32, f32::max).max(0.01);
+        let rise = rise(low, high);
         // Storeys follow the tallest side. A sloping top cuts through them.
         let tall = match &skin {
             Some(s) => fitted(rise, s.storey) * s.storey / rise,
             None => 1.0 / c.unit(),
         };
-        for run in runs(o) {
+        self.strip(o, low, high, c, |run, along, [up, slope]| {
             let wide = match &skin {
                 Some(s) => fitted(run.length(), s.bay) * s.bay / run.length().max(0.01),
                 None => 1.0 / c.unit(),
             };
+            // Bare walls and roofs keep their texture at its size on a slope.
+            [along * wide, tall * if skin.is_some() { up } else { slope }]
+        });
+    }
+
+    /// Walls between two rings, with the place of the texture from the stretch,
+    /// the metres along it, and the metres above its foot, upright and as they
+    /// lie on the wall.
+    fn strip(
+        &mut self,
+        o: &[Point],
+        low: &[Vec3],
+        high: &[Vec3],
+        c: Cover,
+        uv: impl Fn(&Run, f32, [f32; 2]) -> [f32; 2],
+    ) {
+        for run in runs(o) {
             let mut last: Option<(u32, u32)> = None;
             let count = run.corners.len();
             for (k, &i) in run.corners.iter().enumerate() {
@@ -236,17 +267,140 @@ impl Mason {
                     _ if k + 1 == count => side(k - 1),
                     _ => normalize(crate::camera::add(side(k - 1), side(k))),
                 };
-                let u = run.along[k] * wide;
-                let v = (high[i][1] - low[i][1]) * tall;
+                let up = high[i][1] - low[i][1];
+                let slope = crate::camera::dot(sub(high[i], low[i]), sub(high[i], low[i])).sqrt();
+                let [foot, head] = [[0.0; 2], [up, slope]].map(|up| uv(&run, run.along[k], up));
                 let now = (
-                    self.vertex(low[i], normal, [u, 0.0], c),
-                    self.vertex(high[i], normal, [u, v], c),
+                    self.vertex(low[i], normal, foot, c),
+                    self.vertex(high[i], normal, head, c),
                 );
                 if let Some((a, d)) = last {
                     self.indices.extend([a, now.0, now.1, a, now.1, d]);
                 }
                 last = Some(now);
             }
+        }
+    }
+
+    /// A wall that is one large screen: lamps on the frames of its glass, all
+    /// around the building. `from` and `to` are where this part of it lies on
+    /// the whole picture, in metres above its foot, and `high` is how high that
+    /// is. The picture goes around a whole number of times.
+    pub fn media(&mut self, o: &[Point], low: &[Vec3], high: &[Vec3], [from, whole]: [f32; 2]) {
+        let around: f32 = runs(o).iter().map(Run::length).sum();
+        let wide = (whole * 0.62).clamp(14.0, 60.0);
+        let wide = around / fitted(around, wide);
+        let show = Cover {
+            class: models::SCREEN,
+            shade: [0, wide.round() as u8, whole.min(255.0).round() as u8],
+            skin: WHOLE,
+            ..Cover::SMOOTH
+        };
+        let starts: Vec<(usize, f32)> = runs(o)
+            .iter()
+            .scan(0.0, |at, run| {
+                let start = *at;
+                *at += run.length();
+                Some((run.corners[0], start))
+            })
+            .collect();
+        // The shader knows the picture's size in whole metres.
+        let fit = wide.round() / wide;
+        self.strip(o, low, high, show, |run, along, [up, _]| {
+            let start = starts.iter().find(|s| s.0 == run.corners[0]);
+            let start = start.map_or(0.0, |s| s.1);
+            [(start + along) * fit, from + up]
+        });
+    }
+
+    /// A body turned about an upright line: `profile` holds radius and height,
+    /// from its foot upward. With `media` it shows a picture all around.
+    pub fn lathe(&mut self, [x, z]: Point, profile: &[Point], sides: usize, c: Cover) {
+        let count = profile.len();
+        let first = self.vertices.len() as u32;
+        let mut long = vec![0.0];
+        for pair in profile.windows(2) {
+            long.push(long.last().unwrap_or(&0.0) + outline::length(pair[0], pair[1]));
+        }
+        let widest = profile.iter().map(|p| p[0]).fold(0.0, f32::max);
+        for (k, &[r, y]) in profile.iter().enumerate() {
+            // The way out of the curve at this height.
+            let (a, b) = (
+                profile[k.saturating_sub(1)],
+                profile[(k + 1).min(count - 1)],
+            );
+            let (across, up) = (b[0] - a[0], b[1] - a[1]);
+            let len = across.hypot(up).max(1e-6);
+            for i in 0..=sides {
+                let turn = std::f32::consts::TAU * i as f32 / sides as f32;
+                let (s, co) = turn.sin_cos();
+                let normal = [s * up / len, -across / len, co * up / len];
+                let uv = if c.class == models::SCREEN {
+                    [
+                        i as f32 / sides as f32 * f32::from(c.shade[1]) * 2.0,
+                        long[k],
+                    ]
+                } else {
+                    [turn * widest / c.unit(), long[k] / c.unit()]
+                };
+                self.vertex([x + r * s, y, z + r * co], normal, uv, c);
+            }
+        }
+        let row = sides as u32 + 1;
+        for k in 0..count as u32 - 1 {
+            for i in 0..sides as u32 {
+                let a = first + k * row + i;
+                let (b, d) = (a + 1, a + row);
+                self.indices.extend([a, b, d + 1, a, d + 1, d]);
+            }
+        }
+    }
+
+    /// The cover of a globe that shows a picture. Its meridian is `long` metres.
+    pub fn globe(radius: f32) -> Cover {
+        let long = std::f32::consts::PI * radius;
+        Cover {
+            class: models::SCREEN,
+            shade: [0, long.round() as u8, long.round() as u8],
+            skin: WHOLE,
+            ..Cover::SMOOTH
+        }
+    }
+
+    /// Solar panels on a sloping frame, `half` metres to each side.
+    pub fn solar(&mut self, [x, y, z]: Vec3, [half, deep]: Point, turn: f32) {
+        let place = |u: f32, v: f32, h: f32| {
+            let (s, c) = turn.sin_cos();
+            [x + u * c + v * s, y + h, z + v * c - u * s]
+        };
+        // They lean toward the sun, one metre behind and little in front.
+        let (front, back) = (0.35, 0.35 + deep * 0.75);
+        let top = [
+            place(-half, deep, front),
+            place(half, deep, front),
+            place(half, -deep, back),
+            place(-half, -deep, back),
+        ];
+        self.quad(top, Cover::SOLAR);
+        self.quad(
+            [
+                top[3],
+                top[2],
+                place(half, -deep, 0.0),
+                place(-half, -deep, 0.0),
+            ],
+            Cover::SMOOTH.colour(0x7E8487).open(150),
+        );
+        for u in [-half, half] {
+            self.quad(
+                [
+                    place(u, deep, 0.0),
+                    place(u, -deep, 0.0),
+                    place(u, -deep, back),
+                    place(u, deep, front),
+                ],
+                Cover::SMOOTH.colour(0x8A9093).open(170),
+            );
         }
     }
 
@@ -302,6 +456,13 @@ impl Mason {
         self.ledge(o, &outer, y0, false, c.open(c.open / 2));
     }
 
+    /// A floor from a wall out to an edge that may follow a line of its own.
+    pub fn slab(&mut self, o: &[Point], edge: &[Point], [y0, y1]: [f32; 2], c: Cover) {
+        self.wall(edge, y0, y1, c);
+        self.ledge(o, edge, y1, true, c);
+        self.ledge(o, edge, y0, false, c.open(c.open / 2));
+    }
+
     /// A flat roof or terrace, or the underside of a floor.
     pub fn sheet(&mut self, o: &[Point], y: f32, up: bool, c: Cover) {
         self.lid(o, &level(o, y), up, c);
@@ -346,6 +507,25 @@ impl Mason {
         self.sheet(&o, y + half[1], true, c);
         if below {
             self.sheet(&o, y - half[1], false, c.open(c.open / 2));
+        }
+    }
+
+    /// A round plate that stands upright and faces `out`.
+    pub fn disc(&mut self, middle: Vec3, out: Point, radius: f32, c: Cover) {
+        const SIDES: u32 = 10;
+        let first = self.vertices.len() as u32;
+        for k in 0..SIDES {
+            let (s, co) = (std::f32::consts::TAU * k as f32 / SIDES as f32).sin_cos();
+            let (u, v) = (co * radius, s * radius);
+            let at = [
+                middle[0] + out[1] * u,
+                middle[1] + v,
+                middle[2] - out[0] * u,
+            ];
+            self.vertex(at, [out[0], 0.0, out[1]], [u / c.unit(), v / c.unit()], c);
+        }
+        for k in 1..SIDES - 1 {
+            self.indices.extend([first, first + k, first + k + 1]);
         }
     }
 
@@ -614,6 +794,15 @@ impl Mason {
 
     /// A main volume, as it looks from far away.
     pub fn volume(&mut self, o: &[Point], y0: f32, y1: f32) {
+        self.distant(o, y0, y1, Part::Wall);
+    }
+
+    /// The same for a part whose walls are one large screen.
+    pub fn shining(&mut self, o: &[Point], y0: f32, y1: f32) {
+        self.distant(o, y0, y1, Part::Screen);
+    }
+
+    fn distant(&mut self, o: &[Point], y0: f32, y1: f32, part: Part) {
         let (mut low, mut high) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
         for p in o {
             for a in 0..2 {
@@ -626,7 +815,7 @@ impl Mason {
         self.far.push(Block {
             center: [middle[0], (y0 + y1) * 0.5, middle[1]],
             half: [half[0], (y1 - y0) * 0.5, half[1]],
-            part: Part::Wall,
+            part,
             coat: Coat::Wall,
         });
     }
@@ -662,6 +851,13 @@ mod tests {
             (Cover::GRASS, "grass"),
             (Cover::PAINTED, "painted"),
             (Cover::PANEL, "panel"),
+            (Cover::TILES, "tiles"),
+            (Cover::SEAM, "seam"),
+            (Cover::FELT, "felt"),
+            (Cover::GRANITE, "granite"),
+            (Cover::TRAVERTINE, "travertine"),
+            (Cover::GLAZED, "glazed"),
+            (Cover::RIBBED, "ribbed"),
         ] {
             assert_eq!(MATERIALS[usize::from(cover.layer)], name);
             // The shader reads the size of a repeat from one byte.

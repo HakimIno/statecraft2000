@@ -1,9 +1,13 @@
 //! The kinds of building and how each is put together. A form keeps to one main
 //! wall and one second material, so every building reads as one design.
+mod dwelling;
+mod landmark;
+mod roof;
+
 use super::{
     Blueprint,
     mason::{Cover, Mason, level},
-    outline::{self, Outline, Point},
+    outline::{self, Outline, Point, centre},
     skin::Skin,
 };
 use crate::{
@@ -47,6 +51,32 @@ pub enum Form {
     Point,
     /// Flats behind balconies that run all around.
     Terrace,
+    /// A tower that is one screen from its hall to its roof.
+    Beacon,
+    /// A globe that is a screen, or two of them on a mast.
+    Orb,
+    /// Tiers that open toward their tops, under a stepped spire.
+    Pagoda,
+    /// Two legs that join into one tower.
+    Portal,
+    /// Three towers under one long garden in the sky.
+    Skydeck,
+    /// Small rooms with round windows on tall shafts.
+    Capsule,
+    /// Upright on one side, a curve on the other.
+    Sail,
+    /// Round with a slim waist, in a net of tubes.
+    Waist,
+    /// Round, with a garden that winds up around it.
+    Swirl,
+    /// Flats behind balconies that swell and shrink like waves.
+    Wave,
+    /// Blocks of flats that slide over each other.
+    Shift,
+    /// Two slim houses of flats with a stair of glass between.
+    Duo,
+    /// Flats in terraces that step down to one side.
+    Cascade,
 }
 
 impl Form {
@@ -59,12 +89,27 @@ impl Form {
             Self::Podium | Self::Garden => [30, 14],
             Self::Steps | Self::Lattice => [17, 21],
             Self::Terrace => [17, 14],
+            Self::Portal => [30, 14],
+            Self::Skydeck => [45, 14],
+            Self::Beacon | Self::Waist | Self::Pagoda => [17, 14],
+            Self::Orb | Self::Swirl => [21, 21],
+            Self::Sail | Self::Duo | Self::Cascade => [21, 14],
+            Self::Wave => [17, 14],
             _ => [14, 14],
         }
     }
 
     pub const fn homes(self) -> bool {
-        matches!(self, Self::Plate | Self::Point | Self::Terrace)
+        matches!(
+            self,
+            Self::Plate
+                | Self::Point
+                | Self::Terrace
+                | Self::Wave
+                | Self::Shift
+                | Self::Duo
+                | Self::Cascade
+        )
     }
 }
 
@@ -77,6 +122,14 @@ pub enum Stuff {
     Brick,
     Tile,
     Render,
+    /// Polished slabs with crystals in them.
+    Granite,
+    /// Pale slabs in layers.
+    Travertine,
+    /// Upright bars of glazed clay.
+    Glazed,
+    /// Metal in upright folds.
+    Ribbed,
 }
 
 impl Stuff {
@@ -88,6 +141,10 @@ impl Stuff {
             Self::Brick => Cover::BRICK,
             Self::Tile => Cover::CERAMIC,
             Self::Render => Cover::PAINTED,
+            Self::Granite => Cover::GRANITE,
+            Self::Travertine => Cover::TRAVERTINE,
+            Self::Glazed => Cover::GLAZED,
+            Self::Ribbed => Cover::RIBBED,
         }
         .wall()
     }
@@ -149,6 +206,19 @@ pub fn build(b: &Blueprint) -> (ModelMesh, Vec<Mark>) {
         Form::Plate => work.plate(),
         Form::Point => work.point(),
         Form::Terrace => work.terrace(),
+        Form::Beacon => work.beacon(),
+        Form::Orb => work.orb(),
+        Form::Pagoda => work.pagoda(),
+        Form::Portal => work.portal(),
+        Form::Skydeck => work.skydeck(),
+        Form::Capsule => work.capsule(),
+        Form::Sail => work.sail(),
+        Form::Waist => work.waist(),
+        Form::Swirl => work.swirl(),
+        Form::Wave => work.wave(),
+        Form::Shift => work.shift(),
+        Form::Duo => work.duo(),
+        Form::Cascade => work.cascade(),
     }
     work.m.finish()
 }
@@ -188,7 +258,7 @@ impl Work<'_> {
                     self.m.belt(o, 0.32, at - 0.32, at + 0.95, self.wall);
                 }
             }
-            Skin::Stone | Skin::Loft | Skin::Slots => {
+            Skin::Stone | Skin::Loft | Skin::Slots | Skin::Arch | Skin::Stagger => {
                 self.m.belt(o, 0.25, top - 0.45, top + 0.05, self.wall);
             }
             _ => {}
@@ -219,76 +289,6 @@ impl Work<'_> {
         // A thin line of light where the tower begins.
         self.m.belt(o, 0.12, top, top + 0.16, WHITE);
         top
-    }
-
-    /// The machines on a roof, behind a low wall.
-    fn machines(&mut self, o: &[Point], y: f32) {
-        let [x, z] = centre(o);
-        let size = outline::area(o).sqrt();
-        let house = [
-            size * 0.17,
-            1.7 + self.pick(31, 3) as f32 * 0.5,
-            size * 0.13,
-        ];
-        let turn = 0.0;
-        let louvre = self.wall.skin(Skin::Louvre);
-        let plan = outline::moved(&outline::rect(house[0] * 2.0, house[2] * 2.0), x, z);
-        self.m.wall(&plan, y, y + house[1] * 2.0, louvre);
-        self.m.sheet(&plan, y + house[1] * 2.0, true, GRAVEL);
-        let count = ((size - 9.0) / 3.0).clamp(1.0, 5.0) as u32;
-        for k in 0..count {
-            let along = (k as f32 - (count - 1) as f32 * 0.5) * 2.9;
-            let at = [x + along, y + 0.85, z + house[2] + 2.0];
-            self.m.block(at, [1.05, 0.85, 0.9], turn, false, PALE);
-            let fan = outline::moved(&outline::oval(1.5, 1.5, 1.0, 8), at[0], at[2]);
-            self.m.sheet(&fan, y + 1.73, true, DARK);
-        }
-        if self.b.country == Country::Japan || self.pick(32, 3) == 0 {
-            let at = [x - house[0] - 1.6, z - house[2] * 0.4];
-            self.m.column(at, y, y + 2.4, 2.0, PALE);
-        }
-    }
-
-    /// The end of a tower against the sky.
-    fn crown(&mut self, o: &[Point], y: f32) -> f32 {
-        let wide = outline::area(o).sqrt();
-        match self.pick(20, 4) {
-            // A high screen of the same skin hides the machines.
-            0 if wide > 13.0 => {
-                let high = 5.0;
-                let back: Outline = outline::grown(o, -0.5).into_iter().rev().collect();
-                self.m.wall(o, y, y + high, self.trim.skin(Skin::Louvre));
-                self.m.wall(&back, y, y + high, self.trim.open(170));
-                self.m
-                    .sheet(&outline::grown(o, -0.4), y + 0.05, true, GRAVEL.open(150));
-                self.m.belt(o, 0.15, y + high - 0.3, y + high, self.trim);
-                self.machines(&outline::grown(o, -2.0), y);
-                y + high
-            }
-            // A roof set back, with light under its edge.
-            1 if wide > 13.0 => {
-                let small = outline::grown(o, -2.2);
-                self.m.roof(o, y, 1.1, DECK, self.trim);
-                self.m.belt(o, 0.1, y - 0.12, y + 0.06, WHITE);
-                self.m.wall(&small, y, y + 5.0, self.trim.skin(Skin::Lobby));
-                let eaves = outline::grown(o, -0.9);
-                self.m.sheet(&eaves, y + 5.0, false, PALE.open(140));
-                self.m.wall(&eaves, y + 5.0, y + 5.6, self.trim);
-                self.m.sheet(&eaves, y + 5.6, true, GRAVEL);
-                y + 5.6
-            }
-            2 if self.green() && wide > 13.0 => {
-                let top = self.m.roof(o, y, 1.2, TURF, self.trim);
-                self.m.garden(o, y + 0.05, self.seed, &[]);
-                self.machines(&outline::grown(o, -3.0), y);
-                top + 4.0
-            }
-            _ => {
-                let top = self.m.roof(o, y, 1.5, GRAVEL, self.trim);
-                self.machines(&outline::grown(o, -1.2), y);
-                top + 3.0
-            }
-        }
     }
 
     /// Floors of shops with lines of light, and a video wall around a corner.
@@ -838,37 +838,6 @@ impl Work<'_> {
         4.6
     }
 
-    /// The frame, lift house and water heaters on a roof of flats.
-    fn attic(&mut self, o: &[Point], y: f32) {
-        self.m.roof(o, y, 1.2, GRAVEL, self.wall);
-        let [x, z] = centre(o);
-        let count = ((self.w - 4.0) / 13.0).round().max(1.0);
-        for k in 0..count as u32 {
-            let at = x + ((k as f32 + 0.5) / count - 0.5) * self.w * 0.92;
-            let half = [2.6, 2.1, 2.4];
-            self.m.block([at, y + 2.1, z], half, 0.0, false, self.wall);
-            self.m
-                .block([at, y + 4.3, z], [3.0, 0.14, 2.8], 0.0, true, self.trim);
-            if self.b.country == Country::China {
-                for e in [-1.0, 1.0] {
-                    let at = [at + e * 4.4, y + 0.9, z];
-                    self.m.block(at, [1.1, 0.08, 1.8], 0.0, false, Cover::SOLAR);
-                }
-            }
-        }
-        if self.pick(34, 3) == 0 {
-            // A light frame ends the building against the sky.
-            let ring = outline::grown(o, -0.6);
-            let whole = perimeter(&ring);
-            for k in 0..(whole / 6.0) as u32 {
-                let (at, _) = Mason::spot(&ring, k as f32 * 6.0);
-                self.m.column(at, y, y + 4.6, 0.45, self.wall);
-            }
-            self.m
-                .belt(&outline::grown(o, -0.9), 0.7, y + 4.6, y + 5.1, self.wall);
-        }
-    }
-
     /// Walls of flats: living rooms behind glass where balconies hang, and
     /// upright fields in the second colour where the wall steps back.
     fn flats(&mut self, o: &[Point], y: f32, glazed: impl Fn(Point, Point) -> bool) -> f32 {
@@ -1010,17 +979,6 @@ fn perimeter(o: &[Point]) -> f32 {
         .sum()
 }
 
-fn centre(o: &[Point]) -> Point {
-    let (mut low, mut high) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
-    for p in o {
-        for a in 0..2 {
-            low[a] = low[a].min(p[a]);
-            high[a] = high[a].max(p[a]);
-        }
-    }
-    [0, 1].map(|a| (low[a] + high[a]) * 0.5)
-}
-
 /// Where the longest side toward the street begins and ends along an outline,
 /// and the whole length of the outline.
 fn front(o: &[Point]) -> ([f32; 2], f32) {
@@ -1119,7 +1077,7 @@ mod tests {
                 assert!(top <= mesh.half[1] * 2.0 + 0.5, "{b:?} {block:?}");
             }
         }
-        assert_eq!(forms.len(), 17, "some form is never built");
+        assert_eq!(forms.len(), 30, "some form is never built");
     }
 
     #[test]

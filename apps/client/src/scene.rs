@@ -122,7 +122,8 @@ pub enum Face {
     Plain,
     /// A pitched roof.
     Roof,
-    /// A video wall. The number of its clip stands in place of a colour.
+    /// A video wall. The number of its clip stands in place of a colour, and
+    /// from 256 what a whole wall of lamps shows.
     Screen,
 }
 
@@ -427,8 +428,8 @@ pub struct Scene {
     pub pickables: Vec<Pickable>,
 }
 
-#[cfg(test)]
 impl Scene {
+    /// A still scene of these things alone, without roads or people.
     pub fn of(instances: Vec<Instance>, pickables: Vec<Pickable>) -> Self {
         Self {
             tick: Tick::ZERO,
@@ -783,7 +784,16 @@ pub fn large(
         instances.extend(shape.mesh.far.iter().map(|b| Instance {
             center: [x + b.center[0], b.center[1], z + b.center[2]],
             half: b.half,
-            key: VisualKey::Distant { face, colour },
+            key: if b.part == Part::Screen {
+                // Past every clip: a building that is one screen.
+                let colour = 256 + u32::from(site.paint.show);
+                VisualKey::Distant {
+                    face: Face::Screen,
+                    colour,
+                }
+            } else {
+                VisualKey::Distant { face, colour }
+            },
             ..foot
         }));
     } else {
@@ -1450,7 +1460,14 @@ mod tests {
         let camera = Camera::new(terrain::point(1310.0, 1540.0), 60.0, 1600, 900);
         let view = ViewParams::from_camera(&camera);
         let (mut town, mut fresh) = (LandCache::default(), LandCache::default());
-        type Kept = ([*const Instance; 4], Vec<(Cell, (bool, bool))>, Vec<Cell>);
+        // New buildings may take the memory that the old ones gave back, so what
+        // they look like counts too.
+        type Kept = (
+            [*const Instance; 4],
+            Vec<(Cell, (bool, bool))>,
+            Vec<Cell>,
+            Vec<Instance>,
+        );
         let kept = |land: &LandCache| -> Vec<Kept> {
             let of = |v: &ChunkView| {
                 let p = &land.pieces[&v.index];
@@ -1459,6 +1476,7 @@ mod tests {
                     p.parts().map(|part| part.instances.as_ptr()),
                     p.made_from.standing().map(uses).collect(),
                     p.made_from.beside.clone(),
+                    p.buildings.instances.clone(),
                 )
             };
             view.chunks.iter().map(of).collect()
@@ -1477,10 +1495,10 @@ mod tests {
             for (old, new) in before.iter().zip(kept(&town)) {
                 if (&old.1, &old.2) != (&new.1, &new.2) {
                     joined += 1;
-                } else if old.0 != new.0 {
+                } else if old.0 != new.0 || old.3 != new.3 {
                     // A storey more, and nothing else is made again.
-                    let same = [0, 1, 2, 3].map(|i| old.0[i] == new.0[i]);
-                    assert_eq!(same, [true, false, true, true], "step {step}");
+                    let same = [0, 2, 3].map(|i| old.0[i] == new.0[i]);
+                    assert_eq!(same, [true; 3], "step {step}");
                     grown += 1;
                 }
             }

@@ -5,7 +5,7 @@
 in the opening towns and for new flats. The project owner still found the buildings
 ugly after [0041](0041-video-walls-and-unusual-towers.md), and gave pictures of Tokyo and
 Singapore as the goal: many different buildings that still belong together, and no
-rows of the same slab.
+rows of the same slab. [0046](0046-whole-screen-towers-and-richer-buildings.md) adds forms, walls and roofs.
 
 A design from a file has one outline, one width and one lot of 14 × 14 m. More
 files would not help. The towers would all stay as slim as their lot, and each

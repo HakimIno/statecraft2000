@@ -174,6 +174,193 @@ fn clip_at(uv: vec2<f32>, show: u32, tall: bool, step_u: vec2<f32>, step_v: vec2
     return c*SCREENLIGHT;
 }
 
+// Whole walls of lamps. A building that is one screen shows a clip, or light
+// that this shader draws: it has no pixels, so it stays sharp at any size. `u`
+// goes around the building and comes back to its start after every whole number,
+// `v` runs from the roof, 0, to the foot, 1. Repeats of `size` metres.
+const SHOWS: u32 = 8u;
+
+// Noise that repeats after `around` steps along x.
+fn looped(p: vec2<f32>, around: f32) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f*f*(3. - 2.*f);
+    let a = i.x - around*floor(i.x/around);
+    let b = (a + 1.) - around*floor((a + 1.)/around);
+    return mix(mix(hash(vec2(a, i.y)), hash(vec2(b, i.y)), u.x),
+               mix(hash(vec2(a, i.y + 1.)), hash(vec2(b, i.y + 1.)), u.x), u.y);
+}
+
+fn rainbow(t: f32, base: vec3<f32>, swing: vec3<f32>, phase: vec3<f32>) -> vec3<f32> {
+    return base + swing*cos(6.2832*(t + phase));
+}
+
+// Bands of silk that fold over each other.
+fn silk(u: f32, v: f32, t: f32, seed: f32) -> vec3<f32> {
+    let a = 6.2832*u;
+    let fold = v*3.1 + 0.55*sin(a + t*0.5 + seed) + 0.32*sin(2.*a - t*0.37 + v*5.) + 0.16*sin(3.*a + t*0.61 - v*9.);
+    let shade = 0.62 + 0.38*sin(fold*9. + 1.4*sin(a + v*4. + t*0.3));
+    let tone = rainbow(fold*0.23 + seed*0.13, vec3(0.52,0.30,0.46), vec3(0.48,0.32,0.40), vec3(0.02,0.36,0.62));
+    let edge = pow(0.5 + 0.5*sin(fold*9. + 1.2), 14.);
+    return max(tone, vec3(0.))*shade*1.15 + vec3(0.9,0.75,0.6)*edge*0.55;
+}
+
+// Mountains in mist behind each other, under a large sun.
+fn mountains(u: f32, v: f32, t: f32, seed: f32, wide: f32) -> vec3<f32> {
+    let dusk = step(0.5, fract(seed*0.37));
+    var c = mix(mix(vec3(0.01,0.13,0.30), vec3(0.26,0.03,0.18), dusk), mix(vec3(0.20,0.68,0.74), vec3(1.0,0.42,0.14), dusk), smoothstep(0., 0.62, v));
+    let sun = vec2((fract(u + 0.5) - 0.5)*wide, v - 0.27 - 0.02*sin(t*0.2));
+    let disc = length(sun);
+    c = mix(c, mix(vec3(1.0,0.90,0.55), vec3(1.0,0.30,0.12), dusk), smoothstep(0.125, 0.118, disc));
+    c += vec3(0.5,0.32,0.14)*exp(-disc*7.)*0.6;
+    for (var k = 0; k < 5; k++) {
+        let f = f32(k);
+        let many = 5. + 2.*f;
+        let x = u*many;
+        let high = 0.40 + 0.125*f - 0.20*looped(vec2(x, f*7. + seed), many) - 0.07*looped(vec2(x*3., f*3.), many*3.)
+            - 0.022*looped(vec2(x*9., f), many*9.);
+        let rock = mix(mix(vec3(0.16,0.52,0.56), vec3(0.78,0.26,0.20), dusk), mix(vec3(0.00,0.07,0.12), vec3(0.09,0.01,0.07), dusk), f/4.);
+        let below = smoothstep(high, high + 0.006, v);
+        let mist = 0.42*smoothstep(high + 0.02, high + 0.17, v)*looped(vec2(u*4., v*9. - t*0.05 + f), 4.);
+        c = mix(c, mix(rock, vec3(0.80,0.88,0.84), mist*(0.8 - f*0.15)), below);
+    }
+    return c;
+}
+
+// Fish of light that swim around the building through deep water.
+fn shoal(u: f32, v: f32, t: f32, seed: f32, size: vec2<f32>) -> vec3<f32> {
+    var c = mix(vec3(0.02,0.46,0.62), vec3(0.00,0.04,0.17), smoothstep(0., 1., v));
+    // Light that falls in from above.
+    let ray = pow(0.5 + 0.5*sin(6.2832*(u*5.) + 2.*v + 0.5*t), 3.)*pow(0.5 + 0.5*sin(6.2832*u*3. - 0.4*t), 2.);
+    c += vec3(0.25,0.75,0.75)*ray*exp(-v*2.6)*0.8;
+    let web = abs(sin(6.2832*u*4. + 2.*sin(v*17. + t*0.8)) + sin(v*31. - t*0.6 + 2.*sin(6.2832*u*3. + t*0.4)));
+    c += vec3(0.10,0.42,0.44)*exp(-web*5.)*(1. - v*0.7);
+    let tall = size.y/size.x;
+    for (var k = 0; k < 9; k++) {
+        let f = f32(k);
+        let big = select(0.055, 0.15, k == 0)*(0.8 + 0.5*hash(vec2(f, seed)));
+        let speed = (0.020 + 0.03*hash(vec2(f, 3.)))*select(1., 0.55, k == 0);
+        let way = select(-1., 1., hash(vec2(f + 3., seed)) > 0.4);
+        let y = 0.10 + 0.82*fract(hash(vec2(f, 9.)) + 0.38*seed) + 0.02*sin(t*0.5 + f);
+        var p = vec2((fract(u - way*t*speed - hash(vec2(f, 5.)) + 0.5) - 0.5)*way, (v - y)*tall)/big;
+        p.y += 0.16*sin(p.x*3.2 + t*3. + f)*smoothstep(0.6, -1.4, p.x);
+        // A body that narrows to its tail, and the fin at its end.
+        let body = abs(p.y) - 0.34*sqrt(max(1. - p.x*p.x, 0.))*smoothstep(-1.25, 0.5, p.x);
+        let tail = max(abs(p.y) - 0.42*clamp(-0.72 - p.x, 0., 1.), abs(p.x + 1.05) - 0.34);
+        let inside = 1. - smoothstep(-0.02, 0.03, min(select(1., body, abs(p.x) < 1.), tail));
+        let gold = select(vec3(1.0,0.42,0.06), vec3(0.96,0.93,0.86), hash(vec2(f, 21.)) > 0.55);
+        let mark = step(0.52, noise(p*vec2(2.1,3.) + f*9.));
+        let skin = mix(gold, mix(vec3(1.0,0.16,0.03), vec3(1.0,0.72,0.16), hash(vec2(f, 8.))), mark);
+        c = mix(c, skin*(0.80 + 0.5*clamp(-p.y*2., -0.6, 0.8)), inside);
+    }
+    return c;
+}
+
+// Columns that rise and fall as to music.
+fn beat(u: f32, v: f32, t: f32, seed: f32, size: vec2<f32>) -> vec3<f32> {
+    let many = round(size.x/2.4);
+    let x = u*many;
+    let own = floor(x) - many*floor(floor(x)/many);
+    let level = 0.24 + 0.30*(0.5 + 0.5*sin(own*0.9 + t*1.7)) + 0.26*(0.5 + 0.5*sin(own*2.3 - t*2.6 + seed)) + 0.16*(0.5 + 0.5*sin(t*4.1 + own*5.));
+    let up = 1. - v;
+    let row = up*size.y/1.6;
+    let cell = step(0.14, fract(x))*step(0.22, fract(row));
+    let on = step(floor(row)*1.6/size.y, level);
+    let tone = rainbow(up*0.62 + seed*0.17 + 0.05*sin(t*0.3), vec3(0.50,0.36,0.50), vec3(0.50,0.36,0.50), vec3(0.95,0.55,0.25));
+    let glow = exp(-max(up - level, 0.)*14.)*0.22;
+    return tone*(on*cell*1.15 + glow) + vec3(0.012,0.012,0.045);
+}
+
+// Lanterns and sparks that rise over red.
+fn lanterns(u: f32, v: f32, t: f32, seed: f32, size: vec2<f32>) -> vec3<f32> {
+    var c = mix(vec3(0.62,0.015,0.02), vec3(0.20,0.00,0.03), smoothstep(0.05, 1., v));
+    // Clouds in the old way, drawn as rings within rings.
+    let many = round(size.x/7.);
+    let q = vec2(u*many, v*size.y/7.*1.7);
+    let row = floor(q.y);
+    let x = q.x + 0.5*(row - 2.*floor(row*0.5));
+    let ring = length(vec2(fract(x) - 0.5, (1. - fract(q.y))*0.52));
+    c += vec3(0.55,0.20,0.03)*smoothstep(0.35, 0.65, sin(ring*31.))*smoothstep(0.52, 0.44, ring)*0.36;
+    let tall = size.y/size.x;
+    for (var k = 0; k < 12; k++) {
+        let f = f32(k);
+        let near = 0.45 + 0.55*hash(vec2(f, 4. + seed));
+        let y = 1.12 - 1.24*fract(t*0.022*near + hash(vec2(f, 1.)));
+        let at = hash(vec2(f, 2. + seed)) + 0.02*sin(t*0.5 + f*2.);
+        let p = vec2(fract(u - at + 0.5) - 0.5, (v - y)*tall)/(0.075*near);
+        let body = length(p*vec2(0.92,1.12)) - 0.72;
+        let rib = 0.80 + 0.20*cos(p.x*9.);
+        let lit = vec3(1.0,0.50,0.12)*(1.25 - 0.55*dot(p, p))*rib;
+        c += vec3(0.55,0.17,0.03)*exp(-max(body, 0.)*3.2)*0.55*near;
+        c = mix(c, max(lit, vec3(0.7,0.08,0.02)), smoothstep(0.05, -0.02, body));
+        let cap = max(abs(p.x) - 0.34, abs(abs(p.y) - 0.70) - 0.07);
+        c = mix(c, vec3(1.0,0.76,0.28), smoothstep(0.03, -0.02, cap));
+        let tassel = max(abs(p.x) - 0.05, abs(p.y - 1.10) - 0.34);
+        c = mix(c, vec3(1.0,0.62,0.16), smoothstep(0.03, -0.02, tassel));
+    }
+    return c;
+}
+
+// Large tiles that turn from one colour to the next in waves.
+fn mosaic(u: f32, v: f32, t: f32, seed: f32, size: vec2<f32>) -> vec3<f32> {
+    let many = round(size.x/4.5);
+    let p = vec2(u*many, v*size.y/4.5);
+    let cell = vec2(floor(p.x) - many*floor(floor(p.x)/many), floor(p.y));
+    let f = fract(p) - 0.5;
+    let wave = 0.5 + 0.5*sin(6.2832*cell.x/many*2. + cell.y*0.42 - t*0.9 + seed);
+    let turn = smoothstep(0.25, 0.75, wave);
+    let flip = select(f, vec2(-f.x, f.y), hash(cell + seed) > 0.5);
+    let half = smoothstep(-0.03, 0.03, flip.x + flip.y);
+    var tones = array(vec3(0.02,0.16,0.62), vec3(0.00,0.62,0.66), vec3(1.00,0.74,0.10), vec3(0.98,0.24,0.14),
+                      vec3(0.90,0.10,0.42), vec3(0.96,0.93,0.86));
+    let k = u32(hash(cell*1.7 + seed + floor(t*0.12))*5.99);
+    let a = tones[k];
+    let b = tones[(k + 1u + u32(turn*2.)) % 6u];
+    let rim = smoothstep(0.5, 0.465, max(abs(f.x), abs(f.y)));
+    return mix(a, b, half)*(0.62 + 0.55*turn)*rim;
+}
+
+// Drops of light that run down, and rings where they meet the ground.
+fn cascade(u: f32, v: f32, t: f32, seed: f32, size: vec2<f32>) -> vec3<f32> {
+    let many = round(size.x/1.5);
+    let x = u*many;
+    let own = floor(x) - many*floor(floor(x)/many);
+    let pick = hash(vec2(own, seed));
+    let fall = fract(v*(0.7 + 0.6*pick) - t*(0.10 + 0.16*pick) + pick*7.);
+    let line = smoothstep(0.5, 0.1, abs(fract(x) - 0.5));
+    let drop = pow(fall, 7.)*line;
+    let tone = mix(vec3(0.10,0.55,1.00), vec3(0.72,0.25,1.00), 0.5 + 0.5*sin(6.2832*u + t*0.2 + seed));
+    let aura = 0.5 + 0.5*sin(6.2832*u*2. + 3.*sin(v*3. + t*0.3) + t*0.25);
+    return tone*drop*2.2 + vec3(0.9)*pow(fall, 40.)*line
+        + mix(vec3(0.01,0.02,0.13), vec3(0.10,0.04,0.34), aura)*(1.15 - 0.6*v);
+}
+
+// What a building that is one screen shows at a place on it.
+fn show_at(uv: vec2<f32>, size: vec2<f32>, show: u32, step_u: vec2<f32>, step_v: vec2<f32>) -> vec3<f32> {
+    let t = g.forward.w;
+    let seed = f32(show/SHOWS);
+    // A half turn puts the middle of the picture on the front.
+    let u = uv.x + 0.25;
+    switch show % SHOWS {
+        case 0u: { return silk(u, uv.y, t, seed); }
+        case 1u: { return mountains(u, uv.y, t, seed, size.x/size.y); }
+        case 2u: { return shoal(u, uv.y, t, seed, size); }
+        case 3u: { return beat(u, uv.y, t, seed, size); }
+        case 4u: { return lanterns(u, uv.y, t, seed, size); }
+        case 5u: { return mosaic(u, uv.y, t, seed, size); }
+        case 6u: { return cascade(u, uv.y, t, seed, size); }
+        default: {
+            // A clip as high as the building.
+            let high = size.x*16./9.;
+            let at = vec2(uv.x, uv.y*size.y/high);
+            let layers = textureNumLayers(tall_clips);
+            let still = 0.5/vec2(144.,256.);
+            return textureSampleGrad(tall_clips, material_filter, clamp(fract(at), still, 1. - still),
+                                     (show/SHOWS) % layers, step_u, step_v*size.y/high).rgb;
+        }
+    }
+}
+
 @vertex
 fn vs_caster(v: VertexIn) -> @builtin(position) vec4<f32> {
     return sun_clip(v.center + turned(solid_position(v).pos, angle(v.kind)));
@@ -208,6 +395,14 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
         let uv = vec2(u/half, -i.local.y/i.size.y)*0.5 + 0.5;
         // Seen from afar its slant hardly matters.
         let pixel = scale_at(i.world)*0.5;
+        if i.color.r > 255.5 {
+            // A building that is one screen, twice around its four sides.
+            let face = select(select(1., 0., side.z > 0.), select(1.5, 0.5, side.x > 0.), along);
+            let size = vec2((i.size.x + i.size.z)*2., i.size.y*2.);
+            let at = vec2((face + uv.x)*0.5, uv.y);
+            let c = show_at(at, size, u32(i.color.r - 255.5), vec2(pixel/size.x, 0.), vec2(0., pixel/size.y));
+            return vec4(air(c*SCREENLIGHT, i.world), 1.);
+        }
         return vec4(air(clip_at(uv, u32(i.color.r + 0.5), i.size.y > half, vec2(pixel/half, 0.),
                                 vec2(0., pixel/i.size.y)), i.world), 1.);
     }
@@ -453,6 +648,11 @@ const FACADE: u32 = 6u;
 const LAMP: u32 = 7u;
 const SIGNS: u32 = 12u;
 const SHOPS: u32 = 7u;
+const ARCH: u32 = 13u;
+const STAGGER: u32 = 14u;
+const MOSAIC: u32 = 15u;
+// Marks a screen that is a whole wall. Matches `buildings/mason.rs`.
+const WHOLE: u32 = 1u;
 
 // How much of a pixel as wide as `w` lies between two lines that come back
 // every `step` metres. Where a pixel spans whole steps it is their mean share.
@@ -473,11 +673,22 @@ fn city_glass(ray: vec3<f32>, height: f32, seed: f32) -> vec3<f32> {
     let up = ray.y*0.5 + 0.46 + height*0.0045;
     let tall = 0.22 + 0.30*noise(vec2(turn*3.1, seed*17.)) + 0.12*step(0.62, noise(vec2(turn*7.3, seed*5.)));
     let dir = normalize(vec3(ray.x, clamp(up, 0.06, 0.95), ray.z));
-    var heaven = mix(clear_sky(dir), vec3(0.42,0.52,0.62), 0.35);
+    var heaven = mix(clear_sky(dir), vec3(0.50,0.62,0.74), 0.38);
     let puffs = clouds(dir);
-    heaven = mix(heaven, puffs.rgb*0.72, puffs.w*puffs.w*0.55);
-    let block = vec3(0.15,0.17,0.19)*(0.75 + 0.6*noise(vec2(turn*13., up*9.)));
+    heaven = mix(heaven, puffs.rgb*0.95, puffs.w*0.80);
+    // Fronts in the sun stand out from those in the shade.
+    let sunny = 0.5 + 0.5*dot(normalize(ray.xz + vec2(1e-4)), -normalize(g.sun.xz));
+    let front = mix(vec3(0.13,0.16,0.20), vec3(0.42,0.39,0.35), smoothstep(0.35, 0.9, sunny)*noise(vec2(turn*7.3 + 3., seed*5.)));
+    let block = front*(0.70 + 0.6*noise(vec2(turn*13., up*9.)));
     return mix(block, heaven, smoothstep(tall - 0.05, tall + 0.05, up));
+}
+
+// Whether a place lies under the round head of a window.
+fn arched(p: vec2<f32>, low: vec2<f32>, high: vec2<f32>, w: f32) -> f32 {
+    let r = (high.x - low.x)*0.5;
+    let q = p - vec2(low.x + r, high.y - r);
+    let inside = clamp((r - length(q))/max(w, 1e-3) + 0.5, 0., 1.);
+    return mix(select(inside, 1., q.y < 0.), 0.93, smoothstep(0.6, 2.0, w));
 }
 
 // Blocks that read as writing from a street away.
@@ -494,6 +705,26 @@ fn sign_colour(pick: f32) -> vec3<f32> {
     return tones[u32(pick*7.99)];
 }
 
+// The wall of a building that is one screen: rows of lamps on the frames before
+// its glass, with a joint at every floor. Up close the glass shows between them.
+fn media_wall(i: ModelOut, n: vec3<f32>, step_u: vec2<f32>, step_v: vec2<f32>) -> vec3<f32> {
+    let size = i.shade.gb*255.;
+    let uv = vec2(i.uv.x/size.x, 1. - i.uv.y/size.y);
+    let light = show_at(uv, size, u32(i.tint.a + 0.5), step_u/size, step_v/size)*SCREENLIGHT;
+    let w = max(vec2(length(vec2(step_u.x, step_v.x)), length(vec2(step_u.y, step_v.y))), vec2(1e-3));
+    let row = abs(fract(i.uv.y/0.30) - 0.5);
+    let lamp = abs(fract(i.uv.x/0.30) - 0.5);
+    let tubes = smoothstep(0.47, 0.30, row)*mix(1., smoothstep(0.52, 0.30, lamp), 1. - smoothstep(0.02, 0.06, w.x));
+    let near = 1. - smoothstep(0.06, 0.20, w.y);
+    let joints = (1. - 0.85*between(i.uv.y - 4.*floor(i.uv.y/4.), 0., 0.20, w.y, 4.))
+        *(1. - 0.6*between(i.uv.x - 3.*floor(i.uv.x/3.), 0., 0.07, w.x, 3.));
+    let on = mix(0.86, tubes*1.12, near)*joints;
+    let view = eye_direction(i.world);
+    let around = city_glass(reflect(-view, n), i.height, i.seed)*mix(0.45, 1., open_sky);
+    let edge = pow(1. - clamp(dot(n, view), 0., 1.), 5.);
+    return light*on + around*(0.10 + 0.22*(1. - on) + 0.4*edge);
+}
+
 struct Wall {
     albedo: vec3<f32>,
     openness: f32,  // what the reveal leaves of sky and sun
@@ -505,8 +736,14 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     let which = i.finish.z & 15u;
     let s = SKINS[which];
     let step = vec2(s.bay, s.storey);
-    let cell = floor(i.uv/step);
-    let at = i.uv - cell*step;
+    var place = i.uv;
+    if which == STAGGER {
+        // Every other floor moves on by half a bay.
+        let row = floor(place.y/step.y);
+        place.x += 0.5*step.x*(row - 2.*floor(row*0.5));
+    }
+    let cell = floor(place/step);
+    let at = place - cell*step;
     // A curtain wall is glass before its floors too.
     let low = vec2(s.pier, select(s.sill, 0., s.glassy > 0.5));
     let high = step - vec2(s.pier, s.head);
@@ -516,10 +753,15 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     // Through the opening the eye meets the glass farther along.
     let slip = clamp(-vec2(dot(view,right), view.y)/facing*s.deep, -step*0.45, step*0.45);
     let seen = at + slip;
-    let opening = within(at, low, high, w, step);
+    var opening = within(at, low, high, w, step);
+    if which == ARCH { opening *= arched(at, low, high, w.x); }
+    // Some fields of a mosaic are closed, each in a tone of its own.
+    let field = hash(cell*1.9 + i.seed*61.);
+    if which == MOSAIC { opening *= mix(step2(field - 0.40), 0.60, smoothstep(0.35, 1.1, max(w.x/step.x, w.y/step.y))); }
     // Seen from far away the reveal is a share of the opening as well.
     let hidden = 1. - clamp(abs(slip)/(high - low), vec2(0.), vec2(0.9));
-    let clear = mix(within(seen, low, high, w, vec2(1e4)), hidden.x*hidden.y,
+    let round_ = select(1., arched(seen, low, high, w.x), which == ARCH);
+    let clear = mix(within(seen, low, high, w, vec2(1e4))*round_, hidden.x*hidden.y,
                     smoothstep(0.35, 1.1, max(w.x/step.x, w.y/step.y)));
     // The sun gets past the reveal onto part of the glass only.
     let toward = dot(g.sun.xyz, n);
@@ -546,9 +788,9 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     let true_n = normalize(n + right*lean.x + vec3(0., lean.y, 0.));
     let ray = reflect(-view, true_n);
     let edge = pow(1. - clamp(dot(n, view), 0., 1.), 5.);
-    let mirror = select(0.20, 0.42, s.glassy > 0.5);
+    let mirror = select(0.22, 0.46, s.glassy > 0.5);
     let fresnel = mirror + (1. - mirror)*edge;
-    let coat = i.pane*(0.86 + 0.28*tone);
+    let coat = i.pane*(0.80 + 0.46*tone);
     let around = city_glass(ray, i.height, i.seed)*mix(0.45, 1., open_sky);
 
     var inside = vec3(0.022,0.028,0.032);
@@ -572,6 +814,18 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     let metal = mix(vec3(0.035), i.shade.rgb*i.tint.rgb, select(0.25, 0.55, s.glassy > 0.5));
     out.albedo = mix(mix(wall, wall*0.8, reveal), metal, frame/max(1. - out.glass, 1e-3)*step2(1. - out.glass));
     out.openness = mix(1., 0.42, clamp(reveal + frame*0.6, 0., 1.));
+    if which == MOSAIC {
+        let tone = mix(0.55 + 0.95*fract(field*7.3), 1., far*0.6);
+        out.albedo = mix(out.albedo, wall*tone, step2(0.40 - field)*(1. - opening));
+    } else if s.glassy < 0.5 && which != SHOPS && which != SIGNS {
+        // A pale sill, rain that ran down below it, and the shade of the head.
+        let bare_wall = 1. - opening;
+        let sill = between(at.y, low.y - 0.10, low.y, w.y, step.y)*between(at.x, low.x - 0.08, high.x + 0.08, w.x, step.x);
+        let run = noise(vec2(place.x*3.1, cell.y*7. + i.seed*9.))*between(at.x, low.x, high.x, w.x, step.x)
+            *step2(low.y - 0.10 - at.y)*smoothstep(0., low.y, at.y);
+        let head = between(at.y, high.y, high.y + 0.07, w.y, step.y)*between(at.x, low.x, high.x, w.x, step.x);
+        out.albedo *= 1. + bare_wall*(0.20*sill - 0.20*run - 0.22*head);
+    }
     // Shops carry boards above their windows, each in its own colours.
     if which == SHOPS || which == SIGNS {
         let top = vec4(0.25, select(high.y + 0.18, 0.10, which == SIGNS), step.x - 0.25, step.y - 0.18);
@@ -662,7 +916,7 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
     // mip. Laid courses move on by whole bricks from floor to floor, or every
     // floor would show the same odd brick in the same place.
     let layer = i.finish.x;
-    let coursed = (layer >= 2u && layer <= 4u) || layer == 15u || layer == PANEL;
+    let coursed = (layer >= 2u && layer <= 4u) || layer == 15u || layer == PANEL || layer == 27u || layer == 28u;
     let rows = select(0.25, 1./3., layer == 4u);
     var shift = select(vec2(0.), vec2(0.5,rows), coursed);
     // One panel of painted render is as wide as the picture.
@@ -683,6 +937,7 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
         let show = u32(i.tint.a + 0.5);
         // Halves: a wide clip, a tall one, running light.
         let what = u32(i.shade.r*2. + 0.5);
+        if i.finish.z == WHOLE { return vec4(air(media_wall(i,geometric,step_u,step_v),i.world),1.); }
         // The dark front still catches a little of the sky.
         var c = ambient(geometric)*0.03;
         if what == 2u { c += running(1. - i.uv.y, show); }

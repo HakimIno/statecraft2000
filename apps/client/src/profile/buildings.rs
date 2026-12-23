@@ -17,7 +17,7 @@ use crate::{
     scene::{self, Detail, Instance, Scene, ViewParams},
     terrain,
 };
-use game_core::{NationId, Tick, grid::Cell};
+use game_core::{NationId, grid::Cell};
 use simulation::Simulation;
 use std::{collections::BTreeMap, error::Error, time::Instant};
 
@@ -256,19 +256,7 @@ pub fn run((width, height): (u32, u32)) -> Result<(), Box<dyn Error>> {
                     }
                 }
                 let gathered = ms(start);
-                let scene = Scene {
-                    tick: Tick::ZERO,
-                    instances,
-                    roads: Vec::new(),
-                    spans: Vec::new(),
-                    plan: Vec::new(),
-                    plan_spans: Vec::new(),
-                    shapes: Vec::new(),
-                    walkers: Vec::new(),
-                    traffic: Vec::new(),
-                    parked: Vec::new(),
-                    pickables: Vec::new(),
-                };
+                let scene = Scene::of(instances, Vec::new());
                 let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, quality);
                 let start = Instant::now();
                 renderer.upload(&device, &queue, &scene, &Palette::placeholder());

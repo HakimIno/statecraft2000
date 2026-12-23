@@ -31,6 +31,12 @@ pub enum Skin {
     Lobby,
     /// Lit boards above each other.
     Signs,
+    /// Windows with round heads.
+    Arch,
+    /// Tall windows that change places from floor to floor.
+    Stagger,
+    /// Panes and closed panels in the second colour, mixed.
+    Mosaic,
 }
 
 /// Sizes in metres.
@@ -54,7 +60,7 @@ pub struct Layout {
 }
 
 impl Skin {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 16] = [
         Self::Curtain,
         Self::Ribbon,
         Self::Fins,
@@ -68,6 +74,9 @@ impl Skin {
         Self::Loft,
         Self::Lobby,
         Self::Signs,
+        Self::Arch,
+        Self::Stagger,
+        Self::Mosaic,
     ];
 
     /// Metres from floor to floor.
@@ -101,6 +110,9 @@ impl Skin {
             Self::Loft => ([4.2, 3.8, 0.55, 0.85, 0.45, 0.06], 3., 2., 0.28, false, 0.0),
             Self::Lobby => ([3.0, 7.0, 0.0, 0.2, 0.5, 0.09], 2., 2., 0.15, false, 0.22),
             Self::Signs => ([1.5, 3.0, 0.07, 0.06, 0.08, 0.0], 1., 1., 0.05, false, 1.0),
+            Self::Arch => ([3.6, 3.9, 0.70, 0.55, 0.45, 0.07], 2., 1., 0.50, false, 0.0),
+            Self::Stagger => ([3.0, 3.6, 0.78, 0.25, 0.30, 0.05], 1., 1., 0.38, false, 0.0),
+            Self::Mosaic => ([1.5, 3.6, 0.05, 0.08, 0.08, 0.0], 1., 1., 0.16, false, 0.0),
         };
         let [bay, storey, pier, sill, head, bar] = sizes;
         Layout {

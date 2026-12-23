@@ -41,6 +41,10 @@ METRES = {
     "painted": 3.0,
     "panel": 3.0,
     "felt": 4.0,
+    "granite": 3.2,
+    "travertine": 3.2,
+    "glazed": 1.6,
+    "ribbed": 2.4,
 }
 
 Y, X = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
@@ -342,9 +346,69 @@ def ceramic():
     sheet = np.random.default_rng(153).random((4, 4))[(Y // (SIDE / 4)).astype(int), (X // (SIDE / 4)).astype(int)]
     joint = step(0.3, 1.5, edge)
     grain = spectrum(152, 10, 200, 0.5)
-    v = (0.78 + 0.26 * tone + 0.14 * sheet + 0.04 * (grain - 0.5)) * (0.52 + 0.48 * joint) * (1.03 - 0.08 * down)
-    v = np.where(odd > 0.95, v * 0.78, v)
-    return hue(v, 0.08 * (warm - 0.5)), 0.006 * joint, 0.34 + 0.12 * grain, 1.0
+    # Sheets differ more than tiles: from a street away single tiles run
+    # together, and strong ones would only look like grit.
+    v = (0.84 + 0.12 * tone + 0.24 * sheet + 0.04 * (grain - 0.5)) * (0.58 + 0.42 * joint) * (1.03 - 0.08 * down)
+    v = np.where(odd > 0.97, v * 0.88, v)
+    return hue(v, 0.05 * (warm - 0.5)), 0.006 * joint, 0.30 + 0.12 * grain, 1.0
+
+
+def granite():
+    """Polished granite, slabs of 1.6 by 0.8 m: crystals of three kinds, and
+    every slab from another part of the block."""
+    edge, (tone, warm, lean, _), _, _ = bond(2, 4, 241)
+    _, _, index = cells(26000, 242)
+    kind, light = np.random.default_rng(243).random((2, 26000))[:, index]
+    cloud, vein = spectrum(244, 1, 10), spectrum(245, 2, 24, 1.1, (1, 2.2))
+    joint = step(0.6, 2.0, edge)
+    crystal = np.where(kind < 0.18, 0.66 + 0.2 * light, np.where(kind < 0.75, 0.96 + 0.12 * light, 1.14 + 0.14 * light))
+    v = crystal * (0.80 + 0.26 * tone + 0.12 * (cloud - 0.5) + 0.12 * (vein - 0.5)) * (0.34 + 0.66 * joint)
+    height = 0.007 * joint + 0.0016 * lean + 0.0002 * light
+    return hue(v, 0.10 * (warm - 0.5) + 0.05 * (kind - 0.5)), height, 0.20 + 0.10 * (1 - joint) + 0.10 * (kind < 0.20), 1.0
+
+
+def travertine():
+    """Honed travertine, slabs of 1.07 by 0.53 m, cut across the layers in which
+    it grew, with rows of small open pores."""
+    edge, (tone, warm, slip, tilt), _, _ = bond(3, 6, 251)
+    rows = (Y + np.floor(slip * SIDE)).astype(int) % SIDE
+    lines = spectrum(252, 6, 120, 0.7, (5, 1))[rows, X.astype(int)]
+    broad = spectrum(253, 2, 18, 0.9, (4, 1))[rows, X.astype(int)]
+    pores = spectrum(254, 30, 220, 0.3, (3.2, 1))[rows, X.astype(int)]
+    pit = step(0.80, 0.93, pores) * step(0.45, 0.75, broad)
+    joint = step(0.5, 1.7, edge)
+    v = (0.86 + 0.18 * tone + 0.22 * (lines - 0.5) + 0.20 * (broad - 0.5)) * (1 - 0.34 * pit) * (0.42 + 0.58 * joint)
+    height = 0.007 * joint - 0.003 * pit + 0.0015 * tilt
+    return hue(v, 0.06 * (warm - 0.5) + 0.10 * (broad - 0.5)), height, 0.52 + 0.12 * lines + 0.25 * pit, 1.0
+
+
+def glazed():
+    """Glazed terracotta: upright half-round bars, 10 by 40 cm. The glaze pools
+    in the hollows and breaks to a lighter tone on the crown."""
+    columns = 16
+    edge, (tone, warm, odd, _), across, down = bond(columns, 4, 261, offset=0)
+    crown = np.sin(np.pi * np.clip(across, 0, 1))
+    pool, craze = spectrum(262, 3, 40, 0.8, (1, 3)), cracks(263, 240, 0.9)
+    joint = step(0.2, 1.6, np.minimum(down, 1 - down) * SIDE / 4)
+    v = (0.62 + 0.42 * crown**1.6 + 0.24 * tone + 0.18 * (pool - 0.5)) * (0.40 + 0.60 * joint) * (1 - 0.06 * craze)
+    v = np.where(odd > 0.94, v * 0.82, v)
+    return hue(v, 0.10 * (warm - 0.5) + 0.05 * (crown - 0.5)), 0.026 * crown + 0.004 * joint, 0.14 + 0.10 * pool + 0.3 * (1 - joint), 1.0
+
+
+def ribbed():
+    """Metal in upright folds 30 cm wide, in sheets of 2.4 m, with the slight
+    clouds of anodizing and dust in the folds."""
+    folds = 8
+    w = SIDE / folds
+    u = (X % w) / w
+    rib = step(0.0, 0.10, u) * (1 - step(0.46, 0.56, u))
+    fold = np.floor(X / w).astype(int)
+    tone = np.random.default_rng(271).random(folds)[fold]
+    cloud, brushed = spectrum(272, 1, 10, 0.9, (1, 3)), spectrum(273, 20, 220, 0.4, (1, 9))
+    seam_ = 1 - step(0.8, 2.4, np.minimum(Y, SIDE - 1 - Y))
+    run = drips(274, 80, 18)
+    v = (0.70 + 0.30 * rib + 0.10 * tone + 0.14 * (cloud - 0.5) + 0.06 * (brushed - 0.5)) * (1 - 0.5 * seam_) * (1 - 0.10 * run)
+    return hue(v, 0.04 * (cloud - 0.5)), 0.030 * rib - 0.004 * seam_, 0.26 + 0.14 * cloud + 0.2 * run, 1.0
 
 
 def cast():

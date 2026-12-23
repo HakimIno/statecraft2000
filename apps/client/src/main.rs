@@ -22,6 +22,7 @@ mod menu;
 mod models;
 mod pacer;
 mod palette;
+mod parade;
 mod people;
 mod plants;
 mod png;
@@ -73,7 +74,7 @@ use winit::{
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings | --pan]]\n\
+[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--forms | --panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings | --pan]]\n\
 ROAD is lane, street, avenue or remove, and POINTS are cells such as 70.5,119:75,126. \
 --order gives the order at the start of a live capture, --draw shows it being drawn.\n\
 Without a development flag the client opens the start screen.";
@@ -177,6 +178,8 @@ struct Options {
     buildings: bool,
     /// Profile a moving camera instead.
     pan: bool,
+    /// Capture every form of large building instead of a town.
+    forms: bool,
     size: (u32, u32),
     /// Open the start screen for the term scenario instead of a review or live session.
     menu: bool,
@@ -207,6 +210,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         profile: false,
         buildings: false,
         pan: false,
+        forms: false,
         size: (1600, 900),
         menu: false,
         saves: PathBuf::from("saves"),
@@ -234,6 +238,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
                 | "--riverside"
                 | "--scenario"
                 | "--capture"
+                | "--forms"
                 | "--profile"
         );
         match arg.as_str() {
@@ -296,6 +301,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             "--profile" => options.profile = true,
             "--buildings" => options.buildings = true,
             "--pan" => options.pan = true,
+            "--forms" => options.forms = true,
             "--capture" => options.capture = Some(next("capture directory")?.into()),
             "--clock" => {
                 options.clocks = next("seconds of motion")?
@@ -359,6 +365,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     let recorded = options.capture.is_some() || options.profile;
     let stored = || lang::stored(&options.saves).filter(|_| !recorded);
     lang::set(options.lang.or_else(stored).unwrap_or_default());
+    if options.forms {
+        let dir = options.capture.ok_or("--forms needs --capture DIR")?;
+        let turned = [options.turn, options.tilt].map(f32::to_radians);
+        return parade::run(&dir, options.size, turned, options.clocks[0]);
+    }
     if options.profile && options.pan {
         return profile::pan::run(options.size);
     }

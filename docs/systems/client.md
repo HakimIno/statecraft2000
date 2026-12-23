@@ -424,7 +424,7 @@ the start of a live one.
 
 The [catalog](../../apps/client/src/models.rs) reads our 69
 [models](../../assets/README.md#buildings) once at startup
-([ADR 0031](../adr/0031-own-building-models.md)). They share 23 textures with the
+([ADR 0031](../adr/0031-own-building-models.md)). They share 27 textures with the
 roads, lawns and trees. Taller buildings are piled up from a ground
 floor, versions of a typical floor and a roof
 ([ADR 0033](../adr/0033-stacked-buildings-and-companies.md)).
@@ -460,10 +460,21 @@ It is presentation only.
 | Work | Homes |
 | --- | --- |
 | Slab, tower on a base, stepped, L-shaped, around a court, twin towers, folded crystal, sky gardens on columns, tapering, twisting, stacked boxes, lattice, slim house of shops, mall with a round corner | Long house with several stairs, tower with four wings, flats with terraces all around |
+| Tower that is one screen, globe that is a screen, tiers with a spire, gate of two legs, three towers under a garden, capsules, sail, slim waist in a net of tubes, round tower with a winding garden | Balconies in waves, blocks that slide over each other, two slim houses with a glass stair, terraces that step down |
+
+[Roofs](../../apps/client/src/buildings/form/roof.rs) carry what each country keeps there, such
+as solar water heaters in China, tanks in Japan, green paint and pergolas in South Korea and
+planted beds in Singapore ([ADR 0046](../adr/0046-whole-screen-towers-and-richer-buildings.md)).
 
 China builds the widest mix, Japan slim houses and stepped offices, South Korea towers on a
 base and malls, and Singapore sky gardens and planted terraces. Tapering, twin and crystal
-towers need many jobs around them, and so do twisting ones.
+towers need many jobs around them, and so do twisting ones and those that are one screen.
+
+`--forms` draws two buildings of every form in every country's list, eight in a picture:
+
+```sh
+cargo run --release -p client -- --forms --capture forms
+```
 
 - **Reads:** the snapshot, roads and terrain. **Writes:** nothing but its own cache.
 - **When:** [ahead of the view](../../apps/client/src/buildings/ahead.rs), by one thread that
@@ -479,7 +490,8 @@ towers need many jobs around them, and so do twisting ones.
 
 To add a form, extend `Form` with its `least` size and a function that builds it, then name it
 in a country's list. The tests build every form in every wall that a list names and check that
-it stays on its ground. A new wall needs only a row in `Skin::layout`.
+it stays on its ground. A new wall needs only a row in `Skin::layout`, but all 16 numbers that a
+vertex can hold are taken.
 
 ### Video walls
 
@@ -491,6 +503,11 @@ them, and thin lines of light run along edges and grooves. A clip follows the
 building decides which clip it shows, also from afar. Up close the picture falls apart into
 its lamps. A broken clip is left out with a warning, and without any clip the
 screens are dark. [Adding a video](../../assets/README.md#video-walls) needs no code.
+
+Some towers and globes are [one screen all over](../adr/0046-whole-screen-towers-and-richer-buildings.md).
+`show_at` in [boxes.wgsl](../../apps/client/src/boxes.wgsl) draws seven shows for them, and
+the eighth plays a tall clip. To add a show, write a function that takes the way around the building
+from 0 to 1 and the way down from 0 to 1, repeats after 1, and give it a number there.
 
 `--clock` moves the ambient motion of a capture ahead:
 
@@ -670,6 +687,32 @@ interface. A city of 1,000 stands in 9 chunks, and one of 100,000 in 437.
 Two costs remained. A whole district of new meshes takes 0.1 to 0.3 s to send at once. In play they
 are now [made and sent ahead](#a-moving-camera). A city of 100,000 seen whole
 takes 48 ms, as every building in it is still a few plain blocks.
+
+### Whole screens, more forms and roofs, measured
+
+On 23 December 2026 two runs of `main` at `d56d0be` and two with
+[ADR 0046](../adr/0046-whole-screen-towers-and-richer-buildings.md), in turn, at 1600 × 900 and
+`High` on an RTX 5060 Laptop. p50 frame in ms with the interface:
+
+| View | Draws before / after | Before | After |
+| --- | ---: | ---: | ---: |
+| Close-up | 630 / 641 | 4.4, 4.4 | 4.9, 4.8 |
+| District | 633 / 679 | 5.6, 5.8 | 7.1, 6.8 |
+| Border | 75 / 75 | 3.9, 4.2 | 4.7, 4.5 |
+| Whole map | 12 / 12 | 7.3, 7.2 | 7.4, 7.1 |
+| Town | 837 / 884 | 5.7, 5.7 | 7.7, 7.6 |
+| Term centre | 941 / 958 | 8.3, 7.4 | 9.1, 8.9 |
+| Coast | 17 / 17 | 3.3, 3.1 | 3.4, 3.3 |
+| Term town | 736 / 780 | 8.1, 6.6 | 8.6, 8.3 |
+
+The town and the district cost 1 to 2 ms more, and p95 stays below 12 ms everywhere. In both pairs
+of runs the passes on the card account for only 0.1 to 0.3 ms of that. Where the rest goes is not known.
+GPU memory rose by 15 to 38 MiB. `--profile --pan`, one run each, had no halt over 50 ms before or after.
+
+In the made-up cities of `--profile --buildings`, one run each, meshes grew from 266 to 435 MiB
+for 10,000 buildings and from 443 to 889 MiB for 100,000, and took up to twice as long to make.
+The district of 10,000 took 8.5 ms at p50 instead of 6.8. The most similar neighbours are less alike:
+0.42 to 0.51 at most instead of 0.50 to 0.54. `Light` was not measured.
 
 ### A moving camera
 

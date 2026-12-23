@@ -128,6 +128,26 @@ pub fn scaled(o: &[Point], x: f32, z: f32) -> Outline {
     o.iter().map(|p| [p[0] * x, p[1] * z]).collect()
 }
 
+/// The middle of the box around an outline.
+pub fn centre(o: &[Point]) -> Point {
+    let (mut low, mut high) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+    for p in o {
+        for a in 0..2 {
+            low[a] = low[a].min(p[a]);
+            high[a] = high[a].max(p[a]);
+        }
+    }
+    [0, 1].map(|a| (low[a] + high[a]) * 0.5)
+}
+
+/// Smaller or larger around its own middle.
+pub fn scaled_about(o: &[Point], by: f32) -> Outline {
+    let [x, z] = centre(o);
+    o.iter()
+        .map(|p| [x + (p[0] - x) * by, z + (p[1] - z) * by])
+        .collect()
+}
+
 /// The way out of the building from the side that starts at a corner.
 pub fn outward(o: &[Point], i: usize) -> Point {
     let (a, b) = (o[i], o[(i + 1) % o.len()]);

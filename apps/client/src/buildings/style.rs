@@ -38,13 +38,17 @@ const GREEN: u32 = 0x93B3A8;
 const SILVER: u32 = 0xAEB9BE;
 const SMOKE: u32 = 0x76848E;
 const BRONZE: u32 = 0xA39480;
+const TEAL: u32 = 0x6FA6AC;
+const AZURE: u32 = 0x7FB0D8;
+const GILT: u32 = 0xC9A766;
+const ROSE: u32 = 0xB89088;
 
 static CURTAIN: Scheme = Scheme {
     skin: Skin::Curtain,
     stuff: Stuff::Metal,
     walls: &[0xC4CACD, 0x9AA5AC, 0x4A5157],
     trims: &[0xC9CED0, 0x3C4247],
-    glass: &[BLUE, SILVER, GREEN, SMOKE],
+    glass: &[BLUE, SILVER, GREEN, SMOKE, AZURE, TEAL],
 };
 static BLADES: Scheme = Scheme {
     skin: Skin::Fins,
@@ -94,6 +98,122 @@ static LOFT: Scheme = Scheme {
     walls: &[0xA8654C, 0x8E5B49, 0xBC9270, 0x6E6560],
     trims: &[0x33383B, 0x4F4A44],
     glass: &[SMOKE, SILVER],
+};
+/// White metal and bright glass, for shapes that need no more.
+static BRIGHT: Scheme = Scheme {
+    skin: Skin::Curtain,
+    stuff: Stuff::Metal,
+    walls: &[0xF0F1EF, 0xDDE1E2],
+    trims: &[0xF4F4F0, 0xD9DDDE],
+    glass: &[AZURE, TEAL, BLUE],
+};
+/// Mirror glass in the colour of old gold.
+static GOLDEN: Scheme = Scheme {
+    skin: Skin::Curtain,
+    stuff: Stuff::Ribbed,
+    walls: &[0xB08A55, 0x8C6B45],
+    trims: &[0xC9A468, 0x5A4632],
+    glass: &[GILT, ROSE, BRONZE],
+};
+static JADE: Scheme = Scheme {
+    skin: Skin::Fins,
+    stuff: Stuff::Glazed,
+    walls: &[0x4F8073, 0x6A9A8B],
+    trims: &[0x8FB8A6, 0xC9B27A],
+    glass: &[GREEN, TEAL],
+};
+static GRANITE: Scheme = Scheme {
+    skin: Skin::Stone,
+    stuff: Stuff::Granite,
+    walls: &[0xB98F80, 0x6E7072, 0xC9C6BF, 0x8D5F52],
+    trims: &[0x4A4644, 0xB99F78],
+    glass: &[SMOKE, BLUE, BRONZE],
+};
+static ARCADE: Scheme = Scheme {
+    skin: Skin::Arch,
+    stuff: Stuff::Travertine,
+    walls: &[0xE3D3B8, 0xD6BFA0, 0xEDE4D3],
+    trims: &[0x6B5747, 0x3F4A4C],
+    glass: &[SMOKE, TEAL],
+};
+static BRICK_ARCADE: Scheme = Scheme {
+    skin: Skin::Arch,
+    stuff: Stuff::Brick,
+    walls: &[0xA9553D, 0x8D4636, 0xC08762],
+    trims: &[0xE2DACB, 0x35393B],
+    glass: &[SMOKE, BLUE],
+};
+static LANTERN: Scheme = Scheme {
+    skin: Skin::Stagger,
+    stuff: Stuff::Travertine,
+    walls: &[0xEFE9DD, 0xD9CDB9],
+    trims: &[0x4C463F, 0xA88C66],
+    glass: &[SMOKE, BLUE],
+};
+static KILN: Scheme = Scheme {
+    skin: Skin::Stagger,
+    stuff: Stuff::Glazed,
+    walls: &[0x2F5B78, 0x7E3B30, 0x3F6B5C, 0xC98F4A, 0xE6E2D8],
+    trims: &[0xD9D2C4, 0x33383B],
+    glass: &[SMOKE, SILVER],
+};
+static PIXELS: Scheme = Scheme {
+    skin: Skin::Mosaic,
+    stuff: Stuff::Ribbed,
+    walls: &[0x7FA7B5, 0xC2A27C, 0xC9CFD1, 0xA86552, 0x5E8272],
+    trims: &[0xEDEDE8, 0x3B4145],
+    glass: &[SMOKE, BLUE, AZURE],
+};
+/// What stands around a wall of lamps.
+static NIGHT: Scheme = Scheme {
+    skin: Skin::Curtain,
+    stuff: Stuff::Metal,
+    walls: &[0x3A4046, 0xD5D9DA],
+    trims: &[0xE9EBEA, 0x2C3136],
+    glass: &[SMOKE, BLUE],
+};
+/// Steel tubes, red as a harbour tower or white.
+static TUBES: Scheme = Scheme {
+    skin: Skin::Curtain,
+    stuff: Stuff::Metal,
+    walls: &[0xC23B2C, 0xF0F0EC, 0xE0E4E6],
+    trims: &[0xF0EEE8, 0xB99F78],
+    glass: &[BLUE, TEAL, SMOKE],
+};
+static CAPSULES: Scheme = Scheme {
+    skin: Skin::Slots,
+    stuff: Stuff::Metal,
+    walls: &[0xE9E6DD, 0xD5DAD8, 0xE3D6BF],
+    trims: &[0xC9573C, 0x4F7F8E, 0xD9A84A],
+    glass: &[SMOKE],
+};
+static CORAL_FLATS: Scheme = Scheme {
+    skin: Skin::Homes,
+    stuff: Stuff::Render,
+    walls: &[0xE2A98C, 0xE9C68F, 0xA9C4BC, 0xF0E2C8, 0xC98B78],
+    trims: &[0xF3EEE4, 0x7C5A4B, 0x4E6D72],
+    glass: &[SMOKE, BLUE],
+};
+static BRICK_FLATS: Scheme = Scheme {
+    skin: Skin::Homes,
+    stuff: Stuff::Brick,
+    walls: &[0xA8604A, 0x8A4F40, 0xC4906C],
+    trims: &[0xEDE6D9, 0x3D4144],
+    glass: &[SMOKE, BLUE],
+};
+static STONE_FLATS: Scheme = Scheme {
+    skin: Skin::Homes,
+    stuff: Stuff::Travertine,
+    walls: &[0xE4D6BD, 0xD2C0A4, 0xF0E9DB],
+    trims: &[0x7A5A45, 0x54606A, 0xB49A74],
+    glass: &[SMOKE, BRONZE],
+};
+static DARK_FLATS: Scheme = Scheme {
+    skin: Skin::Doors,
+    stuff: Stuff::Granite,
+    walls: &[0x5B6063, 0x7A6A60],
+    trims: &[0xD9CDB9, 0xB4774F],
+    glass: &[BLUE, SMOKE],
 };
 static CHINA_FLATS: Scheme = Scheme {
     skin: Skin::Homes,
@@ -172,87 +292,124 @@ const fn offer(form: Form, weight: u32, from: u32, schemes: &'static [&'static S
 static STYLES: [Style; 4] = [
     Style {
         work: &[
-            offer(Form::Podium, 5, 0, &[&CURTAIN, &BLADES, &RIBBONS, &STONE]),
-            offer(Form::Crystal, 3, 900, &[&CURTAIN]),
-            offer(Form::Twins, 3, 700, &[&CURTAIN, &BLADES, &FRAMES]),
-            offer(Form::Taper, 3, 700, &[&CURTAIN, &RIBBONS]),
-            offer(Form::Twist, 3, 900, &[&CURTAIN]),
+            offer(Form::Beacon, 6, 500, &[&NIGHT]),
+            offer(Form::Orb, 4, 250, &[&NIGHT, &BRIGHT]),
+            offer(Form::Pagoda, 4, 600, &[&JADE, &GOLDEN, &CURTAIN]),
+            offer(Form::Portal, 4, 500, &[&BRIGHT, &CURTAIN]),
+            offer(Form::Sail, 3, 600, &[&BRIGHT, &RIBBONS]),
+            offer(Form::Waist, 3, 600, &[&TUBES]),
+            offer(Form::Podium, 4, 0, &[&CURTAIN, &BLADES, &GRANITE, &PIXELS]),
+            offer(Form::Crystal, 3, 900, &[&CURTAIN, &GOLDEN]),
+            offer(Form::Twins, 3, 700, &[&CURTAIN, &GOLDEN, &FRAMES]),
+            offer(Form::Taper, 2, 700, &[&CURTAIN, &RIBBONS]),
+            offer(Form::Twist, 3, 900, &[&BRIGHT, &CURTAIN]),
             offer(Form::Lattice, 2, 900, &[&CURTAIN]),
             offer(Form::Garden, 2, 400, &[&CURTAIN, &RIBBONS]),
-            offer(Form::Mall, 3, 0, &[&RIBBONS, &STONE]),
-            offer(Form::Slab, 3, 0, &[&BLADES, &STONE, &FRAMES, &RIBBONS]),
-            offer(Form::Steps, 2, 0, &[&STONE, &FRAMES]),
-            offer(Form::Stack, 1, 400, &[&CURTAIN, &FRAMES]),
-            offer(Form::Court, 1, 0, &[&STONE, &RIBBONS]),
-            offer(Form::Ell, 2, 0, &[&STONE, &BLADES]),
+            offer(Form::Mall, 3, 0, &[&RIBBONS, &GRANITE]),
+            offer(Form::Slab, 3, 0, &[&BLADES, &GRANITE, &KILN, &PIXELS]),
+            offer(Form::Steps, 2, 0, &[&ARCADE, &STONE, &FRAMES]),
+            offer(Form::Stack, 2, 400, &[&PIXELS, &FRAMES]),
+            offer(Form::Court, 1, 0, &[&ARCADE, &RIBBONS]),
+            offer(Form::Ell, 2, 0, &[&BRICK_ARCADE, &BLADES]),
         ],
         homes: &[
             offer(
                 Form::Plate,
-                4,
+                3,
                 0,
-                &[&CHINA_FLATS, &CHINA_STONE, &CHINA_OPEN],
+                &[&CHINA_FLATS, &CORAL_FLATS, &BRICK_FLATS, &CHINA_OPEN],
             ),
             offer(
                 Form::Point,
-                4,
+                3,
                 0,
-                &[&CHINA_FLATS, &CHINA_OPEN, &CHINA_STONE],
+                &[&CORAL_FLATS, &CHINA_OPEN, &STONE_FLATS, &BRICK_FLATS],
             ),
-            offer(Form::Terrace, 3, 0, &[&TERRACES]),
+            offer(Form::Terrace, 2, 0, &[&TERRACES]),
+            offer(Form::Wave, 3, 0, &[&TERRACES, &DARK_FLATS]),
+            offer(
+                Form::Shift,
+                3,
+                0,
+                &[&CORAL_FLATS, &CHINA_FLATS, &STONE_FLATS],
+            ),
+            offer(Form::Duo, 4, 0, &[&STONE_FLATS, &CHINA_STONE, &DARK_FLATS]),
+            offer(Form::Cascade, 3, 0, &[&STONE_FLATS, &CORAL_FLATS]),
         ],
     },
     Style {
         work: &[
-            offer(Form::Pencil, 5, 0, &[&SLOTS, &LOFT, &FRAMES, &CURTAIN]),
-            offer(Form::Slab, 4, 0, &[&FRAMES, &SLOTS, &CURTAIN, &BLADES]),
-            offer(Form::Stack, 2, 300, &[&FRAMES, &CURTAIN]),
-            offer(Form::Podium, 2, 500, &[&BLADES, &CURTAIN]),
+            offer(Form::Pencil, 5, 0, &[&SLOTS, &LOFT, &KILN, &PIXELS]),
+            offer(Form::Slab, 4, 0, &[&FRAMES, &KILN, &CURTAIN, &LANTERN]),
+            offer(Form::Capsule, 4, 0, &[&CAPSULES]),
+            offer(Form::Beacon, 4, 500, &[&NIGHT]),
+            offer(Form::Orb, 2, 400, &[&NIGHT]),
+            offer(Form::Waist, 2, 500, &[&TUBES]),
+            offer(Form::Stack, 2, 300, &[&LANTERN, &PIXELS]),
+            offer(Form::Podium, 2, 500, &[&BLADES, &LANTERN]),
             offer(Form::Steps, 3, 0, &[&FRAMES, &SLOTS]),
             offer(Form::Mall, 2, 0, &[&STONE, &TERRACOTTA]),
-            offer(Form::Ell, 2, 0, &[&TERRACOTTA, &FRAMES]),
+            offer(Form::Ell, 2, 0, &[&TERRACOTTA, &BRICK_ARCADE]),
             offer(Form::Crystal, 1, 900, &[&CURTAIN]),
         ],
         homes: &[
             offer(Form::Plate, 4, 0, &[&JAPAN_FLATS, &JAPAN_TILE]),
-            offer(Form::Terrace, 3, 0, &[&TERRACES]),
+            offer(Form::Terrace, 2, 0, &[&TERRACES]),
             offer(Form::Point, 2, 0, &[&JAPAN_TILE, &JAPAN_FLATS]),
+            offer(Form::Shift, 3, 0, &[&JAPAN_FLATS, &JAPAN_TILE]),
+            offer(Form::Duo, 2, 0, &[&JAPAN_TILE, &DARK_FLATS]),
         ],
     },
     Style {
         work: &[
-            offer(Form::Podium, 4, 0, &[&CURTAIN, &STONE, &BLADES]),
-            offer(Form::Slab, 4, 0, &[&CURTAIN, &STONE, &RIBBONS]),
+            offer(Form::Beacon, 5, 450, &[&NIGHT]),
+            offer(Form::Sail, 3, 500, &[&BRIGHT, &CURTAIN]),
+            offer(Form::Portal, 3, 500, &[&BRIGHT, &RIBBONS]),
+            offer(Form::Swirl, 2, 300, &[&BRIGHT]),
+            offer(Form::Orb, 1, 400, &[&NIGHT]),
+            offer(Form::Podium, 4, 0, &[&CURTAIN, &GRANITE, &PIXELS]),
+            offer(Form::Slab, 4, 0, &[&CURTAIN, &GRANITE, &LANTERN]),
             offer(Form::Mall, 3, 0, &[&RIBBONS, &STONE]),
-            offer(Form::Pencil, 4, 0, &[&CURTAIN, &STONE, &LOFT]),
+            offer(Form::Pencil, 4, 0, &[&PIXELS, &STONE, &LOFT, &KILN]),
             offer(Form::Taper, 2, 700, &[&CURTAIN]),
             offer(Form::Twins, 2, 700, &[&CURTAIN, &STONE]),
             offer(Form::Twist, 1, 900, &[&CURTAIN]),
             offer(Form::Lattice, 1, 700, &[&CURTAIN]),
-            offer(Form::Ell, 1, 0, &[&LOFT, &STONE]),
+            offer(Form::Ell, 1, 0, &[&BRICK_ARCADE, &STONE]),
         ],
         homes: &[
-            offer(Form::Plate, 4, 0, &[&KOREA_FLATS, &KOREA_BANDS]),
-            offer(Form::Point, 4, 0, &[&KOREA_FLATS, &KOREA_BANDS]),
+            offer(Form::Plate, 3, 0, &[&KOREA_FLATS, &KOREA_BANDS]),
+            offer(Form::Point, 3, 0, &[&KOREA_FLATS, &KOREA_BANDS]),
             offer(Form::Terrace, 1, 500, &[&TERRACES]),
+            offer(Form::Duo, 3, 0, &[&KOREA_FLATS, &STONE_FLATS]),
+            offer(Form::Wave, 2, 0, &[&KOREA_BANDS]),
+            offer(Form::Cascade, 2, 0, &[&BRICK_FLATS, &KOREA_FLATS]),
         ],
     },
     Style {
         work: &[
-            offer(Form::Garden, 6, 0, &[&CURTAIN, &RIBBONS, &BLADES]),
+            offer(Form::Garden, 5, 0, &[&CURTAIN, &RIBBONS, &BLADES]),
+            offer(Form::Skydeck, 8, 400, &[&BRIGHT, &RIBBONS]),
+            offer(Form::Swirl, 5, 200, &[&BRIGHT, &RIBBONS]),
+            offer(Form::Beacon, 3, 500, &[&NIGHT]),
+            offer(Form::Orb, 3, 300, &[&NIGHT, &BRIGHT]),
+            offer(Form::Sail, 2, 500, &[&BRIGHT]),
             offer(Form::Taper, 2, 500, &[&CURTAIN]),
             offer(Form::Crystal, 2, 700, &[&CURTAIN]),
             offer(Form::Twist, 1, 900, &[&CURTAIN]),
             offer(Form::Podium, 3, 0, &[&BLADES, &RIBBONS]),
             offer(Form::Steps, 3, 0, &[&FRAMES, &RIBBONS]),
-            offer(Form::Slab, 2, 0, &[&BLADES, &FRAMES]),
+            offer(Form::Slab, 2, 0, &[&BLADES, &PIXELS, &KILN]),
             offer(Form::Mall, 2, 0, &[&RIBBONS]),
             offer(Form::Stack, 1, 300, &[&CURTAIN, &FRAMES]),
         ],
         homes: &[
-            offer(Form::Terrace, 6, 0, &[&TROPICAL]),
-            offer(Form::Plate, 2, 0, &[&KOREA_FLATS]),
+            offer(Form::Terrace, 4, 0, &[&TROPICAL]),
+            offer(Form::Plate, 2, 0, &[&CORAL_FLATS]),
             offer(Form::Point, 1, 0, &[&TROPICAL]),
+            offer(Form::Wave, 4, 0, &[&TROPICAL]),
+            offer(Form::Shift, 4, 0, &[&TROPICAL, &CORAL_FLATS]),
+            offer(Form::Cascade, 4, 0, &[&TROPICAL]),
         ],
     },
 ];
