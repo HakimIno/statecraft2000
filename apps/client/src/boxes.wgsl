@@ -98,6 +98,8 @@ fn turf_at(p: vec2<f32>) -> vec3<f32> {
 const SLOPING: u32 = 17u;
 // A video wall from afar. Matches `render.rs`.
 const SCREEN: u32 = 18u;
+// The head of a street lamp, which shines after dark.
+const LANTERN: u32 = 19u;
 const ROAD: u32 = 64u;
 const DECK: u32 = 65u;
 
@@ -137,8 +139,9 @@ fn solid_position(v: VertexIn) -> Placed {
     return Placed(q, n);
 }
 
-// Video walls shine by themselves, bright enough for a sunny day.
-const SCREENLIGHT: f32 = 1.75;
+// Video walls shine by themselves, bright enough for a sunny day, and dimmed at
+// night.
+fn screenlight() -> f32 { return 1.75*g.lamps.w; }
 
 // Light that runs along a line of lamps, `run` metres from its start. Each
 // building has a colour of its own.
@@ -149,7 +152,7 @@ fn running(run: f32, show: u32) -> vec3<f32> {
     let b = tones[(show/5u + show + 1u) % 5u];
     let wave = 0.5 + 0.5*sin(run*0.16 - g.forward.w*0.9);
     let pulse = pow(0.5 + 0.5*sin(run*0.42 - g.forward.w*3.1), 6.);
-    return mix(a, b, wave)*(1. + 0.5*wave) + vec3(0.45)*pulse;
+    return (mix(a, b, wave)*(1. + 0.5*wave) + vec3(0.45)*pulse)*g.lamps.w;
 }
 
 // What a video wall shows at a place on its clip, which starts at the top left.
@@ -171,7 +174,7 @@ fn clip_at(uv: vec2<f32>, show: u32, tall: bool, step_u: vec2<f32>, step_v: vec2
         let lamp = 1. - smoothstep(0.24, 0.52, length(fract(uv*size) - 0.5));
         c *= mix(1., 0.22 + 1.35*lamp, close);
     }
-    return c*SCREENLIGHT;
+    return c*screenlight();
 }
 
 // Whole walls of lamps. A building that is one screen shows a clip, or light
@@ -361,6 +364,22 @@ fn show_at(uv: vec2<f32>, size: vec2<f32>, show: u32, step_u: vec2<f32>, step_v:
     }
 }
 
+// Light in a room after dark, by a number of its own from 0 to 1. Homes are
+// warmer than offices.
+fn room_light(pick: f32, work: bool) -> vec3<f32> {
+    if g.lamps.x <= 0. { return vec3(0.); }
+    let on = smoothstep(0., 0.03, select(g.lamps.y, g.lamps.z, work) - fract(pick*37.7 + 0.13));
+    let cool = fract(pick*91.3)*select(0.45, 1.15, work);
+    let c = mix(WARM, COOL, clamp(cool - select(0.2, 0.1, work), 0., 1.));
+    return c*on*(0.55 + 0.9*fract(pick*13.9))*g.lamps.x;
+}
+
+// The same for many rooms in one pixel.
+fn rooms_light(work: bool) -> vec3<f32> {
+    let share = select(g.lamps.y, g.lamps.z, work);
+    return mix(WARM, COOL, select(0.06, 0.45, work))*share*g.lamps.x;
+}
+
 @vertex
 fn vs_caster(v: VertexIn) -> @builtin(position) vec4<f32> {
     return sun_clip(v.center + turned(solid_position(v).pos, angle(v.kind)));
@@ -401,12 +420,17 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
             let size = vec2((i.size.x + i.size.z)*2., i.size.y*2.);
             let at = vec2((face + uv.x)*0.5, uv.y);
             let c = show_at(at, size, u32(i.color.r - 255.5), vec2(pixel/size.x, 0.), vec2(0., pixel/size.y));
-            return vec4(air(c*SCREENLIGHT, i.world), 1.);
+            return vec4(air(c*screenlight(), i.world), 1.);
         }
         return vec4(air(clip_at(uv, u32(i.color.r + 0.5), i.size.y > half, vec2(pixel/half, 0.),
                                 vec2(0., pixel/i.size.y)), i.world), 1.);
     }
     if i.kind == 16u { occlusion = 1.; }
+    if i.kind == LANTERN && n.y < 0.5 {
+        let own = hash(floor(i.world.xz*0.2));
+        return vec4(air(c*light(n, i.world) + WARM*(7. + 2.*own)*g.lamps.x, i.world), i.color.a);
+    }
+    var shine = vec3(0.);
     if shell {
         let seed = i.contact;
         let detail = 1. - smoothstep(0.45, 2., scale_at(i.world));
@@ -430,10 +454,13 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
             let reflection = 0.65+0.22*n.z+0.35*uv.y+0.45*pane;
             let glass = mix(vec3(0.038,0.078,0.105),vec3(0.16,0.24,0.28),seed)*reflection;
             let blind = select(glass, glass*1.35+vec3(0.075,0.069,0.045),pane>0.67 && uv.y>0.46);
+            // From afar the windows are a share of the wall.
+            shine = rooms_light(!homes)*0.17*(1. - detail);
             if trim > -0.028 { c=mix(c,c*0.53,detail); }
             if trim > 0. {
                 c=mix(c,blind*(0.63+0.37*smoothstep(0.,0.085,trim)),detail);
-                if abs(uv.x-0.5)<0.017 || abs(uv.y-0.74)<0.014 { c*=0.52; }
+                shine += room_light(pane, !homes)*0.55*detail*smoothstep(0.,0.03,trim);
+                if abs(uv.x-0.5)<0.017 || abs(uv.y-0.74)<0.014 { c*=0.52; shine*=0.2; }
             }
             if uv.y>0.958 {c*=0.82;}
             if y<2.7 && abs(u)<1.6 {c=glass*0.72;}
@@ -441,7 +468,8 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
             occlusion *= 0.87 + 0.13*smoothstep(0.,1.,width-abs(u));
         }
     }
-    return vec4(air(c * light(n,i.world) * occlusion,i.world), i.color.a);
+    c = snowed(c, n.y, i.world.xz, 1.);
+    return vec4(air(c * light(n,i.world) * occlusion + shine,i.world), i.color.a);
 }
 
 // Models share an array of mipmapped materials. Each vertex carries its own
@@ -617,13 +645,18 @@ fn room(pick: f32, size: vec2<f32>, at: vec2<f32>, n: vec3<f32>, view: vec3<f32>
 
 fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
     let view = eye_direction(i.world);
-    var inside = vec3(0.03,0.045,0.05);
+    let own = fract(f32(u32(i.shade.r*255. + 0.5) >> 4u)/16. + i.seed*31.);
+    let on = room_light(own, false);
+    var inside = vec3(0.03,0.045,0.05)*daylight();
+    var shine = on*0.42;
     // From afar rooms and panes run together into one calm dark sheet.
     let far = smoothstep(0.05, 0.22, scale_at(i.world));
     if abs(n.y) < 0.7 && far < 1. {
-        let pick = fract(f32(u32(i.shade.r*255. + 0.5) >> 4u)/16. + i.seed*31.);
+        let pick = own;
         let size = i.shade.gb*16.;
-        inside = mix(room(pick, size, vec2(i.uv.x, 1.-i.uv.y)*size, n, view)*0.55, inside, far);
+        let deep = room(pick, size, vec2(i.uv.x, 1.-i.uv.y)*size, n, view);
+        inside = mix(deep*0.55*daylight(), inside, far);
+        shine = mix(deep*on*2.8, shine, far);
     }
     // Panes never hang quite true and are never quite the same glass, so each
     // one has its own tone. A building keeps to one family, green or blue.
@@ -637,8 +670,8 @@ fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
     // the street. Lift the ray, so that glass catches the sky and its clouds.
     let up = normalize(vec3(ray.x, abs(ray.y)*0.8 + 0.05, ray.z));
     let env = mirrored(up, i.height, 0.03, i.seed)*coat*mix(0.45, 1., open_sky);
-    let glare = SUNLIGHT*g.sun.w*vis*3.*pow(max(dot(ray,g.sun.xyz),0.),420.);
-    return inside*(1.-fresnel)*mix(vec3(1.),coat,0.4) + env*(fresnel+0.24) + glare;
+    let glare = g.tone.rgb*g.sun.w*vis*3.*pow(max(dot(ray,g.sun.xyz),0.),420.);
+    return (inside + shine)*(1.-fresnel)*mix(vec3(1.),coat,0.4) + env*(fresnel+0.24) + glare;
 }
 
 // Facades of buildings made by the client. A plain wall holds bays and storeys,
@@ -647,6 +680,8 @@ fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
 const FACADE: u32 = 6u;
 const LAMP: u32 = 7u;
 const SIGNS: u32 = 12u;
+const HOMES: u32 = 5u;
+const DOORS: u32 = 6u;
 const SHOPS: u32 = 7u;
 const ARCH: u32 = 13u;
 const STAGGER: u32 = 14u;
@@ -673,13 +708,18 @@ fn city_glass(ray: vec3<f32>, height: f32, seed: f32) -> vec3<f32> {
     let up = ray.y*0.5 + 0.46 + height*0.0045;
     let tall = 0.22 + 0.30*noise(vec2(turn*3.1, seed*17.)) + 0.12*step(0.62, noise(vec2(turn*7.3, seed*5.)));
     let dir = normalize(vec3(ray.x, clamp(up, 0.06, 0.95), ray.z));
-    var heaven = mix(clear_sky(dir), vec3(0.50,0.62,0.74), 0.38);
+    var heaven = mix(clear_sky(dir), vec3(0.50,0.62,0.74)*daylight(), 0.38);
     let puffs = clouds(dir);
     heaven = mix(heaven, puffs.rgb*0.95, puffs.w*0.80);
     // Fronts in the sun stand out from those in the shade.
     let sunny = 0.5 + 0.5*dot(normalize(ray.xz + vec2(1e-4)), -normalize(g.sun.xz));
     let front = mix(vec3(0.13,0.16,0.20), vec3(0.42,0.39,0.35), smoothstep(0.35, 0.9, sunny)*noise(vec2(turn*7.3 + 3., seed*5.)));
-    let block = front*(0.70 + 0.6*noise(vec2(turn*13., up*9.)));
+    var block = front*(0.70 + 0.6*noise(vec2(turn*13., up*9.)))*daylight();
+    if g.lamps.x > 0. {
+        // Light windows across the street.
+        let cell = floor(vec2(turn*34., up*42.));
+        block += room_light(hash(cell + seed*13.), true)*0.16;
+    }
     return mix(block, heaven, smoothstep(tall - 0.05, tall + 0.05, up));
 }
 
@@ -710,7 +750,7 @@ fn sign_colour(pick: f32) -> vec3<f32> {
 fn media_wall(i: ModelOut, n: vec3<f32>, step_u: vec2<f32>, step_v: vec2<f32>) -> vec3<f32> {
     let size = i.shade.gb*255.;
     let uv = vec2(i.uv.x/size.x, 1. - i.uv.y/size.y);
-    let light = show_at(uv, size, u32(i.tint.a + 0.5), step_u/size, step_v/size)*SCREENLIGHT;
+    let light = show_at(uv, size, u32(i.tint.a + 0.5), step_u/size, step_v/size)*screenlight();
     let w = max(vec2(length(vec2(step_u.x, step_v.x)), length(vec2(step_u.y, step_v.y))), vec2(1e-3));
     let row = abs(fract(i.uv.y/0.30) - 0.5);
     let lamp = abs(fract(i.uv.x/0.30) - 0.5);
@@ -793,20 +833,33 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     let coat = i.pane*(0.80 + 0.46*tone);
     let around = city_glass(ray, i.height, i.seed)*mix(0.45, 1., open_sky);
 
-    var inside = vec3(0.022,0.028,0.032);
+    // Some floors of an office are lit from end to end.
+    let work = which != HOMES && which != DOORS;
+    let whole = work && hash(vec2(cell.y, i.seed*43.)) < 0.45;
+    let own_light = select(pick, hash(vec2(cell.y*3.1, i.seed*71.)), whole);
+    let on = mix(room_light(own_light, work), rooms_light(work),
+                 smoothstep(0.35, 1.1, max(w.x/step.x, w.y/step.y)))*f32(which != SIGNS);
+    var shine = on*0.42;
+    var inside = vec3(0.022,0.028,0.032)*daylight();
     if far < 1. && which != SIGNS {
         let size = vec2(high.x - low.x, high.y - low.y);
         let deep = room(pick, size, inner, n, view);
-        inside = mix(deep*(0.30 + 0.30*lit), inside*(0.7 + 0.6*tone), max(far, s.glassy*0.65));
+        inside = mix(deep*(0.30 + 0.30*lit)*daylight(), inside*(0.7 + 0.6*tone), max(far, s.glassy*0.65));
+        shine = mix(deep*on*2.6, shine, max(far, s.glassy*0.35));
     }
     // Back-painted glass covers the floors of a curtain wall.
     let floors = s.glassy*(1. - between(at.y, s.sill, s.storey, w.y, s.storey));
-    inside = mix(inside, i.pane*0.16, floors*0.9);
-    inside += s.glow*vec3(1.05,0.80,0.52)*(0.45 + 0.75*hash(cell + 17.3 + i.seed*3.));
+    inside = mix(inside, i.pane*0.16*daylight(), floors*0.9);
+    shine *= 1. - 0.92*floors;
+    // Shops stay open into the evening.
+    let shop = s.glow*vec3(1.05,0.80,0.52)*(0.45 + 0.75*hash(cell + 17.3 + i.seed*3.));
+    // What stands in it shows against the light.
+    let goods = 0.25 + 2.6*dot(inside, vec3(0.4))/max(daylight().g, 0.05);
+    inside += shop*mix(1., min(goods, 1.35)*smoothstep(0.02, 0.24, g.lamps.z), g.lamps.x);
 
-    let glare = SUNLIGHT*g.sun.w*lit*1.6*pow(max(dot(ray,g.sun.xyz),0.),500.);
+    let glare = g.tone.rgb*g.sun.w*lit*1.6*pow(max(dot(ray,g.sun.xyz),0.),500.);
     var out: Wall;
-    out.behind = inside*(1. - fresnel) + around*coat*(fresnel*1.35 + 0.05) + glare;
+    out.behind = inside*(1. - fresnel) + shine*(1. - 0.6*edge) + around*coat*(fresnel*1.35 + 0.05) + glare;
     out.glass = opening*clear*bare;
     // Frames take a darker tone of the wall.
     let frame = opening*clear*(1. - bare);
@@ -904,7 +957,7 @@ fn woven(i: ModelOut, facing: vec3<f32>) -> vec3<f32> {
     // The side in the sun decides whether something else shades it.
     let vis = visibility(i.world, select(-n, n, sun > 0.));
     open_sky *= i.shade.a;
-    let through = SUNLIGHT*g.sun.w*vis*max(-sun, 0.);
+    let through = g.tone.rgb*g.sun.w*vis*max(-sun, 0.);
     let glow = c*mix(c, vec3(1.), 0.45);
     return c*(ambient(n) + sunshine(n, vis)) + glow*(through*0.5 + ambient(-n)*0.12);
 }
@@ -979,9 +1032,11 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
         front_glass = own.glass;
         behind = own.behind*mix(0.7, 1., open);
     }
+    c = snowed(c, geometric.y, i.world.xz, 1.);
+    c *= 1. - 0.30*g.fall.x*max(geometric.y, 0.15);
     let facing = max(dot(relief,view),0.);
     let mirror = mix(mirrored(reflect(-view,relief),i.height,rough,i.seed), ambient(relief), rough);
-    let shine = SUNLIGHT*g.sun.w*vis*min(glint(relief,view,rough,0.04),6.)
+    let shine = g.tone.rgb*g.sun.w*vis*min(glint(relief,view,rough,0.04),6.)
         + mirror*sheen(0.04,rough,facing)*open_sky*hollow;
     let lit = c*(ambient(relief)*hollow + sunshine(relief,vis)*mix(1.,hollow,0.45));
     return vec4(air(mix(lit + shine, behind, front_glass),i.world),1.);
@@ -1043,7 +1098,7 @@ fn vs_vehicle(v: VehicleIn) -> VehicleOut {
 fn street_mirror(ray: vec3<f32>) -> vec3<f32> {
     let houses = mix(vec3(0.13,0.13,0.125), vec3(0.30,0.29,0.27), smoothstep(-0.12, 0.05, ray.y));
     let heaven = mix(vec3(0.66,0.75,0.83), vec3(0.24,0.42,0.66), clamp(ray.y*1.2, 0., 1.));
-    return mix(houses, heaven, smoothstep(0.10, 0.34, ray.y));
+    return mix(houses, heaven, smoothstep(0.10, 0.34, ray.y))*daylight() + lamplit*0.35;
 }
 
 @fragment
@@ -1057,9 +1112,10 @@ fn fs_vehicle(i: VehicleOut, @builtin(front_facing) front: bool) -> @location(0)
     let edge = pow(1. - clamp(dot(n, view), 0., 1.), 5.);
     let sun = max(dot(ray, normalize(g.sun.xyz)), 0.);
     let mirror = street_mirror(ray)*(0.45 + 0.55*i.open)*(0.75 + 0.25*vis);
-    let glare = vec3(1.,0.88,0.72)*vis;
+    let glare = g.tone.rgb*g.sun.w*0.47*vis;
     open_sky *= i.open;
-    var c = i.color*diffuse(n, vis)*mix(0.7, 1., i.open);
+    let paint = snowed(i.color, n.y, i.world.xz, select(0.55, 0., i.surface == 5u));
+    var c = paint*diffuse(n, vis)*mix(0.7, 1., i.open);
     switch i.surface {
         case 0u, 1u: {
             // Clear lacquer over the paint, with a broad sheen from its flakes.
@@ -1072,7 +1128,8 @@ fn fs_vehicle(i: VehicleOut, @builtin(front_facing) front: bool) -> @location(0)
             c = c*0.35 + i.color*mirror*0.95 + glare*pow(sun, 60.)*0.8;
         }
         case 5u: {
-            c = c*0.85 + i.color*0.16 + mirror*(0.05 + 0.4*edge) + glare*0.6*pow(sun, 120.);
+            // Headlights and tail lights, with the glare that eyes and films add.
+            c = c*0.85 + i.color*(0.16 + 7.*g.lamps.x) + mirror*(0.05 + 0.4*edge) + glare*0.6*pow(sun, 120.);
         }
         default: {
             c += mirror*edge*0.08;
@@ -1087,10 +1144,13 @@ fn fs_vehicle(i: VehicleOut, @builtin(front_facing) front: bool) -> @location(0)
 // and take the colours of leaf and flower from each plant. A picture says how
 // much of each is where. Matches `plants.rs`.
 const BARK: u32 = 0u;
+const CROWN: u32 = 1u;
 const LEAF: u32 = 2u;
 const POT: u32 = 3u;
 // Stamens and twigs, which every plant has alike.
 const STALK: vec3<f32> = vec3(0.45, 0.30, 0.12);
+// Leaves in autumn, by `Plant::autumn`.
+const AUTUMN: array<vec3<f32>, 4> = array(vec3(0.52,0.31,0.030), vec3(0.40,0.055,0.020), vec3(0.37,0.155,0.035), vec3(0.44,0.140,0.030));
 
 struct PlantOut {
     @builtin(position) @invariant clip: vec4<f32>,
@@ -1101,7 +1161,17 @@ struct PlantOut {
     @location(4) @interpolate(flat) leaf: vec3<f32>,
     @location(5) @interpolate(flat) petal: vec3<f32>,
     @location(6) @interpolate(flat) finish: vec2<u32>, // layer and part
+    @location(7) @interpolate(flat) bare: f32,
 };
+
+// How far a tree has shed its leaves. Each has its own week for it.
+fn bareness(v: ModelIn) -> f32 {
+    if v.color.z < 0.5 { return 0.; }
+    let late = 0.4*hash(v.center.xz + 5.);
+    // Blossoms come before the leaves.
+    let blossom = select(0., g.spring.x, v.color.z > 3.5);
+    return smoothstep(late, late + 0.6, g.season.z)*(1. - blossom);
+}
 
 fn plant_vertex(v: ModelIn) -> PlantOut {
     let turn = angle(v.kind);
@@ -1112,24 +1182,38 @@ fn plant_vertex(v: ModelIn) -> PlantOut {
     // Leaves stir on their own.
     let gust = sin(t*1.1 - dot(v.center.xz, vec2(0.093, 0.037))) + 0.35*sin(t*2.3 - dot(v.center.xz, vec2(0.31, 0.17)));
     let up = max(p.y, 0.);
-    var sway = 0.024*high*up*sqrt(up)*gust;
+    var sway = 0.024*high*up*sqrt(up)*gust*g.season.x;
     var stir = 0.;
     if v.finish.y == LEAF {
         stir = clamp(high*0.006, 0.004, 0.032)*sin(t*2.7 + p.x*9. + p.z*13. + v.center.x*3.);
     }
     if v.finish.y == POT { sway = 0.; }
-    let own = turned(vec3(p.x*v.half_size.x, 0., p.z*v.half_size.z), turn);
+    // The heart of a crown shrinks when its leaves are gone.
+    let wide = select(1., 1. - 0.45*bareness(v), v.finish.y == CROWN);
+    let own = turned(vec3(p.x*v.half_size.x, 0., p.z*v.half_size.z)*wide, turn);
     let xz = v.center.xz + own.xz + WIND.xz*sway + stir;
     let world = vec3(xz.x, v.center.y - v.half_size.y + p.y*high + stir, xz.y);
     let n = turned(normalize(v.normal.xyz), turn);
+    let bare = bareness(v);
     var leaf = v.color.rgb;
     var petal = v.color.rgb;
     if !missing(v.color) {
         leaf = painted(v.color.x);
         petal = painted(v.color.y);
+        if v.color.z > 0.5 {
+            // Trees that shed their leaves turn one after another, each its own way.
+            let own = hash(v.center.xz);
+            var tones = AUTUMN;
+            let tone = tones[u32(v.color.z) - 1u]*mix(vec3(0.82,0.66,0.70), vec3(1.14,1.34,1.30), fract(own*31.3));
+            let late = fract(own*7.7);
+            let turned_ = smoothstep(late*0.55, late*0.55 + 0.4, g.season.y);
+            let brown = vec3(0.142,0.114,0.088)*(0.8 + 0.4*own);
+            leaf = mix(mix(leaf, tone, turned_), brown, 0.94*bare);
+            petal = mix(leaf, petal, g.spring.x);
+        }
     }
     return PlantOut(g.view_proj * vec4(world, 1.), n, v.shade, world,
-                    v.uv, leaf, petal, v.finish.xy);
+                    v.uv, leaf, petal, v.finish.xy, bare);
 }
 
 @vertex
@@ -1139,18 +1223,19 @@ struct LeafShadow {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) @interpolate(flat) finish: vec2<u32>,
+    @location(2) @interpolate(flat) bare: f32,
 };
 
 @vertex
 fn vs_canopy(v: ModelIn) -> LeafShadow {
     let plant = plant_vertex(v);
-    return LeafShadow(sun_clip(plant.world), plant.uv, plant.finish);
+    return LeafShadow(sun_clip(plant.world), plant.uv, plant.finish, plant.bare);
 }
 
 @fragment
 fn fs_canopy(i: LeafShadow) {
     let mask = textureSample(normal_rm, material_filter, i.uv, i.finish.x).a;
-    if i.finish.y == LEAF && mask < 0.4 { discard; }
+    if i.finish.y == LEAF && mask < 0.4 + 0.35*i.bare { discard; }
 }
 
 // How much of a pixel leaves cover, as the share of its samples. Small leaves
@@ -1163,7 +1248,9 @@ fn fs_cut_plant(i: PlantOut) -> @builtin(sample_mask) u32 {
     // One seen from its edge would be a bright line.
     let flat = normalize(cross(dpdx(i.world), dpdy(i.world)));
     let seen = smoothstep(0.05, 0.30, abs(dot(flat, eye_direction(i.world))));
-    let full = mask*(1. + 0.11*max(log2(max(texels, 1.)), 0.));
+    // Only some twigs keep a dry leaf over the winter.
+    let left = 1. - i.bare*(0.42 + 0.5*step(0.42, hash(floor(i.uv*9.) + i.leaf.xy)));
+    let full = mask*(1. + 0.11*max(log2(max(texels, 1.)), 0.))*left;
     let edge = seen*clamp((full - 0.45)/max(fwidth(mask), 0.08) + 0.5, 0., 1.);
     let count = u32(edge*4. + hash(i.clip.xy)*0.999);
     let turn = (u32(i.clip.x) + 2u*u32(i.clip.y)) & 3u;
@@ -1185,16 +1272,19 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4<f32> {
         var gloss = 0.;
         if i.finish.y == BARK { c *= 0.62 + 0.76*noise(vec2(i.uv.x*24., i.world.y*3.)); }
         else { gloss = 0.35*pow(shine, 60.); }
-        c = c*diffuse(n, vis)*i.shade.a + gloss*vis*SUNLIGHT;
+        c = c*diffuse(n, vis)*i.shade.a + gloss*vis*g.tone.rgb;
         return vec4(air(c, i.world), 1.);
     }
     let warm = i.shade.b - 0.5;
     let leaf = i.leaf*(1. + warm*vec3(0.42, 0.05, -0.25));
-    let c = 4.*i.shade.r*(picture.r*leaf + picture.g*i.petal + picture.b*STALK);
+    var c = 4.*i.shade.r*(picture.r*leaf + picture.g*i.petal + picture.b*STALK);
+    // Snow settles on the top of a crown, and rain darkens it.
+    c = mix(c, vec3(0.76,0.80,0.87), 0.85*g.fall.y*smoothstep(0.05, 0.75, n.y + 0.5*(picture.r - 0.5))*smoothstep(0.35, 0.8, i.shade.a));
+    c *= 1. - 0.18*g.fall.x;
     open_sky = mix(open_sky, 1., 0.35)*i.shade.a;
     // Leaves are thin: light wraps round the crown and shines through it.
     let face = dot(n, g.sun.xyz);
-    let sun = SUNLIGHT*g.sun.w*vis;
+    let sun = g.tone.rgb*g.sun.w*vis;
     let through = max(0., 0.35 - 0.65*face)*(0.35 + 0.9*pow(max(dot(-view, g.sun.xyz), 0.), 3.));
     let lit = c*(ambient(n) + sun*(max(face*0.78 + 0.22, 0.)*mix(0.55, 1., i.shade.a)
         + through*vec3(0.95,1.15,0.45)));
@@ -1318,7 +1408,7 @@ fn fs_person(i: PersonOut) -> @location(0) vec4<f32> {
     let facing = clamp(dot(n, view), 0., 1.);
     let sun = dot(n, g.sun.xyz);
     open_sky *= i.open;
-    let light_ = SUNLIGHT*g.sun.w*vis;
+    let light_ = g.tone.rgb*g.sun.w*vis;
     var c = i.color*diffuse(n, vis)*mix(0.72, 1., i.open);
     switch i.surface {
         case 1u: {
@@ -1428,6 +1518,9 @@ fn landscape(i: VertexOut) -> vec3<f32> {
         if rock > 0.01 { turf = mix(turf, laid(p, GRAVEL, 6.), rock); }
         c *= mix(vec3(1.), turf, close);
     }
+    // Grass fades in the cold months, and the ground is darker in the rain.
+    c = mix(c, vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.42,1.10,0.62), 0.62*g.season.z*(1. - 0.5*rock));
+    c *= 1. - 0.26*g.fall.x;
     // Sand by the water, dark where it is wet.
     let above = i.local.x;
     let sandy = (1. - smoothstep(1.0, 2.5, above + 1.5*(clumps - 0.5) + 0.4*grain + 1.6*smoothstep(4., 14., i.world.y)))*(1. - 0.8*rock);
@@ -1437,7 +1530,10 @@ fn landscape(i: VertexOut) -> vec3<f32> {
         c = mix(c, sand, sandy);
     }
     // Snow lies on the tops, less where they are steep.
-    let snow = smoothstep(285., 350., i.world.y + 70.*(clumps - 0.5) + 14.*grain)*(1. - 0.75*smoothstep(0.36, 0.50, slope));
+    // In winter it comes down into the valleys, and woods show through it.
+    let line = mix(285., -120., smoothstep(0.02, 0.9, g.fall.y));
+    let deep = 1. - g.fall.y*(0.42*forest*smoothstep(0.7, 3., scale) + 0.10*(1. - clumps));
+    let snow = smoothstep(line, line + 65., i.world.y + 70.*(clumps - 0.5) + 14.*grain)*(1. - 0.75*smoothstep(0.36, 0.50, slope))*deep;
     c = mix(c, vec3(0.80,0.84,0.90), snow);
     // Stronger light on the western ridges, cool fill in the valleys.
     let hill = normalize(vec3(n.x*2.3,n.y,n.z*2.3));
@@ -1674,7 +1770,12 @@ fn road(i: VertexOut) -> vec4<f32> {
         c *= 1. - 0.5*near*(1. - smoothstep(0.03, 0.14, abs(k.tar + 0.08)));
     }
     c *= 0.94+0.11*noise(pos*0.6);
-    return vec4(air(c*light(normal,i.world),i.world), alpha);
+    // Wheels keep their tracks free of snow, and slush lies between them.
+    let on_tar = 1. - smoothstep(-0.3, 0.2, k.tar);
+    let tracks = 1. - smoothstep(0.25, 0.75, wheels);
+    c = snowed(c, normal.y, pos, mix(0.92, 0.50 - 0.42*tracks, on_tar));
+    c *= 1. - 0.42*g.fall.x;
+    return vec4(air(soaked(c*light(normal,i.world), i.world, normal, scale),i.world), alpha);
 }
 
 // The ground of a lot: paving or lawn.
@@ -1684,10 +1785,16 @@ fn lot(i: VertexOut) -> vec4<f32> {
     if i.kind == 14u {
         c = mix(vec3(0.110,0.180,0.058), vec3(0.185,0.245,0.090), noise(pos*0.09));
         c *= laid(pos, GRASS, 4.);
+        c = mix(c, vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.42,1.10,0.62), 0.62*g.season.z);
+        c = snowed(c, 1., pos, 1.)*(1. - 0.26*g.fall.x);
     } else {
         c *= laid(pos, PAVING, 2.4)*(0.92+0.14*noise(pos*0.35));
+        c = snowed(c, 1., pos, 0.8)*(1. - 0.36*g.fall.x);
     }
-    return vec4(air(c*light(normalize(i.normal),i.world),i.world), 1.);
+    let n = normalize(i.normal);
+    c *= light(n,i.world);
+    if i.kind != 14u { c = soaked(c, i.world, n, scale_at(i.world)); }
+    return vec4(air(c,i.world), 1.);
 }
 
 // The outline of a lot covers part of the grid that it is drawn with.
@@ -1722,7 +1829,10 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
     if i.kind == 13u {
         let edge = abs(i.local.xz)-i.size.xz+1.5;
         let d = length(max(edge,vec2(0.)))+min(max(edge.x,edge.y),0.);
-        return vec4(i.color.rgb,i.color.a*(1.-smoothstep(-0.6,1.5,d)));
+        // Haze hides it as it hides the ground below.
+        let to = i.world - g.eye.xyz;
+        let seen = exp(-mist(to, length(to)));
+        return vec4(i.color.rgb,i.color.a*seen*(1.-smoothstep(-0.6,1.5,d)));
     }
     return i.color;
 }

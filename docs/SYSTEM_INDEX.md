@@ -36,6 +36,7 @@ and source link when a system acquires implementation details worth documenting.
 | Drawing, widening and removing roads with the mouse | [Graphics](agents/GRAPHICS.md) | [Map tools](systems/client.md#map-tools), [decision](adr/0039-roads-of-any-course.md) |
 | Vehicle models and ambient traffic | [Graphics](agents/GRAPHICS.md) | [Build and add a vehicle](../assets/README.md#vehicles), [ambient life](systems/client.md#ambient-life), [decision](adr/0032-traffic-of-own-vehicles.md) |
 | Models of people, how they walk and what they wear | [Graphics](agents/GRAPHICS.md) | [Build and add a person](../assets/README.md#people), [ambient life](systems/client.md#ambient-life), [decision](adr/0044-people-of-our-own.md) |
+| Time of day, weather, seasons, lamps at night | [Graphics](agents/GRAPHICS.md) | [Hours and weather](systems/client.md#hours-and-weather), [decision](adr/0047-hours-weather-and-seasons.md) |
 | Trees, shrubs, flowers and pots, and what grows where | [Graphics](agents/GRAPHICS.md) | [Build and add a plant](../assets/README.md#plants), [plants](systems/client.md#plants), [decision](adr/0045-plants-of-our-own.md) |
 | Client, UI, visuals, terrain and picking | [Graphics](agents/GRAPHICS.md) | [Phase 7 brief](PHASE_7.md), [review client](systems/client.md), [views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
 | Renderer: passes, light, shadows, culling | [Graphics](agents/GRAPHICS.md) | [Drawing a frame](systems/client.md#drawing-a-frame), decisions on [passes](adr/0034-frame-and-culling.md) and [a still picture](adr/0048-a-picture-that-stays-still.md) |
@@ -97,4 +98,5 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0044 • People of our own models](adr/0044-people-of-our-own.md)
 - [0045 • Plants of our own models](adr/0045-plants-of-our-own.md)
 - [0046 • Towers that are one screen, and richer buildings](adr/0046-whole-screen-towers-and-richer-buildings.md)
+- [0047 • Hours, weather and seasons over the town](adr/0047-hours-weather-and-seasons.md)
 - [0048 • A picture that stays still](adr/0048-a-picture-that-stays-still.md)

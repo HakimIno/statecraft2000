@@ -288,6 +288,39 @@ impl Column<'_> {
         self.ui.button(name, r, label, enabled, strong)
     }
 
+    /// Tiles with a pictogram over a name, so many in a row. The chosen one is
+    /// lit. Returns what a click picked.
+    pub fn choice<T: Copy + Hash + PartialEq>(
+        &mut self,
+        name: &str,
+        tiles: &[(Icon, &str, T)],
+        chosen: T,
+        across: usize,
+    ) -> Option<T> {
+        const GAP: f32 = 5.0;
+        const HIGH: f32 = 48.0;
+        let w = (self.w - GAP * (across - 1) as f32) / across as f32;
+        let mut picked = None;
+        for (i, &(icon, label, value)) in tiles.iter().enumerate() {
+            let x = self.x + (i % across) as f32 * (w + GAP);
+            let y = self.y + (i / across) as f32 * (HIGH + GAP);
+            let r = Rect::new(x, y, w, HIGH);
+            let hit = self.ui.hit(id((name, value)), r, true);
+            let on = value == chosen;
+            self.ui.face(r, CORNER - 4.0, hit, on);
+            let ink = theme::on_face(on);
+            self.ui.icon(icon, r.cx(), r.y + 18.0, 20.0, ink);
+            let y = r.bottom() - 11.0;
+            self.ui
+                .line(Align::Centre, r.cx(), y, theme::SMALL, ink, label);
+            if hit.clicked {
+                picked = Some(value);
+            }
+        }
+        self.y += tiles.len().div_ceil(across) as f32 * (HIGH + GAP);
+        picked
+    }
+
     /// A slider, the figure it sets and the button that submits it.
     pub fn setting(&mut self, name: impl Hash + Copy, value: &mut u64, s: Setting) -> bool {
         self.y += 7.0;

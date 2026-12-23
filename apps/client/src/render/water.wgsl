@@ -161,7 +161,7 @@ fn sea(w: Water, vis: f32) -> vec3<f32> {
     if inland < 1. {
         // Waves lie down where it is shallow, but for those that break.
         // From high above they would make a pattern of their own.
-        let steep = mix(0.050, 0.108, gust)*mix(0.45, 1., smoothstep(0.3, 5., still))
+        let steep = mix(0.050, 0.108, gust)*mix(1., g.season.x, 0.45)*mix(0.45, 1., smoothstep(0.3, 5., still))
             *(1. - smoothstep(4., 13., scale));
         let own = chop(p, scale, select(0, 2, scale < 1.2), steep);
         slope = own.slope*(1. - inland);
@@ -231,6 +231,7 @@ fn sea(w: Water, vis: f32) -> vec3<f32> {
         foam = max(foam, 0.20*edge*inland*(1. - smoothstep(1., 3., scale)));
     }
 
+    if inland > 0. { slope += rings(p, scale)*inland; }
     let n = normalize(vec3(-slope.x, 1., -slope.y));
     let lit = ambient(up) + sunshine(up, vis);
     // The bottom: sand with darker beds of weed, seen through the water.
@@ -256,21 +257,23 @@ fn sea(w: Water, vis: f32) -> vec3<f32> {
     var c = (bed*dim + body*(1. - dim)*side)*lit;
 
     // The sky in it. Waves that no pixel can show blur it.
-    let rough = clamp(sqrt(0.0064 + 2.4*lost), 0.08, 0.42);
+    // So do drops.
+    let rough = clamp(sqrt(0.0064 + 2.4*lost + 0.05*g.fall.z), 0.08, 0.42);
     var ray = reflect(-view, n);
     ray = normalize(vec3(ray.x, max(ray.y, 0.03), ray.z));
     let shine = min(sheen(0.02, rough, max(dot(n, view), 0.04)), 0.62);
     let puffs = clouds(ray);
     let heaven = mix(clear_sky(ray), puffs.rgb*0.95, puffs.w*0.7*(1. - rough));
     c = mix(c, heaven, shine);
+    c += lamp_streaks(p, ray, scale)*(0.10 + 0.6*shine);
     // The sun in it: a broad path of light with sparks that come and go.
     let path = glint(n, view, max(rough, 0.16), 0.02);
-    c += SUNLIGHT*g.sun.w*vis*min(path, 2.4)*0.42;
+    c += g.tone.rgb*g.sun.w*vis*min(path, 2.4)*0.42;
     let size = exp2(ceil(log2(max(scale*0.9, 0.12))));
     let spot = floor(p/size);
     let beat = t*1.3 + 9.*hash(spot);
     let spark = pow(hash(spot + 17.*floor(beat)), 60.)*sin(3.1416*fract(beat));
-    c += SUNLIGHT*g.sun.w*vis*spark*min(glint(n, view, 0.31, 0.02)*24., 5.)*(1. - inland*0.6);
+    c += g.tone.rgb*g.sun.w*vis*spark*min(glint(n, view, 0.31, 0.02)*24., 5.)*(1. - inland*0.6);
 
     return mix(c, vec3(0.84,0.88,0.88)*lit, clamp(foam, 0., 0.94));
 }

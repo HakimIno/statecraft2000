@@ -84,6 +84,7 @@ impl Palette {
         map.insert(VisualKey::Paving, srgb(0xc7c5bb, 1.0));
         map.insert(VisualKey::Lawn, srgb(0x6f8f4e, 1.0));
         map.insert(VisualKey::Limestone, srgb(0xe4e2dc, 1.0));
+        map.insert(VisualKey::Lamp, srgb(0xe4e2dc, 1.0));
         map.insert(VisualKey::Steel, srgb(0x485059, 1.0));
         map.insert(VisualKey::Balcony, srgb(0x566775, 1.0));
         map.insert(VisualKey::Foundation, srgb(0x8c8a86, 1.0));

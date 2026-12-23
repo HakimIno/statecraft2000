@@ -18,8 +18,9 @@ bus and each scene on a video wall made the whole picture pulse.
 2. **A frame remembers the last one** ([steady.wgsl](../../apps/client/src/render/steady.wgsl)).
    Each pixel finds where its point was, and mixes a tenth of the new light into the old, or
    more in a fast view. 4× MSAA stays. The old light is held to the colours around it now.
-3. **What moves by itself is marked** in the alpha of the light: 1.1 for video and 1.25 for
-   traffic and people. It is remembered far less, so it drags no shadow.
+3. **What moves by itself is marked** in the alpha of the light: 1.1 for video, 1.25 for
+   traffic and people, and one more than before by as much as rain and snow cover. It is
+   remembered far less, so it drags no shadow.
 4. **The past knows how far off it was**, in its own alpha. Where a tower has just
    moved away, only the new light counts. In a slow view the past is kept, as the tower may be
    a rail that no sample hit. The sea outside the map has no depth and is taken to lie at height zero.

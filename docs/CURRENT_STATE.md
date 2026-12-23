@@ -69,7 +69,8 @@ are now [made by the client](adr/0042-buildings-made-by-the-client.md) in
 the centre, also awaiting review. Streets carry 36 kinds of
 [our own vehicles](adr/0032-traffic-of-own-vehicles.md), different in each country, and 16 kinds of
 [our own people](adr/0044-people-of-our-own.md),
-also awaiting review. The client draws its own
+also awaiting review. The town has [hours, weather and seasons](adr/0047-hours-weather-and-seasons.md),
+which change the picture and not the simulation, also awaiting review. The client draws its own
 [interface](systems/client.md#interface) and no longer uses egui, also
 awaiting review. **Step 17 (growth loop) is awaiting
 review.** Developers run several [projects at once](adr/0024-growth-loop.md),

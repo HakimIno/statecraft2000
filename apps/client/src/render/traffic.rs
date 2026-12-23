@@ -1,5 +1,6 @@
 //! The vehicles in view, placed afresh for every frame. All designs share one
 //! vertex and one index buffer, and each one in view is one draw call.
+use super::lamps::Lamp;
 use crate::{
     camera::Camera,
     traffic::{Driven, Slot},
@@ -36,7 +37,9 @@ pub(super) struct Traffic {
     parked: Vec<Driven>,
     painted: bool,
     /// What the last frame drew: a mesh and its instances.
-    draws: Vec<(Part, Range<u32>)>,
+    draws: Draws,
+    /// The headlights and tail lights of those that drove in it.
+    lamps: Vec<Lamp>,
 }
 
 impl Traffic {
@@ -71,6 +74,7 @@ impl Traffic {
             parked: Vec::new(),
             painted: true,
             draws: Vec::new(),
+            lamps: Vec::new(),
         }
     }
 
@@ -99,7 +103,7 @@ impl Traffic {
         camera: &Camera,
         clock: f32,
     ) {
-        let (placed, draws) = place(
+        let (placed, draws, lamps) = place(
             &FLEET,
             &self.slots,
             &self.parked,
@@ -107,7 +111,7 @@ impl Traffic {
             clock,
             self.painted,
         );
-        self.draws = draws;
+        (self.draws, self.lamps) = (draws, lamps);
         if placed.len() > self.capacity {
             self.capacity = placed.len().next_power_of_two();
             self.instances = Self::buffer(device, self.capacity);
@@ -128,6 +132,10 @@ impl Traffic {
         }
     }
 
+    pub(super) fn lamps(&self) -> &[Lamp] {
+        &self.lamps
+    }
+
     pub(super) fn vehicles(&self) -> u32 {
         self.draws.last().map_or(0, |(_, range)| range.end)
     }
@@ -146,7 +154,10 @@ impl Traffic {
     ];
 }
 
-/// Everyone in view, grouped by mesh.
+/// What to draw of each mesh.
+type Draws = Vec<(Part, Range<u32>)>;
+
+/// Everyone in view, grouped by mesh, and the lamps of those that drive.
 fn place(
     fleet: &Fleet,
     slots: &[Slot],
@@ -154,8 +165,9 @@ fn place(
     camera: &Camera,
     clock: f32,
     painted: bool,
-) -> (Vec<GpuVehicle>, Vec<(Part, Range<u32>)>) {
+) -> (Vec<GpuVehicle>, Draws, Vec<Lamp>) {
     let frustum = camera.frustum();
+    let mut lamps = Vec::new();
     let mut seen: Vec<(Vehicle, bool, GpuVehicle)> = slots
         .iter()
         .filter_map(|slot| {
@@ -170,7 +182,10 @@ fn place(
             if !frustum.intersects(min, max) {
                 return None;
             }
-            slot.at(clock, |v| fleet.design(v).reach[2])
+            let driven = slot.at(clock, |v| fleet.design(v).reach[2])?;
+            let half = fleet.design(driven.vehicle).reach[2] * driven.size;
+            lamps.extend(Lamp::vehicle(driven.position, driven.forward, half));
+            Some(driven)
         })
         .chain(parked.iter().copied().filter(|d| {
             let [x, y, z] = d.position;
@@ -196,7 +211,7 @@ fn place(
         })
         .collect();
     seen.sort_by_key(|&(vehicle, far, _)| (vehicle, far));
-    let mut draws: Vec<(Part, Range<u32>)> = Vec::new();
+    let mut draws: Draws = Vec::new();
     for group in seen.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
         let design = fleet.design(group[0].0);
         let part = if group[0].1 {
@@ -207,7 +222,8 @@ fn place(
         let start = draws.last().map_or(0, |(_, range)| range.end);
         draws.push((part.clone(), start..start + group.len() as u32));
     }
-    (seen.into_iter().map(|(_, _, gpu)| gpu).collect(), draws)
+    let placed = seen.into_iter().map(|(_, _, gpu)| gpu).collect();
+    (placed, draws, lamps)
 }
 
 #[cfg(test)]
@@ -235,7 +251,7 @@ mod tests {
             let near = |p: &Part| Vehicle::ALL.iter().any(|&v| FLEET.design(v).near == *p);
             draws.iter().filter(|(p, _)| near(p)).count()
         };
-        let (wide, draws) = look(300.0);
+        let (wide, draws, _) = look(300.0);
         assert!((20..=28).contains(&wide.len()), "{}", wide.len());
         assert_eq!(near_parts(&draws), 0);
         let mut next = 0;
@@ -244,11 +260,12 @@ mod tests {
             next = range.end;
         }
         assert_eq!(next as usize, wide.len());
-        let (close, draws) = look(14.0);
+        let (close, draws, lamps) = look(14.0);
         assert!(!close.is_empty() && close.len() < wide.len());
         assert!(near_parts(&draws) > 0);
+        assert_eq!(lamps.len(), 2 * close.len(), "before and behind each");
         let camera = Camera::new(terrain::point(1480.0, 1400.0), 300.0, 1600, 900);
-        let (bare, _) = place(&FLEET, &slots, &[], &camera, 5.0, false);
+        let (bare, _, _) = place(&FLEET, &slots, &[], &camera, 5.0, false);
         assert_eq!(bare.len(), wide.len(), "missing colours hide nothing");
         assert!(bare.iter().all(|v| v.paint < 0.0 && v.band < 0.0));
     }

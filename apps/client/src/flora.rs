@@ -96,9 +96,9 @@ pub fn radius(plant: Plant, height: f32) -> f32 {
 }
 
 /// A plant on a point of the ground, in colours of its own.
-pub fn stand(plant: Plant, at: Vec3, height: f32, radius: f32, grove: f32) -> Instance {
+pub fn stand(plant: Plant, at: Vec3, height: f32, radius: f32) -> Instance {
     let own = hash(at);
-    let (leaf, petal) = (leaf(plant, grove, own), petal(plant, own));
+    let (leaf, petal) = (leaf(plant, own), petal(plant, own));
     let turn = part(own, 11) * std::f32::consts::TAU;
     painted(plant, at, [height, radius], turn, leaf, petal)
 }
@@ -144,8 +144,7 @@ impl Grown {
             size => size,
         };
         let own = hash(at);
-        // A garden has its own mind about when leaves turn.
-        let leaf = (self.leaf).unwrap_or_else(|| leaf(self.plant, part(own, 5), own));
+        let leaf = (self.leaf).unwrap_or_else(|| leaf(self.plant, own));
         let petal = self.petal.unwrap_or_else(|| petal(self.plant, own));
         painted(self.plant, at, size, turn, leaf, petal)
     }
@@ -158,7 +157,7 @@ pub fn garden_tree(country: Country, at: Vec3, height: f32, room: f32) -> Instan
     let plant = tree(country, Site::Town, grove, own);
     // Palms and ginkgos are slimmer than what was planned for.
     let wide = radius(plant, height).min(room * 1.25);
-    stand(plant, at, height, wide, grove)
+    stand(plant, at, height, wide)
 }
 
 /// A colour between two, by the channel.
@@ -169,18 +168,12 @@ fn between([a, b]: [u32; 2], t: f32) -> u32 {
     })
 }
 
-/// The colour of the leaves. Ginkgos and maples turn in some groves.
-pub fn leaf(plant: Plant, grove: f32, own: u32) -> u32 {
+/// The colour of the leaves in summer. Autumn is up to `boxes.wgsl`.
+pub fn leaf(plant: Plant, own: u32) -> u32 {
     use Plant::*;
-    // Turning runs from one grove into the next.
-    let late = grove + 0.24 * (part(own, 3) - 0.5);
     let shades = match plant {
-        Ginkgo if late > 0.52 => [0xC18F1C, 0xD4AF3D],
         Ginkgo => [0x58742D, 0x798F3D],
-        Maple if late < 0.42 => [0x8C261B, 0xB43D27],
-        Maple if late < 0.55 => [0xB05626, 0xC88131],
         Maple => [0x4E712E, 0x6F8A3C],
-        Zelkova if late > 0.66 => [0x945629, 0xB27E38],
         Zelkova => [0x46682D, 0x658138],
         Camphor => [0x385726, 0x587935],
         Plane => [0x516D30, 0x6E863D],
@@ -278,11 +271,11 @@ mod tests {
 
     #[test]
     fn plants_stand_on_their_point_and_colours_mix() {
-        let i = stand(Plant::Pine, [40.0, 12.0, 90.0], 8.0, 3.0, 0.5);
+        let i = stand(Plant::Pine, [40.0, 12.0, 90.0], 8.0, 3.0);
         assert_eq!(i.center[1] - i.half[1], 12.0);
         assert_eq!((i.half[0], i.half[1]), (3.0, 4.0));
         assert_eq!(between([0x102030, 0x304050], 0.5), 0x203040);
         // A float holds any of them, and none is taken for a missing one.
-        assert_ne!(leaf(Plant::Cedar, 0.5, 7), 0);
+        assert_ne!(leaf(Plant::Cedar, 7), 0);
     }
 }

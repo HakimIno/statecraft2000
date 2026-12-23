@@ -12,6 +12,7 @@ use crate::{
     render::{Quality, Renderer},
     review::Review,
     scene::{Detail, ViewParams},
+    sky::{Place, Sky, Weather},
     ui::{self, Painter, Ui},
 };
 use game_core::grid::Cell;
@@ -108,6 +109,7 @@ pub fn run(
     change: Option<FeeChange>,
     (width, height): (u32, u32),
     no_assets: bool,
+    sky: Option<(f32, Weather)>,
 ) -> Result<(), Box<dyn Error>> {
     let (adapter, device, queue) = render::headless_device()?;
     let info = adapter.get_info();
@@ -177,6 +179,8 @@ pub fn run(
             Some(cell),
         );
         let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, quality);
+        let place = Place::at(review.snapshot(), cell);
+        let sky = sky.map(|(hour, weather)| Sky::held(place, hour, weather));
         let portraits = renderer.portraits(&device, &queue);
         let (mut ui, mut painter) = (
             Ui::default(),
@@ -212,6 +216,9 @@ pub fn run(
             // Traffic, wind and video walls move, as in play.
             let seconds = i as f32 * FRAME_STEP.as_secs_f32();
             renderer.set_clocks(seconds, seconds);
+            if let Some(sky) = &sky {
+                renderer.set_look(sky.look(seconds));
+            }
             renderer.render(&device, &queue, &target, &camera);
             let data = PanelData::new(review.snapshot(), Some(&live));
             let input = data.input(
@@ -222,6 +229,7 @@ pub fn run(
                 (0.0, 0.0),
                 ui::DebugStats::default(),
                 None,
+                sky.as_ref().map(Sky::report),
                 &map_overlay,
             );
             ui.begin([width, height], PIXELS_PER_POINT, FRAME_STEP.as_secs_f32());

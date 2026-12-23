@@ -1,7 +1,9 @@
 //! Instanced terrain patches, trees, structures and overlays. Owns no gameplay state.
 mod crowd;
 mod cull;
+mod fall;
 mod frame;
+mod lamps;
 mod materials;
 mod screens;
 pub mod timing;
@@ -14,16 +16,19 @@ use crate::{
     plants::{PLANTS, Plant},
     portraits::{self, Picture},
     roads::Shape,
-    scene::{Face, Layer, SUN, Scene, VisualKey},
+    scene::{Face, Layer, Scene, VisualKey},
     shadows::{self, CASCADES, Cascade, Shadows},
+    sky::Look,
     terrain,
 };
 use bytemuck::{Pod, Zeroable};
 use crowd::Crowd;
 pub use cull::Kind;
 use cull::{Draw, Shown, Solids};
+use fall::Fall;
 pub use frame::Quality;
 use frame::{Frame, LIGHT, SAMPLES};
+use lamps::{Lamps, POOLS};
 use screens::Screens;
 use std::collections::HashMap;
 use timing::Timing;
@@ -38,10 +43,14 @@ const DECK: u32 = 65;
 const SLOPING: u32 = 17;
 /// A video wall from afar.
 const SCREEN: u32 = 18;
+/// The head of a street lamp.
+const LANTERN: u32 = 19;
 /// The road lies this far above the ground.
 const ROAD_TOP: f32 = 0.06;
 /// A planned road lies over those that are there.
 const PLAN_TOP: f32 = 0.14;
+/// Below this strength the shaders skip the sun. Matches `light.wgsl`.
+const FAINT: f32 = 0.004;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Reversed depth: zero is infinitely far.
 const FAR_DEPTH: f32 = 0.0;
@@ -71,11 +80,9 @@ pub struct GpuBox {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Globals {
     view_proj: [[f32; 4]; 4],
-    sun: [f32; 4],
-    /// Ambient sky, and metres per pixel for each metre from the eye.
-    sky: [f32; 4],
-    /// Light from the ground, and seconds for wind and water.
-    ground: [f32; 4],
+    /// With metres per pixel for each metre from the eye after the light of the
+    /// sky, and seconds for wind and water after that of the ground.
+    look: Look,
     focus: [f32; 4],
     /// Eye position and haze distance.
     eye: [f32; 4],
@@ -85,6 +92,7 @@ struct Globals {
     up: [f32; 4],
     forward: [f32; 4],
     cascades: [Cascade; CASCADES],
+    pools: [Cascade; POOLS],
     last_view_proj: [[f32; 4]; 4],
     /// How much of the new frame counts, and how far exposure moves.
     memory: [f32; 4],
@@ -189,7 +197,10 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                 },
             ) => [colour as f32, 0.0, 0.0, 1.0],
             (_, VisualKey::Distant { colour, .. }) => srgb(colour, 1.0),
-            (_, VisualKey::Plant { leaf, petal, .. }) => [leaf as f32, petal as f32, 0.0, 1.0],
+            (_, VisualKey::Plant { plant, leaf, petal }) => {
+                let autumn = f32::from(plant.autumn());
+                [leaf as f32, petal as f32, autumn, 1.0]
+            }
             (colour, _) => colour,
         },
         kind: match i.key {
@@ -201,6 +212,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             } => 2,
             VisualKey::Water => 3,
             VisualKey::Paving => 7,
+            VisualKey::Lamp => LANTERN,
             VisualKey::Lawn => 14,
             VisualKey::Brace { up, east } => 8 + u32::from(up) + 2 * u32::from(east),
             VisualKey::ContactShadow => 13,
@@ -315,8 +327,9 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
 pub fn shown(scene: &Scene, camera: &Camera) -> Shown {
     let (boxes, batches) = gpu_instances(scene, &Palette::placeholder());
     let mut shown = Shown::default();
-    let cascades = shadows::fit(camera, 2048);
-    shown.find(&Solids::new(&boxes, &batches), camera, &cascades);
+    let toward = Look::studio().toward();
+    let cascades = shadows::fit(camera, 2048, toward);
+    shown.find(&Solids::new(&boxes, &batches), camera, &cascades, toward);
     shown
 }
 
@@ -649,6 +662,10 @@ pub struct Renderer {
     shadow_plant: wgpu::RenderPipeline,
     shadow_wood: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
+    fall: Fall,
+    lamps: Lamps,
+    /// What the sky does over the town.
+    look: Look,
     opaque_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
     terrain_pipeline: wgpu::RenderPipeline,
@@ -719,6 +736,7 @@ impl Renderer {
                     include_str!("render/water.wgsl"),
                     &Skin::table(),
                     include_str!("boxes.wgsl"),
+                    include_str!("render/fall.wgsl"),
                 ]
                 .concat()
                 .into(),
@@ -937,6 +955,9 @@ impl Renderer {
             depth_model: pipeline("vs_model", None, false),
             depth_vehicle: pipeline("vs_vehicle", None, false),
             sky_pipeline,
+            fall: Fall::new(device, &shader, &pipeline_layout, quality),
+            lamps: Lamps::new(device, &layout),
+            look: Look::studio(),
             opaque_pipeline: pipeline("vs_main", Some("fs_main"), false),
             overlay_pipeline: pipeline("vs_ground", Some("fs_ground"), true),
             terrain_pipeline: pipeline("vs_ground", Some("fs_ground"), false),
@@ -1000,6 +1021,10 @@ impl Renderer {
         (self.clock, self.weather) = (town, weather);
     }
 
+    pub fn set_look(&mut self, look: Look) {
+        self.look = look;
+    }
+
     /// Of the last frame.
     pub fn draw_calls(&self, camera: &Camera) -> u32 {
         let squares = if camera.half_height() < shadows::MAX_HALF_HEIGHT {
@@ -1032,6 +1057,7 @@ impl Renderer {
             + mesh
             + self.frame.bytes()
             + self.shadows.bytes()
+            + self.lamps.bytes()
             + materials::BYTES
             + self.screens.bytes()
     }
@@ -1107,6 +1133,7 @@ impl Renderer {
             self.paved.clear();
             self.paved.extend_from_slice(shapes);
         }
+        self.lamps.stand(device, queue, scene);
         self.solids = Solids::new(&boxes, &batches);
         self.batches = batches;
         self.total = boxes.len() as u32;
@@ -1284,7 +1311,7 @@ impl Renderer {
         })
     }
 
-    /// Without a sky, uncovered pixels stay transparent.
+    /// Without a sky, uncovered pixels stay transparent and it is late morning.
     fn draw(
         &mut self,
         device: &wgpu::Device,
@@ -1293,11 +1320,19 @@ impl Renderer {
         camera: &Camera,
         sky: bool,
     ) {
-        let sun = crate::camera::normalize(SUN);
+        let look = if sky { self.look } else { Look::studio() };
+        let toward = look.toward();
         let view = camera.shader_view();
         let focus = camera.focus();
-        let cascades = shadows::fit(camera, self.shadows.size);
-        let resized = self.frame.fit(device, camera.viewport(), &self.shadows);
+        // Light too weak to see casts no shadows either.
+        let cascades = if look.sun[3] < FAINT {
+            Default::default()
+        } else {
+            shadows::fit(camera, self.shadows.size, toward)
+        };
+        let resized = self
+            .frame
+            .fit(device, camera.viewport(), &self.shadows, &self.lamps);
         let view_proj = camera.view_proj();
         // A cut, such as a picture of another time, remembers nothing.
         let past = self.last.take().filter(|&(_, at)| {
@@ -1316,9 +1351,11 @@ impl Renderer {
         }
         let globals = Globals {
             view_proj,
-            sun: [sun[0], sun[1], sun[2], 2.15],
-            sky: [0.52, 0.62, 0.78, camera.pixel_angle()],
-            ground: [0.40, 0.365, 0.31, self.weather],
+            look: Look {
+                sky: [look.sky[0], look.sky[1], look.sky[2], camera.pixel_angle()],
+                ground: [look.ground[0], look.ground[1], look.ground[2], self.weather],
+                ..look
+            },
             focus: [focus[0], focus[1], focus[2], camera.half_height()],
             eye: [
                 view.eye[0],
@@ -1335,6 +1372,7 @@ impl Renderer {
                 self.clock,
             ],
             cascades,
+            pools: lamps::squares(camera),
             last_view_proj: past.map_or(view_proj, |p| p.0),
             memory,
         };
@@ -1343,7 +1381,7 @@ impl Renderer {
         self.traffic.drive(device, queue, camera, self.clock);
         self.crowd.walk(device, queue, camera, self.clock);
         self.timing.begin();
-        self.shown.find(&self.solids, camera, &cascades);
+        self.shown.find(&self.solids, camera, &cascades, toward);
         if self.shown.boxes.len() > self.room {
             self.room = self.shown.boxes.len().next_power_of_two();
             self.visible = Self::instance_buffer(device, self.room);
@@ -1351,6 +1389,12 @@ impl Renderer {
         queue.write_buffer(&self.visible, 0, bytemuck::cast_slice(&self.shown.boxes));
         let mut encoder = device.create_command_encoder(&Default::default());
         self.screens.play(queue, &mut encoder, self.clock);
+        if look.dark() {
+            let moving = self.traffic.lamps();
+            let globals = &self.bind_group;
+            self.lamps
+                .shine(device, queue, &mut encoder, globals, moving, &self.timing);
+        }
         for (i, _) in cascades.iter().enumerate().filter(|(_, c)| c.radius > 0.0) {
             let layer = &self.shadows.layers[i];
             let mut pass = Self::depth_pass(&mut encoder, "shadows", layer, 1.0, &self.timing);
@@ -1433,6 +1477,9 @@ impl Renderer {
             pass.set_index_buffer(self.grid.indices.slice(..), wgpu::IndexFormat::Uint16);
             pass.draw_indexed(0..self.grid.count, 0, b.terrain..b.overlays);
             pass.draw_indexed(0..3 * 3 * 6, 0, b.overlays..self.total);
+            if sky {
+                self.fall.draw(&mut pass, &look);
+            }
         }
         self.frame
             .finish(&mut encoder, &self.bind_group, target, !sky, &self.timing);

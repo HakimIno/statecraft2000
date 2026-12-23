@@ -33,6 +33,8 @@ pub enum VisualKey {
     Water,
     Limestone,
     Steel,
+    /// The head of a street lamp.
+    Lamp,
     Balcony,
     Crane,
     Brace {

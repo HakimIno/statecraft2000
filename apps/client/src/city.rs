@@ -207,12 +207,7 @@ pub fn street_light(out: &mut Vec<Instance>, [x, y, z]: [f32; 3], turn: f32) {
     let start = out.len();
     block(out, [x, y + 2.85, z], [0.073, 2.85, 0.073], K::Steel);
     block(out, [x, y + 5.7, z + 0.74], [0.08, 0.07, 0.82], K::Steel);
-    block(
-        out,
-        [x, y + 5.62, z + 1.48],
-        [0.17, 0.10, 0.42],
-        K::Limestone,
-    );
+    block(out, [x, y + 5.62, z + 1.48], [0.17, 0.10, 0.42], K::Lamp);
     crate::scene::turn(&mut out[start..], Plot { at: [x, z], turn });
 }
 
@@ -279,7 +274,7 @@ pub fn streets(
                 // Trimmed, so that it stays off the walls and the road.
                 let r = flora::radius(plant, h).min(h * 0.33);
                 let at = terrain::point(x, z);
-                out.instances.push(flora::stand(plant, at, h, r, grove));
+                out.instances.push(flora::stand(plant, at, h, r));
             }
         }
     }

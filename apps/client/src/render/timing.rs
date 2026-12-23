@@ -1,7 +1,7 @@
 //! How long the graphics card spends on each pass, for the client profile.
 use std::cell::RefCell;
 
-const MOST: usize = 24;
+const MOST: usize = 28;
 
 /// Empty where the card cannot tell. Stamps then cost nothing.
 pub struct Timing {

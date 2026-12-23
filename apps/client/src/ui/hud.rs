@@ -18,6 +18,7 @@ use crate::{
     lang::t,
     models::{Country, Model},
     portraits::Picture,
+    sky::{Hold, Report, Weather, Wish},
     tools::Tool,
     warnings::Warning,
 };
@@ -151,13 +152,17 @@ impl Panel {
                     }
                 });
             }
+            let top = match (input.sky, &input.report) {
+                (Some(sky), None) => self.sky(ui, sky, input.slots.is_some(), &mut out),
+                _ => TOP,
+            };
             clock(ui, input, s, &mut out);
             if self.shown.is_none() && input.report.is_none() {
                 self.goals(ui, s);
             }
             let floor = self.lot(ui, input, &mut out);
             if input.report.is_none() {
-                self.warnings(ui, s, floor);
+                self.warnings(ui, s, top, floor);
             }
             if let (Some(tools), Some(live)) = (tools, &input.live) {
                 // Clear of an open page.
@@ -454,13 +459,94 @@ impl Panel {
         r.y
     }
 
+    /// The hour and the weather, beside the menu button. A click opens the
+    /// choice of both below it. Returns where the rest of that side starts.
+    fn sky(&mut self, ui: &mut Ui, sky: Report, menu: bool, out: &mut Vec<Action>) -> f32 {
+        let hour = format!("{:02}:{:02}", sky.hour, sky.minute);
+        let says = format!("{} {}°", weather_name(sky.weather), sky.degrees);
+        let time = Style {
+            size: 15.0,
+            ..theme::FIGURE
+        };
+        // As wide as the longest name, or it would jump with the weather.
+        let names = Weather::ALL.map(|w| ui.width(theme::SMALL, weather_name(w)));
+        let text = names.into_iter().fold(0.0, f32::max) + ui.width(theme::SMALL, " −88°");
+        let w = 42.0 + text.max(ui.width(time, "00:00")) + 12.0;
+        let right = ui.window().w - EDGE - if menu { 36.0 + 6.0 } else { 0.0 };
+        let area = Rect::new(right - w, EDGE, w, BAR);
+        ui.layer("sky", area, |ui| {
+            let hit = ui.hit(id("sky"), area, true);
+            ui.panel(area, CORNER);
+            ui.pill(area, CORNER, theme::HOVER.fade(0.6 * hit.warm));
+            let clear = sky.weather == Weather::Clear;
+            let icon = if clear && sky.night {
+                Icon::Moon
+            } else {
+                Icon::from(sky.weather)
+            };
+            let color = if clear { theme::CAUTION } else { theme::WHITE };
+            let color = if clear && sky.night {
+                theme::SHOPS
+            } else {
+                color
+            };
+            ui.icon(icon, area.x + 23.0, area.cy(), 24.0, color);
+            let (x, cy) = (area.x + 42.0, area.cy());
+            ui.line(Align::Left, x, cy - 8.0, time, theme::WHITE, &hour);
+            ui.line(Align::Left, x, cy + 9.0, theme::SMALL, theme::MUTED, &says);
+            if !self.sky {
+                ui.hint(area, t!("sky.hint"));
+            }
+            if hit.clicked {
+                self.sky = !self.sky;
+            }
+        });
+        let open = ui.ease(id("sky open"), 0.0, f32::from(u8::from(self.sky)), 14.0);
+        if open <= 0.0 {
+            return TOP;
+        }
+        let head = Head {
+            title: t!("sky.title"),
+            note: t!("sky.only"),
+            close: Some(("close sky", t!("page.close"))),
+            ..Head::default()
+        };
+        let goal = sheet::height(ui, "sky choice", head.height()).min(ui.window().h * 0.6);
+        let h = ui.ease(id("sky height"), goal, goal, 16.0);
+        let x = ui.window().w - (LOT + EDGE) * open;
+        let r = Rect::new(x, TOP, LOT, h);
+        ui.layer("sky choice", r, |ui| {
+            if head.show(ui, r) {
+                self.sky = false;
+            }
+            sheet::body(ui, "sky choice", r, head.height(), |c| {
+                let wish = sky.wish;
+                c.heading(t!("sky.time"));
+                let hours = Hold::ALL.map(|h| (Icon::from(h), hold_name(h), Some(h)));
+                let chosen = c.choice("hour", &with_auto(hours), wish.hour, 5);
+                if let Some(hour) = chosen {
+                    out.push(Action::SetSky(Wish { hour, ..wish }));
+                }
+                c.heading(t!("sky.weather"));
+                let kinds = Weather::ALL.map(|w| (Icon::from(w), weather_name(w), Some(w)));
+                let chosen = c.choice("weather", &with_auto(kinds), wish.weather, 4);
+                if let Some(weather) = chosen {
+                    out.push(Action::SetSky(Wish { weather, ..wish }));
+                }
+                c.gap(4.0);
+                c.remark(t!("sky.note"));
+            });
+        });
+        r.bottom() + 6.0
+    }
+
     /// What needs the player's attention, below the menu. A click opens the
     /// page where it can be dealt with, which also names the warning.
-    fn warnings(&mut self, ui: &mut Ui, s: &NationSummary, floor: f32) {
+    fn warnings(&mut self, ui: &mut Ui, s: &NationSummary, top: f32, floor: f32) {
         const TEXT: f32 = LOT - 60.0;
         let style = theme::BODY;
         let left = ui.window().w - EDGE - LOT;
-        let mut y = TOP;
+        let mut y = top;
         for (i, w) in s.warnings.iter().enumerate() {
             let color = if w.urgent() {
                 theme::BAD
@@ -568,6 +654,34 @@ fn warning_page(w: &Warning) -> Page {
         Warning::UnmetHouseholds { .. } => Page::Housing,
         Warning::FirmsWithoutLand => Page::Economy,
         Warning::Leaving { .. } | Warning::TermEnding { .. } => Page::Rivals,
+    }
+}
+
+/// A choice before the others that leaves it to the town.
+fn with_auto<T>(
+    rest: impl IntoIterator<Item = (Icon, &'static str, Option<T>)>,
+) -> Vec<(Icon, &'static str, Option<T>)> {
+    let auto = (Icon::Clock, t!("sky.auto"), None);
+    std::iter::once(auto).chain(rest).collect()
+}
+
+fn hold_name(hold: Hold) -> &'static str {
+    match hold {
+        Hold::Dawn => t!("sky.dawn"),
+        Hold::Day => t!("sky.day"),
+        Hold::Dusk => t!("sky.dusk"),
+        Hold::Night => t!("sky.night"),
+    }
+}
+
+fn weather_name(weather: Weather) -> &'static str {
+    match weather {
+        Weather::Clear => t!("sky.clear"),
+        Weather::Cloudy => t!("sky.cloudy"),
+        Weather::Rain => t!("sky.rain"),
+        Weather::Storm => t!("sky.storm"),
+        Weather::Fog => t!("sky.fog"),
+        Weather::Snow => t!("sky.snow"),
     }
 }
 

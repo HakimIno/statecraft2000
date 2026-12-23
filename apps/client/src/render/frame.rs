@@ -1,7 +1,7 @@
 //! The passes of a frame around the scene itself. Depth comes first, then how
 //! open each pixel is to the sky. The scene is drawn as light without an upper
 //! limit, and the last passes turn that light into a picture.
-use super::{DEPTH_FORMAT, timing::Timing};
+use super::{DEPTH_FORMAT, lamps::Lamps, timing::Timing};
 
 /// Samples per pixel. Every device can draw both formats with four.
 pub const SAMPLES: u32 = 4;
@@ -61,7 +61,7 @@ struct Fitted {
     /// Searched and smoothed.
     openness: [wgpu::TextureView; 2],
     glows: [wgpu::TextureView; GLOWS],
-    /// For the scene: shadows and the smoothed openness.
+    /// For the scene: shadows, the smoothed openness and the light of lamps.
     surroundings: wgpu::BindGroup,
     measure: wgpu::BindGroup,
     search: wgpu::BindGroup,
@@ -170,6 +170,8 @@ impl Frame {
                 texture(0, wgpu::TextureSampleType::Depth, true, false),
                 sampler(1, wgpu::SamplerBindingType::Comparison),
                 texture(2, SMOOTH, false, false),
+                seen_by_corners(texture(4, SMOOTH, true, false)),
+                seen_by_corners(sampler(5, wgpu::SamplerBindingType::Filtering)),
             ],
         );
         let depth_layout = layout(
@@ -334,6 +336,7 @@ impl Frame {
         device: &wgpu::Device,
         size: (u32, u32),
         shadows: &crate::shadows::Shadows,
+        lamps: &Lamps,
     ) -> bool {
         if self.fitted.as_ref().is_some_and(|f| f.size == size) {
             return false;
@@ -403,6 +406,8 @@ impl Frame {
                     view(0, &shadows.view),
                     filter(1, &shadows.sampler),
                     view(2, &openness[1]),
+                    view(4, &lamps.view),
+                    filter(5, &lamps.sampler),
                 ],
             ),
             measure: group("depth", &self.depth_layout, &[view(2, &depth)]),

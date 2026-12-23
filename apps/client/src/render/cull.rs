@@ -6,7 +6,7 @@ use crate::{
     camera::{Camera, Frustum, Vec3},
     models::PART_SIZES,
     plants::{self, PLANTS, Plant},
-    scene::{SUN, extents},
+    scene::extents,
     shadows::{CASCADES, Cascade},
 };
 use std::ops::Range;
@@ -153,6 +153,7 @@ enum View<'a> {
         square: Cascade,
         /// Points in this one take their shadows from it.
         finer: Option<&'a Cascade>,
+        toward: Vec3,
     },
 }
 
@@ -172,8 +173,12 @@ impl View<'_> {
                     (gap[0] * gap[0] + gap[1] * gap[1] + gap[2] * gap[2]).sqrt() * pixel_angle
                 })
             }
-            Self::Sun { square, finer } => {
-                let slope = [SUN[0] / SUN[1], SUN[2] / SUN[1]];
+            Self::Sun {
+                square,
+                finer,
+                toward,
+            } => {
+                let slope = [0, 2].map(|a| toward[a] / toward[1]);
                 let at = [
                     b.center[0] - b.center[1] * slope[0],
                     b.center[2] - b.center[1] * slope[1],
@@ -214,8 +219,15 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// Find what every view shows. Keeps the memory of the last frame.
-    pub fn find(&mut self, solids: &Solids, camera: &Camera, cascades: &[Cascade; CASCADES]) {
+    /// Find what every view shows, with the sun `toward` this way. Keeps the
+    /// memory of the last frame.
+    pub fn find(
+        &mut self,
+        solids: &Solids,
+        camera: &Camera,
+        cascades: &[Cascade; CASCADES],
+        toward: Vec3,
+    ) {
         self.boxes.clear();
         for (i, draws) in self.views.iter_mut().enumerate() {
             draws.clear();
@@ -229,6 +241,7 @@ impl Shown {
                 _ => View::Sun {
                     square: cascades[i - 1],
                     finer: (i > 1).then(|| &cascades[i - 2]),
+                    toward,
                 },
             };
             let mut found: [Vec<u32>; LEVELS] = Default::default();
@@ -296,7 +309,7 @@ impl Shown {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{shadows, terrain};
+    use crate::{scene::SUN, shadows, terrain};
 
     fn cube(center: Vec3, half: f32) -> GpuBox {
         GpuBox {
@@ -321,7 +334,7 @@ mod tests {
     fn views_draw_what_they_show_and_shadows_come_from_outside() {
         let focus = terrain::point(1300.0, 1500.0);
         let camera = Camera::new(focus, 30.0, 1600, 900);
-        let cascades = shadows::fit(&camera, 2048);
+        let cascades = shadows::fit(&camera, 2048, SUN);
         let toward_sun = [0, 1, 2].map(|a| focus[a] + SUN[a] * 90.0);
         let behind = [0, 1, 2].map(|a| 2.0 * camera.eye()[a] - focus[a] + [90., 0., 90.][a]);
         let all = solids(vec![
@@ -331,7 +344,7 @@ mod tests {
             cube(focus, 0.001),
         ]);
         let mut shown = Shown::default();
-        shown.find(&all, &camera, &cascades);
+        shown.find(&all, &camera, &cascades, SUN);
         let held = |view: usize, center: Vec3| {
             shown.views[view]
                 .iter()
@@ -355,7 +368,12 @@ mod tests {
         let mut b = cube(focus, 0.5);
         b.half[1] = -0.1;
         let mut shown = Shown::default();
-        shown.find(&solids(vec![b]), &camera, &shadows::fit(&camera, 2048));
+        shown.find(
+            &solids(vec![b]),
+            &camera,
+            &shadows::fit(&camera, 2048, SUN),
+            SUN,
+        );
         assert_eq!(shown.views[0].len(), 1);
     }
 

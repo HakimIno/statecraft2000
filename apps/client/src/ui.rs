@@ -30,6 +30,7 @@ use crate::{
     menu::NationCard,
     portraits::Picture,
     saves::Slot,
+    sky::{Report, Wish},
     tools::Tool,
 };
 use game_core::{
@@ -53,6 +54,8 @@ pub enum Action {
     ToggleLandValue,
     /// 1, 2 or 4 times the normal pace.
     SetSpeed(u32),
+    /// Hold an hour or a kind of weather over the town, or let them change again.
+    SetSky(Wish),
     /// Close the selected lot.
     Deselect,
     /// Pause and open the game menu.
@@ -98,6 +101,8 @@ pub struct PanelInput<'a> {
     pub slots: Option<&'a [Slot]>,
     /// The last failed save.
     pub message: Option<String>,
+    /// The hour and the weather in town.
+    pub sky: Option<Report>,
     /// Nation labels and people moving, over the map at national scale.
     pub overlay: &'a MapOverlay,
 }
@@ -189,6 +194,8 @@ pub struct Panel {
     pub page: Option<Page>,
     /// The game menu is open.
     pub menu: bool,
+    /// The choice of hour and weather is open.
+    pub sky: bool,
     /// The page and the lot drawn last, while they slide away.
     shown: Option<Page>,
     shown_lot: Option<(Lot, Option<Picture>)>,

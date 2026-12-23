@@ -35,6 +35,7 @@ mod roads;
 mod saves;
 mod scene;
 mod shadows;
+mod sky;
 mod terrain;
 mod tools;
 mod traffic;
@@ -54,6 +55,7 @@ use render::{Quality, Renderer};
 use review::{Plan, Review};
 use scene::ViewParams;
 use simulation::{Simulation, Snapshot};
+use sky::{Look, Place, Sky, Weather};
 use std::{
     collections::HashSet,
     error::Error,
@@ -75,9 +77,11 @@ use winit::{
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--forms | --panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
+[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--sky HOUR:WEATHER,..] [--forms | --panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
 ROAD is lane, street, avenue or remove, and POINTS are cells such as 70.5,119:75,126. \
 --order gives the order at the start of a live capture, --draw shows it being drawn.\n\
+--sky takes a picture for each hour from 0 to 24 and weather: clear, cloudy, rain, storm, fog or snow. \
+A profile keeps the first one. Without it the light is that of a late morning.\n\
 Without a development flag the client opens the start screen.";
 const HOME_HALF_HEIGHT: f32 = 28.0;
 /// The dense riverside town, for review and the client profile.
@@ -164,9 +168,13 @@ struct Options {
     capture: Option<PathBuf>,
     /// Seconds of ambient motion that captures show, one picture for each.
     clocks: Vec<f32>,
+    /// Hours and weather of captures, one picture for each.
+    skies: Vec<(f32, Weather)>,
     panel: bool,
     /// The page open in captures with the interface.
     page: Option<ui::Page>,
+    /// The choice of hour and weather is open in them.
+    sky_open: bool,
     /// Open with the land value map shown.
     land_value: bool,
     /// Roads that the player orders before a live capture, and one that shows
@@ -204,8 +212,10 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         tilt: 0.0,
         capture: None,
         clocks: vec![0.0],
+        skies: Vec::new(),
         panel: false,
         page: None,
+        sky_open: false,
         land_value: false,
         orders: Vec::new(),
         draw: None,
@@ -292,8 +302,11 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             "--panel" => options.panel = true,
             "--page" => {
                 let name = next("page name")?;
-                let page = ui::Page::named(&name).ok_or_else(|| format!("no page {name}"))?;
-                options.page = Some(page);
+                options.sky_open = name == "sky";
+                if !options.sky_open {
+                    let page = ui::Page::named(&name);
+                    options.page = Some(page.ok_or_else(|| format!("no page {name}"))?);
+                }
             }
             "--land-value" => options.land_value = true,
             "--order" => {
@@ -313,6 +326,18 @@ fn parse() -> Result<Options, Box<dyn Error>> {
                     .split(',')
                     .map(str::parse)
                     .collect::<Result<_, _>>()?;
+            }
+            "--sky" => {
+                let one = |text: &str| {
+                    let (hour, weather) = text.split_once(':')?;
+                    let hour = hour.parse().ok().filter(|h| (0.0..=24.0).contains(h))?;
+                    Some((hour, Weather::named(weather)?))
+                };
+                options.skies = next("hours and weather")?
+                    .split(',')
+                    .map(one)
+                    .collect::<Option<_>>()
+                    .ok_or("--sky needs hours and weather such as 7.5:clear,21:rain")?;
             }
             "--size" => {
                 let text = next("size")?;
@@ -379,13 +404,15 @@ fn run() -> Result<(), Box<dyn Error>> {
         return profile::pan::run(options.size);
     }
     if options.profile && options.steady {
-        return profile::steady::run(options.size, options.capture.as_deref());
+        let sky = options.skies.first().copied();
+        return profile::steady::run(options.size, options.capture.as_deref(), sky);
     }
     if options.profile && options.buildings {
         return profile::buildings::run(options.size);
     }
     if options.profile {
-        return profile::run(options.change, options.size, options.no_assets);
+        let sky = options.skies.first().copied();
+        return profile::run(options.change, options.size, options.no_assets, sky);
     }
     if options.menu {
         return start_screen(options);
@@ -445,8 +472,13 @@ fn run() -> Result<(), Box<dyn Error>> {
                     dir: &dir,
                     holds: &options.holds,
                     clocks: &options.clocks,
+                    skies: &options.skies,
                 },
-                options.panel.then(|| ui::Panel::on(options.page)),
+                options.panel.then(|| {
+                    let mut panel = ui::Panel::on(options.page);
+                    panel.sky = options.sky_open;
+                    panel
+                }),
                 options.draw,
                 options.no_assets,
             )
@@ -516,6 +548,8 @@ fn capture_start(
     let (w, h) = camera.viewport();
     camera.set_left_inset(ui::start_cover([w, h], CAPTURE_PIXELS_PER_POINT));
     review.set_view(ViewParams::from_camera(&camera));
+    let place = Place::at(review.snapshot(), focus_cell(&camera));
+    renderer.set_look(Sky::evening(place).look(0.0));
     renderer.upload(&device, &queue, review.scene(), &palette(no_assets));
     let input = menu_input(menu);
     let pixels = render::capture(&device, &queue, &mut renderer, &camera, |target| {
@@ -535,6 +569,8 @@ struct Shots<'a> {
     dir: &'a std::path::Path,
     holds: &'a [u64],
     clocks: &'a [f32],
+    /// None for the light of a late morning.
+    skies: &'a [(f32, Weather)],
 }
 
 /// Same camera, selection, lighting and scale for every capture.
@@ -613,18 +649,29 @@ fn capture_all(
             gpu_bytes: renderer.gpu_bytes(),
         };
         let overlay_data = map_overlay(review.snapshot(), &camera, data.home);
-        let input = data.input(
-            &review,
-            live.as_ref(),
-            false,
-            draw.as_ref().map(|d| d.0),
-            pointer,
-            debug,
-            None,
-            &overlay_data,
-        );
-        for (moment, &seconds) in shots.clocks.iter().enumerate() {
+        let place = Place::at(review.snapshot(), focus_cell(&camera));
+        let held = |&(hour, weather): &(f32, Weather)| Some(Sky::held(place, hour, weather));
+        let mut skies: Vec<Option<Sky>> = shots.skies.iter().map(held).collect();
+        if skies.is_empty() {
+            skies.push(None);
+        }
+        let moments = skies
+            .iter()
+            .flat_map(|sky| shots.clocks.iter().map(move |&seconds| (sky, seconds)));
+        for (moment, (sky, seconds)) in moments.enumerate() {
             renderer.set_clocks(seconds, seconds);
+            renderer.set_look(sky.as_ref().map_or_else(Look::studio, |s| s.look(seconds)));
+            let input = data.input(
+                &review,
+                live.as_ref(),
+                false,
+                draw.as_ref().map(|d| d.0),
+                pointer,
+                debug,
+                None,
+                sky.as_ref().map(Sky::report),
+                &overlay_data,
+            );
             let pixels = render::capture(&device, &queue, &mut renderer, &camera, |target| {
                 if let Some(panel) = &mut panel {
                     ui.still([w, h], CAPTURE_PIXELS_PER_POINT, |ui| {
@@ -634,7 +681,7 @@ fn capture_all(
                 }
             })?;
             let tick = review.snapshot().tick().get();
-            let moment = if shots.clocks.len() > 1 {
+            let moment = if shots.clocks.len() * skies.len() > 1 {
                 format!("-{moment:03}")
             } else {
                 String::new()
@@ -648,6 +695,13 @@ fn capture_all(
         }
     }
     Ok(())
+}
+
+/// The land that the camera looks at.
+fn focus_cell(camera: &Camera) -> Cell {
+    let [x, _, z] = camera.focus();
+    let edge = game_core::grid::WORLD_METRES as f32 - 1.0;
+    scene::cell_at(x.clamp(0.0, edge), z.clamp(0.0, edge)).expect("on the map")
 }
 
 /// Summaries computed once per frame so the panel can borrow them.
@@ -760,6 +814,7 @@ impl PanelData {
         pointer: (f32, f32),
         debug: ui::DebugStats,
         menu: Option<&'a Menu>,
+        sky: Option<sky::Report>,
         overlay: &'a ui::MapOverlay,
     ) -> ui::PanelInput<'a> {
         ui::PanelInput {
@@ -795,6 +850,7 @@ impl PanelData {
             report: self.report.as_ref(),
             slots: menu.map(Menu::slots),
             message: menu.and_then(Menu::message),
+            sky,
             overlay,
         }
     }
@@ -932,6 +988,7 @@ struct App {
     /// Those of wind and water, which run whenever a frame is drawn, and the
     /// wall time that both last advanced.
     weather: f32,
+    sky: Sky,
     last_clock: Option<Instant>,
 }
 
@@ -943,6 +1000,11 @@ impl App {
         live: Option<Live>,
         menu: Option<Menu>,
     ) -> Self {
+        let place = Place::at(review.snapshot(), focus_cell(&camera));
+        let sky = match menu {
+            Some(_) => Sky::evening(place),
+            None => Sky::new(place),
+        };
         Self {
             review,
             camera,
@@ -968,6 +1030,7 @@ impl App {
             focused: true,
             clock: 0.0,
             weather: 0.0,
+            sky,
             last_clock: None,
         }
     }
@@ -990,15 +1053,22 @@ impl App {
                 .last_clock
                 .map_or(0.0, |t| (now - t).as_secs_f32().min(0.1));
             self.weather = (self.weather + seconds) % 3600.0;
+            // The hour goes as fast as the game, and stands still on the start
+            // screen.
+            let mut pace = 0.0;
             if self.bustling() {
                 self.clock = (self.clock + seconds) % 3600.0;
+                pace = self.live.as_ref().map_or(0.0, |live| live.speed() as f32);
             }
+            let place = Place::at(self.review.snapshot(), focus_cell(&self.camera));
+            self.sky.advance(place, seconds, pace);
             self.last_clock = Some(now);
         } else {
             self.last_clock = None;
         }
         if let Some(gfx) = &mut self.gfx {
             gfx.renderer.set_clocks(self.clock, self.weather);
+            gfx.renderer.set_look(self.sky.look(self.weather));
         }
     }
 
@@ -1216,6 +1286,7 @@ impl App {
         self.review.select(None);
         self.take(None);
         self.live = Some(live);
+        self.sky = Sky::new(Place::at(self.review.snapshot(), focus_cell(&self.camera)));
         self.panel.restart();
         self.last_frame = None;
         self.follow = false;
@@ -1232,6 +1303,8 @@ impl App {
         self.review.select(None);
         self.take(None);
         self.live = None;
+        let place = Place::at(self.review.snapshot(), focus_cell(&self.camera));
+        self.sky = Sky::evening(place);
         self.panel.restart();
         self.follow = false;
         self.changed(true);
@@ -1288,6 +1361,7 @@ impl App {
             tool,
             cursor,
             menu,
+            sky,
             ..
         } = self;
         let Some(gfx) = gfx else { return Vec::new() };
@@ -1336,6 +1410,7 @@ impl App {
             *cursor,
             *debug,
             menu.as_ref(),
+            Some(sky.report()),
             &overlay_data,
         );
         let size = [gfx.config.width, gfx.config.height];
@@ -1421,6 +1496,10 @@ impl App {
                             self.changed(false);
                         }
                     }
+                }
+                ui::Action::SetSky(wish) => {
+                    self.sky.wish(wish);
+                    self.changed(false);
                 }
                 ui::Action::Deselect => {
                     self.follow = false;
@@ -1736,6 +1815,7 @@ impl App {
                 self.draft.clear();
                 self.show_plan();
             }
+            KeyCode::Escape if std::mem::take(&mut self.panel.sky) => self.changed(false),
             KeyCode::Escape if self.panel.page.take().is_some() => self.changed(false),
             KeyCode::Escape
                 if self.menu.is_some()

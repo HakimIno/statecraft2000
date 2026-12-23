@@ -10,6 +10,7 @@ use crate::{
     menu::Menu,
     review::Review,
     scene::ViewParams,
+    sky::{Hold, Place, Sky, Weather, Wish},
     tools::Tool,
 };
 use game_core::{grid::Cell, road::RoadKind};
@@ -25,6 +26,7 @@ struct Game {
     live: Live,
     review: Review,
     menu: Menu,
+    sky: Sky,
     size: [u32; 2],
     tool: Option<Tool>,
     pointer: (f32, f32),
@@ -40,6 +42,7 @@ impl Game {
             ui: Ui::default(),
             panel: Panel::default(),
             review: Review::new(vec![live.snapshot()], params, None),
+            sky: Sky::new(Place::at(&live.snapshot(), Cell::new(60, 60).unwrap())),
             live,
             menu: Menu::new(simulation::TERM_SCENARIO, "no-such-directory".into()).unwrap(),
             size: SIZE,
@@ -68,6 +71,7 @@ impl Game {
             self.pointer,
             DebugStats::default(),
             Some(&self.menu),
+            Some(self.sky.report()),
             &overlay,
         );
         self.ui.begin(self.size, 1.0, 0.05);
@@ -251,8 +255,8 @@ fn sheets_stay_apart_at_every_window_size() {
         let sheets = g.ui.sheets();
         assert_eq!(
             sheets.len(),
-            9,
-            "page, tabs, nation, figures, menu, clock, lot, warning, tools"
+            10,
+            "page, tabs, nation, figures, sky, menu, clock, lot, warning, tools"
         );
         for (i, a) in sheets.iter().enumerate() {
             let inside = a.meet(window);
@@ -279,11 +283,60 @@ fn a_tools_card_keeps_off_an_open_page() {
         g.tool = Some(tool);
         g.settle();
         let sheets = g.ui.sheets();
-        assert_eq!(sheets.len(), 10, "the card joins the rest");
+        assert_eq!(sheets.len(), 11, "the card joins the rest");
         for (i, a) in sheets.iter().enumerate() {
             for b in &sheets[..i] {
                 let shared = a.meet(*b);
                 assert!(shared.w * shared.h < 1.0, "{tool:?}: {a:?} covers {b:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_hour_and_a_weather_are_held_and_let_go() {
+    let mut g = Game::new();
+    assert!(g.ui.find(id(("hour", None::<Hold>))).is_none(), "closed");
+    assert_eq!(g.click(id("sky")), []);
+    g.settle();
+    let mut wish = Wish::default();
+    for hour in Hold::ALL.map(Some).into_iter().chain([None]) {
+        wish.hour = hour;
+        assert_eq!(g.click(id(("hour", hour))), [Action::SetSky(wish)]);
+        g.sky.wish(wish);
+    }
+    wish.hour = Some(Hold::Dusk);
+    g.sky.wish(wish);
+    for weather in Weather::ALL.map(Some).into_iter().chain([None]) {
+        wish.weather = weather;
+        assert_eq!(g.click(id(("weather", weather))), [Action::SetSky(wish)]);
+        g.sky.wish(wish);
+    }
+    g.click(id("close sky"));
+    assert!(!g.panel.sky);
+    g.click(id("sky"));
+    g.click(id("sky"));
+    assert!(!g.panel.sky, "the card closes what it opened");
+}
+
+#[test]
+fn the_choice_of_weather_covers_nothing_and_reads_in_every_language() {
+    let mut g = Game::new();
+    g.run_to(20);
+    g.review.select(g.menu.cards().first().map(|c| c.town));
+    g.panel.sky = true;
+    for lang in Lang::ALL {
+        lang::set(lang);
+        for size in [[1280, 720], [900, 600], [1600, 900], [1024, 1366]] {
+            g.size = size;
+            g.settle();
+            assert_eq!(g.ui.crowded(), [""; 0], "{} {size:?}", lang.code());
+            let sheets = g.ui.sheets();
+            for (i, a) in sheets.iter().enumerate() {
+                for b in &sheets[..i] {
+                    let shared = a.meet(*b);
+                    assert!(shared.w * shared.h < 1.0, "{size:?}: {a:?} covers {b:?}");
+                }
             }
         }
     }

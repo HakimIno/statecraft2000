@@ -11,6 +11,7 @@ use crate::{
     render::{self, Quality, Renderer},
     review::Review,
     scene::ViewParams,
+    sky::{Place as Land, Sky, Weather},
 };
 use game_core::grid::Cell;
 use simulation::Simulation;
@@ -125,7 +126,11 @@ fn rush(
 }
 
 /// `dir` receives a chart of every view.
-pub fn run((width, height): (u32, u32), dir: Option<&Path>) -> Result<(), Box<dyn Error>> {
+pub fn run(
+    (width, height): (u32, u32),
+    dir: Option<&Path>,
+    sky: Option<(f32, Weather)>,
+) -> Result<(), Box<dyn Error>> {
     let (adapter, device, queue) = render::headless_device()?;
     let quality = Quality::of(&adapter);
     let palette = Palette::placeholder();
@@ -153,6 +158,7 @@ pub fn run((width, height): (u32, u32), dir: Option<&Path>) -> Result<(), Box<dy
         );
         let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, quality);
         renderer.upload(&device, &queue, review.scene(), &palette);
+        let sky = sky.map(|(hour, weather)| Sky::held(Land::at(&snapshot, cell), hour, weather));
         let way = scale([0.8, 0.0, 0.6], CREEP * camera.metres_per_pixel());
         let mut results = Vec::new();
         for creeping in [true, false] {
@@ -168,6 +174,9 @@ pub fn run((width, height): (u32, u32), dir: Option<&Path>) -> Result<(), Box<dy
                     review.set_view(ViewParams::from_camera(&camera));
                 }
                 renderer.set_clocks(clock, if creeping { 2.0 } else { clock });
+                if let Some(sky) = &sky {
+                    renderer.set_look(sky.look(clock));
+                }
                 last = render::capture_next(&device, &queue, &mut renderer, &camera, |_| {})?;
                 let mut sum = 0.0;
                 for (place, rgba) in places.iter_mut().zip(last.chunks(4)) {
@@ -196,6 +205,9 @@ pub fn run((width, height): (u32, u32), dir: Option<&Path>) -> Result<(), Box<dy
             let mut draw = |camera: &Camera, clock: f32| {
                 review.set_view(ViewParams::from_camera(camera));
                 renderer.set_clocks(clock, clock);
+                if let Some(sky) = &sky {
+                    renderer.set_look(sky.look(clock));
+                }
                 render::capture_next(&device, &queue, &mut renderer, camera, |_| {})
             };
             let picture = rush(&mut draw, &mut camera, (start, way))?;

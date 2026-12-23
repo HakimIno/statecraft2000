@@ -118,7 +118,7 @@ says why.
 | --- | --- |
 | Top left | The nation, its points and rank |
 | Top centre | Figures in groups: treasury with last month's result; residents, households without a home and workers without a job; material in stock; health coverage. A click on a group opens its page. |
-| Top right | Menu button, and below it warnings. A click on one opens the page that deals with it. |
+| Top right | Menu button, and beside it the hour, the weather and the degrees in town. A click opens the choice of both. Below are warnings. A click on one opens the page that deals with it. |
 | Left | Tabs for the pages Treasury, Housing, Economy, People, Works, Rivals and Records, and the open page beside them. Works and Rivals need their scenario tables and Records a live session. |
 | Bottom left | Pause, speed, and the date over the progress through the term. The milestones lie above while no page is open. |
 | Bottom centre | Map tools and the land value map. A level in each zone tile shows demand. A card above gives the cost, terms and demand of the tool in hand or under the pointer, and the three widths of a road. While a road is drawn it shrinks to the widths, and a label beside the pointer gives length, bridge, time and price, or why the road cannot be. |
@@ -127,7 +127,7 @@ says why.
 Answers to orders appear for a few seconds below the bar. Every figure and
 pictogram explains itself under a resting pointer.
 
-Esc closes one thing at a time: the menu, a road being drawn, the open page, the tool and selection.
+Esc closes one thing at a time: the menu, a road being drawn, the choice of weather, the open page, the tool and selection.
 With nothing open it opens the game menu. H hides the interface and F3 shows
 measurements. Tab moves between controls and Enter presses them. A figure
 beside a slider can be typed.
@@ -244,7 +244,8 @@ follow the scale at each fragment.
 | Shadows | Three squares around the view, each coarser and wider | [shadows.rs](../../apps/client/src/shadows.rs) |
 | Depth | What lies in front, at 4× MSAA, with leaves cut out | [frame.rs](../../apps/client/src/render/frame.rs) |
 | Openness | How much sky each point sees among its neighbours, from one depth for each pixel | [occlusion.wgsl](../../apps/client/src/render/occlusion.wgsl) |
-| Scene | Light and colour in high range | [boxes.wgsl](../../apps/client/src/boxes.wgsl), [light.wgsl](../../apps/client/src/render/light.wgsl), [water.wgsl](../../apps/client/src/render/water.wgsl) |
+| Lamplight | Pools of lamps, headlights and video walls seen from above, only while lamps burn | [lamps.rs](../../apps/client/src/render/lamps.rs) |
+| Scene | Light and colour in high range, then rain and snow | [boxes.wgsl](../../apps/client/src/boxes.wgsl), [light.wgsl](../../apps/client/src/render/light.wgsl), [water.wgsl](../../apps/client/src/render/water.wgsl), [fall.wgsl](../../apps/client/src/render/fall.wgsl) |
 | Steady | Edges resolved, then held still by the light of the last frame, and an exposure that follows slowly ([ADR 0048](../adr/0048-a-picture-that-stays-still.md)) | [steady.wgsl](../../apps/client/src/render/steady.wgsl) |
 | Picture | Glow, film curve, sharpening | [post.wgsl](../../apps/client/src/render/post.wgsl) |
 
@@ -265,11 +266,35 @@ So a building site that grows by a storey leaves the other three alone. A test p
 compares each scene with one made at once.
 A graphics card of its own draws at `High`, others at `Light`. The client prints both at start.
 
+### Hours and weather
+
+[Sky](../../apps/client/src/sky.rs) is presentation only
+([ADR 0047](../adr/0047-hours-weather-and-seasons.md)). It reads the date of the snapshot and the
+country in the middle of the view, and hands the renderer one `Look` per frame.
+
+| What | Follows from |
+| --- | --- |
+| Hour | A clock of its own: 45 s of play for an hour by day and 25 s by night, so a day takes 15 minutes at 1×. It stops on pause. A game opens at 8:30 |
+| Season | The date. Trees blossom in April, turn in October and are bare in winter; grass fades. Not in Singapore |
+| Weather | The country, the month and the number of the spell, each of 2.5 hours: clear, cloudy, rain, storm, fog or snow |
+| Degrees | The country, the month and the hour. Below 1.5 °C it snows |
+| Wet ground and lying snow | What has fallen. Streets dry and snow thaws in time |
+| Lamps, windows, headlights | How dark it is, also under a black sky by day |
+
+A card beside the menu button shows hour, weather and degrees. In it the player may hold one of four
+hours and one of six kinds of weather, which come within seconds, also on pause. The start screen
+always has a clear late afternoon.
+
+`--sky HOUR:WEATHER,..` takes a capture for each, such as `--sky 6.5:fog,21:rain`, and
+`--page sky` shows the choice open. A profile keeps the first. Without it both have the light of
+a late morning, as `Look::studio` gives it.
+
 ## Plants
 
 [36 plants](../../apps/client/src/plants.rs) are our own [models](../../assets/README.md#plants)
 ([ADR 0045](../adr/0045-plants-of-our-own.md)). [Flora](../../apps/client/src/flora.rs) lists what
-grows in each country, how large, and in which colours of leaf and petal.
+grows in each country, how large, and in which colours of leaf and petal. The colours are those of
+summer, and the shader turns them in autumn as `Plant::autumn` says.
 
 | Where | What stands there |
 | --- | --- |
@@ -570,7 +595,7 @@ memory. These are client measurements only. `--no-assets` draws everything
 with the fallback colour and runs the same scenario.
 
 ```sh
-cargo run --release -p client -- --permit-fee 1 2000 --profile [--no-assets] [--size WxH]
+cargo run --release -p client -- --permit-fee 1 2000 --profile [--no-assets] [--size WxH] [--sky HOUR:WEATHER]
 ```
 
 `--profile --buildings` draws made-up cities of 1,000, 10,000 and 100,000 large buildings
@@ -580,7 +605,7 @@ instead, with designs from files and with made ones ([source](../../apps/client/
 the first time, which the views that stand still cannot.
 `--profile --steady` counts [places that blink](#how-still-the-picture-is)
 ([source](../../apps/client/src/profile/steady.rs)). With `--capture DIR` it also draws charts of
-where they are, and the end of a fast pan to look for trails.
+where they are, and the end of a fast pan to look for trails. It keeps the first `--sky` too.
 
 The profile renders offscreen with the interface and its longest page at 60 frames per second, so it
 covers 200 ticks in eight views. Three show nation 1 of `term_2000.toml`: its town twice, and its coast. It times the host step (played and baseline
@@ -619,6 +644,29 @@ turn, ms at p50 with the interface:
 | Term town | 6.0, 6.0 | 7.7, 7.6 |
 
 It costs 1 to 4 ms in the opening city. `Light` was not measured with it.
+
+### Hours and weather, measured
+
+On 23 December 2026, `main` at `09a789a` and the same with
+[ADR 0047](../adr/0047-hours-weather-and-seasons.md), in turn, at 1600 × 900 and `High` on an RTX 5060
+Laptop. All passes on the graphics card together, ms at p50:
+
+| View | Before | After, late morning | Night in a storm | Snowfall |
+| --- | ---: | ---: | ---: | ---: |
+| Close-up | 2.7, 2.7 | 2.8, 2.8 | 3.0 | 3.0 |
+| District | 3.8, 3.8 | 4.0, 3.8 | 4.2 | 4.4 |
+| Border | 2.8, 2.8 | 2.9, 2.9 | 3.0 | 3.3 |
+| Whole map | 5.2, 5.1 | 5.7, 5.8 | 5.9 | 6.0 |
+| Town | 4.1, 4.3 | 4.4, 4.5 | 4.8 | 4.6 |
+| Term centre | 4.8, 4.9 | 5.0, 5.8 | 5.5 | 5.3 |
+| Coast | 2.1, 2.1 | 2.3, 2.4 | 2.3 | 2.2 |
+| Term town | 4.5, 4.5 | 4.7, 4.5 | 4.9 | 4.7 |
+
+The light costs 0.1 to 0.6 ms, most where the view is all ground, and a stormy night 0.2 to 0.9 ms.
+The map of lamplight takes less than 0.1 ms of it. The second run after stuttered in the term
+centre, so its figure there is too high. Whole frames took 3 to 13 ms at p50 with the interface, and runs of one kind
+differ by up to 3 ms, more than the versions do. GPU memory rose by 16 MiB, nearly all for that map.
+`Light` was not measured.
 
 ### Vehicles
 
@@ -737,6 +785,9 @@ Laptop. Blinking places in 10,000:
 | Country | 414.4 | 2.4 | 3.4 | 0.1 |
 
 `Light` on the Intel chip of the same machine came within 0.6 of the `High` numbers for a creeping camera.
+With [the hours and weather](../adr/0047-hours-weather-and-seasons.md) a clear night at 21:00 blinks as
+little as the day: 0.0 to 10.1 for a creeping camera. In rain the falling drops count, up to 361.5,
+and the charts show nothing else.
 On the street, paving that nothing touches changed by up to 1.32 of 255 from frame to frame as
 time went on, and now by 0.11.
 

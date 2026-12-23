@@ -2,10 +2,7 @@
 //! ground close to the eye to the far end of the town. Shearing the overhead
 //! projection by the sun's slope keeps the texel grid parallel to the parcels,
 //! and whatever shades a point always lies in the same square as the point.
-use crate::{
-    camera::{Camera, Vec3},
-    scene::SUN,
-};
+use crate::camera::{Camera, Vec3};
 use bytemuck::{Pod, Zeroable};
 
 /// Matches `globals.wgsl`.
@@ -27,9 +24,10 @@ pub struct Cascade {
     pub texel: f32,
 }
 
-/// Where a point lies on the ground plane when height moves it with the sun.
-fn slid(p: Vec3) -> [f32; 2] {
-    [p[0] - p[1] * SUN[0] / SUN[1], p[2] - p[1] * SUN[2] / SUN[1]]
+/// Where a point lies on the ground plane when height moves it along the way
+/// from the sun, which stands `toward` there.
+fn slid(p: Vec3, toward: Vec3) -> [f32; 2] {
+    [0, 2].map(|a| p[a] - p[1] * toward[a] / toward[1])
 }
 
 /// The corners of the view between two distances ahead of the eye, cut off
@@ -70,8 +68,9 @@ fn corners(camera: &Camera, near: f32, far: f32) -> Vec<Vec3> {
     out
 }
 
-/// Squares for what the camera sees, the finest first.
-pub fn fit(camera: &Camera, size: u32) -> [Cascade; CASCADES] {
+/// Squares for what the camera sees, the finest first, with the sun `toward`
+/// this way.
+pub fn fit(camera: &Camera, size: u32, toward: Vec3) -> [Cascade; CASCADES] {
     let mut out = [Cascade::default(); CASCADES];
     if camera.half_height() >= MAX_HALF_HEIGHT {
         return out;
@@ -101,7 +100,7 @@ pub fn fit(camera: &Camera, size: u32) -> [Cascade; CASCADES] {
         let points = corners(camera, step(i), step(i + 1));
         let mut low = [f32::INFINITY; 2];
         let mut high = [f32::NEG_INFINITY; 2];
-        for p in points.into_iter().map(slid) {
+        for p in points.into_iter().map(|p| slid(p, toward)) {
             for a in 0..2 {
                 low[a] = low[a].min(p[a]);
                 high[a] = high[a].max(p[a]);
@@ -228,6 +227,10 @@ impl Shadows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::SUN;
+
+    /// Late in the morning, and low in the west.
+    const SUNS: [Vec3; 2] = [SUN, [-0.94, 0.20, 0.28]];
 
     fn town(half_height: f32) -> Camera {
         Camera::new(
@@ -240,28 +243,32 @@ mod tests {
 
     #[test]
     fn squares_cover_the_ground_in_view_and_grow_with_distance() {
-        for half_height in [10.0, 28.0, 110.0, 400.0, 800.0] {
+        let views = [10.0, 28.0, 110.0, 400.0, 800.0];
+        for (half_height, sun) in views.into_iter().flat_map(|v| SUNS.map(|sun| (v, sun))) {
             let camera = town(half_height);
-            let fitted = fit(&camera, 2048);
+            let fitted = fit(&camera, 2048, sun);
             assert!(fitted.iter().all(|c| c.radius > 0.0), "{half_height}");
             assert!(fitted.is_sorted_by(|a, b| a.radius <= b.radius));
             for (px, py) in [(0., 899.), (1599., 899.), (800., 450.), (800., 700.)] {
                 let p = camera.ground_point(px, py).unwrap();
-                let at = slid(p);
+                let at = slid(p, sun);
                 let inside = |c: &Cascade| (0..2).all(|a| (at[a] - c.middle[a]).abs() <= c.radius);
                 assert!(fitted.iter().any(inside), "{half_height} at {px},{py}");
             }
         }
-        assert_eq!(fit(&town(1000.0), 2048), [Cascade::default(); CASCADES]);
+        assert_eq!(
+            fit(&town(1000.0), 2048, SUN),
+            [Cascade::default(); CASCADES]
+        );
     }
 
     #[test]
     fn a_small_pan_moves_squares_by_whole_texels() {
         let mut camera = town(60.0);
-        let before = fit(&camera, 2048);
+        let before = fit(&camera, 2048, SUN);
         camera.look_at(crate::terrain::point(1301.3, 1500.9));
         camera.settle();
-        for (a, b) in before.iter().zip(fit(&camera, 2048)) {
+        for (a, b) in before.iter().zip(fit(&camera, 2048, SUN)) {
             if a.radius == b.radius {
                 for k in 0..2 {
                     let steps = (a.middle[k] - b.middle[k]) / a.texel;

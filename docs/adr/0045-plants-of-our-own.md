@@ -45,7 +45,8 @@ would be drawn as a white ball.
 - Buildings bring many more plants into a scene than before, so frames of a dense town take longer.
   See the [measurements](../systems/client.md#plants).
 - A new kind of plant needs a script, a line in the client and a place in the table.
-- Plants do not follow seasons. Ginkgos are golden and cherries bloom all year.
+- Plants did not follow seasons at first. They do since
+  [0047](0047-hours-weather-and-seasons.md).
 
 ## Tests
 

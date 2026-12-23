@@ -6,8 +6,9 @@
 @group(1) @binding(2) var openness: texture_2d<f32>;
 // While the sun's own view is drawn: the square that it fills.
 @group(1) @binding(3) var<uniform> caster: Cascade;
-
-const SUNLIGHT: vec3<f32> = vec3(1.0, 0.915, 0.79);
+// The light of lamps from above, a layer for each of `g.pools`. See `lamps.wgsl`.
+@group(1) @binding(4) var lamp_map: texture_2d_array<f32>;
+@group(1) @binding(5) var lamp_filter: sampler;
 
 fn hash(p: vec2<f32>) -> f32 {
     var q = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
@@ -55,14 +56,67 @@ fn shaded(at: vec2<f32>, layer: u32, depth: f32) -> f32 {
     return total/144.;
 }
 
-// How much of the sun reaches a point, from the finest square that holds it.
+// The map of lamplight at a place: its light, and the ground under the lamps.
+fn lamp_at(p: vec2<f32>) -> vec4<f32> {
+    var c = vec4(0.);
+    var rest = 1.;
+    for (var k = 0u; k < POOLS; k++) {
+        let pool = g.pools[k];
+        let at = (p - pool.middle)/max(pool.radius, 1.);
+        let inside = rest*(1. - smoothstep(0.86, 0.98, max(abs(at.x), abs(at.y))));
+        if inside > 0. {
+            c += inside*textureSampleLevel(lamp_map, lamp_filter, at*0.5 + 0.5, k, 0.);
+            rest -= inside;
+        }
+    }
+    return c;
+}
+
+// What lamps give a surface. They hang some six metres over the street, so walls
+// catch their light up to a few floors, and only where they face it.
+fn lamplight(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if g.lamps.x <= 0. { return vec3(0.); }
+    let c = lamp_at(world.xz + n.xz*2.4);
+    let ground = c.a*100./max(c.r + c.g + c.b, 1e-4) + g.focus.y;
+    let h = world.y - ground;
+    let up = max(n.y, 0.)*(1. - smoothstep(4.6, 7.5, h));
+    let side = (1. - abs(n.y))*0.55*(1. - smoothstep(2.5, 13., h));
+    return c.rgb*g.lamps.x*(up + side + 0.05*max(-n.y, 0.));
+}
+
+// Shadows of single clouds that drift over the land.
+fn under_clouds(world: vec3<f32>) -> f32 {
+    let open = g.tone.w;
+    let cover = g.puffs.w;
+    if cover < 0.2 || open > 0.98 || g.sun.w < 0.2 { return 1.; }
+    let p = slid(world)*0.0011 - vec2(g.ground.w*0.0060, -g.ground.w*0.0022);
+    let d = noise(p)*0.66 + noise(p*2.7 + 5.3)*0.34;
+    return 1. - 0.62*smoothstep(0.80 - 0.42*cover, 0.98 - 0.42*cover, d)*smoothstep(0.2, 0.36, cover)*(1. - open);
+}
+
+// What lamps give the surface that `visibility` was asked about last. `ambient`
+// adds it, as it comes from many sides too.
+var<private> lamplit: vec3<f32> = vec3(0.);
+
+// How much of the sun reaches a point. Finds the light of lamps there as well.
 fn visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    lamplit = lamplight(world, n);
+    if g.sun.w < 0.004 { return 0.; }
+    // A low sun grazes walls for long, where shadows are coarse. They fade out
+    // before the wall turns away.
+    let low = max(0.55 - g.sun.y, 0.);
+    let facing = select(1., smoothstep(0.1*low, 1.1*low, dot(n, g.sun.xyz)), low > 0.);
+    return shadowed(world, n)*under_clouds(world)*facing;
+}
+
+// From the finest square that holds the point.
+fn shadowed(world: vec3<f32>, n: vec3<f32>) -> f32 {
     for (var k = 0u; k < CASCADES; k++) {
         let c = g.cascades[k];
         if c.radius <= 0. { break; }
         // Step off the surface, or it shades itself in a fine pattern. A wall
         // that the sun grazes must clear the whole filter.
-        let p = world + n*(0.02 + c.texel*mix(2.4, 0.8, abs(n.y)));
+        let p = world + n*(0.02 + c.texel*mix(2.4, 0.8, abs(n.y))*(1. + 2.*max(0.55 - g.sun.y, 0.)));
         let at = (slid(p) - c.middle)/c.radius;
         let edge = max(abs(at.x), abs(at.y));
         if edge > 0.99 { continue; }
@@ -87,11 +141,19 @@ fn ambient(n: vec3<f32>) -> vec3<f32> {
     let sunny = 1. + 0.22*dot(n.xz, normalize(g.sun.xz));
     let c = mix(g.ground.rgb, g.sky.rgb, n.y*0.5 + 0.5)*sunny;
     let bounced = mix(vec3(1.10, 1.02, 0.92), vec3(1.), open_sky);
-    return c*bounced*(0.12*(1. - open_sky) + open_sky);
+    return c*bounced*(0.12*(1. - open_sky) + open_sky) + lamplit*(0.35 + 0.65*open_sky);
 }
 
+// The light of the sky against that of a clear noon. It dims and tints what the
+// shaders paint without asking the sky, such as houses in a mirror.
+fn daylight() -> vec3<f32> { return g.sky.rgb/vec3(0.52, 0.62, 0.78); }
+
+// Lamps in the sun's colour of a clear day, for windows and headlights.
+const WARM: vec3<f32> = vec3(1.0, 0.72, 0.40);
+const COOL: vec3<f32> = vec3(0.86, 0.95, 1.0);
+
 fn sunshine(n: vec3<f32>, vis: f32) -> vec3<f32> {
-    return SUNLIGHT*max(dot(n, g.sun.xyz), 0.)*g.sun.w*vis;
+    return g.tone.rgb*max(dot(n, g.sun.xyz), 0.)*g.sun.w*vis;
 }
 
 fn diffuse(n: vec3<f32>, vis: f32) -> vec3<f32> {
@@ -116,26 +178,50 @@ fn eye_direction(world: vec3<f32>) -> vec3<f32> {
 // Sky at the horizon in the direction of `dir`, warmer toward the sun.
 fn horizon(dir: vec3<f32>) -> vec3<f32> {
     let flat = normalize(vec3(dir.x, 0., dir.z) + vec3(0., 1e-4, 0.));
-    let glow = pow(max(dot(flat, normalize(vec3(g.sun.x, 0., g.sun.z))), 0.), 3.);
-    return mix(vec3(0.52,0.66,0.84), vec3(0.95,0.86,0.72), glow*0.5);
+    let near = pow(max(dot(flat, normalize(vec3(g.disc.x, 1e-4, g.disc.z))), 0.), 3.);
+    return mix(g.horizon.rgb, g.glow.rgb, near*g.glow.w);
 }
 
 fn billow(p: vec2<f32>) -> f32 {
     return noise(p)*0.54 + noise(p*2.13 + 7.1)*0.29 + noise(p*4.7 + 3.7)*0.17;
 }
 
-// Fair-weather clouds on a plane high above. w is how much they cover.
+// Clouds on a plane high above. w is how much they cover. They close to one
+// sheet as more of the sky is covered.
 fn clouds(dir: vec3<f32>) -> vec4<f32> {
     if dir.y < 0.015 { return vec4(0.); }
     let p = dir.xz/(dir.y + 0.16)*1.25 + vec2(g.ground.w*0.0035, 3.);
     let d = billow(p);
-    let lit = clamp(0.62 + 2.6*(d - billow(p + normalize(g.sun.xz)*0.16)), 0., 1.);
-    let cover = smoothstep(0.50, 0.70, d)*smoothstep(0.015, 0.16, dir.y);
-    return vec4(mix(vec3(0.60,0.67,0.77), vec3(1.30,1.25,1.16), lit), cover);
+    let toward = normalize(g.disc.xz + vec2(1e-4, 0.))*0.16;
+    let lit = clamp(0.62 + 2.6*(d - billow(p + toward)), 0., 1.);
+    let sheet = g.tone.w;
+    let least = mix(0.713 - 0.6*g.puffs.w, 0.02, sheet);
+    let cover = smoothstep(least, least + 0.20, d)*smoothstep(0.015, 0.16, dir.y);
+    // Their edges catch fire while the sun is low.
+    let low = pow(max(dot(dir, g.disc.xyz), 0.), 5.)*(1. - smoothstep(0.05, 0.35, g.disc.y))*g.disc.w;
+    let sunny = g.puffs.rgb + g.glow.rgb*0.55*low;
+    return vec4(mix(g.shade.rgb, sunny, lit*mix(1., 0.6, sheet)), cover);
 }
 
 fn clear_sky(dir: vec3<f32>) -> vec3<f32> {
-    return mix(horizon(dir), vec3(0.085,0.215,0.52), pow(clamp(dir.y,0.,1.),0.55));
+    return mix(horizon(dir), g.zenith.rgb, pow(clamp(dir.y,0.,1.),0.55));
+}
+
+// Points that hang still, of many brightnesses, and a few that twinkle.
+fn stars(dir: vec3<f32>) -> vec3<f32> {
+    if g.zenith.w <= 0. || dir.y <= 0.02 { return vec3(0.); }
+    // Cells of a cube around the eye.
+    let q = dir/max(abs(dir.x), max(abs(dir.y), abs(dir.z)))*90.;
+    let axis = select(select(q.xy, q.xz, abs(dir.y) > max(abs(dir.x), abs(dir.z))), q.yz,
+                      abs(dir.x) > max(abs(dir.y), abs(dir.z)));
+    let cell = floor(axis);
+    let own = hash(cell + 31.7);
+    let at = fract(axis) - 0.25 - 0.5*vec2(hash(cell + 3.1), hash(cell + 9.7));
+    let wide = max(0.035, 45.*g.sky.w);
+    let point = exp(-dot(at, at)/(wide*wide))*min(0.0012/(wide*wide), 1.);
+    let bright = pow(smoothstep(0.80, 1., own), 3.)*(0.8 + 0.2*sin(g.ground.w*(2. + 5.*own) + own*90.));
+    let tint = mix(vec3(1.,0.86,0.72), vec3(0.78,0.88,1.), hash(cell + 77.));
+    return tint*point*bright*1.6*g.zenith.w*smoothstep(0.02, 0.22, dir.y);
 }
 
 fn sky(dir: vec3<f32>) -> vec3<f32> {
@@ -143,10 +229,17 @@ fn sky(dir: vec3<f32>) -> vec3<f32> {
     // Below the horizon the haze stands in for land beyond the map.
     let below = mix(h, h*vec3(0.80,0.86,0.88), smoothstep(0.,0.06,-dir.y));
     let c = select(below, clear_sky(dir), dir.y >= 0.);
-    let near = max(dot(dir, g.sun.xyz), 0.);
+    let near = max(dot(dir, g.disc.xyz), 0.)*step(-0.02, dir.y);
     let puffs = clouds(dir);
-    return mix(c + pow(near, 24.)*vec3(0.5,0.42,0.3), puffs.rgb, puffs.w*0.92)
-        + pow(near, 2600.)*vec3(22.,19.,15.)*(1. - puffs.w);
+    let round = g.disc.w*g.tone.rgb;
+    // The moon has a rim that a pixel may soften, and a pale ring of haze.
+    let by = dot(dir, g.moon.xyz);
+    let size = 0.99985;
+    let moon = g.moon.w*(vec3(0.95,0.97,1.0)*1.5*smoothstep(size - 0.00004, size + 0.00004, by)
+        *(0.80 + 0.35*noise(dir.xz*260.)) + vec3(0.05,0.07,0.11)*pow(max(by, 0.), 180.));
+    let open = 1. - puffs.w;
+    return mix(c + pow(near, 24.)*vec3(0.5,0.46,0.38)*round + stars(dir)*open, puffs.rgb, puffs.w*0.92)
+        + pow(near, 2600.)*vec3(22.,20.8,19.)*round*open + moon*(1. - 0.85*puffs.w)*step(0., dir.y);
 }
 
 // What stands around a surface as a mirror would show it: sky over a soft line
@@ -165,7 +258,7 @@ fn mirrored(ray: vec3<f32>, height: f32, rough: f32, seed: f32) -> vec3<f32> {
         heaven = mix(heaven, puffs.rgb*0.8, puffs.w*puffs.w*0.7);
     }
     let street = 0.15 + 0.17*noise(vec2(turn*9., height*0.5 + ray.y*11.));
-    return mix(street*vec3(1.05,1.0,0.93), heaven, above);
+    return mix(street*vec3(1.05,1.0,0.93)*daylight() + lamplit*0.10, heaven, above);
 }
 
 // How a surface of a given roughness reflects what is around it (Karis 2014).
@@ -190,14 +283,94 @@ fn glint(n: vec3<f32>, view: vec3<f32>, rough: f32, f0: f32) -> f32 {
     return shape*hidden*edge*nl;
 }
 
+// Fog between the eye and a place. It lies on the ground and thins out upward,
+// so roofs stand out of it. The town in view never drowns: from high up the
+// same fog is thinner.
+const FOG_DEPTH: f32 = 38.;
+fn mist(to: vec3<f32>, d: f32) -> f32 {
+    if g.horizon.w <= 0. { return 0.; }
+    let low = clamp((g.eye.y - g.focus.y)/FOG_DEPTH, -1., 30.);
+    let end = clamp((g.eye.y + to.y - g.focus.y)/FOG_DEPTH, -1., 30.);
+    let gap = end - low;
+    let mean = select((exp(-low) - exp(-end))/gap, exp(-low), abs(gap) < 1e-3);
+    let thin = 1./(1. + max(distance(g.eye.xyz, g.focus.xyz) - 40., 0.)*0.0045);
+    return min(d*mean*g.horizon.w*thin, 1.2);
+}
+
 // Aerial perspective. Distant land fades into the horizon, and nothing is
 // drawn past the view distance, so the haze is complete before it.
 fn air(c: vec3<f32>, pos: vec3<f32>) -> vec3<f32> {
     let to = pos - g.eye.xyz;
     let d = length(to);
-    let haze = 1. - exp(-d / g.eye.w);
+    let haze = 1. - exp(-d/(g.eye.w*g.shade.w) - mist(to, d));
     let edge = smoothstep(0.7*g.up.w, g.up.w, d);
     return mix(c, horizon(to / max(d, 1e-3)), max(0.9*haze, edge));
+}
+
+// Snow on a surface that faces up. `share` of it stays there, less where feet and
+// wheels wear it away. It starts in patches and closes to one cover.
+fn snowed(c: vec3<f32>, up: f32, p: vec2<f32>, share: f32) -> vec3<f32> {
+    let lies = g.fall.y*share;
+    if lies <= 0. { return c; }
+    let uneven = 0.6*noise(p*0.21) + 0.4*noise(p*1.3);
+    let cover = smoothstep(uneven*0.75, uneven*0.75 + 0.28, lies*1.08)*smoothstep(0.42, 0.78, up);
+    return mix(c, vec3(0.78,0.82,0.88)*(0.94 + 0.10*uneven), cover*0.96);
+}
+
+// How deep the water stands in the hollows of a wet street, from 0 to 1.
+fn puddle(p: vec2<f32>) -> f32 {
+    let hollow = 0.62*noise(p*0.19) + 0.38*noise(p*0.71 + 4.);
+    return smoothstep(0.66 - 0.16*g.fall.x, 0.74 - 0.13*g.fall.x, hollow);
+}
+
+// Rings where drops fall into standing water: how far they tilt it.
+fn rings(p: vec2<f32>, scale: f32) -> vec2<f32> {
+    let near = g.fall.z*(1. - smoothstep(0.015, 0.05, scale));
+    if near <= 0. { return vec2(0.); }
+    var tilt = vec2(0.);
+    for (var k = 0; k < 2; k++) {
+        let q = p*2.6 + f32(k)*vec2(0.37, 0.71);
+        let cell = floor(q);
+        let beat = g.ground.w*1.35 + hash(cell + f32(k)*17.);
+        let off = fract(q) - 0.3 - 0.4*vec2(hash(cell + floor(beat)), hash(cell + floor(beat) + 5.));
+        let r = length(off);
+        let age = fract(beat);
+        tilt += off/max(r, 1e-3)*sin((r - age*0.5)*48.)*exp(-pow((r - age*0.5)*13., 2.))*(1. - age);
+    }
+    return tilt*0.16*near;
+}
+
+// Lamps in a mirror that lies on the ground. The ray meets them at the height at
+// which they hang. Rough water smears them toward the eye, so the map is read for
+// a few heights.
+fn lamp_streaks(p: vec2<f32>, ray: vec3<f32>, scale: f32) -> vec3<f32> {
+    if g.lamps.x <= 0. || ray.y < 0.03 || scale > 2.5 { return vec3(0.); }
+    var streak = vec3(0.);
+    for (var k = 0; k < 4; k++) {
+        streak += lamp_at(p + ray.xz/ray.y*(1.6 + 2.3*f32(k))).rgb;
+    }
+    return streak*0.25*g.lamps.x;
+}
+
+// A street in the rain, on top of its lit colour `c`. A film of water mirrors
+// the sky, and lamps draw long streaks toward the eye.
+fn soaked(c: vec3<f32>, world: vec3<f32>, n: vec3<f32>, scale: f32) -> vec3<f32> {
+    let wet = g.fall.x;
+    if wet <= 0. { return c; }
+    let p = world.xz;
+    let stands = puddle(p)*(1. - smoothstep(0.4, 1.4, scale));
+    let view = eye_direction(world);
+    let ripple = rings(p, scale)*stands;
+    let grain = (vec2(noise(p*7.), noise(p*7. + 31.)) - 0.5)*0.05*(1. - stands);
+    let up = normalize(n + vec3(ripple.x + grain.x, 0., ripple.y + grain.y));
+    let ray = normalize(reflect(-view, up) + vec3(0., 0.02, 0.));
+    let facing = clamp(dot(up, view), 0., 1.);
+    let film = wet*mix(0.25, 1., stands);
+    let fresnel = 0.045 + 0.90*pow(1. - facing, 4.);
+    let puffs = clouds(ray);
+    let heaven = mix(clear_sky(ray), puffs.rgb, puffs.w*0.8);
+    var out = c + heaven*fresnel*film*open_sky*mix(0.55, 1., stands);
+    return out + lamp_streaks(p, ray, scale)*film*(0.02 + 1.1*fresnel)*mix(0.25, 1., stands);
 }
 
 struct SkyOut {

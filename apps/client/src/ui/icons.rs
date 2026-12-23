@@ -1,7 +1,11 @@
 //! Pictograms as SVG path data on a 24 × 24 grid, filled even-odd. The text
 //! atlas rasterises them at the size they are drawn, so they stay sharp.
 use super::pages::Page;
-use crate::{governor::Kind, tools::Tool};
+use crate::{
+    governor::Kind,
+    sky::{Hold, Weather},
+    tools::Tool,
+};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Icon {
@@ -30,11 +34,21 @@ pub enum Icon {
     Work,
     Material,
     Check,
+    Clock,
+    Dawn,
+    Sun,
+    Dusk,
+    Moon,
+    Cloud,
+    Rain,
+    Storm,
+    Fog,
+    Snow,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 25] = [
+    pub const ALL: [Icon; 35] = [
         Icon::Select,
         Icon::Road,
         Icon::RemoveRoad,
@@ -60,6 +74,16 @@ impl Icon {
         Icon::Work,
         Icon::Material,
         Icon::Check,
+        Icon::Clock,
+        Icon::Dawn,
+        Icon::Sun,
+        Icon::Dusk,
+        Icon::Moon,
+        Icon::Cloud,
+        Icon::Rain,
+        Icon::Storm,
+        Icon::Fog,
+        Icon::Snow,
     ];
 
     pub fn path(self) -> &'static str {
@@ -151,6 +175,74 @@ impl Icon {
                 "M2.5 13.5 H11.2 V19.8 H2.5 Z M12.8 13.5 H21.5 V19.8 H12.8 Z M7.6 5.6 H16.4 V11.9 H7.6 Z"
             }
             Icon::Check => "M4.2 12.6 L6.8 10 L10.2 13.4 L17.4 6.2 L20 8.8 L10.2 18.6 Z",
+            Icon::Clock => {
+                "M12 2.5 A9.5 9.5 0 1 0 12 21.5 A9.5 9.5 0 1 0 12 2.5 Z \
+                 M12 4.7 A7.3 7.3 0 1 1 12 19.3 A7.3 7.3 0 1 1 12 4.7 Z \
+                 M11 7 H13 V11.4 L16.4 13.6 L15.3 15.3 L11 12.6 Z"
+            }
+            Icon::Dawn => {
+                "M2 18.4 H22 V20.4 H2 Z M5.5 16.6 A6.5 6.5 0 0 1 18.5 16.6 Z \
+                 M12 2 L15.8 6.2 H13 V8.4 H11 V6.2 H8.2 Z"
+            }
+            Icon::Sun => {
+                "M12 7.2 A4.8 4.8 0 1 0 12 16.8 A4.8 4.8 0 1 0 12 7.2 Z \
+                 M11 1.5 H13 V4.8 H11 Z M11 19.2 H13 V22.5 H11 Z \
+                 M1.5 11 H4.8 V13 H1.5 Z M19.2 11 H22.5 V13 H19.2 Z \
+                 M6.2 7.6 L7.6 6.2 L5.3 3.9 L3.9 5.3 Z M17.8 7.6 L16.4 6.2 L18.7 3.9 L20.1 5.3 Z \
+                 M6.2 16.4 L7.6 17.8 L5.3 20.1 L3.9 18.7 Z \
+                 M17.8 16.4 L16.4 17.8 L18.7 20.1 L20.1 18.7 Z"
+            }
+            Icon::Dusk => {
+                "M2 18.4 H22 V20.4 H2 Z M5.5 16.6 A6.5 6.5 0 0 1 18.5 16.6 Z \
+                 M12 8.4 L8.2 4.2 H11 V2 H13 V4.2 H15.8 Z"
+            }
+            Icon::Moon => "M14.5 2.8 A9.4 9.4 0 1 0 21.2 14.5 A8.2 8.2 0 0 1 14.5 2.8 Z",
+            Icon::Cloud => {
+                "M7 19 A5 5 0 0 1 6.4 9.1 A6.4 6.4 0 0 1 18.6 10.3 A4.4 4.4 0 0 1 18 19 Z"
+            }
+            Icon::Rain => {
+                "M7 14.2 A4.4 4.4 0 0 1 6.5 5.5 A5.9 5.9 0 0 1 17.9 6.6 A3.9 3.9 0 0 1 17.6 14.2 Z \
+                 M7.8 16.4 H10 L8.4 21.8 H6.2 Z M12.2 16.4 H14.4 L12.8 21.8 H10.6 Z \
+                 M16.6 16.4 H18.8 L17.2 21.8 H15 Z"
+            }
+            Icon::Storm => {
+                "M7 14.2 A4.4 4.4 0 0 1 6.5 5.5 A5.9 5.9 0 0 1 17.9 6.6 A3.9 3.9 0 0 1 17.6 14.2 Z \
+                 M12.2 15.8 H15.8 L13.8 18.4 H16.4 L10.4 23.4 L11.9 19.8 H9.2 Z"
+            }
+            Icon::Fog => {
+                "M5 4.8 H17 V6.9 H5 Z M3 9 H21 V11.1 H3 Z M6 13.2 H19 V15.3 H6 Z \
+                 M3 17.4 H14 V19.5 H3 Z M16 17.4 H21 V19.5 H16 Z"
+            }
+            Icon::Snow => {
+                "M7 14.2 A4.4 4.4 0 0 1 6.5 5.5 A5.9 5.9 0 0 1 17.9 6.6 A3.9 3.9 0 0 1 17.6 14.2 Z \
+                 M7.8 16.2 A1.4 1.4 0 1 0 7.8 19 A1.4 1.4 0 1 0 7.8 16.2 Z \
+                 M12.2 19 A1.4 1.4 0 1 0 12.2 21.8 A1.4 1.4 0 1 0 12.2 19 Z \
+                 M16.6 16.2 A1.4 1.4 0 1 0 16.6 19 A1.4 1.4 0 1 0 16.6 16.2 Z"
+            }
+        }
+    }
+}
+
+impl From<Hold> for Icon {
+    fn from(hold: Hold) -> Self {
+        match hold {
+            Hold::Dawn => Icon::Dawn,
+            Hold::Day => Icon::Sun,
+            Hold::Dusk => Icon::Dusk,
+            Hold::Night => Icon::Moon,
+        }
+    }
+}
+
+impl From<Weather> for Icon {
+    fn from(weather: Weather) -> Self {
+        match weather {
+            Weather::Clear => Icon::Sun,
+            Weather::Cloudy => Icon::Cloud,
+            Weather::Rain => Icon::Rain,
+            Weather::Storm => Icon::Storm,
+            Weather::Fog => Icon::Fog,
+            Weather::Snow => Icon::Snow,
         }
     }
 }

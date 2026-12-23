@@ -162,7 +162,7 @@ pub fn populate(
             (Plant::SilverGrass, 1.2 + 0.8 * grown)
         };
         let r = flora::radius(plant, h);
-        out.push(flora::stand(plant, terrain::point(cx, cz), h, r, grown));
+        out.push(flora::stand(plant, terrain::point(cx, cz), h, r));
     }
     thin(out, first, roads, &built, sites);
 }
@@ -246,7 +246,7 @@ fn grow(
         };
         // One for all covers the ground of three.
         let r = wide * if all || bush || trees < 2 { 1.0 } else { 1.7 };
-        out.push(flora::stand(plant, terrain::point(cx, cz), h, r, grove));
+        out.push(flora::stand(plant, terrain::point(cx, cz), h, r));
     };
     for k in 0..if all { trees } else { trees.min(1) } {
         stand(k, false);

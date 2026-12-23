@@ -89,6 +89,20 @@ impl Plant {
     pub fn is_tree(self) -> bool {
         self <= Self::RoyalPalm
     }
+
+    /// How its leaves turn in autumn before they fall, as `AUTUMN` in
+    /// `boxes.wgsl` lists it: golden, red, rusty, or as those that blossom in
+    /// spring do. Zero for a plant that keeps its leaves.
+    pub fn autumn(self) -> u8 {
+        use Plant::*;
+        match self {
+            Ginkgo | Poplar | Willow => 1,
+            Maple => 2,
+            Plane | Zelkova => 3,
+            Cherry | Magnolia => 4,
+            _ => 0,
+        }
+    }
 }
 
 /// How much there is to see of a plant: in detail, with fewer twigs, and plain.
