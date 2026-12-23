@@ -10,7 +10,7 @@ use crate::{
 use game_core::{
     commands::{Command, Fact, Rejection, Sector, Service, Tax, Work, Zone},
     grid::{Cell, Density},
-    road::{RoadKind, RoadPath},
+    road::RoadKind,
     view::Component,
 };
 use simulation::Unlock;
@@ -45,8 +45,18 @@ pub fn fact_text(fact: &Fact) -> String {
             }
         }
         Fact::TownFounded { .. } => t!("event.founded").into(),
-        Fact::RoadBuilt { cells, .. } => t!("event.road_built", n = cells),
-        Fact::RoadRemoved { cells } => t!("event.road_removed", n = cells),
+        Fact::RoadBuilt { kind, metres, .. } => {
+            t!("event.road_built", road = road_name(kind), n = metres)
+        }
+        Fact::RoadChanged { kind, metres, .. } => {
+            t!("event.road_changed", road = road_name(kind), n = metres)
+        }
+        Fact::RoadRemoved { metres } => t!("event.road_removed", n = metres),
+        Fact::Demolished { homes, jobs, .. } => match (homes, jobs) {
+            (0, 0) => t!("event.demolished").into(),
+            (0, n) => t!("event.demolished_jobs", n = n),
+            (n, _) => t!("event.demolished_homes", n = n),
+        },
         Fact::WorkplaceStarted {
             sector, finish_at, ..
         } => match sector {
@@ -119,18 +129,20 @@ pub fn command_text(command: &Command) -> String {
         let ((x1, z1), (x2, z2)) = (a.coordinates(), b.coordinates());
         t!("order.area", x1 = x1, z1 = z1, x2 = x2, z2 = z2, n = cells)
     };
-    let along = |path: &RoadPath| between(path.ends(), path.length().into());
     match *command {
         Command::SetPermitFee { fee_minor, .. } => t!("order.fee", amount = fee_minor),
         Command::ProposeHousing { cell, .. } => {
             let (x, z) = cell.coordinates();
             t!("order.homes", x = x, z = z)
         }
-        Command::BuildRoad { path, kind, .. } => {
-            t!("order.road", road = road_name(kind), area = along(&path))
-        }
+        Command::BuildRoad { kind, .. } => t!("order.road", road = road_name(kind)),
+        Command::ChangeRoad {
+            kind, turn: false, ..
+        } => t!("order.change_road", road = road_name(kind)),
+        Command::ChangeRoad { turn: true, .. } => t!("order.turn_road").into(),
+        Command::Demolish { .. } => t!("order.demolish").into(),
         Command::FoundTown { .. } => t!("order.found").into(),
-        Command::RemoveRoad { path, .. } => t!("order.remove_road", area = along(&path)),
+        Command::RemoveRoad { .. } => t!("order.remove_road").into(),
         Command::SetTaxRate { tax, rate_ppm, .. } => {
             t!("order.tax", tax = tax_name(tax), rate = percent(rate_ppm))
         }
@@ -220,9 +232,6 @@ pub fn goal_name(name: &str) -> &str {
 
 pub fn work_name(work: Work) -> String {
     match work {
-        Work::Road { kind, cells, .. } => {
-            t!("works.road", road = road_name(kind), n = cells)
-        }
         Work::Service { service, cell } => {
             let (x, z) = cell.coordinates();
             match service {
@@ -235,9 +244,21 @@ pub fn work_name(work: Work) -> String {
 
 pub fn road_name(kind: RoadKind) -> &'static str {
     match kind {
+        RoadKind::Path => t!("road.path"),
+        RoadKind::Track => t!("road.track"),
         RoadKind::Lane => t!("road.lane"),
         RoadKind::Street => t!("road.street"),
+        RoadKind::OneWay => t!("road.one_way"),
+        RoadKind::Green => t!("road.green"),
+        RoadKind::Market => t!("road.market"),
         RoadKind::Avenue => t!("road.avenue"),
+        RoadKind::OneWayAvenue => t!("road.one_way_avenue"),
+        RoadKind::BusAvenue => t!("road.bus_avenue"),
+        RoadKind::ParkAvenue => t!("road.park_avenue"),
+        RoadKind::Boulevard => t!("road.boulevard"),
+        RoadKind::Expressway => t!("road.expressway"),
+        RoadKind::Carriageway => t!("road.carriageway"),
+        RoadKind::Ramp => t!("road.ramp"),
     }
 }
 
@@ -258,7 +279,7 @@ pub fn tool_name(tool: tools::Tool) -> &'static str {
     use tools::Tool;
     match tool {
         Tool::Road(kind) => road_name(kind),
-        Tool::RemoveRoad => t!("tool.remove_road"),
+        Tool::Bulldoze => t!("tool.bulldoze"),
         Tool::Zone(zone) => zone_name(zone),
         Tool::Service(Service::Clinic) => t!("tool.clinic"),
         Tool::Service(Service::Hospital) => t!("tool.hospital"),
@@ -321,7 +342,7 @@ pub fn place(n: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_core::NationId;
+    use game_core::{NationId, lots::Lots};
 
     #[test]
     fn ranks_read_naturally() {
@@ -333,14 +354,18 @@ mod tests {
     #[test]
     fn an_order_reads_the_same_in_each_language() {
         let c = |x, z| Cell::new(x, z).unwrap();
-        let road = Command::BuildRoad {
+        let zone = Command::SetZone {
             nation: NationId::new(1).unwrap(),
-            path: RoadPath::straight(c(10, 10), c(10, 30)).unwrap(),
-            kind: RoadKind::Lane,
+            lots: Lots::between(c(10, 10), c(10, 30)).unwrap(),
+            zone: Zone::Commercial,
         };
-        assert_eq!(command_text(&road), "Lane (10, 10)–(10, 30), 21 cells");
+        assert_eq!(
+            command_text(&zone),
+            "Zone (10, 10)–(10, 30), 21 cells: Shops"
+        );
         lang::with(Lang::Thai, || {
-            assert_eq!(command_text(&road), "สร้างซอย (10, 10)–(10, 30) รวม 21 ช่อง");
+            let says = command_text(&zone);
+            assert_eq!(says, "กำหนดเขตร้านค้า (10, 10)–(10, 30) รวม 21 ช่อง");
             assert_eq!(goal_name("City"), "นคร");
             assert_eq!(goal_name("Unheard of"), "Unheard of");
         });

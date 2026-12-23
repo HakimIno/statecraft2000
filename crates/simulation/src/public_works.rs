@@ -1,7 +1,11 @@
-//! Roads, clinics and hospitals built by the treasury through the construction
+//! Clinics and hospitals built by the treasury through the construction
 //! lifecycle: funded and staffed at start, held in escrow, finished on a due
-//! tick. Runs only when the scenario has a `[public_works]` table.
-use crate::{Escrow, Nation, Simulation, Snapshot, land_use::MAX_ROAD_CELLS, roads::PerKind};
+//! tick. Runs only when the scenario has a `[public_works]` table. Roads go by
+//! its prices, but they need no crew and open at once.
+use crate::{
+    Escrow, Nation, Simulation, Snapshot,
+    roads::{PerKind, RoadTerms},
+};
 use game_core::{
     NationId, Tick,
     commands::{Fact, Rejection, RequestId, Service, Work},
@@ -12,15 +16,16 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 const PPM: u64 = 1_000_000;
-/// Orders each crew takes, the one under way included.
+/// Orders the crew takes, the one under way included.
 pub const LONGEST_QUEUE: usize = 8;
 
 #[derive(Debug, Eq, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublicWorksRules {
-    /// The road crew, and the crew for clinics and hospitals. Each is hired
-    /// while it has orders, away from regular jobs if needed.
+    /// The crew for clinics and hospitals. It is hired while it has orders,
+    /// away from regular jobs if needed.
     pub workers: u32,
+    /// Per 16 metres of road.
     pub roads: PerKind<RoadTerms>,
     /// Absent where nobody can build bridges.
     pub bridges: Option<PerKind<RoadTerms>>,
@@ -29,62 +34,12 @@ pub struct PublicWorksRules {
     pub hospital: Option<ServiceTerms>,
 }
 
-/// What one cell of a road or a bridge costs and takes, new or made wider.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RoadTerms {
-    pub material_units: u32,
-    pub wage_minor: u64,
-    pub ticks: u64,
-}
-
-impl RoadTerms {
-    fn validate(&self, price: u64) -> Result<(), String> {
-        if self.material_units == 0 || self.wage_minor == 0 || self.ticks == 0 {
-            return Err("public_works.roads: units, wages and ticks must be positive".into());
-        }
-        let units = u64::from(self.material_units).checked_mul(MAX_ROAD_CELLS);
-        let cost = price
-            .checked_mul(u64::from(self.material_units))
-            .and_then(|m| m.checked_add(self.wage_minor))
-            .and_then(|c| c.checked_mul(MAX_ROAD_CELLS));
-        let queue = MAX_ROAD_CELLS * LONGEST_QUEUE as u64;
-        if units.is_none_or(|u| u32::try_from(u).is_err())
-            || cost.is_none()
-            || self.ticks.checked_mul(queue).is_none()
-        {
-            return Err("public_works: cost or duration overflow".into());
-        }
-        Ok(())
-    }
-
-    /// For a whole road. Bounded at load for the longest one.
-    pub fn of(&self, cells: u32) -> Bill {
-        Bill {
-            units: self.material_units * cells,
-            wages: self.wage_minor * u64::from(cells),
-            ticks: self.ticks * u64::from(cells),
-        }
-    }
-}
-
 /// What a project takes: material, wages and time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Bill {
     pub units: u32,
     pub wages: u64,
     pub ticks: u64,
-}
-
-impl std::ops::Add for Bill {
-    type Output = Self;
-    fn add(self, other: Self) -> Self {
-        Self {
-            units: self.units + other.units,
-            wages: self.wages + other.wages,
-            ticks: self.ticks + other.ticks,
-        }
-    }
 }
 
 /// What one public health building costs, takes and serves.
@@ -177,7 +132,7 @@ impl PublicWorksRules {
     }
 }
 
-/// A project of the treasury. Each crew works on its orders one after another.
+/// A project of the treasury. The crew works on its orders one after another.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublicProject {
@@ -189,22 +144,6 @@ pub struct PublicProject {
     pub workers: u32,
     pub materials_minor: u64,
     pub escrow: Escrow,
-}
-
-impl PublicProject {
-    fn crew(&self) -> Crew {
-        match self.work {
-            Work::Road { .. } => Crew::Roads,
-            Work::Service { .. } => Crew::Services,
-        }
-    }
-}
-
-/// Roads do not wait for a hospital, nor a clinic for a long road.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Crew {
-    Roads,
-    Services,
 }
 
 /// A completed clinic or hospital.
@@ -236,25 +175,15 @@ impl Nation {
     /// Clinics and hospitals under construction or waiting for the crew, each
     /// with its cell.
     pub fn clinic_works(&self) -> impl Iterator<Item = (PublicProject, Cell)> + '_ {
-        self.public_projects.iter().filter_map(|&p| match p.work {
-            Work::Service { cell, .. } => Some((p, cell)),
-            Work::Road { .. } => None,
+        self.public_projects.iter().map(|&p| {
+            let Work::Service { cell, .. } = p.work;
+            (p, cell)
         })
     }
 
-    fn crew_orders(&self, crew: Crew) -> impl Iterator<Item = &PublicProject> + '_ {
-        self.public_projects
-            .iter()
-            .filter(move |p| p.crew() == crew)
-    }
-
-    /// People in the public crews that have work.
+    /// People in the public crew, while it has work.
     pub(crate) fn public_crews(&self) -> u32 {
-        [Crew::Roads, Crew::Services]
-            .into_iter()
-            .filter_map(|crew| self.crew_orders(crew).next())
-            .map(|p| p.workers)
-            .sum()
+        self.public_projects.first().map_or(0, |p| p.workers)
     }
 
     /// No structure or project of this nation stands on the cell.
@@ -268,7 +197,7 @@ impl Nation {
     }
 }
 
-pub(crate) struct Plan {
+struct Plan {
     quote: crate::trade::MaterialQuote,
     total: u64,
     bill: Bill,
@@ -279,17 +208,11 @@ pub(crate) struct Plan {
 impl Snapshot {
     /// Check the crew, the stock and the treasury for a project ordered now.
     /// It is paid in full, also when it waits for the orders before it.
-    pub(crate) fn plan_works(
-        &self,
-        i: usize,
-        now: Tick,
-        crew: Crew,
-        bill: Bill,
-    ) -> Result<Plan, Rejection> {
+    fn plan_works(&self, i: usize, now: Tick, bill: Bill) -> Result<Plan, Rejection> {
         let rules = self.scenario.public_works.as_ref();
         let rules = rules.ok_or(Rejection::Unauthorized)?;
         let n = &self.nations[i];
-        let orders = n.crew_orders(crew).count();
+        let orders = n.public_projects.len();
         if orders >= LONGEST_QUEUE {
             return Err(Rejection::QueueFull);
         }
@@ -297,12 +220,12 @@ impl Snapshot {
             return Err(Rejection::InsufficientWorkers);
         }
         let quote = crate::trade::quote(&self.scenario, &self.nations, i, bill.units)?;
-        // Bounded at load for the longest road and for a clinic at the highest price.
+        // Bounded at load for a clinic at the highest price.
         let total = quote.total + bill.wages;
         if n.treasury_minor < total {
             return Err(Rejection::InsufficientFunds);
         }
-        let free_at = n.crew_orders(crew).map(|p| p.finish_at).max();
+        let free_at = n.public_projects.iter().map(|p| p.finish_at).max();
         let started_at = free_at.map_or(now, |at| at.max(now));
         let finish_at = started_at.checked_add(bill.ticks);
         Ok(Plan {
@@ -312,14 +235,6 @@ impl Snapshot {
             started_at,
             finish_at: finish_at.ok_or(Rejection::Overflow)?,
         })
-    }
-
-    /// What the treasury would pay now. Material that nobody sells counts at
-    /// the nation's own price.
-    pub(crate) fn works_cost(&self, i: usize, bill: Bill) -> u64 {
-        let quote = crate::trade::quote(&self.scenario, &self.nations, i, bill.units);
-        let price = crate::trade::material_price(&self.scenario, &self.nations, i);
-        bill.wages + quote.map_or(price * u64::from(bill.units), |q| q.total)
     }
 }
 
@@ -331,14 +246,7 @@ impl Simulation {
             .ok_or(Rejection::Unauthorized)
     }
 
-    pub(crate) fn start_works(
-        &mut self,
-        tick: Tick,
-        i: usize,
-        id: RequestId,
-        work: Work,
-        plan: Plan,
-    ) {
+    fn start_works(&mut self, tick: Tick, i: usize, id: RequestId, work: Work, plan: Plan) {
         let workers = self.works_rules().expect("planned").workers;
         let n = &mut Arc::make_mut(&mut self.nations)[i];
         // The validated map total bounds every recipient.
@@ -397,13 +305,10 @@ impl Simulation {
         if land.owner != nation || !land.buildable {
             return Err(Rejection::NoEligibleSite);
         }
-        if self.land_use.at(cell).is_public()
-            || self.scenario.towns[i].at(cell).is_some()
-            || !self.nations[i].vacant(cell)
-        {
+        if self.land_use.at(cell).is_public() || self.scenario.stands(i, &self.nations[i], cell) {
             return Err(Rejection::Occupied);
         }
-        if !self.land_use.reachable(map, cell) {
+        if !self.land_use.reachable(cell) {
             return Err(Rejection::NotConnected);
         }
         let bill = Bill {
@@ -411,7 +316,7 @@ impl Simulation {
             wages: terms.wage_minor,
             ticks: terms.duration_ticks,
         };
-        let plan = self.snapshot().plan_works(i, tick, Crew::Services, bill)?;
+        let plan = self.snapshot().plan_works(i, tick, bill)?;
         self.start_works(tick, i, id, Work::Service { service, cell }, plan);
         self.refresh_candidate(cell);
         Ok(())
@@ -426,31 +331,20 @@ impl Simulation {
         }
         due.sort_unstable_by_key(|(p, _)| p.id);
         for (p, i) in due {
-            let capacity = match p.work {
-                Work::Service { service, .. } => self
-                    .works_rules()
-                    .ok()
-                    .and_then(|r| r.service(service))
-                    .map_or(0, |t| t.capacity),
-                Work::Road { .. } => 0,
-            };
+            let Work::Service { service, cell } = p.work;
+            let terms = self.works_rules().ok().and_then(|r| r.service(service));
             let n = &mut Arc::make_mut(&mut self.nations)[i];
             n.public_projects.retain(|q| q.id != p.id);
             p.escrow.settle(n);
             let nation = n.id;
-            match p.work {
-                Work::Service { service, cell } => {
-                    n.clinics.push(Clinic {
-                        id: p.id,
-                        service,
-                        cell,
-                        completed_at: tick,
-                        capacity,
-                    });
-                    self.revalue_near(i, cell);
-                }
-                Work::Road { path, kind, .. } => self.finish_road(i, &path, kind),
-            }
+            n.clinics.push(Clinic {
+                id: p.id,
+                service,
+                cell,
+                completed_at: tick,
+                capacity: terms.map_or(0, |t| t.capacity),
+            });
+            self.revalue_near(i, cell);
             self.emit(
                 tick,
                 p.id,

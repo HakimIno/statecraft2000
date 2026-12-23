@@ -11,15 +11,11 @@ use crate::{
 
 /// Metres per second, for everyone in a stream: nobody overtakes.
 const SPEED: f64 = 8.5;
+const FAST: f64 = 19.0;
 /// Metres from one place in a stream to the next. With the shift below, two
 /// vehicles never meet in one cell, which holds up to `Hop::LONGEST`.
 const GAP: f64 = 40.0;
 const SHIFT: f64 = 12.0;
-/// Half of the tar of a road with two lanes, and of one with four.
-const TWO_LANES: f32 = 3.9;
-const FOUR_LANES: f32 = 6.6;
-/// Metres from the edge of the tar that bicycles keep.
-const EDGE: f32 = 1.05;
 /// The road lies this far above the ground.
 const ROAD_TOP: f32 = 0.06;
 
@@ -178,6 +174,17 @@ impl Country {
         }
     }
 
+    /// What runs on the lanes of buses.
+    fn buses(self) -> &'static [(Vehicle, u8)] {
+        use Vehicle::*;
+        match self {
+            Self::China => &[(ChinaBus, 6), (ChinaTaxi, 1)],
+            Self::Japan => &[(JapanBus, 6), (JapanTaxi, 1)],
+            Self::Korea => &[(KoreaBus, 8), (Minibus, 1)],
+            Self::Singapore => &[(DoubleDecker, 6), (Minibus, 1)],
+        }
+    }
+
     /// The colours of a vehicle here. Public vehicles look the same all over a
     /// country, so they tell where you are.
     fn liveries(self, vehicle: Vehicle) -> &'static [Livery] {
@@ -248,22 +255,7 @@ impl Country {
     }
 }
 
-/// Metres from the middle of the road, where half of its tar is this wide. An
-/// avenue has a second row of traffic outside the first.
-fn lane(outer: bool, narrow: bool, tar: f32) -> f32 {
-    let two = tar.min(TWO_LANES);
-    let one = if narrow { two - EDGE } else { two * 0.5 };
-    let four = match (outer, narrow) {
-        (false, false) => FOUR_LANES * 0.25,
-        (false, true) => FOUR_LANES * 0.3,
-        (true, false) => FOUR_LANES * 0.75,
-        (true, true) => FOUR_LANES - EDGE,
-    };
-    let wide = (tar - TWO_LANES) / (FOUR_LANES - TWO_LANES);
-    one + (four - one) * wide.clamp(0.0, 1.0)
-}
-
-/// The place of at most one vehicle in one road cell.
+/// The place of at most one vehicle on one piece of road.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slot {
     /// The stream here, and in the cells before and after, which long vehicles
@@ -272,8 +264,8 @@ pub struct Slot {
     pub country: Country,
     /// How many of 256 places in the stream are taken here.
     pub busy: u16,
-    /// The second row of an avenue.
-    pub outer: bool,
+    /// The lane, counted from the middle of the road.
+    pub row: u8,
 }
 
 /// How many of 256 places are taken near this many structures.
@@ -354,9 +346,10 @@ impl Slot {
     /// with the vehicle, and how many metres it is into the cell.
     fn passing(&self, clock: f32) -> Option<(u64, f32)> {
         let hop = self.passage.hop;
-        let stream = u64::from(hop.stream) + 1 + (u64::from(self.outer) << 20);
+        let stream = u64::from(hop.stream) + 1 + (u64::from(self.row) << 20);
         let start = (scramble(stream) % 1024) as f64 / 1024.0 * GAP;
-        let travelled = f64::from(clock) * SPEED + start;
+        let speed = if hop.fast { FAST } else { SPEED };
+        let travelled = f64::from(clock) * speed + start;
         let behind = f64::from(hop.start) - travelled;
         let first = (behind / GAP).floor() as i64;
         (first..=first + 1).find_map(|k| {
@@ -385,10 +378,17 @@ impl Slot {
         let inside = into.clamp(0.0, hop.length);
         let (at, way) = hop.course(inside / hop.length);
         let over = into - inside;
-        let tar = hop.tar[0] + (hop.tar[1] - hop.tar[0]) * inside / hop.length;
-        let lane = match self.country {
-            Country::Japan | Country::Singapore => -lane(self.outer, narrow, tar),
-            Country::China | Country::Korea => lane(self.outer, narrow, tar),
+        let rows = hop.row(inside / hop.length);
+        // Bicycles keep to the edge of the last lane.
+        let lane = if narrow && self.row + 1 >= hop.lanes.max(1) {
+            rows.cycle
+        } else {
+            rows.at[usize::from(self.row)]
+        };
+        let lane = if self.country.keeps_left() {
+            -lane
+        } else {
+            lane
         };
         let at = [
             at[0] + way[0] * over - way[1] * lane,
@@ -405,8 +405,8 @@ impl Slot {
             return None;
         }
         let hop = self.passage.hop;
-        // The second row begins and ends with the avenue.
-        let alone = |other: Option<Hop>| self.outer && other.is_some_and(|h| !h.is_wide());
+        // A lane that does not go on ends there.
+        let alone = |other: Option<Hop>| other.is_some_and(|h| h.lanes <= self.row);
         let Passage { before, after, .. } = self.passage;
         let ends = [
             (hop.starts || alone(before), into),
@@ -419,7 +419,10 @@ impl Slot {
         if size < 0.05 {
             return None;
         }
-        let kinds = self.country.vehicles();
+        let kinds = match hop.bus {
+            Some(row) if row == self.row => self.country.buses(),
+            _ => self.country.vehicles(),
+        };
         let total: u64 = kinds.iter().map(|&(_, w)| u64::from(w)).sum();
         let mut pick = (own >> 8) % total;
         let &(vehicle, _) = kinds
@@ -475,7 +478,7 @@ mod tests {
                 passage,
                 country,
                 busy: 256,
-                outer: false,
+                row: 0,
             })
             .collect();
         street.remove(0);
@@ -571,10 +574,10 @@ mod tests {
                 passage,
                 country: Country::of(snapshot.map().land(cell).owner),
                 busy: 256,
-                outer: false,
+                row: 0,
             })
             .collect();
-        assert!(slots.len() > 6000);
+        assert!(slots.len() > 2500, "{}", slots.len());
         let drive = |clock: f32| {
             let mut out = std::collections::HashMap::new();
             for s in &slots {
@@ -614,23 +617,6 @@ mod tests {
                 "{compared} of {}",
                 one.len()
             );
-        }
-    }
-
-    #[test]
-    fn an_avenue_carries_two_rows_that_never_touch() {
-        for narrow in [false, true] {
-            let at = |outer, tar| lane(outer, narrow, tar);
-            assert!(at(false, 2.6) < 1.6 && at(false, 3.9) < 2.9);
-            assert_eq!(at(false, 3.9), at(true, 3.9), "one row on a street");
-            assert!(at(true, 6.6) - at(false, 6.6) > 3.0);
-            // No step to the side where a road grows wider.
-            for outer in [false, true] {
-                for k in 0..40 {
-                    let tar = 2.6 + k as f32 * 0.1;
-                    assert!((at(outer, tar + 0.1) - at(outer, tar)).abs() < 0.12);
-                }
-            }
         }
     }
 

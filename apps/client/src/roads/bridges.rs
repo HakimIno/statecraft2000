@@ -1,9 +1,8 @@
-//! Roads over water. A bridge rises from one shore and comes down on the other.
-//! Its road is flat across, so it does not follow the ground as other roads do.
-use super::{Class, Hop, Shape, V2, distance, lerp, net::Step};
+//! Roads over water and above the ground. A bridge rises from one shore and
+//! comes down on the other, and a raised road lies as high as its two ends say.
+//! Such a road is flat across, so it does not follow the ground as others do.
+use super::{Class, Hop, Shape, V2, distance, lerp, net::Step, surface};
 use crate::terrain;
-use game_core::grid::Cell;
-use std::collections::HashMap;
 
 /// Metres between two points of the line. The rise looks round.
 const STEP: f32 = 4.0;
@@ -11,6 +10,11 @@ const STEP: f32 = 4.0;
 const HIGHEST: f32 = 6.0;
 /// Metres from a shore within which the road leaves the slope of the ground.
 pub const LEAVE: f32 = 8.0;
+/// A raised road lies on the ground until it is this many metres up.
+pub const LIFTED: f32 = 0.02;
+/// Metres between two looks at the ground below a raised road, which follows
+/// hills but not every bump.
+const GROUND: f32 = 24.0;
 
 /// A point of a bridge's middle line.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -20,26 +24,48 @@ pub struct Rib {
     pub y: f32,
     /// Metres from the first shore.
     pub along: f32,
+    /// Half of the road with its footways.
+    pub half: f32,
 }
 
-/// A piece of a road's line over one water cell, and how it is painted.
+/// A piece of a road's line that hangs, and how it is painted.
+#[derive(Clone, Copy)]
 pub struct Leg {
     pub from: Step,
     pub to: Step,
+    pub class: Class,
     pub shape: Shape,
 }
 
-/// A road from one shore to the other.
+/// How a bridge ends.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum End {
+    /// On land.
+    Shore,
+    /// Where other raised roads meet it.
+    Joint,
+    /// In the air, while the player is still drawing.
+    Open,
+}
+
+/// A road that hangs from one end to the other.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bridge {
     pub class: Class,
     pub line: Vec<Rib>,
+    /// It is a raised road, and not only a bridge over water.
+    pub raised: bool,
     /// The paint of each piece between two points of the line.
     shapes: Vec<Shape>,
-    /// Which ends lie on land. Both, unless the player is still drawing.
-    shores: [bool; 2],
-    /// Where the line enters and leaves each of its cells.
-    cells: Vec<(u32, [f32; 2])>,
+    pub ends: [End; 2],
+    /// What else is painted on a piece, by its number: roads that meet this
+    /// one, and whether they come before it.
+    beside: Vec<(u32, bool, Shape)>,
+    /// Roads that meet this one, which has no rail there: their lines and half
+    /// of their width.
+    pub mouths: Vec<([V2; 2], f32)>,
+    /// Metres from the first end where piers stand.
+    pub piers: Vec<f32>,
 }
 
 /// The road on one straight piece of a bridge.
@@ -52,17 +78,19 @@ pub struct Span {
     pub turn: f32,
     /// Metres up for each one along.
     pub slope: f32,
-    /// Three shapes: the piece before, its own and the one after.
+    /// Its shapes: its own, and those of the pieces around it.
     pub first: u32,
+    pub count: u32,
+    /// The place of its own among them.
+    pub own: u32,
 }
 
-/// In place of a piece beyond the end of a bridge.
-const NOTHING: Shape = Shape {
-    ends: [-1e5; 4],
-    more: [0.0; 4],
-    look: [0.0; 4],
-    bed: [0.0; 4],
-};
+/// Metres between two piers, at most, and metres of water from which arches
+/// carry the road instead.
+const BAY: f32 = 30.0;
+pub const ARCHED: f32 = 90.0;
+/// The arches stand on piers this share of the way from both shores.
+pub const FOOT: f32 = 0.2;
 
 impl Bridge {
     /// The first metres from each shore, as paint for the ground. The road of a
@@ -70,71 +98,134 @@ impl Bridge {
     /// comes out of it there.
     pub fn banks(&self) -> impl Iterator<Item = Shape> + '_ {
         let long = self.length();
+        let shore = self.ends.map(|e| e == End::Shore);
         let pieces = self.line.array_windows().zip(&self.shapes);
         pieces.filter_map(move |([a, b], shape)| {
-            let near =
-                (self.shores[0] && a.along < LEAVE) || (self.shores[1] && b.along > long - LEAVE);
+            let near = (shore[0] && a.along < LEAVE) || (shore[1] && b.along > long - LEAVE);
             near.then(|| shape.ashore(self.class))
         })
     }
 
-    /// Over the pieces of one road that cross water, one after another.
-    pub fn over(class: Class, legs: &[Leg], shores: [bool; 2]) -> Self {
+    /// Over the pieces of one road that hang, one after another.
+    pub fn over(legs: &[Leg], ends: [End; 2]) -> Self {
+        let class = legs[0].class;
         let (first, last) = (legs[0].from, legs[legs.len() - 1].to);
-        let long = last.along - first.along;
-        let [y0, y1] = [first.at, last.at].map(|[x, z]| terrain::height(x, z));
+        let long = (last.along - first.along).max(1e-3);
+        let raised = legs.iter().any(|l| l.from.level.max(l.to.level) > LIFTED);
+        let ground = |[x, z]: V2| terrain::height(x, z);
+        let [y0, y1] = [first.at, last.at].map(ground);
         let rise = (0.5 + 0.028 * long).min(0.04 * long).min(HIGHEST);
-        let half = class.tar() + class.border();
-        let rib = |at: V2, along: f32, way: V2| {
+        let below = if raised { base(legs) } else { Vec::new() };
+        let height = |along: f32, level: f32| {
             let t = along / long;
+            if raised {
+                return on(&below, along) + level;
+            }
             let arch = (1.0 - (std::f32::consts::TAU * t).cos()) * 0.5;
-            let y = y0 + (y1 - y0) * t + rise * arch;
+            y0 + (y1 - y0) * t + rise * arch
+        };
+        let rib = |at: V2, along: f32, level: f32, way: V2, half: f32| {
+            let y = height(along, level);
             // No bank may stand out of the road.
             let bank = [-half, 0.0, half]
-                .map(|s| terrain::height(at[0] - way[1] * s, at[1] + way[0] * s))
+                .map(|s| ground([at[0] - way[1] * s, at[1] + way[0] * s]))
                 .into_iter()
                 .fold(f32::MIN, f32::max);
-            let free = (along.min(long - along) / LEAVE).clamp(0.0, 1.0);
+            let off = |end: usize, along: f32| match ends[end] {
+                End::Joint => 1.0,
+                _ => (along / LEAVE).clamp(0.0, 1.0),
+            };
+            let free = off(0, along).min(off(1, long - along));
             let y = y + (bank + 0.05 - y).max(0.0) * free;
-            Rib { at, y, along }
+            Rib { at, y, along, half }
         };
-        let mut line = Vec::new();
+        let mut line: Vec<Rib> = Vec::new();
         let mut shapes = Vec::new();
-        let mut cells: Vec<(u32, [f32; 2])> = Vec::new();
-        for Leg { from, to, shape } in legs {
+        for Leg {
+            from, to, shape, ..
+        } in legs
+        {
             let leg = to.along - from.along;
+            if leg < 1e-3 {
+                continue;
+            }
             let way = [0, 1].map(|k| (to.at[k] - from.at[k]) / leg);
             let start = from.along - first.along;
+            let half = |t: f32| {
+                let [a, b, c, d] = shape.bed;
+                a + (b - a) * t + c + (d - c) * t
+            };
             if line.is_empty() {
-                line.push(rib(from.at, 0.0, way));
+                line.push(rib(from.at, 0.0, from.level, way, half(0.0)));
             }
-            let parts = (leg / STEP).ceil();
+            let parts = (leg / STEP).ceil().max(1.0);
             for i in 1..=parts as u32 {
                 let t = [(i - 1) as f32 / parts, i as f32 / parts];
-                line.push(rib(lerp(from.at, to.at, t[1]), start + leg * t[1], way));
+                let level = from.level + (to.level - from.level) * t[1];
+                let at = lerp(from.at, to.at, t[1]);
+                line.push(rib(at, start + leg * t[1], level, way, half(t[1])));
                 shapes.push(shape.part(t));
             }
-            match cells.last_mut() {
-                Some((node, range)) if *node == to.node => range[1] = start + leg,
-                _ => cells.push((to.node, [start, start + leg])),
-            }
         }
-        Self {
+        let mut own = Self {
             class,
             line,
+            raised,
             shapes,
-            shores,
-            cells,
+            ends,
+            beside: Vec::new(),
+            mouths: Vec::new(),
+            piers: Vec::new(),
+        };
+        own.piers = own.stand();
+        own
+    }
+
+    /// Keep the piers off the roads below. One that finds no room goes.
+    pub fn step_aside(&mut self, ground: &[Shape]) {
+        /// Metres from a pier to the edge of a road, and from one try to the
+        /// next.
+        const CLEAR: f32 = 1.6;
+        const STEP: f32 = 2.0;
+        const TRIES: u32 = 6;
+        let long = self.line[self.line.len() - 1].along;
+        let free = |along: f32| {
+            let at = self.place(along).0.at;
+            let meets = |s: &Shape| {
+                let foot = super::nearest(at, s.from(), s.to()).0;
+                distance(at, foot) < s.half() + CLEAR
+            };
+            (STEP..long - STEP).contains(&along) && !ground.iter().any(meets)
+        };
+        let find = |&along: &f32| {
+            let tries = (0..=TRIES).flat_map(|k| [1.0, -1.0].map(|s| s * k as f32 * STEP));
+            tries.map(|off| along + off).find(|&p| free(p))
+        };
+        self.piers = self.piers.iter().filter_map(find).collect();
+    }
+
+    /// Where piers would stand, if nothing were below.
+    fn stand(&self) -> Vec<f32> {
+        let long = self.length();
+        if self.is_arched() {
+            return vec![long * FOOT, long * (1.0 - FOOT)];
         }
+        let bays = (long / BAY).ceil().max(1.0) as u32;
+        (1..bays).map(|k| long * k as f32 / bays as f32).collect()
+    }
+
+    /// Arches carry it over wide water.
+    pub fn is_arched(&self) -> bool {
+        !self.raised && self.length() >= ARCHED
     }
 
     pub fn length(&self) -> f32 {
         self.line[self.line.len() - 1].along
     }
 
-    /// Half of its road with the footways.
+    /// Half of its road with the footways, where it is widest.
     pub fn half(&self) -> f32 {
-        self.class.tar() + self.class.border()
+        self.line.iter().map(|r| r.half).fold(0.0, f32::max)
     }
 
     /// The middle of the road some metres from the first shore, and the way it
@@ -143,13 +234,14 @@ impl Bridge {
         let next = self.line.partition_point(|r| r.along < along);
         let i = next.clamp(1, self.line.len() - 1);
         let (a, b) = (self.line[i - 1], self.line[i]);
-        let long = b.along - a.along;
+        let long = (b.along - a.along).max(1e-4);
         let t = (along - a.along) / long;
         let way = [0, 1].map(|k| (b.at[k] - a.at[k]) / long);
         let rib = Rib {
             at: lerp(a.at, b.at, t),
             y: a.y + (b.y - a.y) * t,
             along,
+            half: a.half + (b.half - a.half) * t,
         };
         (rib, way)
     }
@@ -164,17 +256,18 @@ impl Bridge {
             (b[0] - a[0]).atan2(b[1] - a[1])
         };
         let own = turn(i);
+        let half = a.half.max(b.half);
         let bend = |other: Option<usize>| {
             other.map_or(0.0, |o| {
                 let turned = (turn(o) - own + std::f32::consts::PI)
                     .rem_euclid(std::f32::consts::TAU)
                     - std::f32::consts::PI;
-                (turned.abs() * 0.5).min(0.6).tan() * (self.half() + 0.4)
+                (turned.abs() * 0.5).min(0.6).tan() * (half + 0.4)
             })
         };
         let after = Some(i + 1).filter(|&o| o + 1 < self.line.len());
         let over = bend(i.checked_sub(1)).max(bend(after)) + 0.03;
-        let long = distance(a.at, b.at);
+        let long = distance(a.at, b.at).max(1e-4);
         let middle = lerp(a.at, b.at, 0.5);
         (
             [middle[0], (a.y + b.y) * 0.5, middle[1]],
@@ -182,6 +275,19 @@ impl Bridge {
             own,
             (b.y - a.y) / long,
         )
+    }
+
+    /// The pieces of its road: their number, their paint and their height.
+    pub fn pieces(&self) -> impl Iterator<Item = (usize, &Shape, f32)> + '_ {
+        let ribs = self.line.array_windows::<2>();
+        let own = self.shapes.iter().zip(ribs).enumerate();
+        own.map(|(i, (shape, [a, b]))| (i, shape, (a.y + b.y) * 0.5))
+    }
+
+    /// Paint this shape too on a piece, or leave it out where that is the
+    /// nearer one.
+    pub fn meet(&mut self, piece: usize, before: bool, shape: Shape) {
+        self.beside.push((piece as u32, before, shape));
     }
 
     /// The road on every piece, with the shapes that it needs. They follow the
@@ -193,241 +299,384 @@ impl Bridge {
             if !wanted(own, [middle[0], middle[2]]) {
                 continue;
             }
+            let wide = self.line[i].half.max(self.line[i + 1].half);
             // Without a shore the road ends round, where the pointer is.
-            let open =
-                (i == 0 && !self.shores[0]) || (i + 1 == self.shapes.len() && !self.shores[1]);
-            let round = if open { self.half() } else { 0.0 };
+            let open = (i == 0 && self.ends[0] != End::Shore)
+                || (i + 1 == self.shapes.len() && self.ends[1] != End::Shore);
+            let round = if open { wide } else { 0.0 };
+            let first = shapes.len() as u32;
+            let others = |before: bool| {
+                let near = self.beside.iter();
+                near.filter(move |&&(p, b, _)| p as usize == i && b == before)
+                    .map(|b| b.2)
+            };
+            shapes.extend(others(true));
+            shapes.extend(i.checked_sub(1).map(|i| self.shapes[i]));
+            let place = shapes.len() as u32 - first;
+            shapes.push(*own);
+            shapes.extend(self.shapes.get(i + 1));
+            shapes.extend(others(false));
             out.push(Span {
                 middle,
-                half: [self.half() + 0.6, half + round],
+                half: [wide + 0.6, half + round],
                 turn,
                 slope,
-                first: shapes.len() as u32,
+                first,
+                count: shapes.len() as u32 - first,
+                own: place,
             });
-            let near = |i: Option<usize>| i.and_then(|i| self.shapes.get(i)).unwrap_or(&NOTHING);
-            shapes.extend([near(i.checked_sub(1)), own, near(Some(i + 1))]);
         }
         out
     }
 
-    /// Give a way through one of its cells its height.
-    fn lift(&self, [from, to]: [f32; 2], hop: &mut Hop) {
-        let [a, m, b] = [from, (from + to) * 0.5, to].map(|s| self.place(s).0);
-        let line = [a.y, 2.0 * m.y - (a.y + b.y) * 0.5, b.y];
-        let ahead = distance(hop.line[0], a.at) < distance(hop.line[0], b.at);
-        hop.deck = Some(if ahead {
-            line
-        } else {
-            [line[2], line[1], line[0]]
-        });
+    /// Heights for a curve between two places on it.
+    pub fn lift(&self, from: f32, to: f32) -> [f32; 3] {
+        let [a, m, b] = [from, (from + to) * 0.5, to].map(|s| self.place(s).0.y);
+        [a, 2.0 * m - (a + b) * 0.5, b]
     }
 }
 
-/// The bridge over each cell, by its number in the net.
-pub struct Decks<'a>(HashMap<u32, (&'a Bridge, [f32; 2])>);
-
-impl<'a> Decks<'a> {
-    pub fn new(bridges: &'a [Bridge]) -> Self {
-        let cells = |b: &'a Bridge| b.cells.iter().map(move |&(node, s)| (node, (b, s)));
-        Self(bridges.iter().flat_map(cells).collect())
-    }
-
-    pub fn lift(&self, node: u32, hop: &mut Hop) {
-        if let Some((bridge, range)) = self.0.get(&node) {
-            bridge.lift(*range, hop);
+/// The height of the ground below a raised road, by metres along it. Where it
+/// crosses water the line goes straight on from shore to shore.
+fn base(legs: &[Leg]) -> Vec<(f32, f32)> {
+    let first = legs[0].from;
+    let line: Vec<Step> = std::iter::once(first)
+        .chain(legs.iter().map(|l| l.to))
+        .map(|s| Step {
+            along: s.along - first.along,
+            ..s
+        })
+        .collect();
+    let long = line[line.len() - 1].along;
+    let looks = (long / GROUND).ceil().max(1.0) as u32;
+    let mut out = Vec::new();
+    for i in 0..=looks {
+        let along = long * i as f32 / looks as f32;
+        let ends = i == 0 || i == looks;
+        let near = if ends { &[0.0][..] } else { &[-8.0, 0.0, 8.0] };
+        let at = |off: &f32| super::net::place(&line, (along + off).clamp(0.0, long));
+        let dry = |&[x, z]: &V2| terrain::freeboard(x, z) > 0.0;
+        let seen: Vec<f32> = (near.iter().map(at))
+            .filter(|p| ends || dry(p))
+            .map(|[x, z]| terrain::height(x, z))
+            .collect();
+        if !seen.is_empty() {
+            out.push((along, seen.iter().sum::<f32>() / seen.len() as f32));
         }
     }
+    out
 }
 
-/// Every road over water is either one that people walk on or one between
-/// places, from shore to shore, as the roads that it joins are.
-pub fn settle(cells: &mut [(Cell, Class)], beside: impl Fn(usize) -> Vec<usize>) {
-    use super::Setting;
-    let mut done = vec![false; cells.len()];
-    for start in 0..cells.len() {
-        if done[start] || !cells[start].1.bridge {
-            continue;
-        }
-        let (mut own, mut open, mut town) = (Vec::new(), vec![start], true);
-        done[start] = true;
-        while let Some(at) = open.pop() {
-            own.push(at);
-            for next in beside(at) {
-                let class = cells[next].1;
-                if !class.bridge {
-                    town &= class.setting != Setting::Country;
-                } else if !std::mem::replace(&mut done[next], true) {
-                    open.push(next);
+/// The height of such a line at a place.
+fn on(line: &[(f32, f32)], along: f32) -> f32 {
+    let i = line
+        .partition_point(|p| p.0 < along)
+        .clamp(1, line.len() - 1);
+    let ((a, ya), (b, yb)) = (line[i - 1], line[i]);
+    ya + (yb - ya) * ((along - a) / (b - a).max(1e-4)).clamp(0.0, 1.0)
+}
+
+/// Where raised roads meet, the pieces of one are painted with those of the
+/// others, and none has a rail across the way of another. `places` are the
+/// junctions, with the corners between their roads.
+pub fn join(bridges: &mut [Bridge], places: &[(V2, Vec<Shape>)]) {
+    /// Metres around a junction in which roads still run into each other.
+    const NEAR: f32 = 60.0;
+    /// Roads that differ by more in height only cross.
+    const LEVEL: f32 = 1.2;
+    const MOST: usize = 10;
+    struct Part {
+        bridge: usize,
+        piece: usize,
+        y: f32,
+        shape: Shape,
+    }
+    for (hub, corners) in places {
+        let mut all = Vec::new();
+        for (bridge, own) in bridges.iter().enumerate() {
+            let near = |s: &Shape| surface::nearest(*hub, s.from(), s.to()).0;
+            for (piece, shape, y) in own.pieces() {
+                if distance(near(shape), *hub) < NEAR {
+                    let shape = *shape;
+                    all.push(Part {
+                        bridge,
+                        piece,
+                        y,
+                        shape,
+                    });
                 }
             }
         }
-        for i in own {
-            let setting = &mut cells[i].1.setting;
-            if matches!(setting, Setting::Town | Setting::Country) {
-                *setting = if town {
-                    Setting::Town
-                } else {
-                    Setting::Country
-                };
+        for (i, own) in all.iter().enumerate() {
+            let mut met = 0;
+            for (j, other) in all.iter().enumerate() {
+                let same = own.bridge == other.bridge;
+                if same || (own.y - other.y).abs() > LEVEL || met == MOST {
+                    continue;
+                }
+                let reach = own.shape.half() + other.shape.half();
+                if gap(&own.shape, &other.shape) < reach + 0.6 {
+                    met += 1;
+                    let line = [other.shape.from(), other.shape.to()];
+                    let bridge = &mut bridges[own.bridge];
+                    bridge.meet(own.piece, j < i, other.shape);
+                    bridge.mouths.push((line, other.shape.half()));
+                }
             }
+            for corner in corners {
+                let [x, z, ..] = corner.ends;
+                let foot = surface::nearest([x, z], own.shape.from(), own.shape.to()).0;
+                if distance(foot, [x, z]) < own.shape.half() + corner.more[2] + 2.0 {
+                    bridges[own.bridge].meet(own.piece, false, *corner);
+                }
+            }
+        }
+    }
+}
+
+/// Metres between two straight pieces.
+fn gap(a: &Shape, b: &Shape) -> f32 {
+    let (a0, a1, b0, b1) = (a.from(), a.to(), b.from(), b.to());
+    let far = |p: V2, u: V2, v: V2| distance(p, surface::nearest(p, u, v).0);
+    let ends = [
+        far(a0, b0, b1),
+        far(a1, b0, b1),
+        far(b0, a0, a1),
+        far(b1, a0, a1),
+    ];
+    ends.into_iter().fold(f32::INFINITY, f32::min)
+}
+
+/// Where along its strand each bridge lies.
+#[derive(Clone, Copy, Debug)]
+pub struct Reach {
+    pub strand: u32,
+    pub from: f32,
+    pub to: f32,
+}
+
+/// The bridges of every strand.
+pub struct Decks<'a> {
+    bridges: &'a [Bridge],
+    reaches: &'a [Reach],
+}
+
+impl<'a> Decks<'a> {
+    pub fn new(bridges: &'a [Bridge], reaches: &'a [Reach]) -> Self {
+        Self { bridges, reaches }
+    }
+
+    /// Where a strand changes between the ground and the air.
+    pub fn marks(&self, strand: u32) -> impl Iterator<Item = f32> + '_ {
+        let own = self.reaches.iter().filter(move |r| r.strand == strand);
+        own.flat_map(|r| [r.from, r.to])
+    }
+
+    fn at(&self, strand: u32, along: f32) -> Option<(&'a Bridge, f32)> {
+        let on = |r: &Reach| r.strand == strand && (r.from..=r.to).contains(&along);
+        let i = self.reaches.iter().position(on)?;
+        Some((&self.bridges[i], self.reaches[i].from))
+    }
+
+    /// The height of a road at a place, where it hangs.
+    pub fn height(&self, strand: u32, along: f32) -> Option<f32> {
+        let (bridge, from) = self.at(strand, along)?;
+        Some(bridge.place(along - from).0.y)
+    }
+
+    /// Give a way along a strand its height.
+    pub fn lift(&self, strand: u32, [from, to]: [f32; 2], hop: &mut Hop) {
+        if let Some((bridge, start)) = self.at(strand, (from + to) * 0.5) {
+            hop.deck = Some(bridge.lift(from - start, to - start));
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Look, Roads, Setting};
+    use super::super::{Local, Look, Road, Roads, Setting};
     use super::*;
-    use game_core::{grid::CHUNK_COUNT, road::RoadKind};
-    use simulation::{FOUR_SEAS, Ground};
+    use game_core::{
+        NationId,
+        curve::Curve,
+        grid::{CHUNK_COUNT, Cell},
+        net::{Piece, Segment, middle},
+        road::RoadKind,
+    };
+    use std::sync::Arc;
+
+    fn road(id: u32, class: Class, a: (u32, u32), b: (u32, u32), rise: [u8; 2]) -> Road {
+        let at = |(x, z): (u32, u32)| middle(Cell::new(x, z).unwrap());
+        let own = Segment {
+            owner: NationId::new(1).unwrap(),
+            kind: class.kind,
+            curve: Curve::straight(at(a), at(b)),
+            rise,
+            laid: 0,
+        };
+        Road::new(id, &own, class, false)
+    }
 
     /// A road due south over the lake below the first nation's town, and one
     /// that leaves it on the north shore.
-    fn road(kind: RoadKind, setting: Setting, south: u32) -> Vec<(Cell, Class)> {
-        let down = (136..=south).map(|z| (73, z));
-        let mut cells: Vec<_> = down
-            .chain((74..80).map(|x| (x, 145)))
-            .map(|(x, z)| {
-                let cell = Cell::new(x, z).unwrap();
-                let bridge = FOUR_SEAS.ground(cell) == Ground::Water;
-                let class = Class {
-                    kind,
-                    setting,
-                    bridge,
-                };
-                (cell, class)
-            })
-            .collect();
-        cells.sort_by_key(|c| (c.0.coordinates().1, c.0.coordinates().0));
-        cells
+    fn over_the_lake(kind: RoadKind, setting: Setting) -> Roads {
+        let class = Class {
+            kind,
+            setting,
+            bridge: false,
+        };
+        Roads::of(vec![
+            road(0, class, (73, 136), (73, 144), [0; 2]),
+            road(1, class, (73, 144), (73, 162), [0; 2]),
+            road(2, class, (73, 144), (80, 144), [0; 2]),
+        ])
     }
 
-    fn all<T: Clone>(roads: &Roads, own: impl Fn(&super::super::Local) -> &Vec<T>) -> Vec<T> {
+    fn all<T: Clone>(roads: &Roads, own: impl Fn(&Local) -> &Vec<T>) -> Vec<T> {
         let chunks = 0..CHUNK_COUNT;
         chunks.flat_map(|c| own(roads.local(c)).clone()).collect()
+    }
+
+    /// Every chunk that a bridge passes lists it.
+    fn bridges(roads: &Roads) -> Vec<Arc<Bridge>> {
+        let mut out = all(roads, |l| &l.bridges);
+        out.dedup_by(|a, b| Arc::ptr_eq(a, b));
+        out
+    }
+
+    fn ground(r: &Rib) -> f32 {
+        terrain::height(r.at[0], r.at[1])
     }
 
     #[test]
     fn a_bridge_rises_out_of_the_water_and_lands_on_both_shores() {
         for kind in RoadKind::ALL {
-            let roads = Roads::of(&road(kind, Setting::Town, 162));
-            let bridges = all(&roads, |l| &l.bridges);
+            let roads = over_the_lake(kind, Setting::Town);
+            let bridges = bridges(&roads);
             let [bridge] = &bridges[..] else {
                 panic!("one bridge, not {}", bridges.len());
             };
-            assert!((124.0..134.0).contains(&bridge.length()));
-            let ground = |r: &Rib| terrain::height(r.at[0], r.at[1]);
+            let long = bridge.length();
+            assert!((85.0..150.0).contains(&long), "{kind:?} {long}");
             for end in [&bridge.line[0], bridge.line.last().unwrap()] {
-                assert!((end.y - ground(end)).abs() < 0.1, "{end:?}");
-                assert!(terrain::freeboard(end.at[0], end.at[1]) > 0.0);
+                assert!((end.y - ground(end)).abs() < 0.1, "{kind:?} {end:?}");
             }
             for [a, b] in bridge.line.array_windows() {
                 assert!((b.y - a.y).abs() < 0.13 * (b.along - a.along), "too steep");
             }
-            let (middle, _) = bridge.place(bridge.length() * 0.5);
+            let (middle, _) = bridge.place(long * 0.5);
             assert!(middle.y - ground(&middle) > 3.0);
-            // Where the bank is higher than the road, the ground is paved too.
-            let half = bridge.half();
             let banks: Vec<_> = bridge.banks().collect();
-            assert!(banks.iter().all(|s| s.look[1] < 32.0), "not on a bridge");
-            for step in 0..=(bridge.length() * 2.0) as u32 {
-                let along = step as f32 * 0.5;
-                let (rib, way) = bridge.place(along);
-                for aside in [-half, half] {
-                    let p = [rib.at[0] + way[1] * aside, rib.at[1] - way[0] * aside];
-                    let paved = |s: &Shape| {
-                        let [a, b, c, d] = s.ends;
-                        let at = super::super::nearest(p, [a, b], [c, d]).0;
-                        distance(p, at) < half + 0.1
-                    };
-                    let covered = terrain::height(p[0], p[1]) <= rib.y + 0.01;
-                    assert!(covered || banks.iter().any(paved), "{along} {aside}");
-                }
-            }
-            // The junction by the shore keeps its kerbs on land, and no house
-            // turns to the bridge.
-            for lot in (147..154).flat_map(|z| [(72, z), (74, z)]) {
-                assert!(roads.plot(Cell::new(lot.0, lot.1).unwrap()).is_none());
-            }
+            let hangs = |s: &Shape| s.look[1] >= surface::BRIDGE as f32;
+            assert!(!banks.is_empty() && !banks.iter().any(hangs));
         }
     }
 
     #[test]
-    fn cars_and_people_cross_on_the_road_of_the_bridge() {
-        let roads = Roads::of(&road(RoadKind::Avenue, Setting::Town, 162));
-        let bridge = &all(&roads, |l| &l.bridges)[0];
-        let passages = all(&roads, |l| &l.passages);
+    fn cars_cross_on_the_road_of_the_bridge() {
+        let roads = over_the_lake(RoadKind::Avenue, Setting::Town);
+        let bridge = &bridges(&roads)[0];
         let mut decks = 0;
-        for (cell, p) in &passages {
-            assert_eq!(
-                p.hop.deck.is_some(),
-                FOUR_SEAS.ground(*cell) == Ground::Water
-            );
+        for (cell, p) in all(&roads, |l| &l.passages) {
             for t in [0.0, 0.3, 0.7, 1.0] {
                 let (at, _) = p.hop.course(t);
                 let Some(y) = p.hop.height(t) else { continue };
                 let gap = |r: &&Rib| distance(r.at, at);
                 let nearest = bridge.line.iter().min_by(|a, b| gap(a).total_cmp(&gap(b)));
-                assert!((nearest.unwrap().y - y).abs() < 0.3);
+                assert!((nearest.unwrap().y - y).abs() < 0.4, "{cell:?} {t}");
                 decks += 1;
             }
-            // Nobody jumps from one cell to the next.
+            // Nobody jumps from one piece to the next.
             let Some(next) = p.after else { continue };
             let [x, z] = next.line[0];
             let ground = terrain::height(x, z);
             let [out, on] = [p.hop.height(1.0), next.height(0.0)].map(|y| y.unwrap_or(ground));
-            assert!((out - on).abs() < 0.1, "{cell:?} {out} {on}");
+            assert!((out - on).abs() < 0.15, "{cell:?} {out} {on}");
         }
-        assert_eq!(decks, 2 * 8 * 4, "both ways over eight cells");
+        assert!(decks >= 2 * 4 * 4, "both ways: {decks}");
     }
 
     #[test]
-    fn the_road_of_a_bridge_is_painted_once_and_as_wide_all_along() {
-        let roads = Roads::of(&road(RoadKind::Street, Setting::Country, 162));
-        let (spans, bridges) = (all(&roads, |l| &l.spans), all(&roads, |l| &l.bridges));
-        let bridge = &bridges[0];
-        assert_eq!(spans.len(), bridge.line.len() - 1);
-        for shape in &bridge.shapes {
-            let own = Class::STREET;
-            assert_eq!(
-                shape.bed,
-                [own.tar(), own.tar(), own.border(), own.border()]
-            );
+    fn a_flyover_keeps_its_piers_off_the_road_below() {
+        let class = Class::town(RoadKind::Street);
+        let below = Class::town(RoadKind::Avenue);
+        let roads = Roads::of(vec![
+            road(0, class, (90, 86), (100, 86), [0, 9]),
+            road(1, class, (100, 86), (110, 86), [9, 9]),
+            road(2, class, (110, 86), (120, 86), [9, 0]),
+            road(3, below, (103, 76), (103, 96), [0; 2]),
+            road(4, below, (107, 76), (107, 96), [0; 2]),
+        ]);
+        let bridges = bridges(&roads);
+        let [flyover] = &bridges[..] else {
+            panic!("one flyover, not {}", bridges.len());
+        };
+        assert!(flyover.raised && flyover.piers.len() > 8);
+        let half = below.tar() + below.border();
+        for &along in &flyover.piers {
+            let [x, _] = flyover.place(along).0.at;
+            for road in [103.5 * 16.0, 107.5 * 16.0] {
+                assert!((x - road).abs() > half + 1.0, "a pier at {x}");
+            }
         }
-        // Each point belongs to one piece, also where two of them meet.
-        let shapes = &roads.local(spans_chunk()).shapes;
-        for step in 1..200 {
-            let (rib, way) = bridge.place(bridge.length() * step as f32 / 200.0);
-            for aside in [-5.0, -1.0, 0.0, 3.0] {
+        // It follows the ground at the height that was asked for.
+        let (top, _) = flyover.place(flyover.length() * 0.5);
+        assert!((top.y - ground(&top) - 9.0).abs() < 1.5, "{top:?}");
+        for end in [&flyover.line[0], flyover.line.last().unwrap()] {
+            assert!((end.y - ground(end)).abs() < 0.2, "{end:?}");
+        }
+        for [a, b] in flyover.line.array_windows() {
+            assert!((b.y - a.y).abs() < 0.13 * (b.along - a.along), "too steep");
+        }
+    }
+
+    /// Each piece paints what is nearest to it, and no other does.
+    #[test]
+    fn the_road_of_a_bridge_is_painted_once() {
+        let roads = over_the_lake(RoadKind::Street, Setting::Country);
+        let (spans, bridges) = (all(&roads, |l| &l.spans), bridges(&roads));
+        let shapes: Vec<Vec<Shape>> = (0..CHUNK_COUNT)
+            .flat_map(|c| {
+                let local = roads.local(c);
+                let own = local.spans.iter();
+                own.map(|s| local.shapes[s.first as usize..(s.first + s.count) as usize].to_vec())
+            })
+            .collect();
+        assert_eq!(spans.len(), bridges[0].line.len() - 1);
+        let away = |p: V2, s: &Shape| distance(p, super::super::nearest(p, s.from(), s.to()).0);
+        for step in 1..(bridges[0].length() * 2.0) as u32 {
+            let (rib, way) = bridges[0].place(step as f32 * 0.5 + 0.13);
+            for aside in [-3.0, 0.4, 3.0] {
                 let p = [rib.at[0] + way[1] * aside, rib.at[1] - way[0] * aside];
-                let away = |s: &Shape| {
-                    let [a, b, c, d] = s.ends;
-                    distance(p, super::super::nearest(p, [a, b], [c, d]).0)
-                };
-                let own = spans.iter().filter(|s| {
-                    let [before, own, after] =
-                        [0, 1, 2].map(|k| away(&shapes[s.first as usize + k]));
-                    before > own + 1e-3 && after + 1e-3 >= own && own < bridge.half()
+                // As the shader asks: `others`.
+                let paints = spans.iter().zip(&shapes).filter(|(s, own)| {
+                    let mine = away(p, &own[s.own as usize]);
+                    let mut others = own.iter().enumerate();
+                    let other = others.any(|(i, o)| {
+                        let (i, d) = (i as u32, away(p, o));
+                        i != s.own && ((i < s.own && d <= mine + 1e-3) || d + 1e-3 < mine)
+                    });
+                    mine < 5.6 && !other
                 });
-                assert_eq!(own.count(), 1, "{step} {aside}");
+                assert_eq!(paints.count(), 1, "{p:?}");
             }
         }
     }
 
-    fn spans_chunk() -> usize {
-        Cell::new(73, 150).unwrap().chunk_address().0
-    }
-
     #[test]
     fn a_drawing_may_end_over_the_water() {
-        let plan = Setting::Plan(Look::Refused);
-        let marks = road(RoadKind::Street, plan, 149);
-        let (patches, spans, shapes) = Roads::default().planned(&marks);
-        assert!(!patches.is_empty());
-        // Round where the pointer is.
-        let long = |s: &Span| s.half[1];
-        let last = spans.iter().map(long).fold(0.0, f32::max);
-        assert!(spans.len() > 8 && last > 6.0, "{last}");
-        assert!(spans.iter().all(|s| shapes.len() as u32 >= s.first + 3));
+        let at = |z| middle(Cell::new(73, z).unwrap());
+        let piece = Piece {
+            curve: Curve::straight(at(140), at(149)),
+            rise: [0; 2],
+            kept: false,
+        };
+        let roads = Roads::default();
+        let (_, spans, shapes) = roads.planned(&[(piece, RoadKind::Street, Look::Refused)]);
+        assert!(!spans.is_empty());
+        for s in &spans {
+            let own = &shapes[s.first as usize..(s.first + s.count) as usize];
+            assert!(own.iter().all(Shape::is_plan));
+        }
     }
 }

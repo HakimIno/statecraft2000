@@ -32,7 +32,7 @@ pub struct Static {
     grant: Option<(Bounds, usize)>,
     zone_minor: Option<u64>,
     zones: Zones,
-    /// Material units and wages per cell of road, with public works.
+    /// Material units and wages per 16 metres of street, with public works.
     road: Option<(u32, u64)>,
     /// Material price without trade.
     price_minor: u64,

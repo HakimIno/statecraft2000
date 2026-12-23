@@ -1,12 +1,14 @@
 //! Changes between two authorized views of the same client.
 use game_core::{
     Tick,
-    view::{BuiltView, LandRow, NationView, View},
+    commands::RequestId,
+    grid::Cell,
+    view::{BuiltView, LandRow, LotView, NationView, RoadView, View},
 };
 use serde::{Deserialize, Serialize};
 
-/// Applies only to a client holding the view at `from`. Built structures are
-/// never removed under the current rules, so changes are upserts by ID.
+/// Applies only to a client holding the view at `from`. Lists that carry a key
+/// hold what is new or changed; what left them is listed by key.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Delta {
@@ -14,8 +16,65 @@ pub struct Delta {
     pub to: Tick,
     pub nations: Vec<NationView>,
     pub structures: Vec<BuiltView>,
+    /// Structures that were pulled down.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub structures_gone: Vec<RequestId>,
     /// Whole rows that changed, by Z. Empty runs return a row to the opening plan.
     pub land: Vec<LandRow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roads: Vec<RoadView>,
+    /// Roads built during the session that were taken up again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roads_gone: Vec<u32>,
+    /// Roads of the opening plan that went since.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opening_gone: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lots: Vec<LotView>,
+    /// Lots that are as in the opening plan again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lots_back: Vec<Cell>,
+    /// Opening structures that were pulled down since.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cleared: Vec<Cell>,
+}
+
+/// Entries of `new` that `old` has not, or has otherwise, and keys that are only
+/// in `old`. Both are sorted by key.
+fn compare<T: Clone + PartialEq, K: Ord>(
+    old: &[T],
+    new: &[T],
+    key: impl Fn(&T) -> K,
+) -> (Vec<T>, Vec<K>) {
+    let find = |all: &[T], k: &K| all.binary_search_by_key(k, &key).ok();
+    let changed = |t: &&T| find(old, &key(t)).map(|i| &old[i]) != Some(t);
+    let gone = |k: &K| find(new, k).is_none();
+    (
+        new.iter().filter(changed).cloned().collect(),
+        old.iter().map(&key).filter(gone).collect(),
+    )
+}
+
+/// Put `changed` into a list that is sorted by key, and take `gone` out.
+fn replace<T: Clone, K: Ord>(all: &mut Vec<T>, changed: &[T], gone: &[K], key: impl Fn(&T) -> K) {
+    all.retain(|t| !gone.contains(&key(t)));
+    for t in changed {
+        match all.binary_search_by_key(&key(t), &key) {
+            Ok(i) => all[i] = t.clone(),
+            Err(i) => all.insert(i, t.clone()),
+        }
+    }
+}
+
+fn row_major(cell: Cell) -> (u32, u32) {
+    let (x, z) = cell.coordinates();
+    (z, x)
+}
+
+fn cells(keys: Vec<(u32, u32)>) -> Vec<Cell> {
+    keys.into_iter()
+        .filter_map(|(z, x)| Cell::new(x, z))
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -26,31 +85,13 @@ pub struct StaleBaseline {
 
 impl Delta {
     pub fn between(old: &View, new: &View) -> Self {
-        // Both lists are sorted by ID, so each lookup is a binary search.
-        let nations = new
-            .nations
-            .iter()
-            .filter(|n| {
-                old.nations
-                    .binary_search_by_key(&n.id, |o| o.id)
-                    .ok()
-                    .map(|i| &old.nations[i])
-                    != Some(n)
-            })
-            .cloned()
-            .collect();
-        let structures = new
-            .structures
-            .iter()
-            .filter(|s| {
-                old.structures
-                    .binary_search_by_key(&s.id, |o| o.id)
-                    .ok()
-                    .map(|i| &old.structures[i])
-                    != Some(s)
-            })
-            .copied()
-            .collect();
+        // Nations are never removed.
+        let (nations, _) = compare(&old.nations, &new.nations, |n| n.id);
+        let (structures, structures_gone) = compare(&old.structures, &new.structures, |s| s.id);
+        let (roads, roads_gone) = compare(&old.roads, &new.roads, |r| r.id);
+        let (opening_gone, _) = compare(&old.roads_gone, &new.roads_gone, |&id| id);
+        let (lots, lots_back) = compare(&old.lots, &new.lots, |l| row_major(l.cell));
+        let (cleared, _) = compare(&old.cleared, &new.cleared, |&c| row_major(c));
         let row = |rows: &[LandRow], z: u32| {
             rows.binary_search_by_key(&z, |r| r.z)
                 .ok()
@@ -76,12 +117,28 @@ impl Delta {
             to: new.tick,
             nations,
             structures,
+            structures_gone,
             land,
+            roads,
+            roads_gone,
+            opening_gone,
+            lots,
+            lots_back: cells(lots_back),
+            cleared,
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.nations.is_empty() && self.structures.is_empty() && self.land.is_empty()
+        self.nations.is_empty()
+            && self.structures.is_empty()
+            && self.structures_gone.is_empty()
+            && self.land.is_empty()
+            && self.roads.is_empty()
+            && self.roads_gone.is_empty()
+            && self.opening_gone.is_empty()
+            && self.lots.is_empty()
+            && self.lots_back.is_empty()
+            && self.cleared.is_empty()
     }
 
     pub fn apply(&self, view: &mut View) -> Result<(), StaleBaseline> {
@@ -91,18 +148,14 @@ impl Delta {
                 needed: self.from,
             });
         }
-        for n in &self.nations {
-            match view.nations.binary_search_by_key(&n.id, |v| v.id) {
-                Ok(i) => view.nations[i] = n.clone(),
-                Err(i) => view.nations.insert(i, n.clone()),
-            }
-        }
-        for s in &self.structures {
-            match view.structures.binary_search_by_key(&s.id, |v| v.id) {
-                Ok(i) => view.structures[i] = *s,
-                Err(i) => view.structures.insert(i, *s),
-            }
-        }
+        replace(&mut view.nations, &self.nations, &[], |n| n.id);
+        let gone = &self.structures_gone;
+        replace(&mut view.structures, &self.structures, gone, |s| s.id);
+        replace(&mut view.roads, &self.roads, &self.roads_gone, |r| r.id);
+        replace(&mut view.roads_gone, &self.opening_gone, &[], |&id| id);
+        let back: Vec<_> = self.lots_back.iter().map(|&c| row_major(c)).collect();
+        replace(&mut view.lots, &self.lots, &back, |l| row_major(l.cell));
+        replace(&mut view.cleared, &self.cleared, &[], |&c| row_major(c));
         for row in &self.land {
             match (
                 view.land.binary_search_by_key(&row.z, |r| r.z),
@@ -127,7 +180,10 @@ mod tests {
     use game_core::{
         NationId,
         commands::{ActorId, RequestId},
+        curve::{Curve, Point},
         grid::{Cell, CellUse, Density},
+        net::Segment,
+        plot::Plot,
         road::RoadKind,
         view::{BuiltState, LandRun},
     };
@@ -180,7 +236,54 @@ mod tests {
                 })
                 .collect(),
             land: Vec::new(),
+            roads: Vec::new(),
+            roads_gone: Vec::new(),
+            lots: Vec::new(),
+            cleared: Vec::new(),
         }
+    }
+
+    #[test]
+    fn what_leaves_a_view_leaves_its_copy() {
+        let road = |id: u32, east: i32| RoadView {
+            id,
+            road: Segment {
+                owner: NationId::new(1).unwrap(),
+                kind: RoadKind::Street,
+                curve: Curve::straight(Point::new(0, 0), Point::new(east, 0)),
+                rise: [0, 0],
+                laid: 3,
+            },
+        };
+        let lot = |x: u32, plot| LotView {
+            cell: Cell::new(x, 4).unwrap(),
+            plot,
+        };
+        let plot = Plot {
+            at: Point::new(1_600, 1_600),
+            front: Point::new(1_600, 0),
+        };
+        let mut old = view(4, 90, &[1, 2, 3]);
+        old.roads = vec![road(4, 100), road(5, 100)];
+        old.lots = vec![lot(1, Some(plot)), lot(2, None)];
+        let mut new = view(5, 90, &[1, 3]);
+        new.roads = vec![road(5, 200), road(9, 100)];
+        new.roads_gone = vec![2];
+        new.lots = vec![lot(1, None), lot(7, Some(plot))];
+        new.cleared = vec![Cell::new(9, 9).unwrap()];
+        for (a, b) in [(&old, &new), (&new, &view(6, 90, &[]))] {
+            // Opening roads and structures never come back.
+            let mut b = b.clone();
+            if b.roads_gone.is_empty() {
+                (b.roads_gone, b.cleared) = (a.roads_gone.clone(), a.cleared.clone());
+            }
+            let delta = Delta::between(a, &b);
+            assert!(!delta.is_empty());
+            let mut copy = a.clone();
+            delta.apply(&mut copy).unwrap();
+            assert_eq!(copy, b);
+        }
+        assert!(Delta::between(&new, &new).is_empty());
     }
 
     fn row(z: u32, x: u32, kind: CellUse) -> LandRow {

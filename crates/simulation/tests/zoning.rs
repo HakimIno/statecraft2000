@@ -1,9 +1,10 @@
 use game_core::{
-    NationId, Tick,
-    commands::{ActorId, Command, Fact, Rejection, Request, Work, Zone},
+    NationId,
+    commands::{ActorId, Command, Fact, Rejection, Request, Zone},
     grid::{Cell, CellUse, Density},
     lots::Lots,
-    road::{RoadKind, RoadPath},
+    net::middle,
+    road::{Course, RoadKind},
 };
 use simulation::{DeveloperDecision, GRID_SCENARIO, Simulation, Snapshot};
 
@@ -39,7 +40,7 @@ const HOMES: Zone = Zone::Residential(Density::High);
 fn road(a: Cell, b: Cell) -> Command {
     Command::BuildRoad {
         nation: home(),
-        path: RoadPath::straight(a, b).unwrap(),
+        course: Course::straight(middle(a), middle(b)).unwrap(),
         kind: STREET,
     }
 }
@@ -169,49 +170,25 @@ fn a_new_road_opens_a_zoned_area_that_no_road_reached() {
     let before = sim.snapshot().nation(home()).unwrap().treasury_minor;
     // Material at the nation's posted price, which has moved since tick zero.
     let price = sim.snapshot().material_price(home());
-    // Down from the gap row at z = 119, alongside the zoned rectangle. The
-    // treasury builds it as public works: 15 cells, 20 ticks each.
-    let r = order(&mut sim, governor(), road(cell(70, 120), cell(70, 134)));
+    // Down from the gap row at z = 119, alongside the zoned rectangle: 240 m.
+    let r = order(&mut sim, governor(), road(cell(70, 119), cell(70, 134)));
     sim.step().unwrap();
     assert_eq!(outcome(&sim, r), Ok(()));
-    let started = sim.snapshot().tick().get();
-    let work = Work::Road {
-        path: RoadPath::straight(cell(70, 120), cell(70, 134)).unwrap(),
-        kind: STREET,
-        cells: 15,
-    };
     let facts: Vec<_> = sim.events().iter().map(|e| e.fact).collect();
     assert_eq!(
         facts,
-        [Fact::WorksStarted {
-            work,
-            materials_minor: 15 * price,
-            wages_minor: 15 * 4000,
-            workers: 12,
-            finish_at: Tick::ZERO.checked_add(started + 300).unwrap(),
+        [Fact::RoadBuilt {
+            kind: STREET,
+            metres: 240,
+            cost_minor: 15 * (price + 4_000),
         }]
     );
     let s = sim.snapshot();
     assert_eq!(
         s.nation(home()).unwrap().treasury_minor,
-        before - 15 * price - 60_000
+        before - 15 * (price + 4_000)
     );
-    assert_eq!(s.land_use().at(cell(70, 127)), CellUse::RoadWorks(STREET));
-    run_to(&mut sim, started + 299);
-    assert_eq!(
-        sim.snapshot().land_use().at(cell(70, 127)),
-        CellUse::RoadWorks(STREET)
-    );
-    sim.step().unwrap();
-    let facts: Vec<_> = sim.events().iter().map(|e| e.fact).collect();
-    assert!(facts.contains(&Fact::WorksCompleted {
-        work,
-        wages_paid_minor: 60_000
-    }));
-    assert_eq!(
-        sim.snapshot().land_use().at(cell(70, 127)),
-        CellUse::Road(STREET)
-    );
+    assert_eq!(s.land_use().at(cell(70, 127)), CellUse::Road(STREET));
     run_to(&mut sim, 3_500);
     let n = sim.snapshot();
     let first = n
@@ -231,9 +208,9 @@ fn refused_map_commands_change_nothing() {
     run_to(&mut sim, 5);
     let foreign = road(cell(600, 120), cell(600, 125));
     let cases = [
-        (road(cell(70, 140), cell(70, 145)), Rejection::NotConnected),
-        (road(cell(70, 119), cell(72, 119)), Rejection::Unchanged),
-        (road(cell(60, 79), cell(61, 80)), Rejection::Occupied),
+        (road(cell(70, 140), cell(70, 140)), Rejection::TooShort),
+        (road(cell(69, 119), cell(74, 119)), Rejection::Unchanged),
+        (road(cell(70, 119), cell(80, 118)), Rejection::TooSharp),
         (foreign, Rejection::NoEligibleSite),
         (
             zone(cell(75, 100), cell(78, 103), HOMES),
@@ -264,7 +241,7 @@ fn refused_map_commands_change_nothing() {
     assert_eq!(sim.submit(other, request), Err(Rejection::Unauthorized));
     // The fixture has no zoning rules: a governor's map command is rejected.
     let mut fixture = Simulation::new(42);
-    let sequence = order(&mut fixture, governor(), road(cell(0, 0), cell(0, 0)));
+    let sequence = order(&mut fixture, governor(), road(cell(1, 1), cell(9, 1)));
     fixture.step().unwrap();
     assert_eq!(
         fixture.receipt(governor(), sequence).unwrap().outcome,

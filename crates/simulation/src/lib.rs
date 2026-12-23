@@ -13,6 +13,7 @@ mod business;
 mod checkpoint;
 mod commands;
 mod construction;
+mod demolition;
 mod developer;
 mod economy;
 mod export;
@@ -38,21 +39,21 @@ pub use business::{BusinessRules, Workplace, WorkplaceProject, WorkplaceRules};
 pub use checkpoint::{Checkpoint, MAX_SAVE_TICK};
 pub use commands::COMMAND_WINDOW;
 pub use construction::Project;
+pub use demolition::{Cleared, Razed};
 pub use developer::{DeveloperDecision, HousingType};
 pub use economy::Escrow;
 pub use founding::{Founding, FoundingRules, Survey};
-pub use land_use::{LandChunk, LandUse, MAX_ROAD_CELLS};
+pub use land_use::{LandChunk, LandUse};
 pub use land_value::{LandValue, LandValueRules};
 pub use migration::MigrationRules;
 pub use milestones::{Goal, Milestone, Unlock, milestones_needed};
 pub use policy::{PendingFee, PermitFee, PermitRules};
 pub use population::{Carries, Demography, Employment, POPULATION_INTERVAL, Vital};
 pub use public_works::{
-    Bill, Clinic, ClinicRules, LONGEST_QUEUE, PublicProject, PublicWorksRules, RoadTerms,
-    ServiceTerms,
+    Bill, Clinic, ClinicRules, LONGEST_QUEUE, PublicProject, PublicWorksRules, ServiceTerms,
 };
 pub use relief::{FOUR_SEAS, Ground, Relief};
-pub use roads::{LONGEST_BRIDGE, PerKind, RoadPlan, RoadStep};
+pub use roads::{LONGEST_BRIDGE, LONGEST_ROAD, PerKind, RoadPlan, RoadTerms};
 use scenario::Scenario;
 pub use scenario::{Material, Nation, Stock};
 pub use score::{ComponentResult, NationResult, TermReport, points};
@@ -96,9 +97,8 @@ pub struct Simulation {
     // Each home candidate's current rank, so a revalued lot can move.
     // Derived like the candidates.
     home_ranks: [std::collections::BTreeMap<(u32, u32), u64>; 4],
-    // Open road cells per nation and width, for upkeep. Derived from land use.
-    /// Finished road cells of each nation and width, on land and on bridges.
-    road_cells: [[[u32; 3]; 2]; 4],
+    /// The roads that each nation keeps up. Derived from land use.
+    road_lengths: [roads::RoadLengths; 4],
 }
 
 impl Simulation {
@@ -130,10 +130,10 @@ impl Simulation {
             land_use,
             candidates: Default::default(),
             home_ranks: Default::default(),
-            road_cells: [[[0; 3]; 2]; 4],
+            road_lengths: Default::default(),
         };
         sim.index_candidates();
-        sim.count_roads();
+        (0..4).for_each(|i| sim.measure_roads(i));
         Ok(sim)
     }
 
@@ -310,7 +310,8 @@ impl Snapshot {
         Some(self.nation(id)?.budget?.debt_ceiling(rules))
     }
 
-    /// Cost per new road cell and per zoning command, when zoning is enabled.
+    /// Cost per 16 metres of new street without public works, and per zoning
+    /// command, when zoning is enabled.
     pub fn zoning_costs(&self) -> Option<(u64, u64)> {
         self.scenario
             .zoning

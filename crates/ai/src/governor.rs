@@ -1,6 +1,6 @@
 //! The decision rules. One difficulty, in priority order. Money thresholds
 //! are months of obligations: last month's interest, upkeep and staff due.
-use crate::{Static, land::Land};
+use crate::{Patch, Static, land::Land};
 use game_core::{
     NationId,
     commands::{Command, Rejection, Service, Tax, Zone},
@@ -165,7 +165,7 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
     } else {
         Vec::new()
     };
-    let mut needs_street = false;
+    let (mut landless, mut unplaced) = (None, None);
     let mut service_order = None;
     if let Some(service) = service {
         let site = patches.iter().enumerate().find_map(|(i, p)| {
@@ -180,29 +180,33 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
                 cell,
             });
         } else {
-            needs_street = true;
+            unplaced = Some(service);
         }
     }
 
     // Developers with demand but no land get the nearest open patch.
+    let zone = |k: usize, decision, patch: &Patch| {
+        let (away, reached) = (patch.distance(land.centre).0, n.milestones.len());
+        match k {
+            0 if decision == cheap => Zone::Residential(Density::Low),
+            0 => rules.zones.homes(away, reached),
+            1 => rules.zones.work(away, reached),
+            _ => Zone::Industrial,
+        }
+    };
+    let lots = |p: Patch| Lots::of(p.lots).expect("a patch is small and holds lots");
     if let Some(cost) = rules.zone_minor {
         for (k, decision) in needs.into_iter().enumerate() {
             if !waits(decision) || cash < cost {
                 continue;
             }
             if patches.is_empty() {
-                needs_street = true;
+                landless = Some((k, decision, cost));
                 break;
             }
             let patch = patches.remove(0);
-            let (away, reached) = (patch.distance(land.centre).0, n.milestones.len());
-            let zone = match k {
-                0 if decision == cheap => Zone::Residential(Density::Low),
-                0 => rules.zones.homes(away, reached),
-                1 => rules.zones.work(away, reached),
-                _ => Zone::Industrial,
-            };
-            let lots = Lots::of(patch.lots).expect("a patch is small and holds lots");
+            let zone = zone(k, decision, &patch);
+            let lots = lots(patch);
             out.push(Command::SetZone { nation, lots, zone });
             cash -= cost;
         }
@@ -238,18 +242,34 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
         return out;
     }
 
-    // A side street when no open lot is left on the streets there are.
-    if let (true, Some((units, wage)), false) = (needs_street, rules.road, p.public_works_busy)
-        && let Some(path) = land.side_street()
-    {
+    // A side street when no open lot is left on the streets there are, or the
+    // lots kept for one where none fits any more.
+    if let (true, Some((units, wage))) = (landless.is_some() || unplaced.is_some(), rules.road) {
+        let Some(course) = land.side_street() else {
+            let patch = land.left_over().into_iter().next();
+            out.extend(patch.and_then(|patch| match (unplaced, landless) {
+                (Some(service), _) => Some(Command::BuildService {
+                    nation,
+                    service,
+                    cell: patch.lots[0],
+                }),
+                (None, Some((k, decision, cost))) if cash >= cost => Some(Command::SetZone {
+                    nation,
+                    zone: zone(k, decision, &patch),
+                    lots: lots(patch),
+                }),
+                _ => None,
+            }));
+            return out;
+        };
         let price = n.material_price_minor.unwrap_or(rules.price_minor);
-        let length = u64::from(path.length());
-        let cost = length * (u64::from(units) * price + wage);
+        let long: i64 = course.curves().map(|c| c.line().length()).sum();
+        let cost = (long as u64).div_ceil(1_600) * (u64::from(units) * price + wage);
         let due = p.budget.map_or(0, |b| b.obligations_due_minor);
         if cash >= cost.saturating_add(due.saturating_mul(LOW_COVER_MONTHS)) {
             out.push(Command::BuildRoad {
                 nation,
-                path,
+                course,
                 kind: RoadKind::Street,
             });
         }

@@ -9,6 +9,7 @@ use super::{
     icons::Icon,
     kit::{Align, CORNER, Rect, Ui, id},
     pages::Page,
+    roadbar,
     sheet::{self, Column, Head, MARGIN, icon_button},
     theme::{self, Color, Style},
     words::{goal_name, locked_text, place, request_text, tool_name, unlock_name},
@@ -21,7 +22,7 @@ use crate::{
     models::{Country, Model},
     portraits::Picture,
     sky::{Hold, Report, Weather, Wish},
-    tools::{Section, Tool},
+    tools::{RoadGroup, Section, Tool},
     warnings::Warning,
 };
 use game_core::{
@@ -45,6 +46,8 @@ const SIDE: f32 = 272.0;
 const TALL: f32 = 880.0;
 /// Buttons of the dock, from one to the next.
 const BUTTON: f32 = 30.0;
+/// Tiles in the tray of roads: the largest group, and the bulldozer.
+const ROADS: usize = 6;
 /// Tiles of the tray.
 const TILE: [f32; 2] = [54.0, 56.0];
 const PITCH: f32 = 56.0;
@@ -277,6 +280,9 @@ impl Panel {
         let open = !self.folded || held.is_some();
         if let Some(tool) = held {
             self.section = tool.section();
+            if let Tool::Road(kind) = tool {
+                self.group = RoadGroup::of(kind);
+            }
         }
         ui.layer("dock", area, |ui| {
             ui.panel(area, sheet::CORNER);
@@ -349,8 +355,19 @@ impl Panel {
         });
         let mut top = area.y - GAP;
         if let (Some(live), true) = (live, open && sections.contains(&self.section)) {
-            let tray = Tray::new(ui, self.section, s, live);
-            top = tray.show(ui, area.right(), s, live, out);
+            let tray = Tray::new(ui, self.section, self.group, s, live);
+            let group;
+            (top, group) = tray.show(ui, area.right(), s, live, out);
+            if let Some(group) = group {
+                self.group = group;
+                // The tool in hand goes with its tile.
+                if let Some(Tool::Road(_)) = held {
+                    let first = RoadKind::ALL
+                        .into_iter()
+                        .find(|&k| RoadGroup::of(k) == group);
+                    out.push(Action::SetTool(first.map(Tool::Road)));
+                }
+            }
         }
         if let Some((rules, true)) = value {
             value_legend(ui, rules, window.cx(), top);
@@ -1024,8 +1041,8 @@ fn clock(ui: &mut Ui, input: &PanelInput, s: &NationSummary, out: &mut Vec<Actio
 
 fn tool_note(tool: Tool) -> &'static str {
     match tool {
-        Tool::Road(_) => t!("tool.road_note"),
-        Tool::RemoveRoad => t!("tool.remove_road_note"),
+        Tool::Road(kind) => roadbar::road_note(kind),
+        Tool::Bulldoze => t!("tool.bulldoze_note"),
         Tool::Zone(zone) => match zone {
             Zone::Residential(Density::Low) => t!("tool.low_note"),
             Zone::Residential(Density::Medium) => t!("tool.medium_note"),
@@ -1072,24 +1089,26 @@ pub fn tool_cost(tool: Tool, live: &LiveState) -> Option<String> {
     };
     match tool {
         Tool::Road(kind) => {
-            let build = match live.works {
+            // Prices are those of 16 metres, before the percentage of the kind.
+            let hundred = |minor: u64| minor * kind.spec().percent / 16;
+            let cost = match live.works {
                 Some((w, price)) => {
                     let c = w.roads.of(kind);
-                    t!(
-                        "tool.road_cost",
-                        cost = price * u64::from(c.material_units) + c.wage_minor,
-                        time = days(c.ticks)
-                    )
+                    price * u64::from(c.material_units) + c.wage_minor
                 }
-                None => t!("tool.cell_cost", cost = road),
+                None => road,
             };
+            let build = t!("tool.road_cost", cost = hundred(cost));
             Some(match live.road_upkeep {
-                Some(u) => t!("tool.road_upkeep", build = build, upkeep = u.of(kind)),
+                Some(u) => {
+                    let upkeep = hundred(u.of(kind));
+                    t!("tool.road_upkeep", build = build, upkeep = upkeep)
+                }
                 None => build,
             })
         }
         // What is free needs no price.
-        Tool::RemoveRoad | Tool::Zone(_) => (zone > 0).then(|| t!("tool.zone_cost", cost = zone)),
+        Tool::Bulldoze | Tool::Zone(_) => (zone > 0).then(|| t!("tool.zone_cost", cost = zone)),
         Tool::Service(kind) => service(kind),
     }
 }
@@ -1161,6 +1180,7 @@ struct Card {
 /// What can be built of one section, as tiles. Zones show their demand.
 struct Tray {
     section: Section,
+    group: RoadGroup,
     tools: Vec<Tool>,
     area: Rect,
 }
@@ -1188,20 +1208,34 @@ fn offered(section: Section, s: &NationSummary, live: &LiveState) -> Vec<Tool> {
 }
 
 impl Tray {
-    fn new(ui: &Ui, section: Section, s: &NationSummary, live: &LiveState) -> Self {
-        let tools = offered(section, s, live);
-        let w = tools.len() as f32 * PITCH + 12.0;
+    fn new(
+        ui: &Ui,
+        section: Section,
+        group: RoadGroup,
+        s: &NationSummary,
+        live: &LiveState,
+    ) -> Self {
+        let mut tools = offered(section, s, live);
+        tools.retain(|t| !matches!(t, Tool::Road(kind) if RoadGroup::of(*kind) != group));
+        // The tabs lead to groups of up to five roads. The tray stays as wide.
+        let room = if section == Section::Roads {
+            ROADS
+        } else {
+            tools.len()
+        };
+        let w = room as f32 * PITCH + 12.0;
         let window = ui.window();
         let y = window.h - EDGE - BAR - GAP - TRAY;
         Self {
             section,
+            group,
             tools,
             area: Rect::new(window.cx() - w / 2.0, y, w, TRAY),
         }
     }
 
     /// `dock` is where the row below ends. Returns where the next thing above
-    /// may end.
+    /// may end, and the group of roads whose tab was clicked.
     fn show(
         self,
         ui: &mut Ui,
@@ -1209,16 +1243,21 @@ impl Tray {
         s: &NationSummary,
         live: &LiveState,
         out: &mut Vec<Action>,
-    ) -> f32 {
+    ) -> (f32, Option<RoadGroup>) {
         let area = self.area;
         let country = Country::of(s.nation);
-        let mut card = None;
+        let (mut card, mut group) = (None, None);
         ui.layer("tray", area, |ui| {
             ui.panel(area, sheet::CORNER);
             let cy = area.bottom() - 6.0 - TILE[1] / 2.0;
-            let (style, ink) = (theme::HEADING, theme::MUTED);
-            let name = section_name(self.section).to_uppercase();
-            ui.line(Align::Centre, area.cx(), area.y + 12.0, style, ink, &name);
+            if self.section == Section::Roads {
+                let tabs = Rect::new(area.x + 4.0, area.y + 2.0, area.w - 8.0, 21.0);
+                group = roadbar::tabs(ui, tabs, self.group);
+            } else {
+                let (style, ink) = (theme::HEADING, theme::MUTED);
+                let name = section_name(self.section).to_uppercase();
+                ui.line(Align::Centre, area.cx(), area.y + 12.0, style, ink, &name);
+            }
             for (i, &tool) in self.tools.iter().enumerate() {
                 let access = access(tool, s, live);
                 let demand = wanted(tool, s);
@@ -1235,6 +1274,9 @@ impl Tray {
                     },
                     demand,
                 };
+                // The bulldozer keeps its place at the end.
+                let last = tool == Tool::Bulldoze;
+                let i = if last { ROADS - 1 } else { i };
                 let cx = area.x + 6.0 + (i as f32 + 0.5) * PITCH;
                 let (clicked, over) = look.show(ui, id(("tool", Some(tool))), cx, cy);
                 if clicked {
@@ -1250,8 +1292,13 @@ impl Tray {
                 }
             }
         });
-        let above = area.y - GAP;
-        let Some((cx, card)) = card else { return above };
+        let mut above = area.y - GAP;
+        if let Some(Tool::Road(_)) = live.tool {
+            above = roadbar::bar(ui, live.drawing, area.cx(), above, out) - GAP;
+        }
+        let Some((cx, card)) = card else {
+            return (above, group);
+        };
         // Beside the tray where the window is wide enough, or else over its
         // tile. Either way clear of what lies at both sides.
         let window = ui.window();
@@ -1259,22 +1306,19 @@ impl Tray {
         let beside = area.right().max(dock) + GAP;
         if beside + CARD <= to {
             card.show(ui, beside, window.h - EDGE);
-            above
         } else {
             let x = (cx - CARD / 2.0).min(to - CARD).max(from);
-            card.show(ui, x, above) - GAP
+            above = card.show(ui, x, above) - GAP;
         }
+        (above, group)
     }
 }
 
 /// Shorter than the name on the card.
 fn tile_name(tool: Tool) -> &'static str {
     match tool {
-        Tool::Road(RoadKind::Lane) => t!("tool.lane_tile"),
-        Tool::Road(RoadKind::Street) => t!("tool.street_tile"),
-        Tool::Road(RoadKind::Avenue) => t!("tool.avenue_tile"),
+        Tool::Road(kind) => roadbar::road_tile(kind),
         Tool::Zone(Zone::Unzoned) => t!("tool.unzone_tile"),
-        Tool::RemoveRoad => t!("tool.remove_road_tile"),
         tool => tool_name(tool),
     }
 }
@@ -1295,7 +1339,7 @@ fn tile_picture(tool: Tool, country: Country) -> Option<Picture> {
         })),
         Tool::Service(Service::Clinic) => Some(Picture::Building(Model::Clinic)),
         Tool::Service(Service::Hospital) => Some(Picture::Building(Model::Hospital)),
-        Tool::RemoveRoad => None,
+        Tool::Bulldoze => None,
     }
 }
 
@@ -1309,7 +1353,9 @@ fn tool_card(tool: Tool, country: Country, demand: Option<&ZoneDemand>, live: &L
             .filter(|_| !drawing)
             .unwrap_or_default(),
         note: match tool {
-            _ if drawing => t!("tool.drawing_note").into(),
+            Tool::Road(_) if live.tool == Some(tool) => {
+                roadbar::shape_note(live.drawing.shape).into()
+            }
             Tool::Zone(_) => format!("{}\n{}", tool_note(tool), t!("tool.paint_note")),
             tool => tool_note(tool).into(),
         },
@@ -1373,23 +1419,48 @@ impl Card {
     }
 }
 
-/// Length, price and time of the road being drawn, or why it cannot be.
+/// Length, price and losses of the road being drawn, or why it cannot be.
 fn sketch_label(ui: &mut Ui, sketch: &Sketch) {
     if ui.covers_pointer() {
         return;
     }
     const PAD: f32 = 12.0;
     let figure = theme::FIGURE;
-    let long = t!("sketch.length", n = sketch.metres);
+    let long = (sketch.metres > 0).then(|| t!("sketch.length", n = sketch.metres));
+    let angle = sketch.angle.filter(|a| (1..180).contains(a));
+    let angle = angle.map(|n| t!("sketch.angle", n = u32::from(n)));
+    let first: Vec<String> = long.into_iter().chain(angle).collect();
+    let first = first.join(" · ");
     let cost = grouped(sketch.cost_minor);
-    let first = t!("sketch.first", length = long, time = days(sketch.ticks));
-    let bridge = (sketch.bridge > 0).then(|| t!("sketch.bridge", n = sketch.bridge));
+    let some = |n: u32, text: String, ink: Color| (n > 0).then_some((text, ink));
+    let more = [
+        some(
+            sketch.bridge,
+            t!("sketch.bridge", n = sketch.bridge),
+            theme::MUTED,
+        ),
+        some(
+            sketch.homes,
+            t!("sketch.homes", n = sketch.homes),
+            theme::CAUTION,
+        ),
+        some(
+            sketch.jobs,
+            t!("sketch.jobs", n = sketch.jobs),
+            theme::CAUTION,
+        ),
+    ];
+    let more: Vec<_> = more.into_iter().flatten().collect();
     let refused = sketch.refused.map(rejection_text);
     let priced = sketch.cost_minor > 0;
-    let mut w = ui.width(figure, &first);
-    let mut h = 30.0;
-    if let Some(bridge) = &bridge {
-        w = w.max(ui.width(theme::BODY, bridge));
+    let mut w = 0.0_f32;
+    let mut h = 12.0;
+    if !first.is_empty() {
+        w = w.max(ui.width(figure, &first));
+        h += 18.0;
+    }
+    for (line, _) in &more {
+        w = w.max(ui.width(theme::BODY, line));
         h += 18.0;
     }
     if priced {
@@ -1401,6 +1472,9 @@ fn sketch_label(ui: &mut Ui, sketch: &Sketch) {
         w = w.max(ui.width(theme::BODY, line));
         h += 18.0;
     }
+    if w == 0.0 {
+        return;
+    }
     let w = w + 2.0 * PAD;
     let window = ui.window();
     let [x, y] = ui.point(sketch.at);
@@ -1409,11 +1483,14 @@ fn sketch_label(ui: &mut Ui, sketch: &Sketch) {
     let y = (y - h - 16.0).min(window.h - h - EDGE).max(TOP);
     let r = Rect::new(x, y, w, h);
     ui.panel(r, CORNER);
-    let (x, mut y) = (r.x + PAD, r.y + 15.0);
-    ui.line(Align::Left, x, y, figure, theme::WHITE, &first);
-    if let Some(bridge) = &bridge {
+    let (x, mut y) = (r.x + PAD, r.y - 3.0);
+    if !first.is_empty() {
         y += 18.0;
-        ui.line(Align::Left, x, y, theme::BODY, theme::MUTED, bridge);
+        ui.line(Align::Left, x, y, figure, theme::WHITE, &first);
+    }
+    for (line, ink) in &more {
+        y += 18.0;
+        ui.line(Align::Left, x, y, theme::BODY, *ink, line);
     }
     if priced {
         y += 20.0;

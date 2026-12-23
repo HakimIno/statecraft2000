@@ -152,7 +152,7 @@ pub struct Parcel {
     pub land: Land,
     pub occupant: Option<Structure>,
     pub planned: CellUse,
-    /// A side touches a road on the same nation's land.
+    /// A road of the nation passes it, with room for a lot between.
     pub reachable: bool,
 }
 
@@ -193,13 +193,13 @@ impl WorldView<'_> {
                     .find(|p| p.cell == cell)
                     .map(|&p| Structure::firm_works(n.id, p))
             })
-            .or_else(|| town.at(cell).map(Structure::opening));
+            .or_else(|| (town.at(cell).filter(|_| !n.cleared.has(cell))).map(Structure::opening));
         Parcel {
             cell,
             land,
             occupant,
             planned: self.0.land_use().at(cell),
-            reachable: self.0.land_use().reachable(self.0.map(), cell),
+            reachable: self.0.land_use().reachable(cell),
         }
     }
 
@@ -221,6 +221,7 @@ impl WorldView<'_> {
                     .filter(move |p| p.cell.chunk_address().0 == chunk)
                     .map(move |&p| Structure::project(n.id, p));
                 town.in_chunk(chunk)
+                    .filter(|o| !n.cleared.has(o.cell))
                     .map(Structure::opening)
                     .chain(
                         n.buildings

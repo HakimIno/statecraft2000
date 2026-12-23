@@ -5,6 +5,8 @@ use crate::{
     NationId, Tick,
     commands::{Rejection, RequestId, Service},
     grid::{Cell, CellUse},
+    net::Segment,
+    plot::Plot,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +20,29 @@ pub struct View {
     pub structures: Vec<BuiltView>,
     /// Rows whose roads or zones differ from the scenario's opening plan, by Z.
     pub land: Vec<LandRow>,
+    /// Roads that the opening plan does not have or has otherwise, by number.
+    pub roads: Vec<RoadView>,
+    /// Roads of the opening plan that are gone, in ascending order.
+    pub roads_gone: Vec<u32>,
+    /// Lots that the opening plan does not have or has elsewhere, by rows.
+    pub lots: Vec<LotView>,
+    /// Opening structures that were pulled down, by rows.
+    pub cleared: Vec<Cell>,
+}
+
+/// Where the lot of a cell lies now. Without a plot no road reaches the cell.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LotView {
+    pub cell: Cell,
+    pub plot: Option<Plot>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadView {
+    pub id: u32,
+    pub road: Segment,
 }
 
 /// The current use of every cell in a row that differs from the opening plan.
@@ -182,7 +207,7 @@ pub struct PrivateNation {
     pub budget: Option<PrivateBudget>,
     /// The business developer's last decisions: industry, then commerce.
     pub business: Option<[Option<DeveloperView>; 2]>,
-    /// A road, clinic or hospital project is under way.
+    /// A clinic or hospital project is under way.
     pub public_works_busy: bool,
     /// Relocation grant scheduling, with migration.
     pub grant: Option<RateView>,

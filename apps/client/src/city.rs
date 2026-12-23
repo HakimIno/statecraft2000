@@ -1,8 +1,8 @@
 //! Street-scale details. Only the underlying structure has a parcel identity.
 use crate::{
-    flora,
+    bridgework, flora,
     models::Country,
-    roads::{Furniture, Hop, Plot, Roads},
+    roads::{self, Furniture, Hop, Plot, Roads},
     scene::{Drawing, Inputs, Instance, Layer, VisualKey as K, Walker, boxed, cell_at},
     terrain, traffic, woods,
 };
@@ -236,15 +236,13 @@ pub fn streets(
     let local = roads.local(place.view().index);
     let sites = place.sites();
     for &(cell, passage) in &local.passages {
-        for outer in [false, true] {
-            if !outer || passage.hop.is_wide() {
-                out.traffic.push(traffic::Slot {
-                    passage,
-                    country: country(cell),
-                    busy,
-                    outer,
-                });
-            }
+        for row in 0..passage.hop.lanes.min(4) {
+            out.traffic.push(traffic::Slot {
+                passage,
+                country: country(cell),
+                busy,
+                row,
+            });
         }
         if passage.sidewalk {
             out.walkers.push(Walker {
@@ -258,6 +256,19 @@ pub fn streets(
             Furniture::Light => {
                 let at = terrain::point(post.at[0], post.at[1]);
                 street_light(&mut out.instances, at, post.turn);
+            }
+            Furniture::Barrier => {
+                let [x, z] = post.at;
+                let half = roads::Posts::BARRIER * 0.5;
+                let (s, c) = post.turn.sin_cos();
+                let [a, b] = [-half, half].map(|d| terrain::height(x + s * d, z + c * d));
+                out.instances.push(Instance {
+                    center: [x, (a + b) * 0.5 + 0.42, z],
+                    half: [0.16, 0.42, half + 0.02],
+                    turn: post.turn,
+                    key: bridgework::part(false, (b - a) / (2.0 * half)),
+                    layer: Layer::Opaque,
+                });
             }
             Furniture::Tree => {
                 let h = 5.2 + (post.own % 7) as f32 * 0.25;

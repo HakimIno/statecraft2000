@@ -132,11 +132,20 @@ impl Snapshot {
             })
             .collect();
         structures.sort_by_key(|s| s.id);
+        let opening = self.opening_land_use();
+        let (roads, roads_gone) = self.land_use.road_views(&opening);
+        let cleared = self.nations.iter().flat_map(|n| n.cleared.cells());
+        let mut cleared: Vec<_> = cleared.collect();
+        cleared.sort_unstable_by_key(|c| (c.coordinates().1, c.coordinates().0));
         View {
             tick: self.tick,
             nations,
             structures,
-            land: self.land_use.rows(&self.opening_land_use()),
+            land: self.land_use.rows(&opening),
+            roads,
+            roads_gone,
+            lots: self.land_use.lot_views(&opening),
+            cleared,
         }
     }
 }

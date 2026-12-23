@@ -4,8 +4,11 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 pub mod calendar;
 pub mod commands;
+pub mod curve;
 pub mod grid;
 pub mod lots;
+pub mod net;
+pub mod plot;
 pub mod road;
 pub mod view;
 

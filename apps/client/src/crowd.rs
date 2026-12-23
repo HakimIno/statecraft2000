@@ -382,10 +382,8 @@ impl Walker {
             let j = joints(person);
             let t = into / hop.length;
             let (at, way) = hop.course(t);
-            let tar = hop.tar[0] + (hop.tar[1] - hop.tar[0]) * t;
-            // In the middle of the sidewalk, which is narrow beside a lane.
-            let roomy = (tar * 0.22).clamp(0.5, 0.95);
-            let apart = tar + roomy + 0.6 * roomy * (share(own, 0) - 0.5);
+            let [middle, wide] = hop.row(t).walk;
+            let apart = middle + wide * (share(own, 0) - 0.5);
             let [x, z] = [at[0] - way[1] * apart, at[1] + way[0] * apart];
             let y = hop.height(t).unwrap_or_else(|| terrain::height(x, z));
             let size = (0.95 + 0.09 * share(own, 8)) * shown;

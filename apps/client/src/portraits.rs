@@ -6,13 +6,19 @@ use crate::{
     city,
     companies::{self, Paint},
     models::{Catalog, Country, Model},
-    roads::{Class, Passage, Patch, Roads},
+    roads::{Class, Passage, Patch, Road, Roads},
     scene::{self, Aabb, Scene, VisualKey},
     terrain,
     traffic::Slot,
     vehicles::Vehicle,
 };
-use game_core::{grid::Cell, road::RoadKind};
+use game_core::{
+    NationId,
+    curve::{Curve, Point},
+    grid::Cell,
+    net::Segment,
+    road::RoadKind,
+};
 
 /// What a picture shows.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -34,7 +40,8 @@ const PLACE: [f32; 2] = [1112.0, 1400.0];
 const TILT_DEGREES: f32 = 9.0;
 
 impl Picture {
-    pub const COUNT: u32 = Model::BUILT.len() as u32 + 5;
+    /// The site and the large building come after the roads.
+    pub const COUNT: u32 = (Model::BUILT.len() + RoadKind::ALL.len()) as u32 + 2;
 
     /// Every picture that never changes.
     pub fn all() -> impl Iterator<Item = Picture> {
@@ -47,7 +54,7 @@ impl Picture {
     pub fn layer(self) -> u32 {
         match self {
             Self::Building(m) => m as u32,
-            Self::Road(kind) => Self::COUNT - 5 + kind as u32,
+            Self::Road(kind) => Model::BUILT.len() as u32 + kind as u32,
             Self::Site => Self::COUNT - 2,
             Self::Made(..) => Self::COUNT - 1,
         }
@@ -84,10 +91,16 @@ impl Picture {
                 let class = Class::town(kind);
                 let (column, row) = ((x / 16.0) as u32, (z / 16.0) as u32);
                 let cell = |x| Cell::new(x, row).expect("the place is on the map");
-                let street: Vec<_> = (column - 40..column + 40)
-                    .map(|x| (cell(x), class))
-                    .collect();
-                let whole = Roads::of(&street);
+                let z_cm = (z * 100.0) as i32;
+                let end = |x: u32| Point::new(x as i32 * 1_600, z_cm);
+                let own = Segment {
+                    owner: NationId::new(1).expect("one is a number"),
+                    kind,
+                    curve: Curve::straight(end(column - 40), end(column + 40)),
+                    rise: [0, 0],
+                    laid: 0,
+                };
+                let whole = Roads::of(vec![Road::new(0, &own, class, false)]);
                 for c in [column - 1, column, column + 1].map(cell) {
                     let own = whole.local(c.chunk_address().0);
                     for p in own.patches.iter().filter(|p| p.cell == c) {
@@ -99,8 +112,10 @@ impl Picture {
                         shapes.extend_from_slice(&own.shapes[range]);
                     }
                     let cx = (c.coordinates().0 as f32 + 0.5) * 16.0;
-                    let lamp = terrain::point(cx, z - class.tar() - 0.9);
-                    city::street_light(&mut instances, lamp, 0.0);
+                    if class.has_sidewalk() {
+                        let lamp = terrain::point(cx, z - class.tar() - 0.9);
+                        city::street_light(&mut instances, lamp, 0.0);
+                    }
                     bounds.push(Aabb {
                         min: [cx - 8.0, ground, z - 8.0],
                         max: [cx + 8.0, ground + 0.06, z + 8.0],
@@ -148,7 +163,7 @@ fn passing(mut passage: Passage) -> Slot {
         passage,
         country: Country::Korea,
         busy: 256,
-        outer: false,
+        row: 0,
     };
     passage.hop.start = (0..4000)
         .map(|k| k as f32 * 8.0)
@@ -214,7 +229,9 @@ mod tests {
                     reach = reach.max(v);
                 }
             }
-            assert!(reach > SIDE as f32 * 0.4, "{p:?} is not a speck");
+            // A track has nothing beside it, and is painted on the ground.
+            let bare = scene.instances.is_empty();
+            assert!(bare || reach > SIDE as f32 * 0.4, "{p:?} is a speck");
         }
         assert_eq!(Picture::all().count() as u32 + 1, Picture::COUNT);
     }

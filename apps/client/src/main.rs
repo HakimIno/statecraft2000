@@ -48,7 +48,7 @@ mod woods;
 mod zones;
 
 use camera::Camera;
-use drafting::{Click, Draft, Order, Point};
+use drafting::{Aimed, Click, Draft, Drawing, Order, Shape};
 use game_core::{
     NationId,
     commands::{Command, Zone},
@@ -86,7 +86,8 @@ use winit::{
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
 [--found X Z | --site X Z] [--order TOOL POINTS].. [--draw TOOL POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--sky HOUR:WEATHER,..] [--forms | --panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
-TOOL is lane, street, avenue or remove, with POINTS along the road such as 70.5,119:75,126. \
+TOOL is a kind of road such as street, oneway or parkavenue, or remove, with POINTS along the road such as 70.5,119:75,126. \
+/SHAPE after it draws in another way: straight, curve, chain, grid, round or replace. @LEVEL raises the road by so many metres. \
 It is also a zone, low, medium, high, shops, offices, industry or clear, with two corners of the lots or one lot to fill from. \
 --order gives the order at the start of a live capture, --draw shows it being drawn. \
 --found founds the town there before that, --site points there while the player looks for a place.\n\
@@ -136,16 +137,37 @@ const MOVEMENT_KEYS: [KeyCode; 16] = [
     KeyCode::NumpadSubtract,
 ];
 
-/// A tool and the points it is given, in metres: along a road, or two corners
-/// of the lots that a zone takes.
-type Course = (Tool, Vec<[f32; 2]>);
+/// A tool, how roads are drawn and the points that it is given, in metres:
+/// clicks for a road, or two corners of the lots that a zone takes.
+type Course = (Tool, Drawing, Vec<[f32; 2]>);
+
+/// Clicks of a player who draws road upon road.
+fn is_road(tool: Tool, drawing: &Drawing) -> bool {
+    matches!(tool, Tool::Road(_)) && drawing.shape != Shape::Replace
+}
 
 fn course(tool: &str, points: &str) -> Result<Course, Box<dyn Error>> {
+    let (tool, level) = tool.split_once('@').unwrap_or((tool, "0"));
+    let (tool, shape) = tool.split_once('/').unwrap_or((tool, "straight"));
+    let drawing = Drawing {
+        shape: match shape {
+            "straight" => Shape::Straight,
+            "curve" => Shape::Curve,
+            "chain" => Shape::Chain,
+            "grid" => Shape::Grid,
+            "round" => Shape::Round,
+            "replace" => Shape::Replace,
+            _ => return Err(format!("no way to draw {shape}").into()),
+        },
+        level: level.parse()?,
+        // The points say exactly where it goes.
+        snap: false,
+    };
+    let kind = |k: &RoadKind| format!("{k:?}").eq_ignore_ascii_case(tool);
+    let road = RoadKind::ALL.into_iter().find(kind);
     let tool = match tool {
-        "lane" => Tool::Road(RoadKind::Lane),
-        "street" => Tool::Road(RoadKind::Street),
-        "avenue" => Tool::Road(RoadKind::Avenue),
-        "remove" => Tool::RemoveRoad,
+        _ if road.is_some() => Tool::Road(road.unwrap_or_default()),
+        "remove" => Tool::Bulldoze,
         "low" => Tool::Zone(Zone::Residential(Density::Low)),
         "medium" => Tool::Zone(Zone::Residential(Density::Medium)),
         "high" => Tool::Zone(Zone::Residential(Density::High)),
@@ -161,11 +183,22 @@ fn course(tool: &str, points: &str) -> Result<Course, Box<dyn Error>> {
         Ok([middle(x)?, middle(z)?])
     };
     let points = points.split(':').map(point).collect::<Result<_, _>>()?;
-    Ok((tool, points))
+    Ok((tool, drawing, points))
 }
 
-/// What such points make.
-fn drawn(review: &Review, nation: NationId, (tool, points): &Course) -> Option<Plan> {
+/// What lies at a point of the ground for a tool that follows roads.
+fn aimed(review: &Review, draft: &Draft, tool: Tool, drawing: &Drawing, at: [f32; 2]) -> Aimed {
+    let roads = review.roads();
+    let net = review.snapshot().land_use().net();
+    Aimed {
+        spot: draft.aim(net, at, tool, drawing),
+        over: roads.road_at(at[0], at[1]),
+        lot: roads.cell_at(at[0], at[1]),
+    }
+}
+
+/// What such points make when the last one is still under the pointer.
+fn drawn(review: &Review, nation: NationId, (tool, drawing, points): &Course) -> Option<Plan> {
     if let Tool::Zone(zone) = *tool {
         let cells: Vec<Cell> = points
             .iter()
@@ -180,10 +213,17 @@ fn drawn(review: &Review, nation: NationId, (tool, points): &Course) -> Option<P
         });
     }
     let mut draft = Draft::default();
-    for &at in points {
-        draft.click(Point::new(review.roads(), at)?);
+    let (&last, first) = points.split_last()?;
+    for &at in first {
+        let there = aimed(review, &draft, *tool, drawing, at);
+        if is_road(*tool, drawing) {
+            draft.click(there.spot, drawing.shape);
+        } else {
+            draft.sweep(there.over);
+        }
     }
-    let order = draft.order(*tool, nation, review.roads(), None)?;
+    let there = aimed(review, &draft, *tool, drawing, last);
+    let order = draft.order(*tool, nation, review.snapshot(), drawing, Some(there))?;
     Some(Plan::Road(order))
 }
 
@@ -514,19 +554,21 @@ fn run() -> Result<(), Box<dyn Error>> {
             for order in &options.orders {
                 let live = live.as_mut().ok_or("--order needs --live")?;
                 let nation = live.player();
-                let plan = drawn(&review, nation, order).ok_or("no such road")?;
-                if let Plan::Road(order) = &plan {
-                    let outcome = order.plan(review.snapshot()).outcome;
-                    outcome.map_err(|why| format!("--order: {}", governor::rejection_text(why)))?;
+                let (tool, drawing, points) = order;
+                // As many points as one road takes; the next begins at its end.
+                let most = match drawing.shape {
+                    _ if !is_road(*tool, drawing) => points.len(),
+                    Shape::Curve | Shape::Grid => 3,
+                    _ => 2,
+                };
+                let mut from = 0;
+                while from + 1 < points.len() || from == 0 {
+                    let to = (from + most).min(points.len());
+                    let own = (*tool, *drawing, points[from..to].to_vec());
+                    let plan = drawn(&review, nation, &own).ok_or("no such road")?;
+                    give_now(&mut review, live, plan)?;
+                    from = to.max(2) - 1;
                 }
-                // Each order sees the ones before it.
-                let command = plan.command(nation).ok_or("no lot beside a road there")?;
-                live.submit(command)?;
-                live.set_paused(true);
-                if let Some((snapshot, _)) = live.nudge()? {
-                    review.replace_current(snapshot);
-                }
-                live.set_paused(false);
             }
             capture_all(
                 review,
@@ -712,7 +754,7 @@ fn capture_all(
         {
             review.set_zones(true);
             review.set_plan(drawn(&review, nation, course));
-            let &[x, z] = course.1.last().expect("a course has a point");
+            let &[x, z] = course.2.last().expect("a course has a point");
             pointer = camera.project(terrain::point(x, z));
         }
         if let (Some(at), Some(live)) = (site, &live) {
@@ -750,7 +792,8 @@ fn capture_all(
                 &review,
                 live.as_ref(),
                 false,
-                draw.as_ref().map(|d| d.0),
+                draw.as_ref()
+                    .map_or((None, Drawing::default()), |d| (Some(d.0), d.1)),
                 pointer,
                 debug,
                 None,
@@ -849,16 +892,53 @@ fn map_overlay(snapshot: &Snapshot, camera: &Camera, player: Option<NationId>) -
     overlay
 }
 
-/// What the road being drawn would take, once it leaves its first cell.
+/// Give an order before a live capture. The next one sees what it did.
+fn give_now(review: &mut Review, live: &mut Live, plan: Plan) -> Result<(), Box<dyn Error>> {
+    let nation = live.player();
+    if let Plan::Road(order) = &plan
+        && let Some(why) = order.answer(review.snapshot()).refused
+    {
+        return Err(format!("--order: {}", governor::rejection_text(why)).into());
+    }
+    let commands = plan.commands(nation, review.snapshot());
+    if commands.is_empty() {
+        return Err("no lot beside a road there".into());
+    }
+    live.set_paused(true);
+    let mut now = |commands: Vec<Command>| -> Result<(), Box<dyn Error>> {
+        for command in commands {
+            live.submit(command)?;
+        }
+        if let Some((snapshot, _)) = live.nudge()? {
+            review.replace_current(snapshot);
+        }
+        Ok(())
+    };
+    now(commands)?;
+    if let Plan::Road(order) = &plan
+        && let Some(last) = order.afterwards(&live.snapshot())
+    {
+        live.submit(last)?;
+        if let Some((snapshot, _)) = live.nudge()? {
+            review.replace_current(snapshot);
+        }
+    }
+    live.set_paused(false);
+    Ok(())
+}
+
+/// What the road being drawn would take, once it has begun.
 fn sketch(review: &Review, pointer: (f32, f32)) -> Option<ui::Sketch> {
-    let (order, plan) = review.planned_road()?;
-    (order.path.length() > 1).then(|| ui::Sketch {
+    let (order, answer) = review.planned_road()?;
+    Some(ui::Sketch {
         at: pointer.into(),
-        metres: order.metres(),
-        bridge: plan.bridge_metres,
-        cost_minor: plan.cost_minor,
-        ticks: plan.ticks,
-        refused: plan.outcome.err(),
+        metres: answer.metres,
+        angle: order.angle,
+        bridge: answer.bridge,
+        cost_minor: answer.cost_minor,
+        homes: answer.homes,
+        jobs: answer.jobs,
+        refused: answer.refused,
     })
 }
 
@@ -928,7 +1008,7 @@ impl PanelData {
         review: &'a Review,
         live: Option<&'a Live>,
         following: bool,
-        tool: Option<Tool>,
+        (tool, drawing): (Option<Tool>, Drawing),
         pointer: (f32, f32),
         debug: ui::DebugStats,
         menu: Option<&'a Menu>,
@@ -945,6 +1025,7 @@ impl PanelData {
                 requests: l.requests(),
                 recent: &l.events()[l.events().len().saturating_sub(8)..],
                 tool,
+                drawing,
                 sketch: sketch(review, pointer),
                 painted: painted(review, pointer),
                 founding: founding(review, l, pointer),
@@ -1087,8 +1168,12 @@ struct App {
     last_draw: Option<Instant>,
     /// Active map tool. A left drag then plans an area instead of panning.
     tool: Option<Tool>,
-    /// The points of a road that is being drawn.
+    /// How roads are drawn, and the points of one that is.
+    drawing: Drawing,
     draft: Draft,
+    /// A ring that was ordered. The roads inside it go once it is there, unless
+    /// that takes longer than until this tick.
+    ring: Option<(Order, u64)>,
     /// Present in the game frame. Without a live session the start screen shows.
     menu: Option<Menu>,
     /// Set by the Quit button; the event loop exits after the frame.
@@ -1143,7 +1228,9 @@ impl App {
             debug: ui::DebugStats::default(),
             last_draw: None,
             tool: None,
+            drawing: Drawing::default(),
             draft: Draft::default(),
+            ring: None,
             menu,
             quit: false,
             held: HashSet::new(),
@@ -1352,6 +1439,7 @@ impl App {
         }
         self.review.replace_current(snapshot);
         self.refresh(true, false);
+        self.clear_ring();
     }
 
     /// The player looks for a place to found a town. Time waits for it.
@@ -1370,7 +1458,7 @@ impl App {
                 .refuse(&Command::FoundTown { nation, at }, reason);
             return;
         }
-        self.submit_plan(|nation| Some(Command::FoundTown { nation, at }));
+        self.submit_plan(vec![Command::FoundTown { nation, at }]);
         if self.founding() {
             return;
         }
@@ -1527,6 +1615,7 @@ impl App {
             debug,
             last_draw,
             tool,
+            drawing,
             cursor,
             menu,
             sky,
@@ -1574,7 +1663,7 @@ impl App {
             review,
             live.as_ref(),
             *follow,
-            *tool,
+            (*tool, *drawing),
             *cursor,
             *debug,
             menu.as_ref(),
@@ -1639,6 +1728,7 @@ impl App {
                     self.take(tool);
                     self.changed(false);
                 }
+                ui::Action::SetDrawing(drawing) => self.draw_as(drawing),
                 ui::Action::ToggleFollow => self.toggle_follow(),
                 ui::Action::ToggleLandValue => self.toggle_land_value(),
                 ui::Action::SetSpeed(speed) => self.set_speed(speed),
@@ -1740,8 +1830,18 @@ impl App {
         match tool {
             Tool::Zone(zone) => Some(zones::along(snapshot, nation, zone, at)),
             Tool::Service(service) => Some(Plan::Site(service, at)),
-            Tool::Road(_) | Tool::RemoveRoad => None,
+            Tool::Road(_) | Tool::Bulldoze => None,
         }
+    }
+
+    /// Draw roads another way. Points for another shape would mean nothing.
+    fn draw_as(&mut self, drawing: Drawing) {
+        if drawing.shape != self.drawing.shape {
+            self.draft.clear();
+        }
+        self.drawing = drawing;
+        self.show_plan();
+        self.changed(false);
     }
 
     /// The pointer is on the map, not on the interface.
@@ -1751,7 +1851,7 @@ impl App {
     }
 
     /// Take up a map tool, or put it away. A road that is being drawn may
-    /// still change its width.
+    /// still change its kind.
     fn take(&mut self, tool: Option<Tool>) {
         let tool = tool.filter(|_| !self.founding());
         let road = |t: Option<Tool>| matches!(t, Some(Tool::Road(_)));
@@ -1762,27 +1862,50 @@ impl App {
         self.show_plan();
     }
 
-    /// Where a road would go through at a window position.
-    fn point(&self, (x, y): (f32, f32)) -> Option<Point> {
-        let [x, _, z] = self.camera.ground_point(x, y)?;
-        Point::new(self.review.roads(), [x, z])
+    /// What lies under a window position for a tool that follows roads, after
+    /// the points of a draft.
+    fn aimed(&self, draft: &Draft, tool: Tool, (x, y): (f32, f32)) -> Option<Aimed> {
+        let ground = self.camera.ground_point(x, y)?;
+        let at = [ground[0], ground[2]];
+        let own = aimed(&self.review, draft, tool, &self.drawing, at);
+        if tool != Tool::Bulldoze {
+            return Some(own);
+        }
+        // The building that is seen there, not the ground behind it.
+        let ray = self.camera.ray(x, y);
+        let (scene, roads) = (self.review.scene(), self.review.roads());
+        let lot = scene::pick(scene, roads, &ray, Some(ground));
+        let over = own.over.filter(|_| lot == own.lot);
+        Some(Aimed { lot, over, ..own })
     }
 
-    /// The pointer, unless the interface lies under it.
-    fn pointer(&self) -> Option<Point> {
-        self.over_map().then(|| self.point(self.cursor)).flatten()
+    /// The tool takes up or changes the roads that it passes.
+    fn sweeps(&self, tool: Tool) -> bool {
+        !is_road(tool, &self.drawing)
+    }
+
+    /// The points so far, with the one where a drag began, and what the pointer
+    /// adds to them unless the interface lies under it.
+    fn drafted(&self, tool: Tool, press: Option<Press>) -> (Draft, Option<Aimed>) {
+        let mut draft = self.draft.clone();
+        if draft.is_empty()
+            && !self.sweeps(tool)
+            && let Some(press) = press.filter(|p| p.dragging)
+            && let Some(start) = self.aimed(&draft, tool, press.start)
+        {
+            draft.click(start.spot, self.drawing.shape);
+        }
+        let pointer = self
+            .over_map()
+            .then(|| self.aimed(&draft, tool, self.cursor));
+        (draft, pointer.flatten())
     }
 
     /// The road from the points so far to the pointer, or along a drag.
     fn order(&self, tool: Tool, press: Option<Press>) -> Option<Order> {
-        let mut draft = self.draft.clone();
-        if draft.is_empty()
-            && let Some(press) = press.filter(|p| p.dragging)
-        {
-            draft.click(self.point(press.start)?);
-        }
+        let (draft, pointer) = self.drafted(tool, press);
         let nation = self.live.as_ref()?.player();
-        draft.order(tool, nation, self.review.roads(), self.pointer())
+        draft.order(tool, nation, self.review.snapshot(), &self.drawing, pointer)
     }
 
     /// Show on the map what the tool in hand would do.
@@ -1818,60 +1941,67 @@ impl App {
     /// The left button came up with a road tool in hand: the end of a drag, or
     /// one more point.
     fn draw_road(&mut self, tool: Tool, press: Press) {
-        let (Some(point), Some(order)) = (self.pointer(), self.order(tool, Some(press))) else {
-            return;
-        };
-        if self.draft.is_empty() && press.dragging {
-            self.give(order);
+        let order = self.order(tool, Some(press));
+        let (mut draft, pointer) = self.drafted(tool, Some(press));
+        if self.sweeps(tool) {
+            self.draft.clear();
+            if let Some(order) = order {
+                self.give(order);
+            }
             return;
         }
-        let before = self.draft.clone();
-        if self.draft.click(point) == Click::Done {
-            self.draft.clear();
-            // Something is in the way: the player may go on from there.
-            if !self.give(order) && before.len() > 1 {
-                self.draft = before;
-            }
+        let (Some(pointer), shape) = (pointer, self.drawing.shape) else {
+            return;
+        };
+        let done = draft.click(pointer.spot, shape) == Click::Done;
+        self.draft = draft;
+        // Something may be in the way: then the player goes on from there.
+        if done
+            && let Some(order) = order.filter(|o| !o.is_start())
+            && self.give(order)
+        {
+            self.draft.finish(&order, pointer.spot, shape);
         }
     }
 
     /// Order the road, unless the simulation would refuse it now. Then say why.
     fn give(&mut self, order: Order) -> bool {
-        let command = order.command();
-        match order.plan(self.review.snapshot()).outcome {
-            Ok(()) => {
-                self.submit_plan(|_| Some(command));
-                true
+        let snapshot = self.review.snapshot();
+        let commands = order.commands(snapshot);
+        let refused = order.answer(snapshot).refused;
+        let until = snapshot.tick().get() + 20;
+        if let Some(reason) = refused {
+            if let Some(command) = commands.first() {
+                self.panel.refuse(command, reason);
             }
-            Err(reason) => {
-                self.panel.refuse(&command, reason);
-                false
+            return false;
+        }
+        self.ring = Some((order, until));
+        self.submit_plan(commands);
+        true
+    }
+
+    /// Take up the roads inside a ring that was just laid.
+    fn clear_ring(&mut self) {
+        let Some((order, until)) = self.ring else {
+            return;
+        };
+        let snapshot = self.review.snapshot();
+        if order.is_laid(snapshot) {
+            self.ring = None;
+            if let Some(command) = order.afterwards(snapshot) {
+                self.submit_plan(vec![command]);
             }
+        } else if snapshot.tick().get() > until {
+            self.ring = None;
         }
     }
 
-    /// Finish the road at its last point.
-    fn finish_road(&mut self) {
-        let Some(tool) = self.tool.filter(|_| self.draft.len() > 1) else {
-            return;
-        };
-        let Some(nation) = self.live.as_ref().map(Live::player) else {
-            return;
-        };
-        let roads = self.review.roads();
-        if let Some(order) = self.draft.order(tool, nation, roads, None)
-            && self.give(order)
-        {
-            self.draft.clear();
+    /// Submit orders on the map. They show at once, even while paused.
+    fn submit_plan(&mut self, commands: Vec<Command>) {
+        for command in commands {
+            self.submit_governor(|_| command);
         }
-    }
-
-    /// Submit an order on the map. It shows at once, even while paused.
-    fn submit_plan(&mut self, make: impl FnOnce(NationId) -> Option<Command>) {
-        let Some(command) = self.live.as_ref().and_then(|l| make(l.player())) else {
-            return;
-        };
-        self.submit_governor(|_| command);
         match self.live.as_mut().map(Live::nudge) {
             Some(Ok(Some((snapshot, first)))) => self.advanced(snapshot, first),
             Some(Err(e)) => eprintln!("client: {e}"),
@@ -1906,7 +2036,11 @@ impl App {
         }
         let last = self.press.map(|p| p.last);
         self.press = self.press.map(|p| p.to(now));
-        if self.tool.is_some() {
+        if let Some(tool) = self.tool {
+            if tool.is_road() && self.sweeps(tool) && self.press.is_some_and(|p| p.dragging) {
+                let under = self.aimed(&self.draft, tool, now);
+                self.draft.sweep(under.and_then(|a| a.over));
+            }
             self.show_plan();
         } else if let (Some(press), Some(last)) = (self.press, last)
             && press.dragging
@@ -1920,6 +2054,12 @@ impl App {
         }
     }
 
+    fn carry_out(&mut self, plan: Plan) {
+        if let Some(nation) = self.live.as_ref().map(Live::player) {
+            self.submit_plan(plan.commands(nation, self.review.snapshot()));
+        }
+    }
+
     /// The left button came up: a tool does its work, or a click selects.
     fn left_up(&mut self) {
         let press = self.press.take();
@@ -1927,7 +2067,7 @@ impl App {
             if tool.is_road() {
                 self.draw_road(tool, press);
             } else if let Some(plan) = self.placed(tool, Some(press)) {
-                self.submit_plan(|nation| plan.command(nation));
+                self.carry_out(plan);
             }
             self.show_plan();
             self.refresh(true, false);
@@ -2024,7 +2164,7 @@ impl App {
                 self.changed(false);
             }
             KeyCode::Enter | KeyCode::NumpadEnter => {
-                self.finish_road();
+                self.draft.clear();
                 self.show_plan();
                 self.changed(false);
             }
@@ -2204,7 +2344,12 @@ impl ApplicationHandler for App {
                     },
                 ..
             } => {
-                if MOVEMENT_KEYS.contains(&code) {
+                let raised = matches!(self.tool, Some(Tool::Road(_)));
+                if raised && matches!(code, KeyCode::PageUp | KeyCode::PageDown) {
+                    let mut drawing = self.drawing;
+                    drawing.raise(code == KeyCode::PageUp);
+                    self.draw_as(drawing);
+                } else if MOVEMENT_KEYS.contains(&code) {
                     self.held.insert(code);
                     self.changed(false);
                 } else if !repeat {
@@ -2221,10 +2366,15 @@ mod tests {
     use super::*;
     use game_core::{
         commands::Rejection,
-        grid::CellUse,
+        curve::Point,
+        grid::{Area, CellUse},
         road::RoadKind::{Avenue, Street},
     };
     use host::Status;
+
+    fn middle(x: u32, z: u32) -> Point {
+        game_core::net::middle(Cell::new(x, z).unwrap())
+    }
 
     /// A term on the grid town without a window, looking at its southern edge.
     fn app() -> App {
@@ -2250,6 +2400,15 @@ mod tests {
 
         fn click(&mut self, x: u32, z: u32) {
             self.hover(x, z);
+            self.press = Some(Press::new(self.cursor));
+            self.left_up();
+        }
+
+        /// Lots lie along their road and not on the squares of the map.
+        fn click_lot(&mut self, cell: Cell) {
+            let [x, z] = self.review.roads().plot(cell).expect("a lot").at;
+            let at = self.camera.project(terrain::point(x, z));
+            self.moved(at);
             self.press = Some(Press::new(self.cursor));
             self.left_up();
         }
@@ -2295,12 +2454,12 @@ mod tests {
         let at = Cell::new(82, 96).unwrap();
         assert_eq!(app.review.plan(), Some(&Plan::Town(nation, at)));
         let shown = |app: &App| {
-            let site = |i: &&scene::Instance| {
-                matches!(i.key, scene::VisualKey::TownSite { fits: true, .. })
-            };
+            let site =
+                |i: &&scene::Instance| matches!(i.key, scene::VisualKey::TownSite { fits: true });
             app.review.scene().instances.iter().filter(site).count()
         };
-        assert_eq!(shown(&app), 25 + 4 * 5, "the square and its streets");
+        assert_eq!(shown(&app), 9, "the square");
+        assert!(!app.review.scene().plan.is_empty(), "and its streets");
         app.click(82, 96);
         assert_eq!(shown(&app), 0);
         assert_eq!(app.statuses(), [Status::Applied]);
@@ -2335,35 +2494,198 @@ mod tests {
         app.press = Some(Press::new(app.cursor));
         app.hover(71, 125);
         app.hover(71, 128);
-        assert!(
-            app.review.planned_road().is_some(),
-            "a drag shows its price"
-        );
+        let (_, answer) = app.review.planned_road().expect("a drag shows its price");
+        assert!(answer.cost_minor > 0 && answer.metres > 100, "{answer:?}");
         app.left_up();
-        assert_eq!(app.use_at(71, 128), CellUse::RoadWorks(Street));
+        assert_eq!(app.use_at(71, 128), CellUse::Road(Street));
         assert!(app.draft.is_empty());
-        // Clicks go on from there, and a right click takes one back.
+        // So are two clicks, and it takes hold of the end that is there.
         app.click(71, 128);
+        app.hover(76, 128);
+        app.click(76, 128);
+        assert_eq!(app.use_at(75, 128), CellUse::Road(Street));
+        assert!(app.draft.is_empty());
+        let net = |app: &App| app.review.snapshot().land_use().net().clone();
+        assert_eq!(net(&app).at_node(middle(71, 128)).len(), 2);
+        // A bend takes a third point, a right click takes one back, and another
+        // kind of road keeps them.
+        app.draw_as(Drawing {
+            shape: Shape::Curve,
+            ..app.drawing
+        });
         app.click(76, 128);
         app.click(60, 140);
         app.orbit = Some(Press::new(app.cursor));
         app.right_up();
-        app.hover(79, 126);
-        let (order, plan) = app.review.planned_road().expect("a road to answer for");
-        assert_eq!(plan.outcome, Ok(()));
-        assert!(order.metres() > 100);
-        // Another width keeps the points.
+        app.click(82, 128);
         app.take(Some(Tool::Road(Avenue)));
-        app.click(79, 126);
-        app.click(79, 126);
-        assert_eq!(app.use_at(79, 126), CellUse::RoadWorks(Avenue));
-        assert_eq!(app.statuses(), [Status::Applied; 2]);
+        app.click(82, 122);
+        assert_eq!(app.use_at(82, 123), CellUse::Road(Avenue));
+        assert_eq!(app.statuses(), [Status::Applied; 3]);
         assert!(app.review.planned_road().is_none());
         // A right click with nothing drawn puts the tool away.
         app.orbit = Some(Press::new(app.cursor));
         app.right_up();
         assert_eq!(app.tool, None);
         assert!(app.review.scene().plan.is_empty());
+    }
+
+    #[test]
+    fn a_chain_of_clicks_bends_on_and_ends_at_another_road() {
+        let mut app = app();
+        app.live.as_mut().unwrap().set_paused(true);
+        app.take(Some(Tool::Road(Street)));
+        app.draw_as(Drawing {
+            shape: Shape::Chain,
+            ..app.drawing
+        });
+        app.click(71, 119);
+        for (x, z) in [(71, 126), (75, 132), (82, 130)] {
+            app.click(x, z);
+            assert!(!app.draft.is_empty(), "it goes on from there");
+        }
+        app.click(82, 119);
+        assert!(app.draft.is_empty(), "it met a street");
+        assert_eq!(app.statuses(), [Status::Applied; 4]);
+        // Each piece goes on the way that the last one went.
+        let snapshot = app.review.snapshot();
+        let net = snapshot.land_use().net();
+        let joints = net.nodes().filter(|(at, own)| {
+            let within = |v: i32, a: u32, b: u32| (a as i32 * 1_600..b as i32 * 1_600).contains(&v);
+            own.len() == 2 && within(at.x, 69, 85) && within(at.z, 121, 140)
+        });
+        let mut seen = 0;
+        for (at, own) in joints {
+            let out = own.iter().map(|&id| {
+                let curve = net.get(id).unwrap().curve;
+                let curve = if curve.a == at {
+                    curve
+                } else {
+                    curve.reversed()
+                };
+                let (x, z) = curve.way(0);
+                let long = (x as f64).hypot(z as f64);
+                [x as f64 / long, z as f64 / long]
+            });
+            let out: Vec<_> = out.collect();
+            let turn = out[0][0] * out[1][0] + out[0][1] * out[1][1];
+            assert!(turn < -0.98, "a kink of {turn} at {at:?}");
+            seen += 1;
+        }
+        assert!(seen >= 3, "{seen}");
+    }
+
+    #[test]
+    fn a_ring_takes_the_place_of_the_roads_in_it() {
+        let mut app = app();
+        app.live.as_mut().unwrap().set_paused(true);
+        app.take(Some(Tool::Road(Street)));
+        for (a, b) in [((71, 119), (71, 140)), ((64, 130), (80, 130))] {
+            app.click(a.0, a.1);
+            app.click(b.0, b.1);
+        }
+        assert_eq!(app.use_at(71, 130), CellUse::Road(Street));
+        app.draw_as(Drawing {
+            shape: Shape::Round,
+            ..app.drawing
+        });
+        app.click(71, 130);
+        app.click(73, 130);
+        assert_eq!(app.statuses(), [Status::Applied; 4], "it clears its middle");
+        assert_eq!(app.use_at(71, 130), CellUse::Unzoned);
+        let snapshot = app.review.snapshot();
+        let net = snapshot.land_use().net();
+        let ring = net.iter().filter(|(_, r)| r.kind == RoadKind::OneWay);
+        assert!(ring.count() >= 4);
+        // Four roads meet it, and one can still drive through.
+        let meets = net.nodes().filter(|(_, own)| {
+            let of = |ring| {
+                let is = |&&id: &&u32| (net.get(id).unwrap().kind == RoadKind::OneWay) == ring;
+                own.iter().filter(is).count()
+            };
+            of(true) == 2 && of(false) == 1
+        });
+        assert_eq!(meets.count(), 4);
+    }
+
+    #[test]
+    fn a_grid_costs_as_much_as_it_says_and_no_more_than_there_is() {
+        let mut app = app();
+        app.live.as_mut().unwrap().set_paused(true);
+        app.take(Some(Tool::Road(RoadKind::Lane)));
+        app.draw_as(Drawing {
+            shape: Shape::Grid,
+            ..app.drawing
+        });
+        app.click(66, 119);
+        app.click(66, 131);
+        app.hover(75, 131);
+        let money = |app: &App| {
+            let live = app.live.as_ref().unwrap();
+            let s = live.snapshot();
+            s.nation(live.player()).unwrap().treasury_minor
+        };
+        let (_, answer) = app.review.planned_road().unwrap();
+        assert_eq!(answer.refused, None);
+        let (before, cost) = (money(&app), answer.cost_minor);
+        app.click(75, 131);
+        let statuses = app.statuses();
+        assert!(statuses.len() >= 4, "{statuses:?}");
+        assert!(statuses.iter().all(|s| *s == Status::Applied));
+        // Rounding each road by itself may add a little.
+        let paid = before - money(&app);
+        assert!(paid.abs_diff(cost) * 50 <= cost, "{paid} for {cost}");
+    }
+
+    #[test]
+    fn the_bulldozer_takes_roads_and_buildings_and_another_kind_replaces_one() {
+        let mut app = app();
+        app.live.as_mut().unwrap().set_paused(true);
+        app.take(Some(Tool::Road(Street)));
+        app.click(71, 119);
+        app.click(71, 130);
+        app.draw_as(Drawing {
+            shape: Shape::Replace,
+            ..app.drawing
+        });
+        app.take(Some(Tool::Road(RoadKind::OneWay)));
+        app.click(71, 125);
+        assert_eq!(app.use_at(71, 125), CellUse::Road(RoadKind::OneWay));
+        let way = |app: &App| {
+            let snapshot = app.review.snapshot();
+            let net = snapshot.land_use().net();
+            net.iter()
+                .find(|r| r.1.kind == RoadKind::OneWay)
+                .unwrap()
+                .1
+                .curve
+                .a
+        };
+        let before = way(&app);
+        app.click(71, 125);
+        assert_ne!(way(&app), before, "the same kind turns it round");
+        app.take(Some(Tool::Bulldoze));
+        app.click(71, 125);
+        assert_eq!(app.use_at(71, 125), CellUse::Unzoned);
+        // A building that is seen there goes, with its lot.
+        let snapshot = app.review.snapshot();
+        let nation = app.live.as_ref().unwrap().player();
+        let roads = app.review.roads();
+        let stands = |&c: &Cell| roads.plot(c).is_some() && snapshot.razed(nation, c).is_some();
+        let near = Area::spanning(Cell::new(20, 60).unwrap(), Cell::new(140, 180).unwrap());
+        let cell = near.cells().find(stands).expect("the town has buildings");
+        app.camera.go_home(focus_point(cell), 60.0);
+        app.camera.settle();
+        let [x, z] = app.review.roads().plot(cell).unwrap().at;
+        app.moved(app.camera.project(terrain::point(x, z)));
+        // A house in front of it may hide it, and goes in its place.
+        let seen = app.aimed(&app.draft, Tool::Bulldoze, app.cursor);
+        let cell = seen.and_then(|a| a.lot).expect("a building");
+        assert!(app.review.snapshot().razed(nation, cell).is_some());
+        app.press = Some(Press::new(app.cursor));
+        app.left_up();
+        assert_eq!(app.review.snapshot().razed(nation, cell), None);
+        assert!(app.statuses().iter().all(|s| *s == Status::Applied));
     }
 
     #[test]
@@ -2392,15 +2714,16 @@ mod tests {
         assert_eq!(own, [false, false, true, true, true, true, false, false]);
         assert_ne!(app.use_at(75, 121), CellUse::Offices, "no road beside it");
         // A click goes on along the road from there, but not over them.
+        let lot = |x| Cell::new(x, 120).unwrap();
         app.take(Some(Tool::Zone(Zone::Industrial)));
-        app.click(78, 120);
+        app.click_lot(lot(78));
         assert_eq!(app.use_at(79, 120), CellUse::Industrial);
         assert!(zoned(&app, 77));
         // The same again changes nothing and asks for nothing.
-        app.click(78, 120);
+        app.click_lot(lot(78));
         assert_eq!(app.statuses().len(), 2);
         app.take(Some(Tool::Zone(Zone::Unzoned)));
-        app.click(77, 120);
+        app.click_lot(lot(77));
         assert_eq!(app.use_at(74, 120), CellUse::Unzoned);
     }
 
@@ -2421,22 +2744,25 @@ mod tests {
     #[test]
     fn a_road_that_cannot_be_is_not_ordered_and_can_be_mended() {
         let mut app = app();
+        app.live.as_mut().unwrap().set_paused(true);
         app.take(Some(Tool::Road(Street)));
-        app.click(71, 130);
-        app.click(75, 130);
-        app.click(75, 130);
+        app.draw_as(Drawing {
+            shape: Shape::Curve,
+            ..app.drawing
+        });
+        app.click(71, 119);
+        app.click(71, 128);
+        // Back on itself: no car takes such a bend.
+        app.click(72, 119);
         assert_eq!(app.statuses(), []);
-        assert_eq!(app.draft.len(), 2, "the points stay");
-        let (_, plan) = app.review.planned_road().unwrap();
-        assert_eq!(plan.outcome, Err(Rejection::NotConnected));
+        assert!(!app.draft.is_empty(), "the points stay");
+        let (_, answer) = app.review.planned_road().unwrap();
+        assert_eq!(answer.refused, Some(Rejection::TooSharp));
+        app.click(78, 129);
+        assert_eq!(app.statuses(), [Status::Applied]);
+        assert!(app.draft.is_empty());
+        app.click(71, 119);
         app.key(KeyCode::Escape);
         assert!(app.draft.is_empty() && app.tool.is_some());
-        // Enter builds it once it can be.
-        app.click(71, 119);
-        app.click(71, 124);
-        app.click(75, 126);
-        app.key(KeyCode::Enter);
-        assert_eq!(app.statuses().len(), 1);
-        assert!(app.draft.is_empty());
     }
 }

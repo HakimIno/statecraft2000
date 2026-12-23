@@ -1,179 +1,291 @@
-//! Roads of any course: how wide they are, and the cells that one passes.
-use crate::grid::Cell;
+//! Kinds of road, and the course that an order for one describes.
+use crate::{
+    curve::{Curve, Point},
+    grid::{CELL_METRES, WORLD_METRES},
+};
 use serde::{Deserialize, Serialize};
 
-/// How wide a road is. A wider one is greater.
-#[derive(
-    Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
-)]
+/// What a road is for, and so what runs on it and stands beside it.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub enum RoadKind {
+    /// For people on foot, through parks and between houses.
+    Path,
+    /// Gravel, between places.
+    Track,
     /// Hardly room for two cars to pass.
     Lane,
     /// Two lanes.
     #[default]
     Street,
+    /// Two lanes that run the same way.
+    OneWay,
+    /// Two lanes, cycle lanes and rows of trees.
+    Green,
+    /// A shopping street without cars.
+    Market,
     /// Four lanes.
+    Avenue,
+    /// Three lanes that run the same way.
+    OneWayAvenue,
+    /// Four lanes, the outer two for buses.
+    BusAvenue,
+    /// Four lanes with trees between them.
+    ParkAvenue,
+    /// Six lanes.
+    Boulevard,
+    /// Four fast lanes with a barrier between them. No house stands on it.
+    Expressway,
+    /// Two fast lanes that run the same way.
+    Carriageway,
+    /// One lane on or off a fast road.
+    Ramp,
+}
+
+/// Which of a scenario's three prices a kind of road goes by.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Tier {
+    Lane,
+    Street,
     Avenue,
 }
 
+/// The measures of a kind of road. Lengths are centimetres.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Spec {
+    /// From the middle to the edge of the tar.
+    pub tar: i64,
+    /// The sidewalk or shoulder beyond it.
+    pub border: i64,
+    /// Lanes that run along the road, and those that run against it.
+    pub lanes: [u8; 2],
+    /// Half of what lies between the two ways.
+    pub median: i64,
+    /// Houses, shops and works may stand along it.
+    pub lots: bool,
+    /// The tightest bend, as a radius.
+    pub radius: i64,
+    pub tier: Tier,
+    /// Its price and its upkeep, as a percentage of the tier's.
+    pub percent: u64,
+}
+
 impl RoadKind {
-    /// Narrowest first.
-    pub const ALL: [Self; 3] = [Self::Lane, Self::Street, Self::Avenue];
-}
+    /// As the player finds them, the small ones first.
+    pub const ALL: [Self; 15] = [
+        Self::Path,
+        Self::Track,
+        Self::Lane,
+        Self::Street,
+        Self::OneWay,
+        Self::Green,
+        Self::Market,
+        Self::Avenue,
+        Self::OneWayAvenue,
+        Self::BusAvenue,
+        Self::ParkAvenue,
+        Self::Boulevard,
+        Self::Expressway,
+        Self::Carriageway,
+        Self::Ramp,
+    ];
 
-/// Cells from `a` to `b`, each sharing a side with the last. Steps along the
-/// two axes are spread evenly, so a slanting line is an even staircase.
-pub fn line(a: [u32; 2], b: [u32; 2]) -> impl Iterator<Item = (u32, u32)> {
-    let [dx, dz] = [0, 1].map(|k| u64::from(a[k].abs_diff(b[k])));
-    let step = move |k: usize, i: u64| {
-        let i = i as u32;
-        if b[k] >= a[k] { a[k] + i } else { a[k] - i }
-    };
-    let mut at = Some((0, 0));
-    std::iter::from_fn(move || {
-        let (ix, iz) = at?;
-        at = if (ix, iz) == (dx, dz) {
-            None
-        } else if iz == dz || (ix < dx && (2 * ix + 1) * dz < (2 * iz + 1) * dx) {
-            Some((ix + 1, iz))
-        } else {
-            Some((ix, iz + 1))
+    pub const fn spec(self) -> Spec {
+        use Tier::{Avenue, Lane, Street};
+        let (tar, border, lanes, median, lots, radius, tier, percent) = match self {
+            Self::Path => (150, 40, [0, 0], 0, false, 300, Lane, 50),
+            Self::Track => (260, 75, [1, 1], 0, true, 800, Lane, 60),
+            Self::Lane => (260, 100, [1, 1], 0, true, 700, Lane, 100),
+            Self::Street => (390, 170, [1, 1], 0, true, 900, Street, 100),
+            Self::OneWay => (360, 170, [2, 0], 0, true, 900, Street, 90),
+            Self::Green => (520, 280, [1, 1], 0, true, 1200, Street, 160),
+            Self::Market => (430, 130, [0, 0], 0, true, 900, Street, 140),
+            Self::Avenue => (660, 190, [2, 2], 0, true, 1400, Avenue, 100),
+            Self::OneWayAvenue => (520, 190, [3, 0], 0, true, 1300, Avenue, 85),
+            Self::BusAvenue => (700, 190, [2, 2], 0, true, 1500, Avenue, 120),
+            Self::ParkAvenue => (890, 190, [2, 2], 230, true, 1700, Avenue, 150),
+            Self::Boulevard => (1060, 220, [3, 3], 60, true, 2000, Avenue, 190),
+            Self::Expressway => (920, 90, [2, 2], 60, false, 4500, Avenue, 220),
+            Self::Carriageway => (480, 90, [2, 0], 0, false, 4500, Avenue, 120),
+            Self::Ramp => (260, 80, [1, 0], 0, false, 2000, Street, 130),
         };
-        Some((step(0, ix), step(1, iz)))
-    })
+        Spec {
+            tar,
+            border,
+            lanes,
+            median,
+            lots,
+            radius,
+            tier,
+            percent,
+        }
+    }
+
+    /// Traffic runs only from its start to its end.
+    pub const fn is_one_way(self) -> bool {
+        let [along, against] = self.spec().lanes;
+        along > 0 && against == 0
+    }
+
+    pub const fn carries_cars(self) -> bool {
+        self.spec().lanes[0] > 0
+    }
+
+    /// From the middle line to the outer edge.
+    pub const fn half(self) -> i64 {
+        let spec = self.spec();
+        spec.tar + spec.border
+    }
+
+    /// From the middle line to the middle of the lots beside it.
+    pub const fn front(self) -> i64 {
+        let (cell, own) = (CELL_METRES as i64 * 100, self.half() + 770);
+        if own > cell { own } else { cell }
+    }
 }
 
-/// The course of a road: cells from one end to the other, each sharing a side
-/// with the last. It may turn anywhere and cross itself. Four steps fill a byte,
-/// so an order stays small and can be copied.
-#[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+/// The most metres that a road rises over the ground.
+pub const HIGHEST: u8 = 30;
+/// Metres that must stay free above a road for another to pass over it.
+pub const HEADROOM: u8 = 6;
+
+/// The course of a new road: curves from one point to the next, and how many
+/// metres it lies above the ground at its two ends. It rises evenly between
+/// them. Its size is fixed, so that an order can be copied.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Written", into = "Written")]
-pub struct RoadPath {
-    start: Cell,
-    steps: u8,
-    ways: [u8; RoadPath::LONGEST / 4],
+pub struct Course {
+    start: Point,
+    legs: [Leg; Course::MOST],
+    count: u8,
+    pub rise: [u8; 2],
 }
 
-/// How a path is stored and sent: where it starts, then a letter for each step
-/// toward the north, east, south or west.
+/// Where a curve bends to, and where it ends.
+pub type Leg = [Point; 2];
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Written {
-    start: Cell,
-    way: String,
+    start: Point,
+    legs: Vec<Leg>,
+    #[serde(default, skip_serializing_if = "is_level")]
+    rise: [u8; 2],
 }
 
-const LETTERS: [u8; 4] = *b"NESW";
-
-/// The cell beside another. `None` past the edge of the map.
-fn beside(cell: Cell, way: u8) -> Option<Cell> {
-    let (x, z) = cell.coordinates();
-    match way {
-        0 => Cell::new(x, z.checked_sub(1)?),
-        1 => Cell::new(x + 1, z),
-        2 => Cell::new(x, z + 1),
-        _ => Cell::new(x.checked_sub(1)?, z),
-    }
+fn is_level(rise: &[u8; 2]) -> bool {
+    *rise == [0, 0]
 }
 
-impl RoadPath {
-    /// Cells in the longest path. It crosses about four km.
-    pub const LONGEST: usize = 256;
+impl Course {
+    /// Enough for a round place where roads meet.
+    pub const MOST: usize = 8;
 
-    /// A path of one cell.
-    pub fn at(start: Cell) -> Self {
-        Self {
+    /// `None` without legs, with too many of them, off the map or too high.
+    pub fn new(start: Point, legs: &[Leg], rise: [u8; 2]) -> Option<Self> {
+        let side = WORLD_METRES as i32 * 100;
+        let on = |p: Point| (0..side).contains(&p.x) && (0..side).contains(&p.z);
+        let all = std::iter::once(&start).chain(legs.iter().flatten());
+        if legs.is_empty() || legs.len() > Self::MOST || !all.copied().all(on) {
+            return None;
+        }
+        if rise.iter().any(|&r| r > HIGHEST) {
+            return None;
+        }
+        let mut own = [[Point::default(); 2]; Self::MOST];
+        own[..legs.len()].copy_from_slice(legs);
+        Some(Self {
             start,
-            steps: 0,
-            ways: [0; Self::LONGEST / 4],
-        }
+            legs: own,
+            count: legs.len() as u8,
+            rise,
+        })
     }
 
-    /// `None` without cells, with too many of them, or where two that follow
-    /// each other share no side. A cell given twice in a row counts once.
-    pub fn through(cells: impl IntoIterator<Item = Cell>) -> Option<Self> {
-        let mut cells = cells.into_iter();
-        let mut last = cells.next()?;
-        let mut path = Self::at(last);
-        for cell in cells {
-            if cell == last {
-                continue;
-            }
-            let way = (0..4).find(|&w| beside(last, w) == Some(cell))?;
-            path.step(way)?;
-            last = cell;
-        }
-        Some(path)
+    pub fn straight(a: Point, b: Point) -> Option<Self> {
+        Self::new(a, &[[a.middle(b), b]], [0, 0])
     }
 
-    /// Straight from one cell to another, whatever the angle.
-    pub fn straight(a: Cell, b: Cell) -> Option<Self> {
-        let [a, b] = [a, b].map(<[u32; 2]>::from);
-        Self::through(line(a, b).filter_map(|(x, z)| Cell::new(x, z)))
+    pub fn of(curves: &[Curve], rise: [u8; 2]) -> Option<Self> {
+        let legs: Vec<Leg> = curves.iter().map(|c| [c.b, c.c]).collect();
+        Self::new(curves.first()?.a, &legs, rise)
     }
 
-    fn step(&mut self, way: u8) -> Option<()> {
-        let i = usize::from(self.steps);
-        self.steps = self.steps.checked_add(1)?;
-        self.ways[i / 4] |= way << (i % 4 * 2);
-        Some(())
+    pub fn curves(&self) -> impl Iterator<Item = Curve> + '_ {
+        let mut a = self.start;
+        self.legs[..usize::from(self.count)].iter().map(move |leg| {
+            let [b, c] = *leg;
+            let own = Curve { a, b, c };
+            a = c;
+            own
+        })
     }
 
-    fn ways(&self) -> impl Iterator<Item = u8> + '_ {
-        (0..usize::from(self.steps)).map(|i| self.ways[i / 4] >> (i % 4 * 2) & 3)
-    }
-
-    /// From one end to the other. A cell that the path crosses twice comes twice.
-    pub fn cells(&self) -> impl Iterator<Item = Cell> + '_ {
-        let mut at = self.start;
-        std::iter::once(at).chain(self.ways().map(move |way| {
-            at = beside(at, way).expect("a path stays on the map");
-            at
-        }))
-    }
-
-    pub fn ends(&self) -> [Cell; 2] {
-        [
-            self.start,
-            self.cells().last().expect("a path has a first cell"),
-        ]
-    }
-
-    /// Cells along the path.
-    pub fn length(&self) -> u32 {
-        u32::from(self.steps) + 1
+    pub fn ends(&self) -> [Point; 2] {
+        [self.start, self.legs[usize::from(self.count) - 1][1]]
     }
 }
 
-impl std::fmt::Debug for RoadPath {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Written { start, way } = (*self).into();
-        write!(f, "RoadPath({:?} {way})", start.coordinates())
-    }
-}
-
-impl From<RoadPath> for Written {
-    fn from(path: RoadPath) -> Self {
-        let letters = path.ways().map(|way| LETTERS[usize::from(way)] as char);
+impl From<Course> for Written {
+    fn from(course: Course) -> Self {
         Self {
-            start: path.start,
-            way: letters.collect(),
+            start: course.start,
+            legs: course.legs[..usize::from(course.count)].to_vec(),
+            rise: course.rise,
         }
     }
 }
 
-impl TryFrom<Written> for RoadPath {
+impl TryFrom<Written> for Course {
     type Error = &'static str;
-    fn try_from(Written { start, way }: Written) -> Result<Self, Self::Error> {
-        let mut path = Self::at(start);
-        let mut at = start;
-        for letter in way.bytes() {
-            let way = LETTERS.iter().position(|&l| l == letter);
-            let way = way.ok_or("a path steps N, E, S or W")? as u8;
-            at = beside(at, way).ok_or("a path leaves the map")?;
-            path.step(way).ok_or("a path is too long")?;
+    fn try_from(from: Written) -> Result<Self, Self::Error> {
+        Self::new(from.start, &from.legs, from.rise).ok_or("not a course of a road")
+    }
+}
+
+/// Roads that one order changes or takes up, by their numbers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<u32>", into = "Vec<u32>")]
+pub struct Picked {
+    ids: [u32; Picked::MOST],
+    count: u8,
+}
+
+impl Picked {
+    pub const MOST: usize = 24;
+
+    /// `None` without roads, or with too many of them. One given twice counts
+    /// once.
+    pub fn of(ids: impl IntoIterator<Item = u32>) -> Option<Self> {
+        let mut all: Vec<u32> = ids.into_iter().collect();
+        all.sort_unstable();
+        all.dedup();
+        if all.is_empty() || all.len() > Self::MOST {
+            return None;
         }
-        Ok(path)
+        let mut own = [0; Self::MOST];
+        own[..all.len()].copy_from_slice(&all);
+        Some(Self {
+            ids: own,
+            count: all.len() as u8,
+        })
+    }
+
+    /// In ascending order.
+    pub fn ids(&self) -> &[u32] {
+        &self.ids[..usize::from(self.count)]
+    }
+}
+
+impl From<Picked> for Vec<u32> {
+    fn from(picked: Picked) -> Self {
+        picked.ids().to_vec()
+    }
+}
+
+impl TryFrom<Vec<u32>> for Picked {
+    type Error = &'static str;
+    fn try_from(ids: Vec<u32>) -> Result<Self, Self::Error> {
+        Self::of(ids).ok_or("an order names some roads, but not too many")
     }
 }
 
@@ -181,80 +293,44 @@ impl TryFrom<Written> for RoadPath {
 mod tests {
     use super::*;
 
-    fn c(x: u32, z: u32) -> Cell {
-        Cell::new(x, z).unwrap()
+    #[test]
+    fn a_course_keeps_its_curves_and_stays_on_the_map() {
+        let p = Point::new;
+        let legs = [[p(200, 100), p(300, 300)], [p(400, 500), p(300, 700)]];
+        let course = Course::new(p(100, 100), &legs, [0, 8]).unwrap();
+        let curves: Vec<Curve> = course.curves().collect();
+        assert_eq!(curves[1].a, curves[0].c);
+        assert_eq!(course.ends(), [p(100, 100), p(300, 700)]);
+        assert_eq!(Course::of(&curves, [0, 8]), Some(course));
+        assert!(Course::new(p(0, 0), &[], [0, 0]).is_none());
+        assert!(Course::new(p(0, 0), &[legs[0]; 9], [0, 0]).is_none());
+        assert!(Course::new(p(-1, 0), &legs, [0, 0]).is_none());
+        assert!(Course::new(p(0, 0), &[[p(0, 0), p(1_600_000, 0)]], [0, 0]).is_none());
+        assert!(Course::new(p(0, 0), &legs, [0, HIGHEST + 1]).is_none());
     }
 
     #[test]
-    fn a_slanting_leg_is_an_even_staircase_from_corner_to_corner() {
-        let cells: Vec<_> = line([10, 10], [14, 12]).collect();
-        assert_eq!(cells.first(), Some(&(10, 10)));
-        assert_eq!(cells.last(), Some(&(14, 12)));
-        assert_eq!(cells.len(), 7);
-        for (a, b) in [([10, 10], [14, 12]), ([30, 5], [3, 40]), ([7, 7], [7, 2])] {
-            let cells: Vec<_> = line(a, b).collect();
-            let steps = a[0].abs_diff(b[0]) + a[1].abs_diff(b[1]);
-            assert_eq!(cells.len() as u32, steps + 1);
-            for w in cells.windows(2) {
-                assert_eq!(w[0].0.abs_diff(w[1].0) + w[0].1.abs_diff(w[1].1), 1);
-            }
-            // No cell strays a whole cell from the drawn line.
-            let [dx, dz] = [0, 1].map(|k| f64::from(b[k]) - f64::from(a[k]));
-            for (x, z) in cells {
-                let (px, pz) = (
-                    f64::from(x) - f64::from(a[0]),
-                    f64::from(z) - f64::from(a[1]),
-                );
-                assert!((px * dz - pz * dx).abs() / dx.hypot(dz) < 1.0, "({x}, {z})");
-            }
+    fn an_order_names_each_road_once() {
+        assert_eq!(Picked::of([7, 3, 7]).unwrap().ids(), [3, 7]);
+        assert!(Picked::of([]).is_none());
+        assert!(Picked::of(0..25).is_none());
+    }
+
+    #[test]
+    fn every_kind_has_room_for_its_lanes_and_its_lots() {
+        for kind in RoadKind::ALL {
+            let s = kind.spec();
+            let [along, against] = s.lanes.map(i64::from);
+            // A lane is 2.4 m wide or more.
+            let ways = if against > 0 {
+                s.tar - s.median
+            } else {
+                2 * s.tar
+            };
+            assert!(ways >= along.max(against) * 240, "{kind:?}");
+            assert!(s.radius >= s.tar && s.percent > 0, "{kind:?}");
+            assert!(kind.front() >= kind.half() + 750, "{kind:?}");
+            assert_eq!(kind.is_one_way(), along > 0 && against == 0);
         }
-        assert_eq!(line([4, 4], [4, 4]).count(), 1);
-    }
-
-    #[test]
-    fn a_path_keeps_every_cell_of_a_bent_and_crossing_course() {
-        let course = [
-            (5, 5),
-            (6, 5),
-            (6, 5),
-            (6, 6),
-            (5, 6),
-            (5, 5),
-            (5, 4),
-            (4, 4),
-        ];
-        let path = RoadPath::through(course.map(|(x, z)| c(x, z))).unwrap();
-        let cells: Vec<_> = path.cells().map(Cell::coordinates).collect();
-        assert_eq!(
-            cells,
-            [(5, 5), (6, 5), (6, 6), (5, 6), (5, 5), (5, 4), (4, 4)]
-        );
-        assert_eq!(path.length(), 7);
-        assert_eq!(path.ends(), [c(5, 5), c(4, 4)]);
-        assert!(RoadPath::through([c(1, 1), c(2, 2)]).is_none(), "a gap");
-        assert!(RoadPath::through([]).is_none());
-        let long = |n| RoadPath::through((0..n).map(|x| c(x, 9)));
-        assert_eq!(long(256).unwrap().ends(), [c(0, 9), c(255, 9)]);
-        assert!(long(257).is_none());
-        let slant = RoadPath::straight(c(3, 9), c(9, 3)).unwrap();
-        assert_eq!((slant.length(), slant.ends()), (13, [c(3, 9), c(9, 3)]));
-    }
-
-    #[test]
-    fn a_path_from_outside_stays_on_the_map_and_within_its_length() {
-        let read = |start, way: &str| {
-            RoadPath::try_from(Written {
-                start,
-                way: way.into(),
-            })
-        };
-        let path = read(c(5, 5), "ESWNNW").unwrap();
-        assert_eq!(path.ends(), [c(5, 5), c(4, 4)]);
-        assert_eq!(Written::from(path).way, "ESWNNW");
-        assert!(read(c(0, 5), "W").is_err());
-        assert!(read(c(999, 999), "S").is_err());
-        assert!(read(c(5, 5), "EX").is_err());
-        assert!(read(c(5, 5), &"E".repeat(255)).is_ok());
-        assert!(read(c(5, 5), &"E".repeat(256)).is_err());
     }
 }

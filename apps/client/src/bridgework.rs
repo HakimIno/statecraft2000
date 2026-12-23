@@ -1,18 +1,12 @@
-//! What stands below and beside the road of a bridge: its slab, piers, rails,
-//! lamps and, over wide water, two arches that carry it. Presentation only.
+//! What stands below and beside a road that hangs: its slab, piers, rails, lamps
+//! and, over wide water, two arches that carry it. Presentation only.
 use crate::{
     city::street_light,
-    roads::{Bridge, Setting, V2},
+    roads::{Bridge, End, FOOT, V2, nearest},
     scene::{Detail, Instance, Layer, VisualKey as K},
     terrain,
 };
 
-/// Metres between two piers, at most.
-const BAY: f32 = 30.0;
-/// Metres of water from which arches carry the road.
-const ARCHED: f32 = 90.0;
-/// The arches stand on piers this share of the way from both shores.
-const FOOT: f32 = 0.2;
 /// Metres between two rail posts, two joints of an arch and two lamps.
 const POSTS: f32 = 2.0;
 const JOINTS: f32 = 5.4;
@@ -22,11 +16,13 @@ const DEEP: f32 = 5.0;
 /// Half of the slab, and of the beam under it.
 const SLAB: f32 = 0.27;
 const BEAM: f32 = 0.42;
+/// Metres up to which a raised road stands on a wall and not on piers.
+const WALLED: f32 = 3.2;
 /// Metres above an arched road that stay free for lorries.
 const HEADROOM: f32 = 6.5;
 
 /// Concrete or steel that climbs so many metres for each one along.
-fn part(steel: bool, slope: f32) -> K {
+pub fn part(steel: bool, slope: f32) -> K {
     let slope = (slope * K::SLOPE).round() as i16;
     K::Bridge { steel, slope }
 }
@@ -66,24 +62,42 @@ impl<F: Fn(V2) -> bool> Yard<'_, F> {
         self.put(center, half, turn, part(steel, 0.0));
     }
 
-    /// Slab, beam and rails, which follow the road.
-    fn deck(&mut self, near: bool, works: bool) {
-        let half = self.bridge.half();
-        let edge = half + 0.02;
+    /// Other roads meet it here, so it has no rail.
+    fn is_open(&self, along: f32, aside: f32) -> bool {
+        let (at, ..) = self.spot(along, aside);
+        let mut mouths = self.bridge.mouths.iter();
+        mouths.any(|&([a, b], half)| {
+            let foot = nearest(at, a, b).0;
+            (foot[0] - at[0]).hypot(foot[1] - at[1]) < half - 0.05
+        })
+    }
+
+    /// Slab, beam and rails, which follow the road. A road that hardly leaves
+    /// the ground stands on a wall.
+    fn deck(&mut self, near: bool) {
         for i in 0..self.bridge.line.len() - 1 {
+            let (a, b) = (self.bridge.line[i], self.bridge.line[i + 1]);
+            let (half, middle) = (a.half.max(b.half), (a.along + b.along) * 0.5);
+            let edge = half + 0.02;
+            let open = [-edge, edge].map(|side| self.is_open(middle, side));
             let ([x, y, z], reach, turn, slope) = self.bridge.piece(i);
             let (s, c) = turn.sin_cos();
+            let raised = self.bridge.raised;
             let mut bar = |aside: f32, up: f32, wide: f32, deep: f32, steel: bool| {
                 let center = [x + aside * c, y + up, z - aside * s];
                 self.put(center, [wide, deep, reach], turn, part(steel, slope));
             };
             bar(0.0, -SLAB, half + 0.12, SLAB, false);
-            bar(0.0, -2.0 * SLAB - BEAM, half * 0.62, BEAM, false);
-            for side in [-edge, edge] {
+            let above = y - terrain::height(x, z);
+            if raised && above < WALLED {
+                let deep = (above + 0.6) * 0.5;
+                bar(0.0, -SLAB - deep, half - 0.05, deep, false);
+            } else {
+                bar(0.0, -2.0 * SLAB - BEAM, half * 0.62, BEAM, false);
+            }
+            for (side, _) in [-edge, edge].into_iter().zip(open).filter(|(_, o)| !o) {
                 bar(side, 1.12, 0.055, 0.05, true);
-                if !works {
-                    bar(side, 0.2, 0.13, 0.2, false);
-                }
+                bar(side, 0.2, 0.13, 0.2, false);
                 if near {
                     bar(side, 0.76, 0.025, 0.025, true);
                 }
@@ -93,28 +107,29 @@ impl<F: Fn(V2) -> bool> Yard<'_, F> {
 
     fn posts(&mut self) {
         let long = self.bridge.length();
-        let edge = self.bridge.half() + 0.02;
         let count = (long / POSTS).round().max(1.0);
         for i in 0..=count as u32 {
             let along = long * i as f32 / count;
+            let edge = self.bridge.place(along).0.half + 0.02;
             for side in [-edge, edge] {
+                if self.is_open(along, side) {
+                    continue;
+                }
                 let y = self.spot(along, side).1;
                 self.upright(along, side, [y, y + 1.12], [0.04, 0.04], true);
             }
         }
     }
 
-    /// Piers in the water and a block on each shore.
-    fn piers(&mut self, arched: bool) {
-        let (long, half) = (self.bridge.length(), self.bridge.half());
-        let piers: Vec<f32> = if arched {
-            vec![long * FOOT, long * (1.0 - FOOT)]
-        } else {
-            let bays = (long / BAY).ceil().max(1.0) as u32;
-            (1..bays).map(|k| long * k as f32 / bays as f32).collect()
-        };
-        for along in piers {
+    /// Piers below it and a block on each shore.
+    fn piers(&mut self) {
+        let long = self.bridge.length();
+        for &along in &self.bridge.piers {
             let (at, y, _) = self.spot(along, 0.0);
+            let half = self.bridge.place(along).0.half;
+            if self.bridge.raised && y - terrain::height(at[0], at[1]) < WALLED {
+                continue;
+            }
             let top = y - 2.0 * SLAB;
             let foot = terrain::height(at[0], at[1]) - DEEP;
             self.upright(
@@ -129,7 +144,11 @@ impl<F: Fn(V2) -> bool> Yard<'_, F> {
                 self.upright(along, side, [foot, top - 1.5], size, false);
             }
         }
-        for along in [0.7, long - 0.7] {
+        for (along, end) in [0.7, long - 0.7].into_iter().zip(self.bridge.ends) {
+            if end != End::Shore || self.bridge.raised {
+                continue;
+            }
+            let half = self.bridge.place(along).0.half;
             let (at, y, _) = self.spot(along, 0.0);
             let foot = terrain::height(at[0], at[1]) - DEEP;
             self.upright(along, 0.0, [foot, y - SLAB], [half + 0.4, 1.1], false);
@@ -188,7 +207,11 @@ impl<F: Fn(V2) -> bool> Yard<'_, F> {
         for i in 0..count as u32 {
             let side = if i % 2 == 0 { 1.0 } else { -1.0 };
             let along = long * (i as f32 + 0.5) / count;
-            let (at, y, turn) = self.spot(along, side * (self.bridge.half() - 0.3));
+            let aside = side * (self.bridge.place(along).0.half - 0.3);
+            let (at, y, turn) = self.spot(along, aside);
+            if self.is_open(along, aside) {
+                continue;
+            }
             if (self.here)(at) {
                 let turn = turn - side * std::f32::consts::FRAC_PI_2;
                 street_light(self.out, [at[0], y, at[1]], turn);
@@ -200,18 +223,14 @@ impl<F: Fn(V2) -> bool> Yard<'_, F> {
 /// Everything of a bridge that lies `here`.
 pub fn build(out: &mut Vec<Instance>, bridge: &Bridge, detail: Detail, here: impl Fn(V2) -> bool) {
     let near = detail == Detail::Near;
-    let works = bridge.class.setting == Setting::Works;
-    let arched = bridge.length() >= ARCHED;
     let mut yard = Yard { out, bridge, here };
-    yard.deck(near, works);
-    yard.piers(arched);
-    if near {
-        yard.posts();
-    }
-    if arched && !works {
+    yard.deck(near);
+    yard.piers();
+    if bridge.is_arched() {
         yard.arches();
     }
-    if near && !works {
+    if near {
+        yard.posts();
         yard.lamps();
     }
 }

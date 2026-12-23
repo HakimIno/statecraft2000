@@ -2,6 +2,7 @@
 //! atlas rasterises them at the size they are drawn, so they stay sharp.
 use super::pages::Page;
 use crate::{
+    drafting::Shape,
     sky::{Hold, Weather},
     tools::{Section, Tool},
 };
@@ -11,7 +12,15 @@ use game_core::commands::{Service, Zone};
 pub enum Icon {
     Select,
     Road,
-    RemoveRoad,
+    Bulldozer,
+    Straight,
+    Curve,
+    Chain,
+    Grid,
+    Round,
+    Replace,
+    Raise,
+    Snap,
     Homes,
     Shops,
     Industry,
@@ -50,10 +59,18 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 37] = [
+    pub const ALL: [Icon; 45] = [
         Icon::Select,
         Icon::Road,
-        Icon::RemoveRoad,
+        Icon::Bulldozer,
+        Icon::Straight,
+        Icon::Curve,
+        Icon::Chain,
+        Icon::Grid,
+        Icon::Round,
+        Icon::Replace,
+        Icon::Raise,
+        Icon::Snap,
         Icon::Homes,
         Icon::Shops,
         Icon::Industry,
@@ -97,10 +114,38 @@ impl Icon {
                 "M9 3 H15 L20.5 21 H3.5 Z M11.5 5 H12.5 L12.7 8 H11.3 Z \
                  M11.1 10.5 H12.9 L13.2 14 H10.8 Z M10.6 16.5 H13.4 L13.7 20 H10.3 Z"
             }
-            Icon::RemoveRoad => {
-                "M8 3 H12 L10.6 21 H2.5 Z M13.4 3 H15 L16.4 9.4 H12.9 Z \
-                 M13.6 12.6 L15 11.2 L17.6 13.8 L20.2 11.2 L21.6 12.6 L19 15.2 L21.6 17.8 \
-                 L20.2 19.2 L17.6 16.6 L15 19.2 L13.6 17.8 L16.2 15.2 Z"
+            Icon::Bulldozer => {
+                "M2 9 H4.6 V20.5 H2 Z M5.6 12.5 H9 V5 H16 L18 11.5 H22 V16 H5.6 Z \
+                 M11 7 V11.5 H15.9 L14.5 7 Z \
+                 M8.5 17.2 H19.8 A2.1 2.1 0 0 1 19.8 21.4 H8.5 A2.1 2.1 0 0 1 8.5 17.2 Z"
+            }
+            Icon::Straight => {
+                "M7 14.8 L14.8 7 L17 9.2 L9.2 17 Z \
+                 M2.5 18.5 A3 3 0 1 1 8.5 18.5 A3 3 0 1 1 2.5 18.5 Z \
+                 M15.5 5.5 A3 3 0 1 1 21.5 5.5 A3 3 0 1 1 15.5 5.5 Z"
+            }
+            Icon::Curve => {
+                "M4 15 A11 11 0 0 1 15 4 V7.2 A7.8 7.8 0 0 0 7.2 15 Z \
+                 M2.6 18.5 A3 3 0 1 1 8.6 18.5 A3 3 0 1 1 2.6 18.5 Z \
+                 M15.5 5.6 A3 3 0 1 1 21.5 5.6 A3 3 0 1 1 15.5 5.6 Z"
+            }
+            Icon::Chain => {
+                "M3 21 V17.8 H6 A4.4 4.4 0 0 0 10.4 13.4 V10.6 A7.6 7.6 0 0 1 18 3 H21 V6.2 H18 \
+                 A4.4 4.4 0 0 0 13.6 10.6 V13.4 A7.6 7.6 0 0 1 6 21 Z"
+            }
+            Icon::Grid => {
+                "M3 3 H21 V21 H3 Z M5.8 5.8 V10.6 H10.6 V5.8 Z M13.4 5.8 V10.6 H18.2 V5.8 Z \
+                 M5.8 13.4 V18.2 H10.6 V13.4 Z M13.4 13.4 V18.2 H18.2 V13.4 Z"
+            }
+            Icon::Round => {
+                "M3 12 A9 9 0 1 1 21 12 A9 9 0 1 1 3 12 Z \
+                 M7 12 A5 5 0 1 0 17 12 A5 5 0 1 0 7 12 Z"
+            }
+            Icon::Replace => "M12 2.5 L20.5 11.5 H15.2 V16 H8.8 V11.5 H3.5 Z M5 18 H19 V21 H5 Z",
+            Icon::Raise => "M12 7 L19.5 16.5 H4.5 Z",
+            Icon::Snap => {
+                "M4 9 H9 V13 A3 3 0 0 0 15 13 V9 H20 V13 A8 8 0 0 1 4 13 Z \
+                 M4 3.5 H9 V7 H4 Z M15 3.5 H20 V7 H15 Z"
             }
             Icon::Homes => "M12 3 L22 11.5 H19 V21 H14 V14.5 H10 V21 H5 V11.5 H2 Z",
             Icon::Shops => {
@@ -262,7 +307,7 @@ impl From<Tool> for Icon {
     fn from(tool: Tool) -> Self {
         match tool {
             Tool::Road(_) => Icon::Road,
-            Tool::RemoveRoad => Icon::RemoveRoad,
+            Tool::Bulldoze => Icon::Bulldozer,
             Tool::Zone(Zone::Residential(_)) => Icon::Homes,
             Tool::Zone(Zone::Commercial) => Icon::Shops,
             Tool::Zone(Zone::Offices) => Icon::Work,
@@ -270,6 +315,19 @@ impl From<Tool> for Icon {
             Tool::Zone(Zone::Unzoned) => Icon::Unzone,
             Tool::Service(Service::Clinic) => Icon::Clinic,
             Tool::Service(Service::Hospital) => Icon::Hospital,
+        }
+    }
+}
+
+impl From<Shape> for Icon {
+    fn from(shape: Shape) -> Self {
+        match shape {
+            Shape::Straight => Icon::Straight,
+            Shape::Curve => Icon::Curve,
+            Shape::Chain => Icon::Chain,
+            Shape::Grid => Icon::Grid,
+            Shape::Round => Icon::Round,
+            Shape::Replace => Icon::Replace,
         }
     }
 }

@@ -24,3 +24,10 @@ network = { path = "crates/network" }
 ai = { path = "crates/ai" }
 serde = { version = "1", features = ["derive"] }
 tempfile = { version = "3", default-features = false }
+
+# Roads and lots are found by arithmetic that plain debug code runs many times
+# slower. Overflow and debug assertions stay on.
+[profile.dev.package.game-core]
+opt-level = 1
+[profile.dev.package.simulation]
+opt-level = 1

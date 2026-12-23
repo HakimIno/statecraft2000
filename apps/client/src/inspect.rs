@@ -27,7 +27,7 @@ pub fn picture(snapshot: &Snapshot, cell: Cell) -> Option<Picture> {
             let own = Country::of(parcel.land.owner);
             Some(Picture::Building(crate::square::hall(own, 0).model))
         }
-        (None, plan) => plan.planned_road().map(Picture::Road),
+        (None, plan) => plan.road().map(Picture::Road),
     }
 }
 
@@ -68,13 +68,8 @@ pub fn lot(snapshot: &Snapshot, cell: Cell) -> Lot {
             t!("lot.no_road", zone = zone)
         });
     }
-    match parcel.planned {
-        CellUse::Road(kind) => facts.push(road_name(kind).into()),
-        CellUse::RoadWorks(kind) => facts.push(t!("road.works", road = road_name(kind))),
-        CellUse::Widening { to, .. } => {
-            facts.push(t!("road.widening", road = road_name(to)));
-        }
-        _ => {}
+    if let CellUse::Road(kind) = parcel.planned {
+        facts.push(road_name(kind).into());
     }
     // Where homes could go, say what they would be worth and why.
     let homes = matches!(zone, None | Some(Zone::Residential(_)));
@@ -204,12 +199,6 @@ fn technical(snapshot: &Snapshot, cell: Cell) -> String {
     );
     match parcel.planned {
         CellUse::Road(kind) => text.push_str(&format!(" | road, {kind:?}")),
-        CellUse::RoadWorks(kind) => {
-            text.push_str(&format!(" | road under construction, {kind:?}"));
-        }
-        CellUse::Widening { from, to } => {
-            text.push_str(&format!(" | road, {from:?} widened to {to:?}"));
-        }
         CellUse::Unzoned => {}
         CellUse::Square => text.push_str(" | town square"),
         zone => {

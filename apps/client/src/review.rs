@@ -1,6 +1,6 @@
 //! Held snapshots, current selection and the scene derived from them.
 use crate::{
-    drafting::Order,
+    drafting::{Answer, Order},
     inspect,
     land::LandCache,
     models::CATALOG,
@@ -13,7 +13,7 @@ use game_core::{
     grid::{Area, Cell},
     lots::Lots,
 };
-use simulation::{RoadPlan, Snapshot, Survey};
+use simulation::{Snapshot, Survey};
 
 /// What the player is about to do with a map tool.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,9 +33,10 @@ pub enum Plan {
 }
 
 impl Plan {
-    /// The order that carries it out. `None` where there is nothing to paint.
-    pub fn command(self, nation: NationId) -> Option<Command> {
-        match self {
+    /// The orders that carry it out, one after another. None where there is
+    /// nothing to paint.
+    pub fn commands(self, nation: NationId, snapshot: &Snapshot) -> Vec<Command> {
+        let one = match self {
             Plan::Zone { zone, lots, .. } => {
                 lots.map(|lots| Command::SetZone { nation, lots, zone })
             }
@@ -45,8 +46,9 @@ impl Plan {
                 cell,
             }),
             Plan::Town(nation, at) => Some(Command::FoundTown { nation, at }),
-            Plan::Road(order) => Some(order.command()),
-        }
+            Plan::Road(order) => return order.commands(snapshot),
+        };
+        one.into_iter().collect()
     }
 }
 
@@ -60,7 +62,7 @@ pub struct Review {
     selected: Option<Cell>,
     plan: Option<Plan>,
     /// What the current snapshot says to a planned road.
-    answer: Option<RoadPlan>,
+    answer: Option<Answer>,
     /// What a planned town would find there.
     survey: Option<Survey>,
     scene: Scene,
@@ -116,15 +118,16 @@ impl Review {
                 self.survey = snapshot.survey(nation, at);
                 let survey = self.survey.as_ref();
                 Shown::Town {
-                    cells: survey.map_or(Vec::new(), |s| s.cells.clone()),
+                    square: survey.map_or(Vec::new(), |s| s.square.clone()),
+                    streets: survey.map_or(Vec::new(), |s| s.streets.clone()),
                     fits: survey.is_some_and(|s| s.outcome.is_ok()),
                 }
             }
             Plan::Road(order) => {
-                let answer = order.plan(snapshot);
-                let marks = order.marks(snapshot, &answer);
-                self.answer = order.started.then_some(answer);
-                Shown::Road(marks)
+                let mut answer = order.answer(snapshot);
+                let shown = std::mem::take(&mut answer.shown);
+                self.answer = (!order.is_start()).then_some(answer);
+                Shown::Road(shown)
             }
         });
         let wanted = (self.params.clone(), self.selected, shown);
@@ -191,7 +194,7 @@ impl Review {
 
     /// The planned road and what the current snapshot says to it. `None`
     /// before its first point.
-    pub fn planned_road(&self) -> Option<(&Order, &RoadPlan)> {
+    pub fn planned_road(&self) -> Option<(&Order, &Answer)> {
         match &self.plan {
             Some(Plan::Road(order)) => Some((order, self.answer.as_ref()?)),
             _ => None,

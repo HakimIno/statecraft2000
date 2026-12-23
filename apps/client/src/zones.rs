@@ -1,15 +1,16 @@
-//! The lots beside the roads, where zones go. A road of any width gives one
-//! row of them on both sides, as soon as it is ordered. The map shows them as
+//! The lots beside the roads, where zones go. Most kinds of road have one row
+//! of them on both sides, which follows their bends. The map shows them as
 //! squares while the player holds a tool, and the zone tools paint them. Which
 //! lots an order names is decided here; the simulation answers for them.
 use crate::{
     review::Plan,
-    roads::Roads,
+    roads::{Plot, Roads},
     scene::{Instance, LOT, Layer, VisualKey, boxed, cell_origin},
 };
 use game_core::{
     NationId,
     commands::Zone,
+    curve::{dot, length},
     grid::{Area, Cell, CellUse},
     lots::Lots,
 };
@@ -31,21 +32,29 @@ pub fn zone_of(used: CellUse) -> Option<Zone> {
         CellUse::Commercial => Zone::Commercial,
         CellUse::Offices => Zone::Offices,
         CellUse::Industrial => Zone::Industrial,
-        CellUse::Road(_) | CellUse::RoadWorks(_) | CellUse::Widening { .. } | CellUse::Square => {
-            return None;
-        }
+        CellUse::Road(_) | CellUse::Square => return None,
     })
 }
 
-/// The zone of a lot that lies beside a road of its nation, also one that is
-/// still being built. `None` for all other ground.
+/// The zone of a lot that lies beside a road. `None` for all other ground.
 fn beside_road(snapshot: &Snapshot, cell: Cell) -> Option<Zone> {
-    let (land, map) = (snapshot.land_use(), snapshot.map());
+    let land = snapshot.land_use();
     let zone = zone_of(land.at(cell))?;
-    let own = map.land(cell);
-    let paved =
-        |c: Cell| land.at(c).is_paved() && map.land(c).owner == own.owner && !map.is_water(c);
-    (own.buildable && cell.neighbours().any(paved)).then_some(zone)
+    (snapshot.map().land(cell).buildable && land.reachable(cell)).then_some(zone)
+}
+
+/// Whether two lots lie side by side along the same road.
+fn follows(snapshot: &Snapshot, a: Cell, b: Cell) -> bool {
+    /// Square centimetres between the middles of two such lots, at most.
+    const NEAR: i64 = 2_000 * 2_000;
+    let plots = snapshot.land_use().plots();
+    let (Some(a), Some(b)) = (plots.at(a), plots.at(b)) else {
+        return false;
+    };
+    let (one, other) = (a.at.to(a.front), b.at.to(b.front));
+    // Their fronts look nearly the same way, and at the same stretch of road.
+    let turned = dot(one, other) * 5 > length(one) * length(other) * 4;
+    turned && a.at.square(b.at) < NEAR && a.front.square(b.front) < NEAR
 }
 
 fn is_free(snapshot: &Snapshot, cell: Cell) -> bool {
@@ -55,10 +64,15 @@ fn is_free(snapshot: &Snapshot, cell: Cell) -> bool {
 /// A lot as a square of the map, turned as its building would be.
 pub fn square(roads: &Roads, cell: Cell, key: VisualKey) -> Instance {
     let (x, z) = cell_origin(cell);
-    let (at, turn) = roads.plot(cell).map_or_else(
-        || ([x + LOT / 2.0, z + LOT / 2.0], 0.0),
-        |plot| (plot.at, plot.turn),
-    );
+    let own = roads.plot(cell).unwrap_or(Plot {
+        at: [x + LOT / 2.0, z + LOT / 2.0],
+        turn: 0.0,
+    });
+    marked(own, key)
+}
+
+/// The square of a lot that may not be there yet.
+pub fn marked(Plot { at, turn }: Plot, key: VisualKey) -> Instance {
     let mut square = boxed(
         [at[0] - HALF, LAYER.0, at[1] - HALF],
         [at[0] + HALF, LAYER.1, at[1] + HALF],
@@ -118,8 +132,13 @@ pub fn along(snapshot: &Snapshot, nation: NationId, zone: Zone, at: Cell) -> Pla
     let mut found: HashSet<Cell> = [at].into_iter().filter(same).collect();
     let mut edge = found.clone();
     for _ in 0..FILL {
-        let near = edge.iter().flat_map(|&c| crate::scene::neighbours(c, 1));
-        edge = near.filter(|c| !found.contains(c) && same(c)).collect();
+        let near = edge
+            .iter()
+            .flat_map(|&c| crate::scene::neighbours(c, 2).map(move |n| (c, n)));
+        edge = near
+            .filter(|(c, n)| !found.contains(n) && same(n) && follows(snapshot, *c, *n))
+            .map(|(_, n)| n)
+            .collect();
         found.extend(&edge);
     }
     Plan::Zone {
@@ -132,9 +151,10 @@ pub fn along(snapshot: &Snapshot, nation: NationId, zone: Zone, at: Cell) -> Pla
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drafting::straight_road;
     use game_core::commands::Command;
     use game_core::grid::Density;
-    use game_core::{commands::Request, road::RoadKind, road::RoadPath};
+    use game_core::{commands::Request, road::RoadKind};
     use simulation::Simulation;
 
     fn c(x: u32, z: u32) -> Cell {
@@ -203,17 +223,10 @@ mod tests {
         }
         // They are there as soon as the road is ordered.
         let nation = sim.snapshot().nations()[0];
-        let road = Command::BuildRoad {
-            nation,
-            path: RoadPath::straight(c(87, 96), c(87, 104)).unwrap(),
-            kind: RoadKind::Street,
-        };
+        let road = straight_road(nation, c(87, 96), c(87, 106), RoadKind::Street);
         order(&mut sim, nation, road);
         let after = sim.snapshot();
-        assert!(matches!(
-            after.land_use().at(c(87, 102)),
-            CellUse::RoadWorks(_)
-        ));
+        assert!(after.land_use().at(c(87, 104)).is_paved());
         assert!(shown(&after).len() >= before.len() + 12);
     }
 
@@ -230,7 +243,8 @@ mod tests {
         let first = paint(&sim.snapshot(), homes);
         let all = lots(first);
         assert!(all > 15);
-        order(&mut sim, nation, first.command(nation).unwrap());
+        let paint_all = first.commands(nation, &sim.snapshot())[0];
+        order(&mut sim, nation, paint_all);
         assert_eq!(
             lots(paint(&sim.snapshot(), homes)),
             0,
@@ -246,11 +260,8 @@ mod tests {
         assert_eq!(lots(paint(&s, Zone::Commercial)), all - built);
         assert!(count(&shown(&s), homes) as u32 >= all);
         // Clearing leaves the land below buildings zoned.
-        order(
-            &mut sim,
-            nation,
-            paint(&s, Zone::Unzoned).command(nation).unwrap(),
-        );
+        let clear = paint(&s, Zone::Unzoned).commands(nation, &s)[0];
+        order(&mut sim, nation, clear);
         assert_eq!(count(&shown(&sim.snapshot()), homes) as u32, built);
     }
 
@@ -261,11 +272,7 @@ mod tests {
         let at = sim.snapshot().promising_site(other).unwrap();
         let theirs = Command::FoundTown { nation: other, at };
         order(&mut sim, other, theirs);
-        let road = Command::BuildRoad {
-            nation,
-            path: RoadPath::straight(c(89, 96), c(112, 96)).unwrap(),
-            kind: RoadKind::Street,
-        };
+        let road = straight_road(nation, c(89, 96), c(112, 96), RoadKind::Street);
         order(&mut sim, nation, road);
         let s = sim.snapshot();
         let of = |plan: Plan| match plan {

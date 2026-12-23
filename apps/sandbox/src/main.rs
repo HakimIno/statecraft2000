@@ -275,16 +275,35 @@ fn main() -> Result<(), Box<dyn Error>> {
                     event.nation.get(),
                     at.coordinates()
                 ),
-                Fact::RoadBuilt { path, cells } => {
-                    let [a, b] = path.ends().map(game_core::grid::Cell::coordinates);
-                    format!(
-                        "Nation {} built {cells} road cells from {a:?} to {b:?}",
-                        event.nation.get()
-                    )
+                Fact::RoadBuilt {
+                    kind,
+                    metres,
+                    cost_minor,
+                } => format!(
+                    "Nation {} built {metres} m of {kind:?} | cost {cost_minor}",
+                    event.nation.get()
+                ),
+                Fact::RoadChanged {
+                    kind,
+                    metres,
+                    cost_minor,
+                } => format!(
+                    "Nation {} made {metres} m of road {kind:?} | cost {cost_minor}",
+                    event.nation.get()
+                ),
+                Fact::RoadRemoved { metres } => {
+                    format!("Nation {} took up {metres} m of road", event.nation.get())
                 }
-                Fact::RoadRemoved { cells } => {
-                    format!("Nation {} took up {cells} road cells", event.nation.get())
-                }
+                Fact::Demolished {
+                    cell,
+                    homes,
+                    jobs,
+                    paid_minor,
+                } => format!(
+                    "Nation {} pulled down {homes} homes and {jobs} jobs at {:?} | paid {paid_minor}",
+                    event.nation.get(),
+                    cell.coordinates()
+                ),
                 Fact::TaxRateScheduled {
                     tax,
                     old_ppm,

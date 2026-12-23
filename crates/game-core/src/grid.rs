@@ -52,23 +52,17 @@ impl Density {
     pub const ALL: [Self; 3] = [Self::Low, Self::Medium, Self::High];
 }
 
-/// What a cell is planned for. Roads and zones are the only map layer that
-/// commands change. A zone permits development; it never builds anything.
+/// What a cell is planned for. Zones are set by commands, and roads take the
+/// cells below them. A zone permits development; it never builds anything.
 #[derive(
     Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize,
 )]
 pub enum CellUse {
     #[default]
     Unzoned,
+    /// The bed of a road takes it. The road itself is a curve.
     Road(RoadKind),
     Residential(Density),
-    /// A road under construction. Reserved, not yet usable.
-    RoadWorks(RoadKind),
-    /// A road that stays open while it is made wider.
-    Widening {
-        from: RoadKind,
-        to: RoadKind,
-    },
     /// Shops.
     Commercial,
     Offices,
@@ -78,27 +72,16 @@ pub enum CellUse {
 }
 
 impl CellUse {
-    /// The width of the road that is open here now.
     pub fn road(self) -> Option<RoadKind> {
         match self {
-            Self::Road(kind) | Self::Widening { from: kind, .. } => Some(kind),
+            Self::Road(kind) => Some(kind),
             _ => None,
         }
     }
 
-    /// The width of the road once all ordered works are done.
-    pub fn planned_road(self) -> Option<RoadKind> {
-        match self {
-            Self::Road(kind) | Self::RoadWorks(kind) | Self::Widening { to: kind, .. } => {
-                Some(kind)
-            }
-            _ => None,
-        }
-    }
-
-    /// A road, finished or not. Nothing else can use the cell.
+    /// The bed of a road takes it. Nothing else can use the cell.
     pub fn is_paved(self) -> bool {
-        self.planned_road().is_some()
+        self.road().is_some()
     }
 
     /// A road or the town square: no lot, whoever owns it.
@@ -226,6 +209,16 @@ impl Cell {
         let offset = (self.z % CHUNK_SIDE) * CHUNK_SIDE + self.x % CHUNK_SIDE;
         (chunk as usize, offset as usize)
     }
+
+    /// The cell that [`Self::chunk_address`] tells of.
+    pub fn from_address(chunk: usize, offset: usize) -> Self {
+        let (chunk, offset) = (chunk as u32, offset as u32);
+        Self::new(
+            chunk % CHUNKS_PER_SIDE * CHUNK_SIDE + offset % CHUNK_SIDE,
+            chunk / CHUNKS_PER_SIDE * CHUNK_SIDE + offset / CHUNK_SIDE,
+        )
+        .expect("a chunk of the map")
+    }
 }
 
 #[cfg(test)]
@@ -278,6 +271,8 @@ mod tests {
                 WorldPosition::from_cm(x, z).unwrap().cell().chunk_address(),
                 address
             );
+            let cell = Cell::from_address(address.0, address.1);
+            assert_eq!(cell.chunk_address(), address);
         }
     }
 }

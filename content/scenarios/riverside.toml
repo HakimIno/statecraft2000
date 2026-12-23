@@ -165,8 +165,8 @@ property_tax = { initial_ppm = 10000, min_ppm = 0, max_ppm = 50000, administrati
 # death rates by up to 30% while the nation is not in a fiscal crisis.
 [public_works]
 workers = 12
-roads = { lane = { material_units = 1, wage_minor = 2000, ticks = 10 }, street = { material_units = 1, wage_minor = 4000, ticks = 20 }, avenue = { material_units = 3, wage_minor = 9000, ticks = 40 } }
-bridges = { lane = { material_units = 4, wage_minor = 8000, ticks = 40 }, street = { material_units = 6, wage_minor = 16000, ticks = 60 }, avenue = { material_units = 14, wage_minor = 34000, ticks = 110 } }
+roads = { lane = { material_units = 1, wage_minor = 2000 }, street = { material_units = 1, wage_minor = 4000 }, avenue = { material_units = 3, wage_minor = 9000 } }
+bridges = { lane = { material_units = 4, wage_minor = 8000 }, street = { material_units = 6, wage_minor = 16000 }, avenue = { material_units = 14, wage_minor = 34000 } }
 clinic = { material_units = 60, wage_minor = 60000, duration_ticks = 1800, capacity = 3000, staff_minor = 80000, death_reduction_ppm = 300000 }
 
 # Firms build workplaces on the housing investment rule, paid from their own

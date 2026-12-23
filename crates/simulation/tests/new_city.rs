@@ -5,7 +5,8 @@ use game_core::{
     commands::{ActorId, Command, Rejection, Request, Sector, Service, Zone},
     grid::{Cell, CellUse, Density},
     lots::Lots,
-    road::{RoadKind, RoadPath},
+    net::{cell_of, middle},
+    road::{Course, Picked, RoadKind},
 };
 use simulation::{
     Checkpoint, DeveloperDecision, NEW_CITY_SCENARIO, Simulation, Snapshot, TERM_SCENARIO, Unlock,
@@ -43,10 +44,16 @@ fn zone(sim: &mut Simulation, from: (u32, u32), to: (u32, u32), zone: Zone) {
     order(sim, Command::SetZone { nation, lots, zone }).unwrap();
 }
 
+/// A straight road between the middles of two cells.
+fn course(from: (u32, u32), to: (u32, u32)) -> Course {
+    let [a, b] = [from, to].map(|(x, z)| middle(c(x, z)));
+    Course::straight(a, b).unwrap()
+}
+
 fn street(sim: &mut Simulation, from: (u32, u32), to: (u32, u32)) {
     let command = Command::BuildRoad {
         nation: home(),
-        path: RoadPath::straight(c(from.0, from.1), c(to.0, to.1)).unwrap(),
+        course: course(from, to),
         kind: RoadKind::Street,
     };
     order(sim, command).unwrap();
@@ -103,8 +110,7 @@ fn a_nation_has_no_town_until_its_governor_founds_one() {
     }
     assert!(s.land_use().rows(&Default::default()).is_empty());
     // There is nothing to join a road to, and a lot without one stays empty.
-    let path = RoadPath::straight(c(82, 92), c(92, 92)).unwrap();
-    let road = s.plan_road(home(), &path, RoadKind::Street);
+    let road = s.plan_road(home(), &course((82, 92), (92, 92)), RoadKind::Street);
     assert_eq!(road.outcome, Err(Rejection::NotConnected));
     zone(&mut sim, (75, 89), (89, 103), LOW);
     run_to(&mut sim, 600);
@@ -126,12 +132,20 @@ fn a_town_is_a_square_with_a_street_around_it_and_four_that_leave() {
     assert_eq!(survey.outcome, Ok(()));
     order(&mut sim, found(HALL)).unwrap();
     let s = sim.snapshot();
-    let laid = |planned| survey.cells.iter().filter(move |c| c.1 == planned).count();
-    assert_eq!(laid(CellUse::Square), 9);
-    assert_eq!(laid(CellUse::Road(RoadKind::Street)), 16 + 4 * 5);
-    for &(cell, planned) in &survey.cells {
-        assert_eq!(s.land_use().at(cell), planned);
+    assert_eq!((survey.square.len(), survey.streets.len()), (9, 4 + 4));
+    for &cell in &survey.square {
+        assert_eq!(s.land_use().at(cell), CellUse::Square);
+        assert!(!s.land_use().reachable(cell), "no lot lies on the square");
     }
+    // The ways out leave in the middle of each side: eight pieces around.
+    let land = s.land_use();
+    assert_eq!(land.net().len(), 8 + 4);
+    assert!(land.net().iter().all(|(id, _)| !land.is_cut_off(id)));
+    for (x, z) in [(80, 94), (84, 98), (82, 94), (82, 89), (75, 96)] {
+        assert_eq!(land.at(c(x, z)), CellUse::Road(RoadKind::Street));
+    }
+    let lots = land.plots().iter().count();
+    assert!((40..80).contains(&lots), "{lots} lots to begin with");
     // Founding is free. The streets cost their upkeep from now on.
     let money = |s: &Snapshot| s.nation(nation).unwrap().treasury_minor;
     assert_eq!(money(&s), money(&before));
@@ -149,18 +163,29 @@ fn a_town_is_a_square_with_a_street_around_it_and_four_that_leave() {
         zone: LOW,
     };
     assert_eq!(order(&mut sim, zoned), Err(Rejection::Unchanged));
-    let across = RoadPath::straight(c(81, 96), c(83, 96)).unwrap();
+    let across = course((78, 96), (86, 97));
     let s = sim.snapshot();
-    let road = s.plan_road(nation, &across, RoadKind::Street);
-    assert_eq!(road.outcome, Err(Rejection::Occupied));
+    let plan = |kind| s.plan_road(nation, &across, kind).outcome;
+    assert_eq!(plan(RoadKind::Street), Err(Rejection::Occupied));
     // It keeps its street, but not the ways out.
-    let ring = RoadPath::straight(c(81, 94), c(83, 94)).unwrap();
+    let road = |(x, z)| {
+        Picked::of(
+            s.land_use()
+                .net()
+                .nearest(middle(c(x, z)), 200)
+                .map(|n| n.0),
+        )
+    };
+    let (ring, exit) = (road((81, 94)).unwrap(), road((82, 90)).unwrap());
     assert_eq!(
         s.plan_removal(nation, &ring).outcome,
         Err(Rejection::CutsOff)
     );
-    let exit = RoadPath::straight(c(82, 89), c(82, 93)).unwrap();
     assert_eq!(s.plan_removal(nation, &exit).outcome, Ok(()));
+    let change = |kind| s.plan_change(nation, &ring, kind, false).outcome;
+    assert_eq!(change(RoadKind::Path), Err(Rejection::CutsOff));
+    assert_eq!(change(RoadKind::Boulevard), Err(Rejection::Occupied));
+    assert_eq!(change(RoadKind::Avenue), Ok(()));
     // A nation has one town, and a save remembers where.
     assert_eq!(order(&mut sim, found((82, 120))), Err(Rejection::Unchanged));
     let saved = sim.checkpoint().unwrap();
@@ -187,10 +212,14 @@ fn a_town_needs_level_dry_ground_of_its_own() {
         let open =
             |cell: &Cell| s.map().land(*cell).owner == home() && s.map().land(*cell).buildable;
         if survey.outcome.is_ok() {
-            assert!(survey.cells.iter().all(|(c, _)| open(c)), "{z}");
+            assert!(survey.square.iter().all(open), "{z}");
         }
         // Streets stop at the water, and never go on behind it.
-        assert!(survey.cells.iter().skip(25).all(|(c, _)| open(c)), "{z}");
+        for way in survey.streets.iter().skip(4) {
+            let line = way.curves().next().unwrap().line();
+            let mut cells = line.steps(800).filter_map(|(p, _)| cell_of(p)).skip(2);
+            assert!(cells.all(|c| open(&c)), "{z}");
+        }
         seen.insert(format!("{:?}", survey.outcome));
     }
     assert!(
@@ -336,7 +365,7 @@ fn apartments_wait_until_the_land_is_worth_enough() {
     // The player answers: shops bring jobs near, and jobs lift the land.
     zone(&mut sim, (83, 95), (89, 103), Zone::Commercial);
     zone(&mut sim, (75, 95), (81, 103), LOW);
-    street(&mut sim, (82, 104), (82, 124));
+    street(&mut sim, (82, 103), (82, 124));
     zone(&mut sim, (81, 104), (83, 124), LOW);
     run_to(&mut sim, 7_300);
     let s = sim.snapshot();
@@ -350,7 +379,7 @@ fn apartments_wait_until_the_land_is_worth_enough() {
 #[test]
 fn offices_hold_many_more_jobs_than_shops() {
     let mut sim = new_city(&unlocked());
-    street(&mut sim, (82, 104), (82, 124));
+    street(&mut sim, (82, 103), (82, 124));
     zone(&mut sim, (75, 95), (83, 124), LOW);
     zone(&mut sim, (75, 89), (81, 94), Zone::Commercial);
     zone(&mut sim, (83, 89), (89, 94), Zone::Offices);

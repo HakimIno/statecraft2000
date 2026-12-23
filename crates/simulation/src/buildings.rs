@@ -6,8 +6,9 @@ use std::{collections::BTreeMap, ops::Index, sync::Arc};
 const PAGE: usize = 64;
 type ChunkIndex = BTreeMap<usize, usize>;
 
-/// Append-only housing records. Retaining a snapshot shares completed pages and
-/// untouched chunks, even when a different nation accepts a command.
+/// Housing records. Retaining a snapshot shares completed pages and untouched
+/// chunks, even when a different nation accepts a command. Few are ever pulled
+/// down, and only that copies all of them.
 #[derive(Clone, Default, Debug, Eq, PartialEq)]
 pub struct Buildings {
     pages: Arc<Vec<Arc<Vec<Building>>>>,
@@ -43,6 +44,17 @@ impl Buildings {
             .into_iter()
             .flat_map(|entries| entries.values())
             .map(|&index| &self[index])
+    }
+
+    /// Forget the buildings on these cells. The others keep their order.
+    pub(crate) fn remove(&mut self, gone: impl Fn(Cell) -> bool) {
+        if !self.iter().any(|b| gone(b.cell)) {
+            return;
+        }
+        let old = std::mem::take(self);
+        old.iter()
+            .filter(|b| !gone(b.cell))
+            .for_each(|&b| self.insert(b));
     }
 
     pub(crate) fn insert(&mut self, building: Building) {
@@ -115,5 +127,14 @@ mod tests {
         assert_eq!(buildings.in_chunk(1).next(), Some(&building(40, 0)));
         assert_eq!(buildings.in_chunk(1).last(), Some(&building(79, 0)));
         assert_eq!(buildings.in_chunk(625).count(), 0);
+        let before = buildings.clone();
+        let gone = |c: Cell| c.coordinates().0.is_multiple_of(2);
+        buildings.remove(gone);
+        assert_eq!((before.len(), buildings.len()), (131, 65));
+        let left = before.iter().filter(|b| !gone(b.cell));
+        assert!(buildings.iter().eq(left), "in the order they were built");
+        assert!(buildings.at(Cell::new(0, 1).unwrap()).is_none());
+        buildings.insert(building(0, 1));
+        assert_eq!(buildings.last(), Some(&building(0, 1)));
     }
 }

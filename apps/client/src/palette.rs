@@ -126,12 +126,10 @@ impl Palette {
         map.insert(VisualKey::Factory, srgb(0x8f6b5a, 1.0));
         map.insert(VisualKey::Preview, srgb(0xffffff, 0.4));
         map.insert(VisualKey::Marquee, srgb(0xffffff, 0.1));
-        for (street, open) in [(false, 0x3fd9a0), (true, 0xffffff)] {
-            for (fits, hex) in [(true, open), (false, 0xe5484d)] {
-                let alpha = if street { 0.5 } else { 0.7 };
-                map.insert(VisualKey::TownSite { street, fits }, srgb(hex, alpha));
-            }
+        for (fits, hex) in [(true, 0x3fd9a0), (false, 0xe5484d)] {
+            map.insert(VisualKey::TownSite { fits }, srgb(hex, 0.7));
         }
+        map.insert(VisualKey::Razed, srgb(0xe5484d, 0.75));
         // Vehicles carry their own colours. The entry only marks them present.
         map.insert(VisualKey::Vehicle, srgb(0xd8d6d0, 1.0));
         // So do people.

@@ -7,6 +7,7 @@ mod hud;
 mod icons;
 mod kit;
 mod pages;
+mod roadbar;
 mod screens;
 mod sheet;
 mod text;
@@ -23,6 +24,7 @@ pub use screens::{start_cover, start_screen};
 pub use words::{road_name, work_name, zone_name};
 
 use crate::{
+    drafting::Drawing,
     governor::NationSummary,
     host::{PlayerRequest, Status},
     inspect::Lot,
@@ -31,7 +33,7 @@ use crate::{
     portraits::Picture,
     saves::Slot,
     sky::{Report, Wish},
-    tools::{Section, Tool},
+    tools::{RoadGroup, Section, Tool},
 };
 use game_core::{
     NationId,
@@ -45,6 +47,8 @@ pub enum Action {
     SubmitGrant(u64),
     /// `None` returns to selecting parcels.
     SetTool(Option<Tool>),
+    /// Draw roads this way.
+    SetDrawing(Drawing),
     SubmitTax(Tax, u64),
     Borrow(u64),
     Repay(u64),
@@ -118,6 +122,7 @@ pub struct LiveState<'a> {
     pub requests: &'a [PlayerRequest],
     pub recent: &'a [Event],
     pub tool: Option<Tool>,
+    pub drawing: Drawing,
     /// The road that the player is drawing.
     pub sketch: Option<Sketch>,
     /// The lots that a zone tool would paint.
@@ -134,16 +139,20 @@ pub struct LiveState<'a> {
     pub land_value: Option<(&'a simulation::LandValueRules, bool)>,
 }
 
-/// What a road that is being drawn would take, beside the pointer.
+/// What a road that is being drawn or taken up would cost, beside the pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sketch {
     /// The pointer in window pixels.
     pub at: [f32; 2],
     pub metres: u32,
+    /// Degrees between it and the road that it leaves.
+    pub angle: Option<u16>,
     /// Metres of bridge in it.
     pub bridge: u32,
     pub cost_minor: u64,
-    pub ticks: u64,
+    /// Homes and jobs that go with the buildings in its way.
+    pub homes: u32,
+    pub jobs: u32,
     pub refused: Option<Rejection>,
 }
 
@@ -249,6 +258,8 @@ pub struct Panel {
     draft_loan: u64,
     /// What the tray offers to build.
     pub section: Section,
+    /// The roads that it shows.
+    pub group: RoadGroup,
     /// The player put the tray away.
     pub folded: bool,
 }

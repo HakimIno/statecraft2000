@@ -390,11 +390,8 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{review::Plan, scene, zones};
-    use game_core::{
-        commands::Zone,
-        road::{RoadKind, RoadPath},
-    };
+    use crate::{drafting::straight_road, review::Plan, scene, zones};
+    use game_core::{commands::Zone, road::RoadKind};
     use simulation::{DeveloperDecision, StructureState};
 
     fn change() -> Option<FeeChange> {
@@ -606,13 +603,9 @@ mod tests {
         let mut live = Live::new(make, None).unwrap();
         let home = live.snapshot().nations()[0];
         let c = |x, z| Cell::new(x, z).unwrap();
-        let road = |a, b| Command::BuildRoad {
-            nation: home,
-            path: RoadPath::straight(a, b).unwrap(),
-            kind: RoadKind::Lane,
-        };
-        live.submit(road(c(70, 120), c(70, 126))).unwrap();
-        live.submit(road(c(70, 140), c(70, 141))).unwrap();
+        let road = straight_road(home, c(70, 119), c(70, 126), RoadKind::Lane);
+        live.submit(road).unwrap();
+        live.submit(road).unwrap();
         let shops = zones::within(
             &live.snapshot(),
             home,
@@ -620,23 +613,18 @@ mod tests {
             c(90, 100),
             c(93, 103),
         );
-        live.submit(shops.command(home).unwrap()).unwrap();
+        live.submit(shops.commands(home, &live.snapshot())[0])
+            .unwrap();
         run_to(&mut live, 2);
         let statuses: Vec<_> = live.requests().iter().map(|r| r.status).collect();
         assert_eq!(
             statuses,
             [
                 Status::Applied,
-                Status::Rejected(Rejection::NotConnected),
+                Status::Rejected(Rejection::Unchanged),
                 Status::Applied
             ]
         );
-        // Public works: 7 cells at 10 ticks each.
-        assert_eq!(
-            live.snapshot().land_use().at(c(70, 126)),
-            CellUse::RoadWorks(RoadKind::Lane)
-        );
-        run_to(&mut live, 72);
         let s = live.snapshot();
         assert_eq!(s.land_use().at(c(70, 126)), CellUse::Road(RoadKind::Lane));
         assert_eq!(live.baseline().land_use().at(c(70, 126)), CellUse::Unzoned);
@@ -651,19 +639,12 @@ mod tests {
         live.set_paused(true);
         let c = |x, z| Cell::new(x, z).unwrap();
         // The second road starts where the first will end.
-        for (a, b) in [(c(70, 120), c(70, 126)), (c(71, 126), c(75, 126))] {
-            let command = Command::BuildRoad {
-                nation: live.player(),
-                path: RoadPath::straight(a, b).unwrap(),
-                kind: RoadKind::Street,
-            };
-            live.submit(command).unwrap();
+        for (a, b) in [(c(70, 119), c(70, 126)), (c(70, 126), c(75, 126))] {
+            let kind = RoadKind::Street;
+            live.submit(straight_road(live.player(), a, b, kind))
+                .unwrap();
             let (s, _) = live.nudge().unwrap().expect("one tick");
-            assert_eq!(
-                s.land_use().at(b),
-                CellUse::RoadWorks(RoadKind::Street),
-                "{b:?}"
-            );
+            assert_eq!(s.land_use().at(b), CellUse::Road(kind), "{b:?}");
         }
         assert_eq!(live.snapshot().tick().get(), 2);
         assert_eq!(live.baseline().tick(), live.snapshot().tick());
@@ -725,7 +706,8 @@ mod tests {
         let home = live.snapshot().nations()[0];
         let c = |x, z| Cell::new(x, z).unwrap();
         let clinic = Plan::Site(Service::Clinic, c(71, 120));
-        live.submit(clinic.command(home).unwrap()).unwrap();
+        live.submit(clinic.commands(home, &live.snapshot())[0])
+            .unwrap();
         run_to(&mut live, 2);
         assert_eq!(live.requests()[0].status, Status::Applied);
         let s = live.snapshot();
@@ -742,7 +724,8 @@ mod tests {
         let mut live = Live::new(make, None).unwrap();
         let nation = live.snapshot().nations()[0];
         let hospital = Plan::Site(Service::Hospital, Cell::new(71, 120).unwrap());
-        live.submit(hospital.command(nation).unwrap()).unwrap();
+        live.submit(hospital.commands(nation, &live.snapshot())[0])
+            .unwrap();
         live.submit(Command::SetRelocationGrant {
             nation,
             grant_minor: 1_000,

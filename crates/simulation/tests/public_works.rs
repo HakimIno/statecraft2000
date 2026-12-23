@@ -3,7 +3,8 @@ use game_core::{
     commands::{ActorId, Command, Fact, Rejection, Request, Service, Work, Zone},
     grid::{Cell, CellUse, Density},
     lots::Lots,
-    road::{RoadKind, RoadPath},
+    net::middle,
+    road::{Course, RoadKind},
 };
 use simulation::{BUDGET_INTERVAL, GRID_SCENARIO, Simulation, Snapshot, StructureState};
 
@@ -191,13 +192,13 @@ fn clinic_sites_must_be_vacant_reachable_and_owned() {
         &mut sim,
         Command::BuildRoad {
             nation: home(),
-            path: RoadPath::straight(cell(70, 120), cell(70, 124)).unwrap(),
+            course: Course::straight(middle(cell(70, 119)), middle(cell(70, 124))).unwrap(),
             kind: RoadKind::Street,
         },
     );
     sim.step().unwrap();
     assert_eq!(outcome(&sim, road), Ok(()));
-    // Zoning skips cells under road works.
+    // Zoning skips cells under a road.
     let rezone = order(
         &mut sim,
         Command::SetZone {
@@ -208,11 +209,6 @@ fn clinic_sites_must_be_vacant_reachable_and_owned() {
     );
     sim.step().unwrap();
     assert_eq!(outcome(&sim, rezone), Err(Rejection::Unchanged));
-    assert_eq!(
-        sim.snapshot().land_use().at(cell(70, 122)),
-        CellUse::RoadWorks(RoadKind::Street)
-    );
-    run_to(&mut sim, 200);
     assert_eq!(
         sim.snapshot().land_use().at(cell(70, 122)),
         CellUse::Road(RoadKind::Street)
@@ -316,15 +312,11 @@ fn invalid_public_works_fail_at_load_time() {
             "at most",
         ),
         (
-            "wage_minor = 9000, ticks = 40",
-            "wage_minor = 18446744073709551615, ticks = 40",
+            "wage_minor = 9000",
+            "wage_minor = 18446744073709551615",
             "overflow",
         ),
-        (
-            "wage_minor = 2000, ticks = 10",
-            "wage_minor = 2000, ticks = 0",
-            "positive",
-        ),
+        ("wage_minor = 2000", "wage_minor = 0", "positive"),
     ];
     for (from, to, expect) in cases {
         let text = GRID_SCENARIO.replacen(from, to, 1);

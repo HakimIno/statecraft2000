@@ -121,8 +121,8 @@ property_tax = { initial_ppm = 10000, min_ppm = 0, max_ppm = 50000, administrati
 
 [public_works]
 workers = 8
-roads = { lane = { material_units = 1, wage_minor = 1000, ticks = 2 }, street = { material_units = 1, wage_minor = 2500, ticks = 3 }, avenue = { material_units = 3, wage_minor = 5500, ticks = 6 } }
-bridges = { lane = { material_units = 4, wage_minor = 8000, ticks = 20 }, street = { material_units = 6, wage_minor = 16000, ticks = 30 }, avenue = { material_units = 14, wage_minor = 34000, ticks = 55 } }
+roads = { lane = { material_units = 1, wage_minor = 1000 }, street = { material_units = 1, wage_minor = 2500 }, avenue = { material_units = 3, wage_minor = 5500 } }
+bridges = { lane = { material_units = 4, wage_minor = 8000 }, street = { material_units = 6, wage_minor = 16000 }, avenue = { material_units = 14, wage_minor = 34000 } }
 clinic = { material_units = 60, wage_minor = 60000, duration_ticks = 900, capacity = 3000, staff_minor = 30000, death_reduction_ppm = 300000 }
 hospital = { material_units = 200, wage_minor = 400000, duration_ticks = 1800, capacity = 12000, staff_minor = 160000 }
 

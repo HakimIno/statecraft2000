@@ -246,30 +246,45 @@ fn deltas_stay_small_after_the_baseline() {
 }
 
 #[test]
-fn a_remote_road_reaches_every_view_as_land_rows() {
+fn a_remote_road_and_what_it_pulls_down_reach_every_view() {
     use game_core::{
         grid::{Cell, CellUse},
         lots::Lots,
-        road::{RoadKind, RoadPath},
+        net::middle,
+        road::{Course, RoadKind},
     };
     let mut net = Net::with(GRID_SCENARIO, &["nation-1", "nation-2"]);
     assert_eq!(net.remotes[1].client.view().unwrap().land, []);
-    let road = Command::BuildRoad {
-        nation: nation(1),
-        path: RoadPath::straight(Cell::new(70, 120).unwrap(), Cell::new(70, 124).unwrap()).unwrap(),
-        kind: RoadKind::Street,
+    let road = |a: (u32, u32), b: (u32, u32)| {
+        let [a, b] = [a, b].map(|(x, z)| middle(Cell::new(x, z).unwrap()));
+        Command::BuildRoad {
+            nation: nation(1),
+            course: Course::straight(a, b).unwrap(),
+            kind: RoadKind::Street,
+        }
     };
-    let sequence = net.submit(0, road);
+    let road_ahead = road((70, 119), (70, 124));
+    let sequence = net.submit(0, road_ahead);
     net.run_to(3);
     assert!(matches!(net.outcome(0, sequence), Outcome::Executed(r) if r.outcome.is_ok()));
-    // Five cells of public works at 20 ticks each.
-    net.run_to(105);
     for who in 0..2 {
         assert!(net.view_matches_host(who));
         let land = &net.remotes[who].client.view().unwrap().land;
         assert_eq!(land.len(), 5);
         let street = CellUse::Road(RoadKind::Street);
         assert!(land.iter().all(|r| r.runs[0].kind == street));
+        // The road, and the two parts of the one that it left.
+        let view = net.remotes[who].client.view().unwrap();
+        assert_eq!((view.roads.len(), view.roads_gone.len()), (3, 1));
+        assert!(view.lots.len() >= 8);
+    }
+    // Through a block of homes.
+    let sequence = net.submit(0, road((64, 82), (69, 86)));
+    net.run_to(5);
+    assert!(matches!(net.outcome(0, sequence), Outcome::Executed(r) if r.outcome.is_ok()));
+    for who in 0..2 {
+        assert!(net.view_matches_host(who));
+        assert!(!net.remotes[who].client.view().unwrap().cleared.is_empty());
     }
     // A governor cannot plan another nation's land.
     let foreign = Command::SetZone {

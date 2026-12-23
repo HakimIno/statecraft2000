@@ -113,6 +113,9 @@ pub struct Nation {
     /// Built by firms, in completion order. Shared between snapshots.
     #[serde(skip)]
     pub workplaces: std::sync::Arc<Vec<Workplace>>,
+    /// Opening structures that are gone.
+    #[serde(skip)]
+    pub cleared: crate::Cleared,
     pub stock: Stock,
 }
 
@@ -222,9 +225,10 @@ impl Scenario {
             None => WorldMap::load(ids, &def.regions)?,
         };
         let zoning = def.zoning.as_ref();
-        let towns = TownRules::build(def.town.as_mut(), &def.nations, &map, |nation, cell| {
-            zoning.is_some_and(|z| z.zones_at_opening(nation, cell))
-        })?;
+        let (towns, roads) =
+            TownRules::build(def.town.as_mut(), &def.nations, &map, |nation, cell| {
+                zoning.is_some_and(|z| z.zones_at_opening(nation, cell))
+            })?;
         if let Some(population) = &mut def.population {
             population.validate(&mut def.nations)?;
         } else if def.nations.iter().any(|n| n.children > 0 || n.seniors > 0) {
@@ -251,7 +255,7 @@ impl Scenario {
             founding.validate()?;
         }
         if let Some(zoning) = &mut def.zoning {
-            zoning.validate(&def.nations, &map, &towns, def.founding.is_some())?;
+            zoning.validate(&map, &towns, roads, def.founding.is_some())?;
         }
         // Costs are bounded at the highest price the rules allow.
         let mut price = def.material.price_minor;

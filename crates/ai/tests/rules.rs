@@ -242,7 +242,7 @@ fn a_clinic_needs_low_coverage_a_free_crew_and_a_year_of_reserves() {
     let s = Simulation::from_toml(GRID_SCENARIO, None)
         .unwrap()
         .snapshot();
-    assert!(s.land_use().reachable(s.map(), cell));
+    assert!(s.land_use().reachable(cell));
     nation(&mut view)
         .private
         .as_mut()

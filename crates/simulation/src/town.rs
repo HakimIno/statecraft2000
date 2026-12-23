@@ -1,10 +1,12 @@
 //! Opening city. Homes and workplaces that exist at tick zero are generated
 //! once from the scenario and never change, so they live beside the map.
-use crate::{Nation, WorldMap};
+use crate::{Land, LandUse, Nation, WorldMap};
 use game_core::{
     NationId,
+    curve::{Curve, Point},
     grid::{CELLS_PER_SIDE, Cell},
-    road::line,
+    net::{LOOK, RoadNet, SHORTEST, cell_of, middle},
+    road::{Course, RoadKind},
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,9 +32,11 @@ pub(crate) struct TownRules {
 #[serde(deny_unknown_fields)]
 struct Plan {
     nation_id: u32,
-    /// Centre lines as corner cells. Every leg becomes a run of cells that
-    /// share sides, so a slanting leg is a staircase.
+    /// Centre lines as corner cells. The corners are rounded.
     streets: Vec<Vec<[u32; 2]>>,
+    /// Those that are avenues.
+    #[serde(default)]
+    avenues: Vec<Vec<[u32; 2]>>,
     /// The town first, then its villages. Each fills the lots along the
     /// streets nearest its centre.
     places: Vec<Place>,
@@ -83,7 +87,7 @@ pub struct Town {
     chunks: BTreeMap<usize, BTreeMap<usize, usize>>,
     /// District bounds and block size, for the gaps kept open between blocks.
     layout: Option<([u32; 2], [u32; 2], u32)>,
-    /// Drawn streets as `(z, x)`, and the town's centre.
+    /// Cells under drawn streets as `(z, x)`, and the town's centre.
     streets: BTreeSet<(u32, u32)>,
     heart: Option<[u32; 2]>,
 }
@@ -194,13 +198,15 @@ impl Town {
 }
 
 impl TownRules {
-    /// Without a `[town]` table, capacities stay as scenario totals with no structures.
+    /// The opening structures of every nation, and the roads they stand on.
+    /// Without a `[town]` table, capacities stay as scenario totals with no
+    /// structures.
     pub fn build(
         rules: Option<&mut Self>,
         nations: &[Nation; 4],
         map: &WorldMap,
         zoned: impl Fn(NationId, Cell) -> bool,
-    ) -> Result<[Town; 4], String> {
+    ) -> Result<([Town; 4], LandUse), String> {
         let Some(rules) = rules else {
             return Ok(Default::default());
         };
@@ -281,17 +287,28 @@ impl TownRules {
                 ));
             }
         }
-        Ok(towns)
+        let mut net = RoadNet::default();
+        for (d, n) in rules.districts.iter().zip(nations) {
+            for (a, b) in d.gaps(rules.block_cells, |c| is_open(map, n.id, c)) {
+                let course =
+                    Course::straight(middle(a), middle(b)).ok_or("town: road off the map")?;
+                lay(&mut net, n.id, &course, RoadKind::Street)?;
+            }
+        }
+        let built = |c: Cell| towns.iter().any(|t| t.at(c).is_some());
+        let mut land = LandUse::default();
+        land.open(map, net, built);
+        Ok((towns, land))
     }
 
-    /// Streets, a town and villages per nation. A lot shares a side with a
-    /// street. Lots inside an opening zone are left for developers.
+    /// Streets, a town and villages per nation. Lots inside an opening zone are
+    /// left for developers.
     fn draw(
         &mut self,
         nations: &[Nation; 4],
         map: &WorldMap,
         zoned: impl Fn(NationId, Cell) -> bool,
-    ) -> Result<[Town; 4], String> {
+    ) -> Result<([Town; 4], LandUse), String> {
         if !self.districts.is_empty()
             || self.home_slots + self.workplace_jobs + self.block_cells > 0
         {
@@ -307,31 +324,20 @@ impl TownRules {
         {
             return Err("town: expected exactly one plan per nation".into());
         }
+        let mut net = RoadNet::default();
+        for (i, (plan, n)) in self.plans.iter().zip(nations).enumerate() {
+            plan.lay(&mut net, map, n.id)
+                .map_err(|reason| format!("town.plans[{i}]: {reason}"))?;
+        }
+        let mut land = LandUse::default();
+        land.open(map, net, |_| false);
         let mut towns: [Town; 4] = Default::default();
         for (i, ((plan, n), town)) in self.plans.iter().zip(nations).zip(&mut towns).enumerate() {
             let fail = |reason: String| format!("town.plans[{i}]: {reason}");
-            let owned = |cell: Cell| {
-                map.land(cell)
-                    == crate::Land {
-                        owner: n.id,
-                        buildable: true,
-                    }
-            };
-            for street in &plan.streets {
-                for leg in street.windows(2) {
-                    for (x, z) in line(leg[0], leg[1]) {
-                        if !Cell::new(x, z).is_some_and(owned) {
-                            return Err(fail(format!(
-                                "street at ({x}, {z}) is not on the nation's buildable land"
-                            )));
-                        }
-                        town.streets.insert((z, x));
-                    }
-                }
-            }
-            if town.streets.len() > MAX_STREET_CELLS {
-                return Err(fail(format!("over {MAX_STREET_CELLS} street cells")));
-            }
+            town.streets = (land.paved())
+                .filter(|&c| map.land(c).owner == n.id)
+                .map(|c| (c.coordinates().1, c.coordinates().0))
+                .collect();
             let total = |of: fn(&Place) -> &Vec<[u32; 2]>| -> u64 {
                 let sizes = plan.places.iter().flat_map(of);
                 sizes.map(|&[a, b]| u64::from(a) * u64::from(b)).sum()
@@ -345,14 +351,10 @@ impl TownRules {
                 }
             }
             town.heart = plan.places.first().map(|p| p.centre);
-            let mut lots: BTreeSet<(u32, u32)> = town
-                .streets()
-                .flat_map(|c| c.neighbours())
-                .filter(|&c| !town.is_street(c) && owned(c) && !zoned(n.id, c))
-                .map(|c| {
-                    let (x, z) = c.coordinates();
-                    (z, x)
-                })
+            let mut lots: BTreeSet<(u32, u32)> = (land.plots().iter())
+                .map(|(c, _)| c)
+                .filter(|&c| map.land(c).owner == n.id && !zoned(n.id, c))
+                .map(|c| (c.coordinates().1, c.coordinates().0))
                 .collect();
             for (k, place) in plan.places.iter().enumerate() {
                 let fail = |reason: String| fail(format!("places[{k}]: {reason}"));
@@ -381,12 +383,158 @@ impl TownRules {
                 }
             }
         }
-        Ok(towns)
+        Ok((towns, land))
     }
 }
 
-/// Bounds the work of one plan: streets of 64 km.
-const MAX_STREET_CELLS: usize = 4096;
+fn is_open(map: &WorldMap, owner: NationId, cell: Cell) -> bool {
+    let buildable = true;
+    map.land(cell) == Land { owner, buildable }
+}
+
+fn lay(net: &mut RoadNet, owner: NationId, course: &Course, kind: RoadKind) -> Result<(), String> {
+    let trace = net.trace(course, kind);
+    if let Some((reason, at)) = trace.refused {
+        let (x, z) = cell_of(at).map_or((0, 0), Cell::coordinates);
+        return Err(format!("street at ({x}, {z}): {reason:?}"));
+    }
+    net.lay(&trace, owner, kind);
+    Ok(())
+}
+
+impl District {
+    /// The first and the last cell of every road between the blocks, columns
+    /// first. Land that nobody can build on breaks a road in two.
+    fn gaps(&self, block: u32, open: impl Fn(Cell) -> bool) -> Vec<(Cell, Cell)> {
+        let ([x0, z0], [x1, z1]) = (self.min, self.end);
+        let period = (block + 1) as usize;
+        let mut lines: Vec<Vec<Cell>> = Vec::new();
+        let cell = |x, z| Cell::new(x, z).expect("validated district");
+        lines.extend(
+            ((x0 + block)..x1)
+                .step_by(period)
+                .map(|x| (z0..z1).map(|z| cell(x, z)).collect()),
+        );
+        lines.extend(
+            ((z0 + block)..z1)
+                .step_by(period)
+                .map(|z| (x0..x1).map(|x| cell(x, z)).collect()),
+        );
+        let runs = lines
+            .iter()
+            .flat_map(|l| l.chunk_by(|&a, &b| open(a) == open(b)));
+        let runs = runs.filter(|r| r.len() > 1 && open(r[0]));
+        runs.map(|r| (r[0], r[r.len() - 1])).collect()
+    }
+}
+
+/// Centimetres between the end of a drawn street and the street it means. Their
+/// cells share a side.
+const MEANT: i64 = 2_400;
+/// The most that is cut off a corner on both sides, in centimetres.
+const ROUNDED: i64 = 3_000;
+/// Bounds the work of one plan, in centimetres.
+const MOST_STREETS: i64 = 6_400_000;
+
+impl Plan {
+    /// Put the streets on the map. One that ends on another follows it.
+    fn lay(&self, net: &mut RoadNet, map: &WorldMap, owner: NationId) -> Result<(), String> {
+        let mut all: Vec<(Vec<Point>, RoadKind)> = Vec::new();
+        for (list, kind) in [
+            (&self.avenues, RoadKind::Avenue),
+            (&self.streets, RoadKind::Street),
+        ] {
+            for street in list {
+                let corners = street.iter().map(|&[x, z]| Cell::new(x, z).map(middle));
+                let corners: Option<Vec<Point>> = corners.collect();
+                let corners = corners.ok_or("a street is not on the nation's buildable land")?;
+                if corners.len() < 2 || corners.windows(2).any(|c| c[0] == c[1]) {
+                    return Err("a street needs two corners or more, all different".into());
+                }
+                all.push((corners, kind));
+            }
+        }
+        let long = |c: &[Point]| c.windows(2).map(|p| p[0].distance(p[1])).sum::<i64>();
+        if all.iter().map(|(c, _)| long(c)).sum::<i64>() > MOST_STREETS {
+            return Err("more streets than 64 km".into());
+        }
+        let mut ends = Vec::new();
+        while !all.is_empty() {
+            let ends_on = |street: &[Point], other: &[Point]| {
+                [street[0], street[street.len() - 1]].iter().any(|end| {
+                    let ends = [other[0], other[other.len() - 1]];
+                    let legs = other.windows(2);
+                    let mut near = legs.map(|l| Curve::straight(l[0], l[1]).line().nearest(*end));
+                    !ends.contains(end) && near.any(|f| f.square <= MEANT * MEANT)
+                })
+            };
+            let waits = |k: usize| {
+                let others = all.iter().enumerate().filter(|&(j, _)| j != k);
+                others.into_iter().any(|(_, (o, _))| ends_on(&all[k].0, o))
+            };
+            let next = (0..all.len()).find(|&k| !waits(k)).unwrap_or(0);
+            let (mut corners, kind) = all.remove(next);
+            for end in [0, corners.len() - 1] {
+                if let Some((_, foot)) = net.nearest(corners[end], MEANT) {
+                    corners[end] = foot.at;
+                } else {
+                    ends.push(corners[end]);
+                }
+            }
+            for legs in rounded(&corners).chunks(Course::MOST) {
+                for (p, _) in legs
+                    .iter()
+                    .flat_map(|c| c.line().steps(LOOK).collect::<Vec<_>>())
+                {
+                    let cell = cell_of(p).expect("between corners on the map");
+                    if !is_open(map, owner, cell) {
+                        let (x, z) = cell.coordinates();
+                        return Err(format!(
+                            "street at ({x}, {z}) is not on the nation's buildable land"
+                        ));
+                    }
+                }
+                let course = Course::of(legs, [0, 0]).expect("legs on the map");
+                lay(net, owner, &course, kind)?;
+            }
+        }
+        // Streets that end on each other in a circle, or on one that came later.
+        for end in ends {
+            let &[own] = net.at_node(end) else { continue };
+            let mut others = net.clone();
+            others.remove(own);
+            if let Some((_, foot)) = others.nearest(end, MEANT) {
+                let course = Course::straight(end, foot.at).expect("on the map");
+                lay(net, owner, &course, RoadKind::Street)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A line through corners as straight parts and bends between them.
+fn rounded(corners: &[Point]) -> Vec<Curve> {
+    let mut out = Vec::new();
+    let mut from = corners[0];
+    for c in corners.windows(3) {
+        let half = |other: Point| c[1].distance(other) / 2;
+        let cut = half(c[0]).min(half(c[2])).min(ROUNDED);
+        let [mut a, b] = [c[0], c[2]].map(|other| c[1].along(c[1].to(other), cut));
+        if from.distance(a) >= SHORTEST {
+            out.push(Curve::straight(from, a));
+        } else {
+            a = from;
+        }
+        out.push(Curve { a, b: c[1], c: b });
+        from = b;
+    }
+    let end = corners[corners.len() - 1];
+    match out.last_mut() {
+        Some(last) if from.distance(end) < SHORTEST => last.c = end,
+        _ => out.push(Curve::straight(from, end)),
+    }
+    out
+}
 
 impl Place {
     /// What stands on the place's lots, from the centre outward. Workplaces

@@ -3,7 +3,12 @@ use crate::{
     Budget, Building, Clinic, Demography, DeveloperDecision, Nation, PermitFee, Project,
     PublicProject, Simulation, TICKS_PER_SECOND, Workplace, WorkplaceProject, commands::Record,
 };
-use game_core::{NationId, Tick, commands::Command, view::LandRow};
+use game_core::{
+    NationId, Tick,
+    commands::Command,
+    grid::Cell,
+    view::{LandRow, RoadView},
+};
 use serde::{Deserialize, Serialize};
 
 /// 2: nations hold lists of housing and workplace projects.
@@ -12,7 +17,8 @@ use serde::{Deserialize, Serialize};
 /// 5: roads of any course and three widths, and public works that queue.
 /// 6: zones for homes by density and for offices, laid out lot by lot, and
 ///    towns that governors found.
-const RULESET: u32 = 6;
+/// 7: roads as curves that meet anywhere, more kinds of them, and demolition.
+const RULESET: u32 = 7;
 /// Bound work induced by a file's tick counter in the replay-validated v1 format.
 pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 
@@ -35,6 +41,11 @@ pub struct Checkpoint {
     /// Rows whose roads or zones differ from the opening plan. Absent when none do.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     land: Vec<LandRow>,
+    /// Roads that the opening plan does not have, and numbers of those gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    roads: Vec<RoadView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    roads_gone: Vec<u32>,
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -73,6 +84,9 @@ struct SavedNation {
     milestones: Vec<Tick>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relocation_grant: Option<PermitFee>,
+    /// Opening structures that were pulled down.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cleared: Vec<Cell>,
 }
 
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -116,6 +130,7 @@ impl From<&Nation> for SavedNation {
             workplaces: n.workplaces.to_vec(),
             milestones: n.milestones.clone(),
             relocation_grant: n.relocation_grant,
+            cleared: n.cleared.cells().collect(),
         }
     }
 }
@@ -136,6 +151,8 @@ impl Simulation {
         if self.tick.get() > MAX_SAVE_TICK {
             return Err("tick exceeds the v1 checkpoint replay limit".into());
         }
+        let opening = self.snapshot().opening_land_use();
+        let (roads, roads_gone) = self.land_use.road_views(&opening);
         Ok(Checkpoint {
             ruleset: RULESET,
             ticks_per_second: TICKS_PER_SECOND,
@@ -146,7 +163,9 @@ impl Simulation {
             decisions: self.decisions,
             business_decisions: self.business_decisions,
             history: self.commands.history(),
-            land: self.land_use.rows(&self.snapshot().opening_land_use()),
+            land: self.land_use.rows(&opening),
+            roads,
+            roads_gone,
         })
     }
 

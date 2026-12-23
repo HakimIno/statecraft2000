@@ -22,39 +22,24 @@ fn slots(use_: Use) -> Option<u32> {
 }
 
 #[test]
-fn every_town_is_one_street_network_of_single_lanes() {
+fn every_town_is_one_network_of_streets() {
     let s = opening();
     let land_use = s.opening_land_use();
+    let net = land_use.net();
     for &id in s.nations() {
         let town = s.town(id).unwrap();
-        let streets: BTreeSet<_> = town.streets().map(Cell::coordinates).collect();
-        assert!((600..1200).contains(&streets.len()), "{}", streets.len());
-        for &(x, z) in &streets {
-            let cell = Cell::new(x, z).unwrap();
+        for cell in town.streets() {
             assert!(town.is_street(cell) && town.at(cell).is_none());
             assert_eq!(land_use.at(cell), CellUse::Road(RoadKind::Street));
-            let square = [(x + 1, z), (x, z + 1), (x + 1, z + 1)];
-            assert!(
-                !square.iter().all(|c| streets.contains(c)),
-                "nation {}: streets double up at ({x}, {z})",
-                id.get()
-            );
         }
-        // Every village can be reached from the town by road.
-        let mut reached = BTreeSet::new();
-        let mut next = vec![*streets.first().unwrap()];
-        while let Some((x, z)) = next.pop() {
-            if reached.insert((x, z)) {
-                let around = Cell::new(x, z).unwrap().neighbours();
-                next.extend(
-                    around
-                        .map(Cell::coordinates)
-                        .filter(|c| streets.contains(c)),
-                );
-            }
-        }
-        assert_eq!(reached.len(), streets.len(), "nation {}", id.get());
+        let own = net.iter().filter(|(_, r)| r.owner == id);
+        let metres: i64 = own
+            .map(|(id, _)| net.line(id).unwrap().length() / 100)
+            .sum();
+        assert!((9_000..18_000).contains(&metres), "{metres}");
     }
+    // Every village can be reached from its town by road.
+    assert!(net.iter().all(|(id, _)| !land_use.is_cut_off(id)));
 }
 
 #[test]
@@ -69,7 +54,7 @@ fn buildings_front_a_street_and_shrink_away_from_the_centre() {
         let mut sizes = BTreeSet::new();
         let (mut tall, mut small) = (Vec::new(), Vec::new());
         for o in town.iter() {
-            assert!(o.cell.neighbours().any(|c| town.is_street(c)));
+            assert!(s.land_use().reachable(o.cell));
             assert_eq!(s.opening_land_use().at(o.cell), CellUse::Unzoned);
             let (x, z) = o.cell.coordinates();
             let away = u64::from(x).abs_diff(cx).pow(2) + u64::from(z).abs_diff(cz).pow(2);
@@ -104,10 +89,10 @@ fn dear_land_calls_for_towers_and_cheap_land_for_houses() {
             let (x, z) = c.coordinates();
             u64::from(x).abs_diff(cx).pow(2) + u64::from(z).abs_diff(cz).pow(2)
         };
-        let mut lots: Vec<_> = town
-            .streets()
-            .flat_map(Cell::neighbours)
-            .filter(|&c| !town.is_street(c))
+        let land = s.opening_land_use();
+        let mut lots: Vec<_> = (land.plots().iter())
+            .map(|(c, _)| c)
+            .filter(|&c| s.map().land(c).owner == id)
             .collect();
         lots.sort_by_key(|&c| (away(c), c.coordinates()));
         let value = |c| s.land_value(c).unwrap().value_ppm;

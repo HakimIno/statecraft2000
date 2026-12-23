@@ -7,6 +7,7 @@ pub mod steady;
 use crate::{
     PanelData,
     camera::Camera,
+    drafting::Drawing,
     host::{FeeChange, Live},
     palette, render,
     render::{Quality, Renderer},
@@ -225,7 +226,7 @@ pub fn run(
                 &review,
                 Some(&live),
                 false,
-                None,
+                (None, Drawing::default()),
                 (0.0, 0.0),
                 ui::DebugStats::default(),
                 None,

@@ -3,7 +3,7 @@ use crate::{
     NationId, Tick,
     grid::{Cell, CellUse, Density},
     lots::Lots,
-    road::{RoadKind, RoadPath},
+    road::{Course, Picked, RoadKind},
 };
 
 /// Tax rates a governor sets. Rates are yearly parts per million.
@@ -24,19 +24,10 @@ pub enum Service {
     Hospital,
 }
 
-/// Public works a treasury pays for.
+/// Public works that a crew of the treasury takes time for. Roads open at once.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Work {
-    Road {
-        path: RoadPath,
-        kind: RoadKind,
-        /// Cells that get a new or a wider road.
-        cells: u32,
-    },
-    Service {
-        service: Service,
-        cell: Cell,
-    },
+    Service { service: Service, cell: Cell },
 }
 
 /// Zones a governor may set. Roads are built, not zoned.
@@ -117,16 +108,28 @@ pub enum Command {
         nation: NationId,
         at: Cell,
     },
-    /// Lay a road along the path. Narrower roads on its way are made wider.
+    /// Lay a road. It meets the roads that it crosses at the same height, and
+    /// buildings in its way are pulled down for a price.
     BuildRoad {
         nation: NationId,
-        path: RoadPath,
+        course: Course,
         kind: RoadKind,
     },
-    /// Take up the roads along the path. Its other cells do not matter.
+    /// Give roads another kind, or turn the way that their traffic runs.
+    ChangeRoad {
+        nation: NationId,
+        roads: Picked,
+        kind: RoadKind,
+        turn: bool,
+    },
     RemoveRoad {
         nation: NationId,
-        path: RoadPath,
+        roads: Picked,
+    },
+    /// Pull down what stands on a lot, and pay its owner.
+    Demolish {
+        nation: NationId,
+        cell: Cell,
     },
     /// Every lot is the nation's own and can be built on. Roads among them stay.
     SetZone {
@@ -198,15 +201,27 @@ pub enum Rejection {
     QueueFull,
     /// A building or another road would be left without a road to the town.
     CutsOff,
-    /// A new road would run right beside another one, or join a bridge.
+    /// A new road would run into another one beside it.
     TooClose,
-    /// A bridge goes from shore to shore, and is built, widened and taken up as
-    /// a whole.
+    /// A bridge goes from shore to shore, and nothing meets it over the water.
     NoLanding,
     /// The water is wider than a bridge can cross.
     BridgeTooLong,
     /// The ground has no room for a town square and the streets that leave it.
     Cramped,
+    /// A bend is tighter than this kind of road allows, or two roads would meet
+    /// at a narrow angle.
+    TooSharp,
+    /// There is no room for a road of a few metres.
+    TooShort,
+    /// One order lays only so much road.
+    TooLong,
+    /// It rises too fast.
+    TooSteep,
+    /// Two roads would cross with too little height between them.
+    TooLow,
+    /// Roads above the ground meet only end to end.
+    MidAir,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -273,14 +288,26 @@ pub enum Fact {
     TownFounded {
         at: Cell,
     },
-    /// Follows the `AdministrationPaid` that covered it.
     RoadBuilt {
-        path: RoadPath,
-        cells: u32,
+        kind: RoadKind,
+        metres: u32,
+        cost_minor: u64,
+    },
+    RoadChanged {
+        kind: RoadKind,
+        metres: u32,
+        cost_minor: u64,
     },
     /// Follows the `AdministrationPaid` that covered it.
     RoadRemoved {
-        cells: u32,
+        metres: u32,
+    },
+    /// What stood here is gone, and the treasury paid its owner.
+    Demolished {
+        cell: Cell,
+        homes: u32,
+        jobs: u32,
+        paid_minor: u64,
     },
     ZoneChanged {
         min: Cell,

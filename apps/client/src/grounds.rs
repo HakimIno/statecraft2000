@@ -168,6 +168,11 @@ pub fn fill(
             .any(|c| !street || world.parcel(c).occupant.is_some());
         // A large building covers more than its own lots.
         let ground = Ground::of(plot);
+        // Behind the houses a road may cross a square of the map.
+        let crossed = |[x, z]: [f32; 2]| !roads.free(x, z, 0.0);
+        if !street && ground.points(5.0).any(crossed) {
+            continue;
+        }
         if taken || sites.iter().any(|s| s.ground.meets(&ground, 0.5)) {
             continue;
         }

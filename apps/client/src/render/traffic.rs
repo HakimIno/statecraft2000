@@ -239,7 +239,7 @@ mod tests {
                 passage,
                 country: Country::Japan,
                 busy: 256,
-                outer: false,
+                row: 0,
             })
             .collect();
         let look = |half_height: f32| {

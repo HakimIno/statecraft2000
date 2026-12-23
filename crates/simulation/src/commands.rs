@@ -78,7 +78,9 @@ impl Simulation {
             Command::SetPermitFee { nation, .. }
             | Command::FoundTown { nation, .. }
             | Command::BuildRoad { nation, .. }
+            | Command::ChangeRoad { nation, .. }
             | Command::RemoveRoad { nation, .. }
+            | Command::Demolish { nation, .. }
             | Command::SetZone { nation, .. }
             | Command::SetTaxRate { nation, .. }
             | Command::Borrow { nation, .. }
@@ -193,10 +195,19 @@ impl Simulation {
                     sector,
                 } => self.start_workplace(tick, id, nation, cell, sector),
                 Command::FoundTown { nation, at } => self.found_town(tick, id, nation, at),
-                Command::BuildRoad { nation, path, kind } => {
-                    self.build_road(tick, id, nation, path, kind)
-                }
-                Command::RemoveRoad { nation, path } => self.remove_road(tick, id, nation, path),
+                Command::BuildRoad {
+                    nation,
+                    course,
+                    kind,
+                } => self.build_road(tick, id, nation, &course, kind),
+                Command::ChangeRoad {
+                    nation,
+                    roads,
+                    kind,
+                    turn,
+                } => self.change_road(tick, id, nation, &roads, (kind, turn)),
+                Command::RemoveRoad { nation, roads } => self.remove_road(tick, id, nation, &roads),
+                Command::Demolish { nation, cell } => self.demolish(tick, id, nation, cell),
                 Command::SetZone { nation, lots, zone } => {
                     self.set_zone(tick, id, nation, lots, zone)
                 }

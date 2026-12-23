@@ -5,13 +5,14 @@ use super::{
 };
 use crate::{
     PanelData,
+    drafting::Shape,
     host::{AiSeats, Live},
     lang::{self, Lang},
     menu::Menu,
     review::Review,
     scene::ViewParams,
     sky::{Hold, Place, Sky, Weather, Wish},
-    tools::{Section, Tool},
+    tools::{RoadGroup, Section, Tool},
 };
 use game_core::{
     commands::{Service, Zone},
@@ -86,7 +87,7 @@ impl Game {
             &self.review,
             Some(&self.live),
             false,
-            self.tool,
+            (self.tool, Drawing::default()),
             self.pointer,
             DebugStats::default(),
             Some(&self.menu),
@@ -180,6 +181,12 @@ fn the_tray_offers_every_unlocked_tool_and_can_be_put_away() {
             assert_eq!(g.click(section(tool.section())), []);
             g.settle();
         }
+        if let Tool::Road(kind) = tool
+            && g.panel.group != RoadGroup::of(kind)
+        {
+            assert_eq!(g.click(id(("roads", RoadGroup::of(kind)))), []);
+            g.settle();
+        }
         if tool == Tool::Service(Service::Hospital) {
             assert_eq!(g.ui.find(tile(tool)), None, "locked until a milestone");
         } else {
@@ -190,6 +197,22 @@ fn the_tray_offers_every_unlocked_tool_and_can_be_put_away() {
     let avenue = Tool::Road(RoadKind::Avenue);
     g.tool = Some(avenue);
     g.settle();
+    // Another group gives a road of its own into the hand.
+    let expressway = [Action::SetTool(Some(Tool::Road(RoadKind::Expressway)))];
+    assert_eq!(g.click(id(("roads", RoadGroup::Fast))), expressway);
+    // The bar over the tray tells how it is drawn.
+    let drawn = |shape, level| Drawing {
+        shape,
+        level,
+        ..Drawing::default()
+    };
+    for shape in Shape::ALL {
+        let picked = g.click(id(("shape", shape)));
+        assert_eq!(picked, [Action::SetDrawing(drawn(shape, 0))]);
+    }
+    let raised = [Action::SetDrawing(drawn(Shape::Straight, 3))];
+    assert_eq!(g.click(id(("level", true))), raised);
+    assert_eq!(g.click(id(("level", false))), [], "it lies on the ground");
     assert_eq!(g.click(tile(avenue)), put_away, "a second click");
     assert_eq!(g.click(id(("tool", None::<Tool>))), put_away);
     assert_eq!(g.click(id("land value")), [Action::ToggleLandValue]);
@@ -392,7 +415,10 @@ fn a_tools_card_keeps_off_an_open_page() {
         g.settle();
         let sheets = g.ui.sheets();
         let goals = usize::from(g.ui.window().h >= 880.0);
-        assert_eq!(sheets.len(), 11 + goals, "the card joins the rest");
+        // A road brings the ways to draw it, too.
+        let bar = usize::from(matches!(tool, Tool::Road(_)));
+        let wanted = 11 + goals + bar;
+        assert_eq!(sheets.len(), wanted, "the card joins the rest");
         for (i, a) in sheets.iter().enumerate() {
             for b in &sheets[..i] {
                 let shared = a.meet(*b);
@@ -456,8 +482,12 @@ fn the_choice_of_weather_covers_nothing_and_reads_in_every_language() {
 
 #[test]
 fn a_road_being_drawn_says_what_it_takes_beside_the_pointer() {
-    use crate::{drafting::Order, lang::t, review::Plan};
-    use game_core::road::RoadPath;
+    use crate::{
+        drafting::{Order, Work},
+        lang::t,
+        review::Plan,
+    };
+    use game_core::{net::middle, road::Course};
     let mut g = Game::new();
     g.tool = Some(Tool::Road(RoadKind::Street));
     g.settle();
@@ -465,19 +495,21 @@ fn a_road_being_drawn_says_what_it_takes_beside_the_pointer() {
     let town = g.menu.cards()[0].town;
     let (x, z) = town.coordinates();
     let cell = |x, z| Cell::new(x, z).unwrap();
-    // Through the middle of town, where buildings stand, and into the lake.
-    let paths = [(town, cell(x + 3, z + 7)), (cell(73, 145), cell(73, 150))];
+    // Along a street that is there, and into the lake.
+    let paths = [(town, cell(x + 1, z)), (cell(73, 145), cell(73, 150))];
     for (i, (from, to)) in paths.into_iter().enumerate() {
         let order = Order {
             nation: g.live.player(),
-            path: RoadPath::straight(from, to).unwrap(),
-            kind: Some(RoadKind::Street),
-            started: true,
+            work: Work::Road(
+                Course::straight(middle(from), middle(to)).unwrap(),
+                RoadKind::Street,
+            ),
+            angle: Some(45),
         };
         g.review.set_plan(Some(Plan::Road(order)));
         let plan = &g.review.planned_road().unwrap().1;
-        assert!(plan.outcome.is_err());
-        let bridge = plan.bridge_metres;
+        assert!(plan.refused.is_some(), "{plan:?}");
+        let bridge = plan.bridge;
         assert_eq!(bridge > 0, i == 1);
         for lang in Lang::ALL.into_iter().rev() {
             lang::set(lang);

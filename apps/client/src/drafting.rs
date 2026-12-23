@@ -1,142 +1,388 @@
-//! A road while the player draws it: a drag from one point to another, or any
-//! number of clicked points with a smooth curve through them. Only its cells
-//! reach the simulation, which also says what the road would cost and why it
-//! cannot be.
+//! A road while the player draws it: straight, along a curve, on and on, as a
+//! grid of blocks or round a place where roads meet. The pointer takes hold of
+//! the roads that are there. What comes out is a course of curves; only that
+//! reaches the simulation, which also says what it costs and why it cannot be.
 use crate::{
-    roads::{Class, Look, Roads, Setting, V2, nearest},
-    scene::cell_at,
+    models::Country,
+    roads::{Look, Plot, V2},
     tools::Tool,
 };
 use game_core::{
     NationId,
-    commands::Command,
-    grid::{CELL_METRES, Cell},
-    road::{RoadKind, RoadPath, line},
+    commands::{Command, Rejection},
+    curve::{Curve, Line, ONE, Point, Way, cross, dot, length},
+    grid::{Cell, WORLD_METRES},
+    net::{Piece, RoadNet, Segment},
+    road::{Course, HIGHEST, Picked, RoadKind, Tier},
 };
-use simulation::{RoadPlan, RoadStep, Snapshot};
-use std::{
-    cmp::Reverse,
-    collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque},
-};
+use simulation::Snapshot;
+use std::collections::BTreeSet;
 
-const CELL: f32 = CELL_METRES as f32;
-/// Metres between two looks at a curve. Much less than a cell.
-const LOOK: f32 = 2.0;
-/// A path that comes back beside itself within this many cells takes the short
-/// way instead. A line that only grazes a cell would leave a bump there.
-const BUMP: usize = 6;
-/// Between two points on roads, a road that keeps this close to the straight
-/// way is the one the player means to widen.
-const ALONG: f32 = 36.0;
-/// Cells that a road may move aside to meet another one squarely.
-const ASIDE: u32 = 3;
+/// How the points that the player gives make a road.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum Shape {
+    #[default]
+    Straight,
+    /// Its middle point pulls it into a bend.
+    Curve,
+    /// Each piece goes on where the last one ended, and the way it went.
+    Chain,
+    /// Blocks with streets around them.
+    Grid,
+    /// A one-way ring where roads meet.
+    Round,
+    /// The road that is there gets another kind, or runs the other way.
+    Replace,
+}
+
+impl Shape {
+    pub const ALL: [Self; 6] = [
+        Self::Straight,
+        Self::Curve,
+        Self::Chain,
+        Self::Grid,
+        Self::Round,
+        Self::Replace,
+    ];
+
+    /// Points before the one that finishes the road.
+    fn points(self) -> usize {
+        match self {
+            Self::Replace => 0,
+            Self::Straight | Self::Chain | Self::Round => 1,
+            Self::Curve | Self::Grid => 2,
+        }
+    }
+}
+
+/// How the player holds the road tools.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Drawing {
+    pub shape: Shape,
+    /// Metres above the ground at the pointer.
+    pub level: u8,
+    /// The pointer takes hold of round angles and lengths.
+    pub snap: bool,
+}
+
+impl Default for Drawing {
+    fn default() -> Self {
+        Self {
+            shape: Shape::default(),
+            level: 0,
+            snap: true,
+        }
+    }
+}
+
+impl Drawing {
+    /// Metres that one press of a key raises or lowers the road.
+    const STEP: u8 = 3;
+
+    pub fn raise(&mut self, up: bool) {
+        let level = if up {
+            self.level + Self::STEP
+        } else {
+            self.level.saturating_sub(Self::STEP)
+        };
+        self.level = level.min(HIGHEST);
+    }
+
+    /// Nothing of a grid or a ring hangs in the air.
+    pub fn level(&self) -> u8 {
+        match self.shape {
+            Shape::Straight | Shape::Curve | Shape::Chain => self.level,
+            Shape::Grid | Shape::Round | Shape::Replace => 0,
+        }
+    }
+}
+
+/// Centimetres within which the pointer takes hold of a road's end, and beyond
+/// the edge of a road that it takes hold of its middle.
+const NODE: i64 = 900;
+const EDGE: i64 = 250;
+/// Lengths snap to half a lot.
+const LENGTH: i64 = 800;
+/// Shortest road worth showing.
+const LEAST: i64 = 300;
+/// Lots along the longer side of a block, and rows of lots across it.
+const BLOCK: i64 = 6;
+/// Metres from the middle of a ring to its road, at most.
+const WIDEST_RING: i64 = 8_000;
+
+/// A place that the player points at.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Spot {
+    pub at: Point,
+    /// Metres above the ground.
+    pub rise: u8,
+    /// It lies on this road.
+    pub road: Option<u32>,
+    /// It is where roads end or meet.
+    pub node: bool,
+}
+
+/// What an order does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Work {
+    /// The place where a road would begin.
+    Start(Spot, RoadKind),
+    Road(Course, RoadKind),
+    /// The corner of the first block, and the ends of both sides.
+    Grid([Point; 3], RoadKind),
+    /// A ring around a place, so many centimetres away, that takes up the
+    /// roads inside it.
+    Ring {
+        course: Course,
+        middle: Point,
+        radius: i64,
+        kind: RoadKind,
+    },
+    Change(Picked, RoadKind),
+    Remove(Picked),
+    Demolish(Cell),
+}
 
 /// What the player is about to order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Order {
     pub nation: NationId,
-    pub path: RoadPath,
-    /// `None` takes the road up.
-    pub kind: Option<RoadKind>,
-    /// The first point is given. Before that the pointer only shows where the
-    /// road would start.
-    pub started: bool,
+    pub work: Work,
+    /// Degrees between the new road and the one that it leaves.
+    pub angle: Option<u16>,
+}
+
+/// What the simulation says to an order now, and how the map shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Answer {
+    pub metres: u32,
+    pub bridge: u32,
+    pub cost_minor: u64,
+    pub homes: u32,
+    pub jobs: u32,
+    pub refused: Option<Rejection>,
+    pub shown: Marks,
+}
+
+/// Roads and lots to draw over the map.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Marks {
+    pub pieces: Vec<(Piece, RoadKind, Look)>,
+    /// Lots that go with what stands on them, and new ones.
+    pub razed: Vec<Plot>,
+    pub lots: Vec<Plot>,
 }
 
 impl Order {
-    pub fn command(&self) -> Command {
-        let (nation, path) = (self.nation, self.path);
-        match self.kind {
-            Some(kind) => Command::BuildRoad { nation, path, kind },
-            None => Command::RemoveRoad { nation, path },
+    /// Nothing is laid out yet.
+    pub fn is_start(&self) -> bool {
+        matches!(self.work, Work::Start(..))
+    }
+
+    fn courses(&self) -> (Vec<Course>, RoadKind) {
+        match self.work {
+            Work::Road(course, kind) | Work::Ring { course, kind, .. } => (vec![course], kind),
+            Work::Grid(corners, kind) => (blocks(corners, kind), kind),
+            _ => (Vec::new(), RoadKind::default()),
         }
     }
 
-    /// Metres of road. Its cells go round the corners that it cuts.
-    pub fn metres(&self) -> u32 {
-        const LEG: usize = 4;
-        let at: Vec<V2> = self.path.cells().map(middle).collect();
-        let marks = at
-            .iter()
-            .step_by(LEG)
-            .chain((at.len() % LEG != 1).then(|| &at[at.len() - 1]));
-        let marks: Vec<&V2> = marks.collect();
-        let long = |w: &[&V2]| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
-        marks.windows(2).map(long).sum::<f32>().round() as u32
+    /// The orders that carry it out, one after another.
+    pub fn commands(&self, snapshot: &Snapshot) -> Vec<Command> {
+        let nation = self.nation;
+        let one = match self.work {
+            Work::Start(..) => return Vec::new(),
+            Work::Change(roads, kind) => Command::ChangeRoad {
+                nation,
+                roads,
+                kind,
+                turn: turns(snapshot.land_use().net(), &roads, kind),
+            },
+            Work::Remove(roads) => Command::RemoveRoad { nation, roads },
+            Work::Demolish(cell) => Command::Demolish { nation, cell },
+            Work::Road(..) | Work::Grid(..) | Work::Ring { .. } => {
+                let (courses, kind) = self.courses();
+                // Streets of a grid that are there already are no news.
+                let there = |c: &Course| {
+                    let plan = snapshot.plan_road(nation, c, kind);
+                    courses.len() > 1 && plan.outcome == Err(Rejection::Unchanged)
+                };
+                let new = courses.iter().filter(|c| !there(c));
+                return new
+                    .map(|&course| Command::BuildRoad {
+                        nation,
+                        course,
+                        kind,
+                    })
+                    .collect();
+            }
+        };
+        vec![one]
     }
 
-    /// What the simulation says to it now.
-    pub fn plan(&self, snapshot: &Snapshot) -> RoadPlan {
-        match self.kind {
-            Some(kind) => snapshot.plan_road(self.nation, &self.path, kind),
-            None => snapshot.plan_removal(self.nation, &self.path),
-        }
+    /// Whether a ring that was ordered is there now.
+    pub fn is_laid(&self, snapshot: &Snapshot) -> bool {
+        let Work::Ring { course, .. } = self.work else {
+            return true;
+        };
+        let net = snapshot.land_use().net();
+        course.ends().iter().all(|&e| !net.at_node(e).is_empty())
     }
 
-    /// The cells to paint, and how. What stays as it is is left out.
-    pub fn marks(&self, snapshot: &Snapshot, plan: &RoadPlan) -> Vec<(Cell, Class)> {
-        let refused = |s: RoadStep| matches!(s, RoadStep::Refused(_));
-        // Nothing on the way is wrong, but the order as a whole is.
-        let all = self.started && plan.outcome.is_err() && !plan.steps.iter().any(|s| refused(s.1));
-        let marks = plan.steps.iter().filter_map(|&(cell, step)| {
-            let look = match step {
-                RoadStep::Keep if self.started || self.kind.is_none() => return None,
-                s if all || refused(s) => Look::Refused,
-                RoadStep::Widen | RoadStep::Remove => Look::Change,
-                _ => Look::New,
-            };
-            let there = snapshot.land_use().at(cell).planned_road();
-            Some((
-                cell,
-                Class {
-                    kind: self.kind.or(there).unwrap_or_default(),
-                    setting: Setting::Plan(look),
-                    bridge: snapshot.map().is_water(cell),
-                },
-            ))
+    /// What is left to do once the orders are carried out: the roads inside a
+    /// new ring go.
+    pub fn afterwards(&self, snapshot: &Snapshot) -> Option<Command> {
+        let Work::Ring { middle, radius, .. } = self.work else {
+            return None;
+        };
+        let net = snapshot.land_use().net();
+        let inside = |p: Point, most: i64| p.square(middle) < most * most;
+        let own = net.near([middle; 2], radius).into_iter().filter(|&id| {
+            net.get(id).is_some_and(|r| {
+                let ends = [r.curve.a, r.curve.c];
+                r.owner == self.nation
+                    && ends.iter().all(|&e| inside(e, radius + 50))
+                    && inside(r.curve.at(ONE / 2), radius - 200)
+            })
         });
-        marks.collect()
-    }
-}
-
-/// A point that the player gave.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Point {
-    at: V2,
-    pub cell: Cell,
-    /// It lies on a road that is there already.
-    pub on_road: bool,
-}
-
-impl Point {
-    /// What the pointer shows on the ground. It takes hold of a road near it.
-    pub fn new(roads: &Roads, [x, z]: V2) -> Option<Self> {
-        if roads.free(x, z, 0.0) {
-            let cell = cell_at(x, z)?;
-            return Some(Self {
-                at: [x, z],
-                cell,
-                on_road: false,
-            });
-        }
-        let cell = roads.cell_at(x, z)?;
-        Some(Self {
-            at: middle(cell),
-            cell,
-            on_road: true,
+        let roads = Picked::of(own)?;
+        Some(Command::RemoveRoad {
+            nation: self.nation,
+            roads,
         })
     }
+
+    /// Ask the simulation.
+    pub fn answer(&self, snapshot: &Snapshot) -> Answer {
+        let land = snapshot.land_use();
+        let net = land.net();
+        let plot = |c: Cell| land.plots().at(c).map(Plot::from);
+        let pieces = |roads: &[u32], kind: Option<RoadKind>, look: Look| -> Vec<_> {
+            let own = roads.iter().filter_map(|&id| net.get(id));
+            own.map(|r| (piece(r), kind.unwrap_or(r.kind), look))
+                .collect()
+        };
+        let plan = match self.work {
+            Work::Start(spot, kind) => {
+                let stub = Curve::straight(spot.at.along((1, 0), -100), spot.at.along((1, 0), 100));
+                let stub = Piece {
+                    curve: stub,
+                    rise: [spot.rise; 2],
+                    kept: false,
+                };
+                return Answer {
+                    shown: Marks {
+                        pieces: vec![(stub, kind, Look::New)],
+                        ..Marks::default()
+                    },
+                    ..Answer::default()
+                };
+            }
+            Work::Demolish(cell) => {
+                let gone = snapshot.razed(self.nation, cell);
+                let answer = snapshot.plan_demolition(self.nation, cell);
+                let fee = answer.map_or(0, |a| a.1);
+                return Answer {
+                    cost_minor: gone.map_or(0, |g| g.paid_minor + fee),
+                    homes: gone.map_or(0, |g| g.homes),
+                    jobs: gone.map_or(0, |g| g.jobs),
+                    refused: answer.err(),
+                    shown: Marks {
+                        razed: plot(cell).into_iter().collect(),
+                        ..Marks::default()
+                    },
+                    ..Answer::default()
+                };
+            }
+            Work::Change(roads, kind) => {
+                let turn = turns(net, &roads, kind);
+                snapshot.plan_change(self.nation, &roads, kind, turn)
+            }
+            Work::Remove(roads) => snapshot.plan_removal(self.nation, &roads),
+            Work::Road(..) | Work::Grid(..) | Work::Ring { .. } => {
+                let (courses, kind) = self.courses();
+                snapshot.plan_roads(self.nation, &courses, kind)
+            }
+        };
+        let ok = plan.outcome.is_ok();
+        let look = |look: Look| if ok { look } else { Look::Refused };
+        let shown = match self.work {
+            Work::Change(roads, kind) => pieces(roads.ids(), Some(kind), look(Look::Change)),
+            Work::Remove(_) => pieces(&plan.roads, None, look(Look::Change)),
+            _ => {
+                let kind = self.courses().1;
+                let new = plan.pieces.iter().filter(|p| !p.kept);
+                new.map(|&p| (p, kind, look(Look::New))).collect()
+            }
+        };
+        // Lots that were not there before, once the order can be carried out.
+        let after = plan.land.as_ref().filter(|_| ok);
+        let lots = after.map_or(Vec::new(), |after| {
+            let new = after.plots().changed_from(land.plots()).into_iter();
+            new.filter(|l| !land.reachable(l.cell))
+                .filter_map(|l| l.plot.as_ref().map(Plot::from))
+                .collect()
+        });
+        Answer {
+            metres: plan.metres,
+            bridge: plan.bridge_metres,
+            cost_minor: plan.cost_minor,
+            homes: plan.homes(),
+            jobs: plan.jobs(),
+            refused: plan.outcome.err(),
+            shown: Marks {
+                pieces: shown,
+                razed: plan.razed.iter().filter_map(|r| plot(r.cell)).collect(),
+                lots,
+            },
+        }
+    }
 }
 
-fn middle(cell: Cell) -> V2 {
-    let (x, z) = cell.coordinates();
-    [x, z].map(|v| (v as f32 + 0.5) * CELL)
+fn piece(road: &Segment) -> Piece {
+    Piece {
+        curve: road.curve,
+        rise: road.rise,
+        kept: false,
+    }
+}
+
+/// A one-way road that gets the kind it has turns round instead.
+fn turns(net: &RoadNet, roads: &Picked, kind: RoadKind) -> bool {
+    let mut own = roads.ids().iter().filter_map(|&id| net.get(id));
+    kind.is_one_way() && own.all(|r| r.kind == kind)
+}
+
+fn point([x, z]: V2) -> Point {
+    let edge = WORLD_METRES as i32 * 100 - 1;
+    let cm = |v: f32| ((f64::from(v) * 100.0).round() as i32).clamp(0, edge);
+    Point::new(cm(x), cm(z))
+}
+
+/// A way of a hundred thousand steps, `degrees` to the right of another.
+fn turned(way: Way, degrees: f64) -> Way {
+    let (s, c) = degrees.to_radians().sin_cos();
+    let long = (way.0 as f64).hypot(way.1 as f64).max(1.0);
+    let (x, z) = (way.0 as f64 / long, way.1 as f64 / long);
+    let to = |v: f64| (v * 100_000.0).round() as i64;
+    (to(x * c - z * s), to(x * s + z * c))
+}
+
+/// Degrees from one way to another, to the right.
+fn degrees(from: Way, to: Way) -> f64 {
+    (cross(from, to) as f64)
+        .atan2(dot(from, to) as f64)
+        .to_degrees()
 }
 
 /// The points so far. Empty when the player is not drawing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Draft {
-    points: Vec<Point>,
+    points: Vec<Spot>,
+    /// The way that a chain goes on.
+    way: Option<Way>,
+    /// Roads that a drag has passed over.
+    swept: BTreeSet<u32>,
 }
 
 /// What a click did.
@@ -144,7 +390,7 @@ pub struct Draft {
 pub enum Click {
     /// The road goes on.
     Added,
-    /// It ends here.
+    /// It is whole, and can be ordered.
     Done,
 }
 
@@ -153,623 +399,392 @@ impl Draft {
         self.points.is_empty()
     }
 
-    pub fn len(&self) -> usize {
-        self.points.len()
-    }
-
     pub fn clear(&mut self) {
-        self.points.clear();
+        *self = Self::default();
     }
 
     /// Take back the last point.
     pub fn undo(&mut self) {
         self.points.pop();
+        self.way = None;
     }
 
-    /// A road ends where it meets another, and where the player clicks twice.
-    pub fn click(&mut self, point: Point) -> Click {
-        let last = self.points.last().map(|p| p.cell);
-        if last == Some(point.cell) {
+    /// Remember a road that the pointer passes with the button down.
+    pub fn sweep(&mut self, road: Option<u32>) {
+        if self.swept.len() < Picked::MOST {
+            self.swept.extend(road);
+        }
+    }
+
+    pub fn click(&mut self, spot: Spot, how: Shape) -> Click {
+        if self.points.len() >= how.points() {
             return Click::Done;
         }
-        self.points.push(point);
-        if last.is_some() && point.on_road {
-            Click::Done
-        } else {
-            Click::Added
+        if self.points.last().is_none_or(|l| l.at != spot.at) {
+            self.points.push(spot);
+        }
+        Click::Added
+    }
+
+    /// The road was ordered. A chain goes on from its end, unless that met
+    /// another road.
+    pub fn finish(&mut self, order: &Order, end: Spot, how: Shape) {
+        let way = match order.work {
+            Work::Road(course, _) if how == Shape::Chain && end.road.is_none() => {
+                course.curves().last().map(|c| c.way(ONE))
+            }
+            _ => None,
+        };
+        self.clear();
+        if way.is_some() {
+            self.points.push(end);
+            self.way = way;
         }
     }
 
-    /// What the tool would do from the first point to the last, and on to the
-    /// pointer. `None` when there are no points, or for more cells than one
-    /// order takes.
+    /// Ways that a road from a place would keep to: those of the roads there,
+    /// or the one that the drawing took.
+    fn ways(&self, net: &RoadNet, from: usize) -> Vec<Way> {
+        if from > 0 {
+            return vec![self.points[from - 1].at.to(self.points[from].at)];
+        }
+        let own = self.points[from];
+        let mut out: Vec<Way> = self.way.into_iter().collect();
+        out.extend(ways_at(net, &own));
+        if out.is_empty() {
+            out.push((1, 0));
+        }
+        out
+    }
+
+    /// The place that the pointer means: the end or the middle of a road near
+    /// it, or a round angle and length from the last point.
+    pub fn aim(&self, net: &RoadNet, raw: V2, tool: Tool, drawing: &Drawing) -> Spot {
+        let p = point(raw);
+        let free = Spot {
+            at: p,
+            rise: drawing.level(),
+            road: None,
+            node: false,
+        };
+        let Tool::Road(kind) = tool else { return free };
+        let last = self.points.last().map(|s| s.at);
+        let mut from = self.points.len();
+        let mut leads = Vec::new();
+        if let (true, Some(last)) = (drawing.snap, last) {
+            from -= 1;
+            let goes = last.to(p);
+            for way in self.ways(net, from) {
+                let off = degrees(way, goes);
+                let near = |step: f64, reach: f64| {
+                    let round = (off / step).round() * step;
+                    ((off - round).abs() < reach).then_some(round)
+                };
+                let angle = near(90.0, 7.0).or(near(45.0, 5.0)).or(near(15.0, 2.5));
+                leads.extend(angle.map(|a| (((a - off).abs() * 100.0) as i64, turned(way, a))));
+            }
+            leads.sort_by_key(|l| l.0);
+        }
+        let lead = leads.first().map(|l| l.1);
+        if let Some(held) = hold(net, p, kind, last.zip(lead)) {
+            return held;
+        }
+        let Some(last) = last.filter(|_| drawing.snap) else {
+            return free;
+        };
+        let goes = last.to(p);
+        let way = lead.unwrap_or(goes);
+        let long = dot(goes, way) / length(way).max(1);
+        let long = (long + LENGTH / 2).div_euclid(LENGTH) * LENGTH;
+        let at = if long > 0 && length(way) > 0 {
+            last.along(way, long)
+        } else {
+            p
+        };
+        let edge = WORLD_METRES as i32 * 100 - 1;
+        let at = Point::new(at.x.clamp(0, edge), at.z.clamp(0, edge));
+        Spot { at, ..free }
+    }
+
+    /// What the tool would do from the points so far to the pointer. `None`
+    /// where there is nothing to do.
     pub fn order(
         &self,
         tool: Tool,
         nation: NationId,
-        roads: &Roads,
-        pointer: Option<Point>,
+        snapshot: &Snapshot,
+        drawing: &Drawing,
+        pointer: Option<Aimed>,
     ) -> Option<Order> {
+        let order = |work| Order {
+            nation,
+            work,
+            angle: None,
+        };
+        let net = snapshot.land_use().net();
+        let picked = || {
+            let under = pointer.and_then(|p| p.over);
+            Picked::of(self.swept.iter().copied().chain(under))
+        };
         let kind = match tool {
-            Tool::Road(kind) => Some(kind),
-            Tool::RemoveRoad => None,
+            Tool::Bulldoze => {
+                if let Some(roads) = picked() {
+                    return Some(order(Work::Remove(roads)));
+                }
+                let cell = pointer?.lot?;
+                snapshot.razed(nation, cell)?;
+                return Some(order(Work::Demolish(cell)));
+            }
+            Tool::Road(kind) => kind,
             _ => return None,
         };
-        let mut points = self.points.clone();
-        points.extend(pointer.filter(|p| points.last().is_none_or(|l| l.cell != p.cell)));
-        // Someone who takes up a road follows it round every bend.
-        let aside = kind.map_or(f32::INFINITY, |_| ALONG);
-        let cells = match points[..] {
-            [] => return None,
-            [only] => vec![only.cell],
-            _ => {
-                let cells = curve(roads, &points, aside);
-                match kind {
-                    Some(_) => meeting(roads, cells),
-                    None => cells,
+        if drawing.shape == Shape::Replace {
+            return Some(order(Work::Change(picked()?, kind)));
+        }
+        let pointer = pointer?.spot;
+        let Some(&start) = self.points.first() else {
+            return Some(order(Work::Start(pointer, kind)));
+        };
+        if start.at.square(pointer.at) < LEAST * LEAST {
+            return Some(order(Work::Start(start, kind)));
+        }
+        let ends = [start.rise, pointer.rise];
+        let straight = Curve::straight(start.at, pointer.at);
+        let bend = self.points.get(1).map(|s| s.at);
+        let work = match (drawing.shape, bend) {
+            (Shape::Chain, _) => {
+                let way = self.way.or_else(|| goes_on(net, &start));
+                let curves = way.map(|w| arc(start.at, w, pointer.at));
+                let curves = curves.unwrap_or_else(|| vec![straight]);
+                Work::Road(Course::of(&curves, ends)?, kind)
+            }
+            (Shape::Curve, Some(bend)) => {
+                let own = Curve {
+                    a: start.at,
+                    b: bend,
+                    c: pointer.at,
+                };
+                Work::Road(Course::of(&[own], ends)?, kind)
+            }
+            (Shape::Grid, Some(side)) => Work::Grid([start.at, side, pointer.at], kind),
+            (Shape::Round, _) => {
+                let kind = ring_kind(kind);
+                let most = WIDEST_RING;
+                let least = (kind.spec().radius + 500).max(1_600);
+                let radius = start.at.distance(pointer.at).clamp(least, most) / 100 * 100;
+                Work::Ring {
+                    course: ring(start.at, radius, Country::of(nation).keeps_left())?,
+                    middle: start.at,
+                    radius,
+                    kind,
                 }
             }
+            _ => Work::Road(Course::of(&[straight], ends)?, kind),
         };
-        // A new road may start under the pointer, but not on a bridge.
-        let path = if kind.is_none() || points.len() > 1 {
-            RoadPath::through(to_shore(roads, cells, kind.is_some()))?
-        } else {
-            RoadPath::through(cells)?
+        let first = match work {
+            Work::Road(course, _) => course.curves().next().map(|c| c.way(0)),
+            _ => None,
         };
+        let there = ways_at(net, &start);
+        let there = there.into_iter().chain(self.way);
+        let angle = first.and_then(|own| {
+            let turns = there.map(|w| degrees(w, own).abs().round() as u16);
+            turns.min()
+        });
         Some(Order {
-            nation,
-            path,
-            kind,
-            started: !self.is_empty(),
+            angle,
+            ..order(work)
         })
     }
 }
 
-/// A bridge is made wider and taken up as a whole. Where a way along the roads
-/// that are there begins or ends on one, it goes on to the shore, and with
-/// `landings` one cell further.
-fn to_shore(roads: &Roads, mut cells: Vec<Cell>, landings: bool) -> Vec<Cell> {
-    if !cells.iter().all(|&c| roads.has(c)) {
-        return cells;
-    }
-    for _ in 0..2 {
-        while let Some(&last) = cells.last().filter(|&&c| roads.is_bridge(c)) {
-            let goes = |c: &Cell| roads.is_bridge(*c) || landings && roads.has(*c);
-            let mut on = last.neighbours().filter(|c| !cells.contains(c));
-            let Some(next) = on.find(goes) else { break };
-            cells.push(next);
-        }
-        cells.reverse();
-    }
-    cells
+/// What lies under the pointer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Aimed {
+    /// Where a road would go through.
+    pub spot: Spot,
+    /// The road right below, and the lot.
+    pub over: Option<u32>,
+    pub lot: Option<Cell>,
 }
 
-/// The road that leads from one point to another, never more than `aside`
-/// metres off the straight way.
-fn along(roads: &Roads, a: Point, b: Point, aside: f32) -> Option<Vec<Cell>> {
-    if !a.on_road || !b.on_road {
+/// Ways out of a place along the roads there.
+fn ways_at(net: &RoadNet, spot: &Spot) -> Vec<Way> {
+    if spot.node {
+        let roads = net.at_node(spot.at).iter().filter_map(|&id| net.get(id));
+        return roads
+            .map(|r| {
+                if r.curve.a == spot.at {
+                    r.curve.way(0)
+                } else {
+                    r.curve.reversed().way(0)
+                }
+            })
+            .collect();
+    }
+    let road = spot.road.and_then(|id| net.get(id).zip(net.line(id)));
+    road.map_or(Vec::new(), |(r, line)| {
+        let (x, z) = r.curve.way(line.nearest(spot.at).share);
+        vec![(x, z), (-x, -z)]
+    })
+}
+
+/// The way on from the end of a road that leads no farther.
+fn goes_on(net: &RoadNet, spot: &Spot) -> Option<Way> {
+    let ways = ways_at(net, spot);
+    let one = spot.node && ways.len() == 1;
+    one.then(|| (-ways[0].0, -ways[0].1))
+}
+
+/// The end or the middle of a road near a place. Along `lead`, from a point and
+/// one way, it is where that meets the road.
+fn hold(net: &RoadNet, p: Point, kind: RoadKind, lead: Option<(Point, Way)>) -> Option<Spot> {
+    let near = net.near([p, p], NODE + game_core::net::REACH);
+    let ends = near.iter().filter_map(|&id| {
+        let road = net.get(id)?;
+        let reach = NODE.max(road.kind.half()).min(NODE + 200);
+        let ends = [(road.curve.a, road.rise[0]), (road.curve.c, road.rise[1])];
+        let ends = ends
+            .into_iter()
+            .map(move |(at, rise)| (at.square(p), at, rise, id));
+        ends.filter(move |e| e.0 < reach * reach).min()
+    });
+    if let Some((_, at, rise, id)) = ends.min() {
+        return Some(Spot {
+            at,
+            rise,
+            road: Some(id),
+            node: true,
+        });
+    }
+    if kind == RoadKind::Expressway && lead.is_none() {
+        // It begins on open ground more often than on a street.
         return None;
     }
-    // From the far end, so that the way back is the way there.
-    let mut from = BTreeMap::from([(b.cell.coordinates(), (b.cell, 0))]);
-    let mut open = VecDeque::from([(b.cell, 0)]);
-    while let Some((cell, steps)) = open.pop_front() {
-        if cell == a.cell {
-            let mut cells = vec![cell];
-            while cells[cells.len() - 1] != b.cell {
-                cells.push(from[&cells[cells.len() - 1].coordinates()].0);
-            }
-            return Some(cells);
-        }
-        if steps + 1 >= RoadPath::LONGEST {
-            continue;
-        }
-        for next in cell.neighbours().filter(|&c| roads.has(c)) {
-            let at = middle(next);
-            let (foot, _) = nearest(at, a.at, b.at);
-            let near = (foot[0] - at[0]).hypot(foot[1] - at[1]) <= aside;
-            if near && !from.contains_key(&next.coordinates()) {
-                from.insert(next.coordinates(), (cell, steps + 1));
-                open.push_back((next, steps + 1));
-            }
-        }
+    let roads = near.iter().filter_map(|&id| {
+        let foot = net.line(id)?.nearest(p);
+        let reach = net.get(id)?.kind.half() + EDGE;
+        (foot.square < reach * reach).then_some((foot.square, id, foot))
+    });
+    let (_, id, foot) = roads.min_by_key(|r| (r.0, r.1))?;
+    let (road, line) = (net.get(id)?, net.line(id)?);
+    let mut share = foot.share;
+    if let Some((from, way)) = lead {
+        let reach = from.distance(p) + 2_500;
+        let ray: Line = Curve::straight(from, from.along(way, reach)).line();
+        let met = ray.crossings(line).into_iter().map(|(_, t)| t);
+        let off = |t: i64| road.curve.at(t).square(p);
+        let best = met
+            .min_by_key(|&t| off(t))
+            .filter(|&t| off(t) < 1_400 * 1_400);
+        share = best.unwrap_or(share);
     }
-    None
+    Some(Spot {
+        at: road.curve.at(share),
+        rise: road.level(share),
+        road: Some(id),
+        node: false,
+    })
 }
 
-/// Cells along a smooth curve through all points, each beside the last.
-fn curve(roads: &Roads, points: &[Point], aside: f32) -> Vec<Cell> {
-    let at = |i: isize| -> V2 {
-        // Beyond both ends the curve goes on as it came.
-        let last = points.len() as isize - 1;
-        let mirror = |end: V2, next: V2| [0, 1].map(|k| 2.0 * end[k] - next[k]);
-        match i {
-            -1 => mirror(points[0].at, points[1].at),
-            i if i > last => mirror(points[last as usize].at, points[last as usize - 1].at),
-            i => points[i as usize].at,
-        }
-    };
-    let mut cells = vec![points[0].cell];
-    let mut walk = |to: Cell| {
-        let from = *cells.last().expect("it has a start");
-        if from != to {
-            let [a, b] = [from, to].map(<[u32; 2]>::from);
-            cells.extend(line(a, b).skip(1).filter_map(|(x, z)| Cell::new(x, z)));
-        }
-    };
-    for i in 0..points.len() as isize - 1 {
-        let [a, b] = [points[i as usize], points[i as usize + 1]];
-        if let Some(road) = along(roads, a, b, aside) {
-            road.into_iter().for_each(&mut walk);
-            continue;
-        }
-        if points.len() == 2 {
-            walk(b.cell);
-            break;
-        }
-        let piece = [at(i - 1), at(i), at(i + 1), at(i + 2)];
-        let long = (piece[2][0] - piece[1][0]).hypot(piece[2][1] - piece[1][1]);
-        let looks = (long * 1.3 / LOOK).ceil().max(1.0) as u32;
-        for k in 1..looks {
-            let [x, z] = between(piece, k as f32 / looks as f32);
-            if let Some(cell) = cell_at(x, z) {
-                walk(cell);
-            }
-        }
-        walk(b.cell);
+/// A round way from a point, where it goes one way, to another point.
+fn arc(a: Point, way: Way, c: Point) -> Vec<Curve> {
+    let half = degrees(way, a.to(c)).to_radians();
+    if half.abs() < 0.01 {
+        return vec![Curve::straight(a, c)];
     }
-    without_bumps(&cells)
-}
-
-/// A curve from the second point to the third that knows where the ones around
-/// them lie. Centripetal, so it never loops or overshoots at a sharp turn.
-fn between([a, b, c, d]: [V2; 4], t: f32) -> V2 {
-    let knot = |from: f32, p: V2, q: V2| from + (q[0] - p[0]).hypot(q[1] - p[1]).sqrt().max(1e-3);
-    let t0 = 0.0;
-    let t1 = knot(t0, a, b);
-    let t2 = knot(t1, b, c);
-    let t3 = knot(t2, c, d);
-    let t = t1 + (t2 - t1) * t;
-    let mix = |p: V2, q: V2, from: f32, to: f32| {
-        let s = (t - from) / (to - from);
-        [0, 1].map(|k| p[k] + (q[k] - p[k]) * s)
-    };
-    let (ab, bc, cd) = (mix(a, b, t0, t1), mix(b, c, t1, t2), mix(c, d, t2, t3));
-    mix(mix(ab, bc, t0, t2), mix(bc, cd, t1, t3), t1, t2)
-}
-
-fn without_bumps(cells: &[Cell]) -> Vec<Cell> {
-    let beside = |a: Cell, b: Cell| a.neighbours().any(|n| n == b);
-    let mut out = vec![cells[0]];
-    let mut i = 0;
-    while i + 1 < cells.len() {
-        let far = (i + 1..cells.len().min(i + BUMP + 1)).rev();
-        // The same cell again, or one beside it: leave out what lies between.
-        let next = far
-            .into_iter()
-            .find(|&j| cells[j] == cells[i] || beside(cells[i], cells[j]))
-            .expect("the next cell is beside this one");
-        if cells[next] != cells[i] {
-            out.push(cells[next]);
-        }
-        i = next;
+    // More than most of a circle would come back over itself.
+    let half = half.clamp(-2.6, 2.6);
+    let radius = a.distance(c) as f64 / (2.0 * half.sin().abs());
+    let parts = (2.0 * half.abs() / 0.9).ceil().max(1.0) as usize;
+    let step = 2.0 * half / parts as f64;
+    let leg = radius * (step.abs() * 0.5).tan();
+    let mut out = Vec::new();
+    let (mut from, mut way) = (a, turned(way, 0.0));
+    for i in 0..parts {
+        let bend = from.along(way, leg.round() as i64);
+        way = turned(way, step.to_degrees());
+        let to = if i + 1 == parts {
+            c
+        } else {
+            bend.along(way, leg.round() as i64)
+        };
+        out.push(Curve {
+            a: from,
+            b: bend,
+            c: to,
+        });
+        from = to;
     }
     out
 }
 
-/// A place on the map as signed numbers, for steps in every direction.
-type Place = (i32, i32);
-/// A place, and which of [`WAYS`] led there.
-type State = (Place, usize);
-
-const WAYS: [Place; 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
-
-fn place(cell: Cell) -> Place {
-    let (x, z) = cell.coordinates();
-    (x as i32, z as i32)
+/// Traffic goes one way round a ring, whatever leads to it.
+fn ring_kind(kind: RoadKind) -> RoadKind {
+    if kind.is_one_way() && kind != RoadKind::Ramp {
+        return kind;
+    }
+    match kind.spec().tier {
+        Tier::Avenue => RoadKind::OneWayAvenue,
+        Tier::Lane | Tier::Street => RoadKind::OneWay,
+    }
 }
 
-fn cell_of((x, z): Place) -> Option<Cell> {
-    Cell::new(x.try_into().ok()?, z.try_into().ok()?)
+/// A ring of eight curves. Whoever keeps to the left goes round with the sun.
+fn ring(middle: Point, radius: i64, left: bool) -> Option<Course> {
+    let sign = if left { 1.0 } else { -1.0 };
+    let half = 180.0 / Course::MOST as f64;
+    let out = radius as f64 / half.to_radians().cos();
+    let at = |k: usize| turned((1, 0), sign * half * k as f64);
+    let place = |k: usize, far: f64| middle.along(at(k), far.round() as i64);
+    let start = place(0, radius as f64);
+    let legs: Vec<[Point; 2]> = (0..Course::MOST)
+        .map(|k| {
+            let end = (2 * k + 2) % (2 * Course::MOST);
+            [place(2 * k + 1, out), place(end, radius as f64)]
+        })
+        .collect();
+    Course::new(start, &legs, [0, 0])
 }
 
-/// Whether a new cell runs beside a road or beside itself: with another new
-/// one it closes a square, which the simulation refuses.
-fn crowds((x, z): Place, new: impl Fn(Place) -> bool, road: impl Fn(Place) -> bool) -> bool {
-    let sides = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
-    sides.iter().any(|(a, b)| {
-        let others = [(x + a, z), (x, z + b), (x + a, z + b)];
-        others.iter().all(|&p| new(p) || road(p)) && others.iter().any(|&p| !road(p))
-    })
-}
-
-/// The same way, but where it meets or leaves a road at a narrow angle, moved
-/// aside until it does not run beside it. Where nothing helps it stays.
-fn meeting(roads: &Roads, cells: Vec<Cell>) -> Vec<Cell> {
-    let road = |p: Place| cell_of(p).is_some_and(|c| roads.has(c));
-    let fits = |cells: &[Cell]| {
-        let own: BTreeSet<Place> = cells.iter().copied().map(place).collect();
-        own.iter()
-            .all(|&p| road(p) || !crowds(p, |q| own.contains(&q), road))
+/// The streets of a grid: along its first side with two rows of lots between
+/// them, and across at the ends of the blocks.
+fn blocks([a, side, far]: [Point; 3], kind: RoadKind) -> Vec<Course> {
+    const MOST: i64 = 10;
+    let way = a.to(side);
+    let across = {
+        let (x, z) = way;
+        let to = a.to(far);
+        if cross(way, to) >= 0 {
+            (-z, x)
+        } else {
+            (z, -x)
+        }
     };
-    if fits(&cells) {
-        return cells;
-    }
-    // How far aside each cell near the way lies.
-    let mut off: BTreeMap<Place, u32> = BTreeMap::new();
-    let reach = ASIDE as i32;
-    for (x, z) in cells.iter().copied().map(place) {
-        for a in -reach..=reach {
-            for b in -reach..=reach {
-                let far = a.unsigned_abs().max(b.unsigned_abs());
-                let near = off.entry((x + a, z + b)).or_insert(far);
-                *near = far.min(*near);
-            }
-        }
-    }
-    // Where it starts or ends on a road it may do so a little farther along.
-    let ends = [cells[0], cells[cells.len() - 1]].map(place);
-    let shift = |end: Place, p: Place| {
-        let far = end.0.abs_diff(p.0).max(end.1.abs_diff(p.1));
-        let along = road(end) && road(p) && far <= ASIDE;
-        (p == end || along).then_some(far * 3)
+    let long = length(way);
+    let deep = dot(a.to(far), across) / length(across).max(1);
+    let front = kind.front();
+    // Without lots the streets lie as far apart as others.
+    let (block, rows) = (2 * front + (BLOCK - 1) * 1_600, 2 * front + 1_600);
+    let count = |size: i64, step: i64| ((size + step / 2) / step).clamp(1, MOST);
+    let (n, m) = (count(long, block), count(deep, rows));
+    let place = |i: i64, j: i64| {
+        let along = a.along(way, long * i / n);
+        along.along(across, rows * j)
     };
-    // Cheapest first, by the place and the way that led there.
-    let mut open = BinaryHeap::new();
-    let mut best: BTreeMap<State, (u32, Option<State>)> = BTreeMap::new();
-    for &p in off.keys() {
-        if let Some(cost) = shift(ends[0], p) {
-            best.insert((p, WAYS.len()), (cost, None));
-            open.push(Reverse((cost, false, (p, WAYS.len()))));
-        }
-    }
-    while let Some(Reverse((cost, done, at))) = open.pop() {
-        let (p, came) = at;
-        if done {
-            let mut way = vec![p];
-            let mut last = at;
-            while let Some(before) = best[&last].1 {
-                way.push(before.0);
-                last = before;
-            }
-            way.reverse();
-            let way: Vec<Cell> = way.into_iter().filter_map(cell_of).collect();
-            return if fits(&way) { way } else { cells };
-        }
-        if best[&at].0 < cost {
-            continue;
-        }
-        if let Some(rest) = shift(ends[1], p) {
-            open.push(Reverse((cost + rest, true, at)));
-        }
-        for (way, (dx, dz)) in WAYS.into_iter().enumerate() {
-            let next = (p.0 + dx, p.1 + dz);
-            let Some(&aside) = off.get(&next) else {
-                continue;
-            };
-            let both = [p, next].map(road);
-            if !both[0] {
-                // Along the road, or round a corner of it.
-                let beside = |(a, b): Place| {
-                    !both[1] && road((p.0 + a, p.1 + b)) && road((next.0 + a, next.1 + b))
-                };
-                let round = WAYS.get(came).is_some_and(|&(a, b)| {
-                    let before = (p.0 - a, p.1 - b);
-                    !road(before) && road((before.0 + dx, before.1 + dz))
-                });
-                if beside((dz, dx)) || beside((-dz, -dx)) || round {
-                    continue;
-                }
-            }
-            let along = if both == [true; 2] { 4 } else { 0 };
-            let cost = cost + 4 + 2 * aside + along;
-            let state = (next, way);
-            if best.get(&state).is_none_or(|b| cost < b.0) {
-                best.insert(state, (cost, Some(at)));
-                open.push(Reverse((cost, false, state)));
-            }
-        }
-    }
-    cells
+    let mut out: Vec<Option<Course>> = Vec::new();
+    out.extend((0..=m).map(|j| Course::straight(place(0, j), place(n, j))));
+    out.extend((0..=n).map(|i| Course::straight(place(i, 0), place(i, m))));
+    out.into_iter().flatten().collect()
 }
 
+/// An order for a straight road between the middles of two cells.
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use game_core::commands::Rejection;
-    use simulation::Simulation;
-
-    const STREET: Tool = Tool::Road(RoadKind::Street);
-
-    fn point(x: f32, z: f32) -> Point {
-        Point::new(&Roads::default(), [x, z]).unwrap()
-    }
-
-    fn drawn(draft: &Draft, pointer: Option<Point>) -> Option<RoadPath> {
-        let nation = NationId::new(1).unwrap();
-        let order = draft.order(STREET, nation, &Roads::default(), pointer);
-        order.map(|o| o.path)
-    }
-
-    fn cells(path: &RoadPath) -> Vec<(u32, u32)> {
-        path.cells().map(Cell::coordinates).collect()
-    }
-
-    /// No four cells of a path make a square, which would be a paved yard.
-    fn assert_thin(path: &RoadPath) {
-        let own: std::collections::BTreeSet<_> = path.cells().map(Cell::coordinates).collect();
-        for &(x, z) in &own {
-            let square = [(x + 1, z), (x, z + 1), (x + 1, z + 1)];
-            assert!(!square.iter().all(|c| own.contains(c)), "({x}, {z})");
-        }
-    }
-
-    #[test]
-    fn a_drag_is_straight_at_any_angle() {
-        let mut draft = Draft::default();
-        assert_eq!(drawn(&draft, None), None);
-        assert_eq!(draft.click(point(1000.0, 1000.0)), Click::Added);
-        let path = drawn(&draft, Some(point(1300.0, 1130.0))).unwrap();
-        assert_eq!(path.ends().map(Cell::coordinates), [(62, 62), (81, 70)]);
-        assert_eq!(path.length(), 19 + 8 + 1);
-        let order = draft
-            .order(
-                STREET,
-                NationId::new(1).unwrap(),
-                &Roads::default(),
-                Some(point(1300.0, 1130.0)),
-            )
-            .unwrap();
-        // 19 cells one way and 8 the other.
-        assert!((325..345).contains(&order.metres()), "{}", order.metres());
-        assert_thin(&path);
-        // The pointer has not left the first cell.
-        let dot = drawn(&draft, Some(point(1001.0, 1001.0))).unwrap();
-        assert_eq!(dot.length(), 1);
-    }
-
-    #[test]
-    fn a_curve_passes_every_point_and_stays_one_cell_wide() {
-        let courses = [
-            vec![[1000.0, 1000.0], [1200.0, 1010.0], [1320.0, 1200.0]],
-            // It skims the edge between two rows of cells.
-            vec![
-                [1000.0, 1007.0],
-                [1100.0, 1008.5],
-                [1300.0, 1007.5],
-                [1500.0, 1009.0],
-            ],
-            vec![
-                [1000.0, 1000.0],
-                [1090.0, 1090.0],
-                [1000.0, 1180.0],
-                [900.0, 1090.0],
-            ],
-        ];
-        for course in courses {
-            let mut draft = Draft::default();
-            for &[x, z] in &course {
-                assert_eq!(draft.click(point(x, z)), Click::Added);
-            }
-            let path = drawn(&draft, None).unwrap();
-            let own = cells(&path);
-            assert_eq!(own[0], point(course[0][0], course[0][1]).cell.coordinates());
-            for &[x, z] in &course {
-                let near = own.iter().any(|&(cx, cz)| {
-                    let [mx, mz] = middle(Cell::new(cx, cz).unwrap());
-                    (mx - x).hypot(mz - z) < CELL * 1.5
-                });
-                assert!(near, "misses ({x}, {z})");
-            }
-            assert_thin(&path);
-        }
-    }
-
-    #[test]
-    fn clicks_add_points_until_one_is_given_twice() {
-        let mut draft = Draft::default();
-        draft.click(point(1000.0, 1000.0));
-        draft.click(point(1100.0, 1000.0));
-        draft.click(point(1100.0, 1100.0));
-        draft.undo();
-        let path = drawn(&draft, None).unwrap();
-        assert_eq!(cells(&path).last(), Some(&(68, 62)));
-        assert_eq!(draft.click(point(1101.0, 1001.0)), Click::Done);
-        draft.clear();
-        assert!(draft.is_empty());
-        // Longer than one order.
-        draft.click(point(100.0, 100.0));
-        assert_eq!(drawn(&draft, Some(point(9000.0, 100.0))), None);
-    }
-
-    /// A town with streets five cells apart: columns and rows 5n + 4.
-    fn town() -> (Snapshot, Roads) {
-        let sim = Simulation::from_toml(simulation::GRID_SCENARIO, None).unwrap();
-        let mut roads = Roads::default();
-        roads.refresh(&sim.snapshot());
-        (sim.snapshot(), roads)
-    }
-
-    fn at(roads: &Roads, x: f32, z: f32) -> Point {
-        Point::new(roads, [(x + 0.4) * CELL, (z + 0.4) * CELL]).unwrap()
-    }
-
-    #[test]
-    fn a_road_ends_where_it_meets_another() {
-        let (_, roads) = town();
-        let start = at(&roads, 71.0, 119.0);
-        assert!(start.on_road);
-        assert_eq!(start.cell.coordinates(), (71, 119));
-        let mut draft = Draft::default();
-        assert_eq!(draft.click(start), Click::Added, "it may start on one");
-        assert_eq!(draft.click(at(&roads, 75.0, 125.0)), Click::Added);
-        assert_eq!(draft.click(at(&roads, 79.0, 119.0)), Click::Done);
-    }
-
-    #[test]
-    fn a_road_may_leave_a_slanting_one_at_any_angle() {
-        // One road of every slope, and roads from its middle all round.
-        let c = |x: f32, z: f32| [(x + 0.5) * CELL, (z + 0.5) * CELL];
-        let mut kept = 0;
-        for slope in 0..8 {
-            let turn = slope as f32 * std::f32::consts::PI / 8.0;
-            let ends = [-1.0, 1.0].map(|s| {
-                let [x, z] = c(100.0 + 20.0 * s * turn.cos(), 100.0 + 20.0 * s * turn.sin());
-                cell_at(x, z).unwrap()
-            });
-            let old = RoadPath::straight(ends[0], ends[1]).unwrap();
-            let roads: Vec<_> = old.cells().map(|c| (c, Class::STREET)).collect();
-            let roads = {
-                let mut sorted = roads.clone();
-                sorted.sort_by_key(|c| (c.0.coordinates().1, c.0.coordinates().0));
-                Roads::of(&sorted)
-            };
-            for way in 0..24 {
-                let angle = way as f32 * std::f32::consts::TAU / 24.0;
-                // Along the road itself there is no room.
-                if (angle - turn).sin().abs() < 0.35 {
-                    continue;
-                }
-                let far = c(100.0 + 14.0 * angle.cos(), 100.0 + 14.0 * angle.sin());
-                let mut draft = Draft::default();
-                draft.click(Point::new(&roads, c(100.0, 100.0)).unwrap());
-                let nation = NationId::new(1).unwrap();
-                let end = Point::new(&roads, far).unwrap();
-                let order = draft.order(STREET, nation, &roads, Some(end)).unwrap();
-                let own: BTreeSet<Place> = order.path.cells().map(place).collect();
-                let has = |p: Place| cell_of(p).is_some_and(|c| roads.has(c));
-                let crowded = own
-                    .iter()
-                    .any(|&p| !has(p) && crowds(p, |q| own.contains(&q), has));
-                assert!(!crowded, "slope {slope}, way {way}");
-                let [start, last] = order.path.ends();
-                assert!(
-                    roads.has(start) && last == end.cell,
-                    "slope {slope}, way {way}"
-                );
-                kept += usize::from(start.coordinates() == (100, 100));
-            }
-        }
-        assert!(kept > 40, "most start where the player clicked, {kept}");
-    }
-
-    #[test]
-    fn widening_and_removing_follow_the_road_that_is_there() {
-        let (snapshot, roads) = town();
-        let nation = snapshot.nations()[0];
-        let order = |tool, a, b| {
-            let mut draft = Draft::default();
-            draft.click(a);
-            draft.order(tool, nation, &roads, Some(b)).unwrap()
-        };
-        let avenue = Tool::Road(RoadKind::Avenue);
-        let straight = order(avenue, at(&roads, 71.0, 119.0), at(&roads, 82.0, 119.0));
-        assert_eq!(straight.path.length(), 12);
-        let marks = straight.marks(&snapshot, &straight.plan(&snapshot));
-        assert!(!marks.is_empty());
-        let wider = Class {
-            kind: RoadKind::Avenue,
-            setting: Setting::Plan(Look::Change),
-            bridge: false,
-        };
-        assert!(marks.iter().all(|m| m.1 == wider), "{marks:?}");
-        // Round the corner of a block, two streets away.
-        let (a, b) = (at(&roads, 74.0, 111.0), at(&roads, 82.0, 119.0));
-        let gone = order(Tool::RemoveRoad, a, b);
-        assert!(gone.path.cells().all(|c| roads.has(c)));
-        assert_eq!(gone.path.length(), 17);
-    }
-
-    #[test]
-    fn a_bridge_is_drawn_over_and_taken_up_as_a_whole() {
-        use game_core::commands::{ActorId, Request};
-        let mut sim = Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
-        let nation = NationId::new(1).unwrap();
-        let free = |x: u32, z: u32| Point {
-            at: middle(Cell::new(x, z).unwrap()),
-            cell: Cell::new(x, z).unwrap(),
-            on_road: false,
-        };
-        let mut roads = Roads::default();
-        roads.refresh(&sim.snapshot());
-        // From the last street of the town over the lake, in one drawing.
-        let points = [free(81, 135), free(79, 141), free(73, 145), free(73, 157)];
-        let mut draft = Draft::default();
-        points.into_iter().for_each(|p| {
-            draft.click(p);
-        });
-        let order = draft.order(STREET, nation, &roads, None).unwrap();
-        let plan = order.plan(&sim.snapshot());
-        assert_eq!(plan.outcome, Ok(()));
-        assert!((120..150).contains(&plan.bridge_metres), "{plan:?}");
-        let marks = order.marks(&sim.snapshot(), &plan);
-        assert!(marks.iter().filter(|m| m.1.bridge).count() >= 8);
-        let (_, spans, _) = roads.planned(&marks);
-        assert!(spans.len() > 25);
-
-        let actor = ActorId(101.try_into().unwrap());
-        let request = Request {
-            sequence: sim.next_sequence(actor).unwrap(),
-            execute_at: sim.snapshot().tick().next().unwrap(),
-            command: order.command(),
-        };
-        sim.submit(actor, request).unwrap();
-        for _ in 0..plan.ticks + 1 {
-            sim.step().unwrap();
-        }
-        let s = sim.snapshot();
-        roads.refresh(&s);
-        let on = order.path.cells().find(|&c| roads.is_bridge(c)).unwrap();
-        let wet = order.path.cells().filter(|&c| roads.is_bridge(c)).count();
-        // Two points on the bridge are enough to make all of it wider.
-        let mut draft = Draft::default();
-        let there = |cell: Cell| Point {
-            at: middle(cell),
-            cell,
-            on_road: true,
-        };
-        draft.click(there(on));
-        let mid = order.path.cells().filter(|&c| roads.is_bridge(c)).nth(4);
-        draft.click(there(mid.unwrap()));
-        let wider = draft.order(Tool::Road(RoadKind::Avenue), nation, &roads, None);
-        let wider = wider.unwrap().plan(&s);
-        assert_eq!((wider.outcome, wider.changed as usize), (Ok(()), wet + 2));
-        // The far shore would be cut off, but the bridge goes as one.
-        let gone = Draft::default();
-        let gone = gone.order(Tool::RemoveRoad, nation, &roads, Some(there(on)));
-        let gone = gone.unwrap();
-        assert_eq!(gone.path.length() as usize, wet);
-        assert_eq!(gone.plan(&s).outcome, Err(Rejection::CutsOff));
-    }
-
-    #[test]
-    fn colours_say_what_is_wrong() {
-        let (snapshot, roads) = town();
-        let nation = snapshot.nations()[0];
-        let looks = |draft: &Draft, to| {
-            let order = draft.order(STREET, nation, &roads, Some(to)).unwrap();
-            let plan = order.plan(&snapshot);
-            let marks = order.marks(&snapshot, &plan);
-            let look = |c: &(Cell, Class)| c.1.setting;
-            (plan.outcome, marks.iter().map(look).collect::<Vec<_>>())
-        };
-        let (new, refused) = (Setting::Plan(Look::New), Setting::Plan(Look::Refused));
-        // The pointer alone, on open land and on a street it takes hold of.
-        let nothing = Draft::default();
-        assert_eq!(looks(&nothing, at(&roads, 71.0, 125.0)).1, [new]);
-        assert_eq!(looks(&nothing, at(&roads, 71.0, 119.0)).1, [new]);
-        let mut draft = Draft::default();
-        draft.click(at(&roads, 71.0, 119.0));
-        assert_eq!(
-            looks(&draft, at(&roads, 71.0, 122.0)),
-            (Ok(()), vec![new; 3])
-        );
-        // Far from any road the whole of it is refused.
-        let mut draft = Draft::default();
-        draft.click(at(&roads, 71.0, 130.0));
-        assert_eq!(
-            looks(&draft, at(&roads, 73.0, 130.0)),
-            (Err(Rejection::NotConnected), vec![refused; 3])
-        );
+pub fn straight_road(nation: NationId, a: Cell, b: Cell, kind: RoadKind) -> Command {
+    use game_core::net::middle;
+    Command::BuildRoad {
+        nation,
+        course: Course::straight(middle(a), middle(b)).expect("both lie on the map"),
+        kind,
     }
 }

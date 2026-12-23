@@ -419,21 +419,17 @@ mod tests {
         let request = game_core::commands::Request {
             sequence: 1,
             execute_at: game_core::Tick::ZERO.next().unwrap(),
-            command: game_core::commands::Command::BuildRoad {
-                nation: NationId::new(1).unwrap(),
-                path: game_core::road::RoadPath::straight(
-                    Cell::new(70, 120).unwrap(),
-                    Cell::new(70, 125).unwrap(),
-                )
-                .unwrap(),
-                kind: game_core::road::RoadKind::Street,
-            },
+            command: crate::drafting::straight_road(
+                NationId::new(1).unwrap(),
+                Cell::new(70, 119).unwrap(),
+                Cell::new(70, 125).unwrap(),
+                game_core::road::RoadKind::Street,
+            ),
         };
         sim.submit(governor, request).unwrap();
         sim.step().unwrap();
         let after = sim.snapshot();
         let changed = Cell::new(70, 120).unwrap().chunk_address().0;
-        // The road under construction is there at once, and only there.
         let patches = |cache: &mut LandCache, s: &Snapshot| {
             cache.roads.refresh(s);
             cache.roads.local(changed).clone()

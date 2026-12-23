@@ -2,12 +2,14 @@
 //! dry ground of its own: a square with the town hall, a street around it and
 //! one that leaves on each side. Every later road joins those. See
 //! [ADR 0051](../../../docs/adr/0051-the-player-founds-the-town.md).
-use crate::{LandValueRules, Simulation, Snapshot};
+use crate::{LandUse, LandValueRules, Simulation, Snapshot, land_use::boxes_along};
 use game_core::{
     NationId, Tick,
     commands::{Fact, Rejection, RequestId},
-    grid::{Area, CELLS_PER_SIDE, Cell, CellUse},
-    road::RoadKind,
+    curve::Point,
+    grid::{Area, CELL_METRES, CELLS_PER_SIDE, Cell, CellUse},
+    net::{Segment, middle},
+    road::{Course, RoadKind},
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -18,6 +20,8 @@ const SQUARE: u32 = 1;
 const RING: u32 = SQUARE + 1;
 /// Streets that must reach their full length for a town to have a way to grow.
 const FEWEST_EXITS: usize = 2;
+/// What a road needs to pass the square: more than its tar, in centimetres.
+const KERB: i64 = 60;
 /// Cells from the town hall within which the survey looks for open land: 640 m.
 const SURVEY: u32 = 40;
 
@@ -52,8 +56,11 @@ pub struct Founding {
 /// What a town would be at one place, and what lies around it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Survey {
-    /// The square and its streets, as far as the ground allows them.
-    pub cells: Vec<(Cell, CellUse)>,
+    /// The cells of the square.
+    pub square: Vec<Cell>,
+    /// The street around it on four sides, and then those that leave it, as far
+    /// as the ground allows them.
+    pub streets: Vec<Course>,
     /// Land to build on within 640 m, in millionths of all the ground there.
     pub open_ppm: u32,
     /// Homes by the square would be worth more for the water nearby.
@@ -109,30 +116,32 @@ impl Snapshot {
         let rules = self.scenario.founding.as_ref()?;
         let map = &self.scenario.map;
         let open = |c: Cell| map.land(c).owner == nation && map.land(c).buildable;
-        let street = CellUse::Road(RoadKind::Street);
-        let core = around(at, RING).cells().map(|c| {
-            let ((x, z), (ax, az)) = (c.coordinates(), at.coordinates());
-            let square = x.abs_diff(ax).max(z.abs_diff(az)) <= SQUARE;
-            (c, if square { CellUse::Square } else { street })
-        });
-        let mut cells: Vec<_> = core.collect();
-        let whole = cells.len() == (2 * RING as usize + 1).pow(2);
-        let level = whole && cells.iter().all(|&(c, _)| open(c));
+        let core = around(at, RING);
+        let whole = core.cells_len() == u64::from(2 * RING + 1).pow(2);
+        let level = whole && core.cells().all(open);
+        let far = i64::from(RING);
+        let corner = |(dx, dz): (i64, i64)| moved(at, dx * far, dz * far).map(middle);
+        let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(corner);
+        let sides = (0..4).filter_map(|i| Course::straight(corners[i]?, corners[(i + 1) % 4]?));
+        let mut streets: Vec<Course> = sides.collect();
         let mut exits = 0;
         for (dx, dz) in [(0, -1), (-1, 0), (1, 0), (0, 1)] {
             let way = (1..=rules.exit_cells).map_while(|i| {
                 let far = i64::from(RING + i);
                 moved(at, dx * far, dz * far).filter(|&c| open(c))
             });
-            let before = cells.len();
-            cells.extend(way.map(|c| (c, street)));
-            exits += usize::from(cells.len() - before == rules.exit_cells as usize);
+            let way: Vec<Cell> = way.collect();
+            let from = moved(at, dx * far, dz * far).map(middle);
+            let street = from.zip(way.last()).map(|(a, &b)| (a, middle(b)));
+            streets.extend(street.and_then(|(a, b)| Course::straight(a, b)));
+            exits += usize::from(way.len() == rules.exit_cells as usize);
         }
         let near = around(at, SURVEY);
         let own = near.cells().filter(|&c| open(c)).count() as u64;
         let value = self.scenario.land_value.as_ref();
         Some(Survey {
-            cells,
+            square: around(at, SQUARE).cells().collect(),
+            streets,
             open_ppm: (own * PPM / near.cells_len()) as u32,
             water: value.is_some_and(|v| v.by_water(map, at, RING)),
             outcome: if self.nation(nation)?.founded.is_some() {
@@ -198,6 +207,56 @@ impl Snapshot {
     }
 }
 
+impl Snapshot {
+    /// Whether a road is a part of the street around the nation's square.
+    pub(crate) fn is_ring(&self, road: &Segment) -> bool {
+        let founded = self.nation(road.owner).and_then(|n| n.founded);
+        let reach = i64::from((RING * CELL_METRES + CELL_METRES / 2) * 100);
+        founded.is_some_and(|f| {
+            let hall = middle(f.at);
+            let near = |p: Point| {
+                let (x, z) = hall.to(p);
+                x.abs().max(z.abs()) < reach
+            };
+            near(road.curve.a) && near(road.curve.c)
+        })
+    }
+
+    /// The first place where a road of this kind would lie on a town's square.
+    pub(crate) fn on_square(&self, kind: RoadKind, line: &game_core::curve::Line) -> Option<Point> {
+        let halls = self.nations.iter().filter_map(|n| n.founded);
+        let half = i64::from((SQUARE * CELL_METRES + CELL_METRES / 2) * 100);
+        let need = kind.spec().tar + KERB;
+        let halls: Vec<Point> = halls.map(|f| middle(f.at)).collect();
+        let mut steps = line.steps(CELL_METRES as i64 * 25);
+        let on = |p: Point| {
+            halls.iter().any(|&hall| {
+                let (x, z) = hall.to(p);
+                let out = [x, z].map(|v| (v.abs() - half).max(0));
+                out[0].pow(2) + out[1].pow(2) < need.pow(2)
+            })
+        };
+        steps.find(|&(p, _)| on(p)).map(|(p, _)| p)
+    }
+}
+
+impl LandUse {
+    /// Lay a town's square and its streets on open land.
+    pub fn found(&mut self, map: &crate::WorldMap, nation: NationId, survey: &Survey) {
+        for &cell in &survey.square {
+            self.set(cell, CellUse::Square);
+        }
+        let mut net = self.net().clone();
+        let mut new = Vec::new();
+        for course in &survey.streets {
+            let trace = net.trace(course, RoadKind::Street);
+            new.extend(net.lay(&trace, nation, RoadKind::Street));
+        }
+        let boxes = boxes_along(&net, new.into_iter().filter(|&id| net.get(id).is_some()));
+        self.set_net(map, net, boxes, |_| false);
+    }
+}
+
 impl LandValueRules {
     /// Whether water adds to homes this far from a place.
     fn by_water(&self, map: &crate::WorldMap, at: Cell, away: u32) -> bool {
@@ -218,15 +277,12 @@ impl Simulation {
         let survey = survey.ok_or(Rejection::Unauthorized)?;
         survey.outcome?;
         Arc::make_mut(&mut self.nations)[i].founded = Some(Founding { at, tick });
-        let (square, streets): (Vec<_>, Vec<_>) = survey
-            .cells
-            .into_iter()
-            .partition(|&(_, planned)| planned == CellUse::Square);
-        for &(cell, planned) in &square {
-            self.land_use.set(cell, planned);
+        let before = self.land_use.clone();
+        self.land_use.found(&self.scenario.map, nation, &survey);
+        for cell in self.land_use.changed_cells(&before) {
             self.refresh_candidate(cell);
         }
-        self.open_road(i, streets.into_iter().map(|(c, _)| c), RoadKind::Street);
+        self.measure_roads(i);
         self.emit(tick, id, nation, Fact::TownFounded { at });
         Ok(())
     }

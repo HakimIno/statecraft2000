@@ -216,7 +216,7 @@ impl Nation {
         }
     }
 
-    fn sector_minor_mut(&mut self, sector: Sector) -> &mut u64 {
+    pub(crate) fn sector_minor_mut(&mut self, sector: Sector) -> &mut u64 {
         match sector {
             Sector::Commerce => {
                 &mut self

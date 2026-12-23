@@ -128,7 +128,8 @@ impl crate::Scenario {
             let (x, z) = c.coordinates();
             x + radius > x0 && x < x1 + radius && z + radius > z0 && z < z1 + radius
         };
-        let opening = self.towns[i].iter().filter_map(|o| match o.use_ {
+        let opening = self.towns[i].iter().filter(|o| !n.cleared.has(o.cell));
+        let opening = opening.filter_map(|o| match o.use_ {
             Use::Work { jobs } => Some((o.cell, jobs)),
             Use::Housing { .. } => None,
         });

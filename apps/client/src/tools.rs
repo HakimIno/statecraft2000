@@ -9,13 +9,38 @@ use game_core::{
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Tool {
-    /// A road of this width, or a wider one where a narrow one is.
+    /// A road of this kind.
     Road(RoadKind),
-    RemoveRoad,
+    /// Takes up roads and pulls down buildings.
+    Bulldoze,
     /// What may go up on the lots beside a road, or nothing.
     Zone(Zone),
     /// One lot: the treasury builds it there.
     Service(Service),
+}
+
+/// Roads that belong together: one tab over the tiles.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum RoadGroup {
+    Lanes,
+    #[default]
+    Streets,
+    Avenues,
+    Fast,
+}
+
+impl RoadGroup {
+    pub const ALL: [Self; 4] = [Self::Lanes, Self::Streets, Self::Avenues, Self::Fast];
+
+    pub fn of(kind: RoadKind) -> Self {
+        use RoadKind::*;
+        match kind {
+            Path | Track | Lane => Self::Lanes,
+            Street | OneWay | Green | Market => Self::Streets,
+            Avenue | OneWayAvenue | BusAvenue | ParkAvenue | Boulevard => Self::Avenues,
+            Expressway | Carriageway | Ramp => Self::Fast,
+        }
+    }
 }
 
 /// Things to build that belong together: one button of the dock, and the tiles
@@ -35,7 +60,7 @@ impl Section {
         match self {
             Self::Roads => {
                 let kinds = RoadKind::ALL.map(Tool::Road).into_iter();
-                kinds.chain([Tool::RemoveRoad]).collect()
+                kinds.chain([Tool::Bulldoze]).collect()
             }
             Self::Zones => {
                 let homes = Density::ALL.map(Zone::Residential).into_iter();
@@ -53,12 +78,12 @@ impl Section {
 impl Tool {
     /// It follows points that the player gives.
     pub fn is_road(self) -> bool {
-        matches!(self, Tool::Road(_) | Tool::RemoveRoad)
+        matches!(self, Tool::Road(_) | Tool::Bulldoze)
     }
 
     pub fn section(self) -> Section {
         match self {
-            Tool::Road(_) | Tool::RemoveRoad => Section::Roads,
+            Tool::Road(_) | Tool::Bulldoze => Section::Roads,
             Tool::Zone(_) => Section::Zones,
             Tool::Service(_) => Section::Services,
         }

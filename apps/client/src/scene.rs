@@ -5,11 +5,12 @@ use crate::{
     buildings,
     camera::{Camera, Ray, Vec3},
     companies::{self, Look, Paint},
+    drafting::Marks,
     flora,
     land::{self, LandCache, Neighbourhood},
     models::{CATALOG, Catalog, Country, Item, Model, Part, Pose, Use},
     plants::Plant,
-    roads::{Hop, Local, Patch, Plot, Shape, Span},
+    roads::{self, Hop, Local, Patch, Plot, Shape, Span},
     square::Square,
     terrain,
     traffic::{Driven, Slot},
@@ -18,11 +19,10 @@ use crate::{
 use game_core::{
     Tick,
     commands::Zone,
-    grid::{
-        Area, CELL_METRES, CELLS_PER_CHUNK, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse,
-        WorldPosition,
-    },
+    grid::{Area, CELL_METRES, CELLS_PER_CHUNK, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, WorldPosition},
     lots::Lots,
+    net::Piece as Stretch,
+    road::{Course, RoadKind},
 };
 use simulation::{Snapshot, Structure, StructureState};
 use std::{ops::Range, sync::Arc};
@@ -106,12 +106,12 @@ pub enum VisualKey {
     LandValue(u8),
     /// The lot that a building would take.
     Preview,
-    /// Ground of a town that would be founded here: its square, or a street.
-    /// Red where it cannot be.
+    /// The square of a town that would be founded here. Red where it cannot be.
     TownSite {
-        street: bool,
         fits: bool,
     },
+    /// Over a building that goes when the order is given.
+    Razed,
     /// The rectangle of a drag that paints zones.
     Marquee,
     /// The paint of [traffic](crate::traffic). Vehicles are not instances of
@@ -1383,12 +1383,32 @@ pub enum Shown {
     },
     /// One lot, as it lies beside its road.
     Site(Cell),
-    Road(Vec<(Cell, crate::roads::Class)>),
+    Road(Marks),
     /// The square and the streets of a town, and whether it can be there.
     Town {
-        cells: Vec<(Cell, CellUse)>,
+        square: Vec<Cell>,
+        streets: Vec<Course>,
         fits: bool,
     },
+}
+
+/// Roads that are not there yet, joined with those that are.
+fn planned_roads(
+    scene: &mut Scene,
+    roads: &crate::roads::Roads,
+    pieces: &[(Stretch, RoadKind, roads::Look)],
+) {
+    let (patches, spans, shapes) = roads.planned(pieces);
+    let first = scene.shapes.len() as u32;
+    scene.plan.extend(patches.iter().map(|p| Patch {
+        first: p.first + first,
+        ..*p
+    }));
+    scene.plan_spans.extend(spans.iter().map(|s| Span {
+        first: s.first + first,
+        ..*s
+    }));
+    scene.shapes.extend(shapes);
 }
 
 /// Show on the ground what a map tool is about to change.
@@ -1411,31 +1431,43 @@ pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, plan: &Shown) {
             *frame
         }
         Shown::Road(marks) => {
-            let (patches, spans, shapes) = roads.planned(marks);
-            let first = scene.shapes.len() as u32;
-            scene.plan.extend(patches.iter().map(|p| Patch {
-                first: p.first + first,
-                ..*p
-            }));
-            scene.plan_spans.extend(spans.iter().map(|s| Span {
-                first: s.first + first,
-                ..*s
-            }));
-            scene.shapes.extend(shapes);
+            let open = VisualKey::Lot {
+                zone: Zone::Unzoned,
+                lit: true,
+            };
+            for (plots, key) in [(&marks.razed, VisualKey::Razed), (&marks.lots, open)] {
+                let own = plots.iter().map(|&p| crate::zones::marked(p, key));
+                scene.instances.extend(own);
+            }
+            planned_roads(scene, roads, &marks.pieces);
             return;
         }
-        Shown::Town { cells, fits } => {
-            let squares = cells.iter().map(|&(cell, planned)| {
+        Shown::Town {
+            square,
+            streets,
+            fits,
+        } => {
+            let key = VisualKey::TownSite { fits: *fits };
+            let squares = square.iter().map(|&cell| {
                 let (x, z) = cell_origin(cell);
-                let key = VisualKey::TownSite {
-                    street: planned != CellUse::Square,
-                    fits: *fits,
-                };
                 // Over the zones, and under nothing else.
                 let (low, high) = ([x, 0.07, z], [x + LOT, 0.09, z + LOT]);
                 boxed(low, high, key, Layer::Overlay)
             });
             scene.instances.extend(squares);
+            let look = if *fits {
+                roads::Look::New
+            } else {
+                roads::Look::Refused
+            };
+            let curves = streets.iter().flat_map(Course::curves);
+            let pieces = curves.map(|curve| Stretch {
+                curve,
+                rise: [0, 0],
+                kept: false,
+            });
+            let pieces: Vec<_> = pieces.map(|p| (p, RoadKind::Street, look)).collect();
+            planned_roads(scene, roads, &pieces);
             return;
         }
     };
@@ -1809,7 +1841,7 @@ mod tests {
             });
             assert_eq!(near.count(), 0, "in a building near {cell:?}");
             // Off the carriageway, though it may stand on the sidewalk.
-            assert!(cache.roads.free(x, z, -0.9), "on a road at {cell:?}");
+            assert!(cache.roads.free(x, z, -1.7), "on a road at {cell:?}");
             if made.iter().any(|m| m.0.covers([x, z], 0.0)) {
                 assert!(y > terrain::height(x, z), "below a roof garden");
                 continue;

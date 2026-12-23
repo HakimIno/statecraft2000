@@ -1,15 +1,21 @@
 //! What the shader needs to paint the roads: legs of middle lines, rounded
 //! corners and turning places, listed for every cell that one of them touches.
 use super::{
-    Bed, Bridge, Class, Posts, V2,
-    bridges::Leg,
+    Bed, Bridge, Class, V2,
+    bridges::{self, End, LIFTED, Leg, Reach},
     distance,
-    net::{CELL, Net, Strand, middle},
+    net::{Arm as Way, Net, Strand},
+    posts::Posts,
 };
+use crate::terrain;
 use bytemuck::{Pod, Zeroable};
-use game_core::grid::{CELLS_PER_SIDE, Cell};
+use game_core::{
+    grid::{CELL_METRES, CELLS_PER_SIDE, Cell},
+    road::RoadKind,
+};
 use std::collections::BTreeMap;
 
+const CELL: f32 = CELL_METRES as f32;
 /// Radii of a kerb at a corner, widest first. The first that fits is taken.
 const CORNERS: [f32; 5] = [5.0, 3.8, 2.6, 1.6, 0.9];
 /// Metres out of a junction that a corner may reach.
@@ -17,7 +23,7 @@ const MOUTH: f32 = 17.0;
 /// Blurred edges reach a little beyond the road.
 const SOFT: f32 = 0.8;
 /// Metres from the middle of a place to turn round to the edge of its tar.
-const BULB: f32 = 6.0;
+const BULB: f32 = game_core::plot::BULB as f32 / 100.0;
 /// Metres between two junctions that leave room for crossings.
 const ROOM: f32 = 17.0;
 /// Far from any junction.
@@ -25,6 +31,9 @@ const NOWHERE: f32 = 1000.0;
 
 /// The lowest number of a planned setting. See [`Class`].
 pub const FIRST_PLAN: u32 = 4;
+/// The step from one kind of road to the next, and what a bridge adds.
+pub const KIND: u32 = 8;
+pub const BRIDGE: u32 = 128;
 
 const LEG: f32 = 0.0;
 const CORNER: f32 = 1.0;
@@ -32,7 +41,7 @@ const TURNING: f32 = 2.0;
 
 /// Metres from where a road ends to the edge of its tar.
 pub fn bulb(class: Class) -> f32 {
-    if class.has_sidewalk() {
+    if class.has_sidewalk() && class.kind.spec().lanes[1] > 0 {
         class.tar().max(BULB)
     } else {
         class.tar()
@@ -52,7 +61,8 @@ pub struct Shape {
     /// covers.
     pub more: [f32; 4],
     /// The kind of shape, the class of road, whether there is room for a
-    /// crossing, and whether traffic keeps to the left.
+    /// crossing, and one where traffic keeps to the left with two more where
+    /// the leg goes against the way of the road.
     pub look: [f32; 4],
     /// Half of the tar where a leg begins and where it ends, and the width of
     /// what lies beside it at both.
@@ -81,7 +91,7 @@ impl Sheet<'_> {
         let range = |k: usize| cell(a[k].min(b[k]) - reach)..=cell(a[k].max(b[k]) + reach);
         for z in range(1) {
             for x in range(0) {
-                let m = middle(Cell::new(x, z).expect("clamped to the map"));
+                let m = [x, z].map(|v| (v as f32 + 0.5) * CELL);
                 if crosses(a, b, m, CELL * 0.5 + reach) {
                     self.out.entry((z, x)).or_default().push(shape);
                 }
@@ -108,33 +118,9 @@ fn crosses(a: V2, b: V2, middle: V2, half: f32) -> bool {
     near <= far
 }
 
-/// The width of a strand along its way, one for each leg. The road that goes on
-/// through a junction may be wider than the others that end there.
-fn beds(net: &Net, strand: &Strand) -> Vec<Bed> {
-    let mut classes: Vec<Class> = Vec::with_capacity(strand.line.len());
-    for leg in strand.line.windows(2) {
-        let node = &net.nodes[leg[1].node as usize];
-        let mut class = node.class;
-        for (end, arm) in strand.ends {
-            if !strand.ring && end == leg[1].node && node.degree() > 2 {
-                class.kind = class.kind.min(
-                    net.nodes[node.next[usize::from(arm)].expect("an arm") as usize]
-                        .class
-                        .kind,
-                );
-            }
-        }
-        classes.push(class);
-    }
-    let marks: Vec<f32> = strand.line.iter().map(|s| s.along).collect();
-    Bed::along(&classes, &marks)
-}
-
 /// One road out of a junction.
 struct Arm {
-    strand: usize,
-    /// The junction is at the end of the strand, not at its start.
-    back: bool,
+    way: Way,
     class: Class,
     /// From the junction outward.
     line: Vec<V2>,
@@ -210,42 +196,62 @@ fn corner(a: &Arm, b: &Arm, hub: V2, open: f32) -> Option<Kerb> {
     })
 }
 
-/// Paint all roads, and find those over water. `left` tells where traffic keeps
-/// to the left.
-pub fn paint(net: &Net, left: impl Fn(Cell) -> bool, posts: &mut Posts) -> (Surface, Vec<Bridge>) {
-    let mut out = Surface::new();
-    let mut bridges = Vec::new();
-    let mut sheet = Sheet { out: &mut out };
+/// How far along the first of two roads its edge meets that of the second, as if
+/// both were straight. `open` is the angle between them.
+fn parting(a: &Arm, b: &Arm, open: f32) -> f32 {
+    if !(0.2..2.9).contains(&open) {
+        return 0.0;
+    }
+    (b.class.tar() + a.class.tar() * open.cos()) / open.sin()
+}
+
+/// What painting the roads finds.
+#[derive(Default)]
+pub struct Painted {
+    pub surface: Surface,
+    pub bridges: Vec<Bridge>,
+    pub reaches: Vec<Reach>,
+    pub posts: Posts,
+}
+
+/// Paint all roads, and find those that hang.
+pub fn paint(net: &Net) -> Painted {
+    let mut out = Painted::default();
+    let mut sheet = Sheet {
+        out: &mut out.surface,
+    };
+    // Roads that a pier may not stand on.
+    let mut ground: Vec<Shape> = Vec::new();
     // Metres from each end of a strand to the edge of its junction.
     let mut mouths = vec![[None::<f32>; 2]; net.strands.len()];
-    let mut arms: BTreeMap<u32, Vec<Arm>> = BTreeMap::new();
-    for (i, strand) in net.strands.iter().enumerate().filter(|(_, s)| !s.ring) {
-        for back in [false, true] {
-            let (node, _) = strand.ends[usize::from(back)];
-            if net.nodes[node as usize].degree() > 2 {
-                arms.entry(node)
-                    .or_default()
-                    .push(arm(net, strand, i, back));
-            }
-        }
-    }
-    for (&node, arms) in &mut arms {
+    // The corners of junctions above the ground.
+    let mut raised: Vec<(V2, Vec<Shape>)> = Vec::new();
+    for node in net.nodes.iter().filter(|n| n.arms.len() > 2) {
+        let hub = node.at;
+        let mut arms: Vec<Arm> = node.arms.iter().map(|&way| arm(net, way)).collect();
         arms.sort_by(|a, b| a.angle.total_cmp(&b.angle));
-        let hub = net.nodes[node as usize].hub;
-        for arm in arms.iter() {
-            // At least past the edge of the road it meets.
-            let widest = arms.iter().map(|a| a.class.tar()).fold(0.0, f32::max);
-            mouths[arm.strand][usize::from(arm.back)] = Some(widest + 0.6);
-        }
+        // A fast road goes on past the ramps that leave it.
+        let goes_on = |w: Way| {
+            let on = node.through.iter().flatten();
+            net.road_of(w).0.class.is_fast()
+                && on.into_iter().any(|&i| node.arms[usize::from(i)] == w)
+        };
+        let widest = arms.iter().map(|a| a.class.tar()).fold(0.0, f32::max);
+        let mut out_to: Vec<f32> = vec![widest + 0.6; arms.len()];
+        let mut corners = Vec::new();
         for i in 0..arms.len() {
-            let (a, b) = (&arms[i], &arms[(i + 1) % arms.len()]);
+            let j = (i + 1) % arms.len();
+            let (a, b) = (&arms[i], &arms[j]);
             let open = (b.angle - a.angle).rem_euclid(std::f32::consts::TAU);
+            for (k, far) in [(i, parting(a, b, open)), (j, parting(b, a, open))] {
+                let most = (arms[k].room * 0.8).min(42.0);
+                out_to[k] = out_to[k].max((far + 0.6).min(most));
+            }
             let Some((c, radius, feet)) = corner(a, b, hub, open) else {
                 continue;
             };
-            for (arm, (_, along)) in [a, b].into_iter().zip(feet) {
-                let mouth = &mut mouths[arm.strand][usize::from(arm.back)];
-                *mouth = mouth.map(|m| m.max(along + 0.2));
+            for (k, (_, along)) in [i, j].into_iter().zip(feet) {
+                out_to[k] = out_to[k].max(along + 0.2);
             }
             let [ua, ub] = feet.map(|(f, _)| {
                 let d = distance(f, c).max(0.01);
@@ -257,11 +263,15 @@ pub fn paint(net: &Net, left: impl Fn(Cell) -> bool, posts: &mut Posts) -> (Surf
             } else {
                 (ub, ua)
             };
-            let rank = |c: Class| (c.is_plan(), c.border());
+            let rank = |c: Class| (c.is_plan(), c.kind.carries_cars(), c.border());
             let class = if rank(a.class) > rank(b.class) {
                 a.class
             } else {
                 b.class
+            };
+            let class = Class {
+                bridge: node.level > LIFTED,
+                ..class
             };
             let shape = Shape {
                 ends: [c[0], c[1], ua[0], ua[1]],
@@ -269,6 +279,10 @@ pub fn paint(net: &Net, left: impl Fn(Cell) -> bool, posts: &mut Posts) -> (Surf
                 look: [CORNER, class.number(), 0.0, 0.0],
                 bed: [0.0, 0.0, class.border(), class.border()],
             };
+            if class.bridge {
+                corners.push(shape);
+                continue;
+            }
             // The corner lies between its middle and both feet.
             let [fa, fb] = feet.map(|(f, _)| f);
             let low = [0, 1].map(|k| c[k].min(fa[k]).min(fb[k]));
@@ -277,10 +291,20 @@ pub fn paint(net: &Net, left: impl Fn(Cell) -> bool, posts: &mut Posts) -> (Surf
             let m = [low[0] + half[0], low[1] + half[1]];
             sheet.lay(m, m, half[0].max(half[1]), shape);
         }
+        for (arm, far) in arms.iter().zip(out_to) {
+            if !goes_on(arm.way) {
+                mouths[arm.way.strand as usize][usize::from(arm.way.back)] = Some(far);
+            }
+        }
+        if node.level > LIFTED {
+            raised.push((hub, corners));
+        }
     }
-    for (strand, mouths) in net.strands.iter().zip(&mouths) {
+    for (i, (strand, mouths)) in net.strands.iter().zip(&mouths).enumerate() {
         let long = strand.length();
         let room = long - mouths[0].unwrap_or(0.0) - mouths[1].unwrap_or(0.0) > ROOM;
+        // Nobody walks across the ring of a roundabout.
+        let room = room && !is_round(net, strand);
         // Metres from the junction ahead or behind, whichever is nearer.
         let gap = |along: f32| {
             let start = mouths[0].map_or(NOWHERE, |m| along - m);
@@ -292,24 +316,41 @@ pub fn paint(net: &Net, left: impl Fn(Cell) -> bool, posts: &mut Posts) -> (Surf
             }
         };
         let beds = beds(net, strand);
-        // The bridge that the road is on, and whether it began on a shore.
-        let mut over: Vec<Leg> = Vec::new();
-        let mut shore = false;
-        let mut land = |sheet: &mut Sheet, over: &mut Vec<Leg>, shores| {
-            if let Some(first) = over.first() {
-                let class = net.nodes[first.to.node as usize].class;
-                let bridge = Bridge::over(class, over, shores);
-                for shape in bridge.banks() {
-                    let [a, b, c, d] = shape.ends;
-                    sheet.lay([a, b], [c, d], bridge.half() + SOFT, shape);
-                }
-                bridges.push(bridge);
-                over.clear();
+        // How an end of the strand hangs, if it does.
+        let end = |k: usize| {
+            let node = &net.nodes[strand.ends[k] as usize];
+            match node.arms.len() {
+                1 => End::Open,
+                _ => End::Joint,
             }
         };
+        let mut over: Vec<Leg> = Vec::new();
+        let mut first = if strand.ring { End::Joint } else { end(0) };
+        let mut land = |sheet: &mut Sheet, over: &mut Vec<Leg>, ends: [End; 2]| {
+            let (Some(from), Some(to)) = (over.first(), over.last()) else {
+                return;
+            };
+            out.reaches.push(Reach {
+                strand: i as u32,
+                from: from.from.along,
+                to: to.to.along,
+            });
+            let bridge = Bridge::over(over, ends);
+            for shape in bridge.banks() {
+                sheet.lay(shape.from(), shape.to(), shape.half() + SOFT, shape);
+            }
+            // The ground is cut where a bridge begins.
+            for (leg, end) in [(from, ends[0]), (to, ends[1])] {
+                if end == End::Shore {
+                    let shape = leg.shape;
+                    sheet.lay(shape.from(), shape.to(), shape.half() + SOFT, shape);
+                }
+            }
+            out.bridges.push(bridge);
+            over.clear();
+        };
+        let mut legs = Vec::new();
         for (leg, bed) in strand.line.windows(2).zip(&beds) {
-            let node = &net.nodes[leg[1].node as usize];
-            let half = (bed.tar[0] + bed.border[0]).max(bed.tar[1] + bed.border[1]);
             let (_, slope) = gap((leg[0].along + leg[1].along) * 0.5);
             let start = if slope > 0.0 {
                 mouths[0].map_or(NOWHERE, |m| leg[0].along - m)
@@ -318,57 +359,100 @@ pub fn paint(net: &Net, left: impl Fn(Cell) -> bool, posts: &mut Posts) -> (Surf
             };
             let slope = if start > 900.0 { 0.0 } else { slope };
             let (a, b) = (leg[0].at, leg[1].at);
+            let own = &net.roads[leg[1].road as usize];
+            let middle = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+            let wet = terrain::freeboard(middle[0], middle[1]) < 0.0;
+            let hangs = wet || leg[0].level.max(leg[1].level) > LIFTED;
+            let class = Class {
+                bridge: hangs,
+                ..bed.class
+            };
+            let left = u8::from(own.left) + 2 * u8::from(leg[1].back);
             let shape = Shape {
                 ends: [a[0], a[1], b[0], b[1]],
                 more: [leg[0].along, start, slope, 0.0],
                 look: [
                     LEG,
-                    bed.class.number(),
-                    f32::from(u8::from(room)),
-                    f32::from(u8::from(left(node.cell))),
+                    class.number(),
+                    f32::from(u8::from(room && class.has_crossings())),
+                    f32::from(left),
                 ],
                 bed: [bed.tar[0], bed.tar[1], bed.border[0], bed.border[1]],
             };
-            sheet.lay(a, b, half + SOFT, shape);
-            if bed.class.bridge {
+            legs.push((class, shape));
+            if hangs {
                 over.push(Leg {
                     from: leg[0],
                     to: leg[1],
+                    class,
                     shape,
                 });
             } else {
-                land(&mut sheet, &mut over, [shore, true]);
-                shore = true;
+                sheet.lay(a, b, shape.half() + SOFT, shape);
+                ground.push(shape);
+                land(&mut sheet, &mut over, [first, End::Shore]);
+                first = End::Shore;
             }
         }
-        land(&mut sheet, &mut over, [shore, false]);
-        posts.stand(net, strand, &beds, |along| gap(along).0);
+        let last = if strand.ring { End::Joint } else { end(1) };
+        land(&mut sheet, &mut over, [first, last]);
+        out.posts.stand(net, strand, &legs, |along| gap(along).0);
     }
-    for node in net.nodes.iter().filter(|n| n.degree() < 2) {
-        let radius = bulb(node.class);
-        let at = node.hub;
+    for node in net.nodes.iter().filter(|n| n.arms.len() == 1) {
+        let class = net.road_of(node.arms[0]).0.class;
+        let [x, z] = node.at;
+        if node.level > LIFTED || terrain::freeboard(x, z) < 0.0 {
+            continue;
+        }
+        let radius = bulb(class);
         let shape = Shape {
-            ends: [at[0], at[1], at[0], at[1]],
+            ends: [x, z, x, z],
             more: [0.0, NOWHERE, 0.0, 0.0],
-            look: [TURNING, node.class.number(), 0.0, 0.0],
-            bed: [radius, radius, node.class.border(), node.class.border()],
+            look: [TURNING, class.number(), 0.0, 0.0],
+            bed: [radius, radius, class.border(), class.border()],
         };
-        sheet.lay(at, at, radius + node.class.border() + SOFT, shape);
+        sheet.lay([x, z], [x, z], radius + class.border() + SOFT, shape);
     }
-    (out, bridges)
+    bridges::join(&mut out.bridges, &raised);
+    for bridge in &mut out.bridges {
+        bridge.step_aside(&ground);
+    }
+    out
 }
 
-fn arm(net: &Net, strand: &Strand, index: usize, back: bool) -> Arm {
+/// The ring of a roundabout, or a part of it.
+fn is_round(net: &Net, strand: &Strand) -> bool {
+    let kind = net.class(strand.bits[0].road).kind;
+    let turn: f32 = strand
+        .bits
+        .iter()
+        .map(|b| {
+            let [u, v] = [0.0, 1.0].map(|t| super::net::way(b.line, t));
+            (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1])
+        })
+        .sum();
+    // Tighter than any road that only bends.
+    kind.is_one_way() && kind != RoadKind::Ramp && turn.abs() > strand.length() / 60.0
+}
+
+/// The width of a strand along its way, one for each leg.
+fn beds(net: &Net, strand: &Strand) -> Vec<Bed> {
+    let legs = &strand.line[1..];
+    let classes: Vec<Class> = legs.iter().map(|s| net.class(s.road)).collect();
+    let marks: Vec<f32> = strand.line.iter().map(|s| s.along).collect();
+    Bed::along(&classes, &marks)
+}
+
+fn arm(net: &Net, way: Way) -> Arm {
+    let strand = &net.strands[way.strand as usize];
     let long = strand.length();
-    let (node, _) = strand.ends[usize::from(back)];
-    let far = strand.ends[usize::from(!back)].0;
     let mut line = Vec::new();
     let mut out = |at: V2, along: f32| {
-        if along < 2.0 * MOUTH {
+        if along < 2.0 * MOUTH || line.len() < 2 {
             line.push(at);
         }
     };
-    if back {
+    if way.back {
         let steps = strand.line.iter().rev();
         steps.for_each(|s| out(s.at, long - s.along));
     } else {
@@ -376,29 +460,29 @@ fn arm(net: &Net, strand: &Strand, index: usize, back: bool) -> Arm {
     }
     // The way it takes some metres out, where the corner will be.
     let hub = line[0];
-    let ahead = line
-        .iter()
-        .copied()
-        .find(|&p| distance(p, hub) > 8.0)
-        .unwrap_or(line[line.len() - 1]);
-    let mut class = net.nodes[node as usize].class;
-    let arm = strand.ends[usize::from(back)].1;
-    let next = net.nodes[node as usize].next[usize::from(arm)].expect("an arm");
-    class.kind = class.kind.min(net.nodes[next as usize].class.kind);
-    let shared = net.nodes[far as usize].degree() > 2;
+    let ahead = if way.back {
+        super::net::place(&strand.line, (long - 8.0).max(0.0))
+    } else {
+        super::net::place(&strand.line, 8.0_f32.min(long))
+    };
+    let far = strand.ends[usize::from(!way.back)];
+    let shared = strand.ring || net.nodes[far as usize].arms.len() > 2;
     let room = if shared { long * 0.5 } else { long };
     // Corners stay on the shore.
-    let wet = |s: &&[super::net::Step]| net.nodes[s[1].node as usize].class.bridge;
-    let shore = if back {
-        let last = strand.line.windows(2).rev().find(wet);
+    let level = net.nodes[strand.ends[usize::from(way.back)] as usize].level;
+    let hangs = |s: &&[super::net::Step]| {
+        let [x, z] = [0, 1].map(|k| (s[0].at[k] + s[1].at[k]) * 0.5);
+        level <= LIFTED && (terrain::freeboard(x, z) < 0.0 || s[0].level.max(s[1].level) > LIFTED)
+    };
+    let shore = if way.back {
+        let last = strand.line.windows(2).rev().find(hangs);
         last.map(|s| long - s[1].along)
     } else {
-        strand.line.windows(2).find(wet).map(|s| s[0].along)
+        strand.line.windows(2).find(hangs).map(|s| s[0].along)
     };
     Arm {
-        strand: index,
-        back,
-        class,
+        way,
+        class: net.road_of(way).0.class,
         line,
         angle: (ahead[1] - hub[1]).atan2(ahead[0] - hub[0]),
         room: shore.map_or(room, |s| room.min(s)),
@@ -406,6 +490,20 @@ fn arm(net: &Net, strand: &Strand, index: usize, back: bool) -> Arm {
 }
 
 impl Shape {
+    pub fn from(&self) -> V2 {
+        [self.ends[0], self.ends[1]]
+    }
+
+    pub fn to(&self) -> V2 {
+        [self.ends[2], self.ends[3]]
+    }
+
+    /// Half of a leg with what lies beside the tar, where it is widest.
+    pub fn half(&self) -> f32 {
+        let [a, b, c, d] = self.bed;
+        (a + c).max(b + d)
+    }
+
     /// The same road of a bridge, painted on the ground.
     pub(super) fn ashore(&self, class: Class) -> Self {
         let class = Class {
@@ -434,7 +532,7 @@ impl Shape {
 
     /// It belongs to a road that is only planned.
     pub fn is_plan(&self) -> bool {
-        self.look[1] as u32 % 8 >= FIRST_PLAN
+        self.look[1] as u32 % KIND >= FIRST_PLAN
     }
 
     /// The width of what lies beside the tar.

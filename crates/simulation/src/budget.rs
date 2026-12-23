@@ -2,13 +2,14 @@
 //! has a `[budget]` table. Every posting moves money between accounts that
 //! already exist, so the map's total never changes.
 use crate::{
-    Nation, PermitFee, PermitRules, Simulation, economy::AdministrationPayment,
-    population::POPULATION_INTERVAL, roads::PerKind,
+    Nation, PermitFee, PermitRules, Simulation,
+    economy::AdministrationPayment,
+    population::POPULATION_INTERVAL,
+    roads::{PerKind, RoadLengths, quoted},
 };
 use game_core::{
     NationId, Tick,
     commands::{Fact, Rejection, RequestId, Sector, Tax},
-    road::RoadKind,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -257,7 +258,7 @@ impl BudgetRules {
     fn month(
         &self,
         n: &mut Nation,
-        [roads, bridges]: [[u32; 3]; 2],
+        [roads, bridges]: RoadLengths,
         opening_slots: u32,
         staff_due: u64,
         units_per_worker: u32,
@@ -333,8 +334,9 @@ impl BudgetRules {
         let bridge = self.bridge_upkeep_minor.unwrap_or(self.road_upkeep_minor);
         m.upkeep_due = [(roads, self.road_upkeep_minor), (bridges, bridge)]
             .iter()
-            .flat_map(|(cells, each)| {
-                RoadKind::ALL.map(|k| u64::from(cells[k as usize]).saturating_mul(each.of(k)))
+            .flat_map(|(lengths, each)| {
+                let each = [each.lane, each.street, each.avenue];
+                std::iter::zip(each, lengths).map(|(each, &long)| quoted(each, long))
             })
             .fold(0, u64::saturating_add);
         m.upkeep_paid = m.upkeep_due.min(n.treasury_minor);
@@ -379,7 +381,7 @@ impl Simulation {
         let Some(rules) = &self.scenario.budget else {
             return;
         };
-        let road_cells = self.road_cells;
+        let road_lengths = self.road_lengths;
         let towns = &self.scenario.towns;
         let works = self.scenario.public_works.as_ref();
         let units = self
@@ -390,7 +392,8 @@ impl Simulation {
         let nations = Arc::make_mut(&mut self.nations);
         for (i, n) in nations.iter_mut().enumerate() {
             let staff = works.map_or(0, |w| w.staff_due(n));
-            rules.month(n, road_cells[i], towns[i].slots() as u32, staff, units);
+            let opening = towns[i].slots() as u32 - n.cleared.slots;
+            rules.month(n, road_lengths[i], opening, staff, units);
             let b = n.budget.as_mut().expect("enabled with the rules");
             if b.ended_at.is_none() && b.crisis_months >= rules.crisis_months {
                 b.ended_at = Some(tick);

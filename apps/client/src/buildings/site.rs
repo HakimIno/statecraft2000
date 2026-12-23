@@ -79,7 +79,7 @@ impl Ground {
     }
 
     /// Points along its edge and inside, no farther apart than some metres.
-    fn points(&self, step: f32) -> impl Iterator<Item = [f32; 2]> {
+    pub fn points(&self, step: f32) -> impl Iterator<Item = [f32; 2]> {
         let count = self.size.map(|s| (s / step).ceil().max(1.0) as u32);
         let plot = self.plot();
         let size = self.size;

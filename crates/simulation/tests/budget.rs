@@ -155,8 +155,8 @@ fn a_month_pays_wages_withholds_tax_and_pays_upkeep() {
     assert_eq!(m.wages_paid, m.wages_due);
     assert_eq!(m.income_tax, m.wages_paid / 10);
     assert_eq!(m.rent, 0, "only opening homes, which are owner-occupied");
-    let roads = before.town(nation(1)).unwrap().streets().count() as u64;
-    assert_eq!(m.upkeep_due, roads * 500);
+    // Eight streets of 39 cells each way, at 500 for 16 metres.
+    assert_eq!(m.upkeep_due, 2 * 8 * 39 * 500);
     assert_eq!(m.upkeep_paid, m.upkeep_due);
     assert_eq!((m.interest_due, m.shortfall()), (0, 0));
     // Homes and workplaces started in the first month, all still under way,

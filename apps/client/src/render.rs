@@ -238,7 +238,8 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         VisualKey::Lawn => 4,
         VisualKey::Paving => 6,
         VisualKey::ContactShadow | VisualKey::Lot { .. } => 9,
-        VisualKey::Preview | VisualKey::Marquee | VisualKey::TownSite { .. } => 9,
+        VisualKey::Preview | VisualKey::Marquee => 9,
+        VisualKey::TownSite { .. } | VisualKey::Razed => 9,
         _ if i.layer == Layer::Overlay => 3,
         _ => 0,
     };
@@ -282,7 +283,8 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         half: [s.half[0], 0.0, s.half[1]],
         color: match paint {
             FALLBACK => FALLBACK,
-            _ => [s.first as f32, 0.0, 0.0, 1.0],
+            // Its shapes, and which of them is its own.
+            _ => [s.first as f32, s.count as f32, s.own as f32, 1.0],
         },
         kind: DECK | quantized(s.turn) << 16,
     };
