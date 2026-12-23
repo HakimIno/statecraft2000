@@ -1070,6 +1070,13 @@ pub mod testing {
             self.last_layers.iter().map(|l| l.1).collect()
         }
 
+        /// Text of the last frame that lies on the map and not on a sheet.
+        pub fn loose(&self) -> Vec<(Rect, &str)> {
+            let sheet = |id: &Id| self.last_layers.iter().any(|l| l.0 == *id);
+            let loose = self.written.iter().filter(|w| !sheet(&w.0));
+            loose.map(|(_, r, text)| (*r, text.as_str())).collect()
+        }
+
         /// Text of the last frame that runs into other text of its sheet, or
         /// out of its sheet or button.
         pub fn crowded(&self) -> Vec<String> {

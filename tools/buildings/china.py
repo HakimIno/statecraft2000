@@ -158,11 +158,12 @@ def china_shop(m):
     for s in (-1, 1):
         # Tall cloth banners at the kerb.
         x = s * 6.7
-        m.tube([(x, -6.0, 0), (x, -6.0, 5.2)], 0.05, WALNUT, 5)
+        m.tube([(x, -6.0, 0), (x, -6.0, 5.2)], 0.05, WALNUT, 6)
+        m.tube([(x + s * 0.12, -6.0, 5.03), (x - s * 0.9, -6.0, 5.03)], 0.025, WALNUT, 5)
         flag = Frame((x, -6.0, 0), 0)
-        m.bar(flag, *sorted((0, -s * 0.8)), 2.0, 5.0, -0.02, 0.02, TONES[1] if s > 0 else TONES[0], back=True)
+        m.cloth(flag, 0, -s * 0.84, 2.0, 5.02, TONES[1] if s > 0 else TONES[0], "banner")
         for k in range(3):
-            glyph(m, flag, -s * 0.4, 4.2 - k * 0.8, 0.5, RED if s > 0 else TONES[1], 0.02)
+            cloth_glyph(m, flag, -s * 0.44, 4.2 - k * 0.8, 0.5, RED if s > 0 else TONES[1], (0, 5.02))
     for x in (-3.4, 3.4):
         m.cylinder(x, -5.6, 0.12, 0.85, 0.5, WALNUT, 12)
         for k in range(4):
@@ -404,8 +405,9 @@ def china_hui(m):
     m.face(circle, Finish("smooth", 0x2C3331))
     for k in range(9):
         a, b = 5.7 + (k * 37 % 17) * 0.1, 2.4 + (k * 53 % 31) * 0.14
-        m.tube([(a, b, 0), (a + 0.1, b, 2.4), (a + 0.35, b - 0.1, 3.6 + k % 3 * 0.3)], 0.035, Finish("leaves", 0x7E9A4A), 4)
-        m.blob(a + 0.25, b - 0.05, 3.0 + k % 3 * 0.3, 0.42, Finish("leaves", 0x6E9A3E), 1.4, 1)
+        m.random.random()
+        if k % 3 == 0:
+            m.plant("bamboo", a, b, 0, 4.0 + k * 0.08, 1.0, 40 * k)
     m.lathe(-5.6, -4.6, [(0.5, 0.1), (0.75, 0.5), (0.66, 0.95), (0.55, 0.92), (0.0, 0.85)], Finish("ceramic", 0x55606A), 12)
     m.blob(-3.8, -5.6, 0.45, 0.6, SHRUB, 0.8)
     m.blob(3.9, -5.4, 0.5, 0.62, SHRUB, 0.8)

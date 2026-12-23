@@ -2,16 +2,18 @@
 //! parks and plots that wait for a builder. Presentation only. The lots stay
 //! free, and a filling goes as soon as one is built on, zoned or selected.
 use crate::{
+    buildings::site::Ground,
     companies::{Look, Paint},
+    flora,
     land::chunk_origin,
     models::{Catalog, Country, Item, Model},
     roads::{Plot, Roads},
-    scene::{self, ChunkView, Detail, Instance, Layer, Piece, Trees, VisualKey},
+    scene::{self, ChunkView, Detail, Drawing, Inputs, Instance, Layer, Trees, VisualKey},
     traffic,
     woods::Lot,
 };
 use game_core::grid::{CELLS_PER_CHUNK, CHUNK_SIDE, Cell, CellUse};
-use simulation::{Snapshot, StructureState};
+use simulation::{Snapshot, Structure, StructureState};
 
 /// The most metres that a filled lot may rise from side to side. Steeper ones
 /// keep their trees, since level ground would stand on a wall there.
@@ -94,26 +96,33 @@ fn choose(country: Country, street: bool, around: Around, [x, z]: [u32; 2]) -> O
     order[(x + 3 * z + turn) as usize % order.len()]
 }
 
+/// What a structure is to the lots around it: whether people live there, and
+/// whether it stands tall.
+pub fn part_in_town(s: &Structure) -> (bool, bool) {
+    match s.state {
+        StructureState::Completed { slots, .. } => (true, slots > 7),
+        StructureState::Workplace { jobs } => (false, jobs > 20),
+        _ => (false, false),
+    }
+}
+
 /// Fill the empty lots of a chunk, and tell how each of its lots is used.
 pub fn fill(
     snapshot: &Snapshot,
     catalog: Option<&Catalog>,
     roads: &Roads,
     selected: Option<Cell>,
-    piece: &mut Piece,
+    from: &Inputs,
+    out: &mut Drawing,
 ) -> [Lot; CELLS_PER_CHUNK] {
-    let view = piece.view();
+    let view = from.view();
     let mut lots = [Lot::Open; CELLS_PER_CHUNK];
     let mut around = [Around::default(); CELLS_PER_CHUNK];
-    for s in piece.standing() {
+    for s in from.standing() {
+        let (homes, tall) = part_in_town(s);
         let (x, z) = place(s.cell.chunk_address().1);
         for (near_x, near_z) in square(x, z, 2) {
             let at = (near_z * CHUNK_SIDE + near_x) as usize;
-            let (homes, tall) = match s.state {
-                StructureState::Completed { slots, .. } => (true, slots > 7),
-                StructureState::Workplace { jobs } => (false, jobs > 20),
-                _ => (false, false),
-            };
             around[at].homes += u32::from(homes);
             around[at].work += u32::from(!homes);
             around[at].tall += u32::from(tall);
@@ -122,12 +131,13 @@ pub fn fill(
             }
         }
     }
-    for s in piece.standing() {
+    for s in from.standing() {
         lots[s.cell.chunk_address().1] = Lot::Taken;
     }
     let Some(catalog) = catalog else {
         return lots;
     };
+    let sites = from.sites();
     let (ox, oz) = chunk_origin(view.index);
     let (plan, map) = (snapshot.land_use(), snapshot.map());
     let world = snapshot.world_view();
@@ -143,26 +153,30 @@ pub fn fill(
         let country = Country::of(land.owner);
         let model = match plan.at(cell) {
             CellUse::Unzoned => choose(country, street, around[i], [x, z]),
-            CellUse::Road | CellUse::RoadWorks => None,
+            plan if plan.is_paved() => None,
             // A zoned lot by a street waits for a builder. Most stay bare, so
             // the zone still shows.
             _ => (street && (x + 2 * z).is_multiple_of(5)).then_some(Model::BuildingPlot),
         };
+        let Some(model) = model else { continue };
         let plot = scene::plot(roads, cell);
         // Lots along a bend may have stepped back into the one behind them, and
-        // where there is little room a building comes first.
+        // where there is little room a building comes first. Asking who stands
+        // on a lot is slow, so only those that are near enough are asked for.
         let taken = scene::neighbours(cell, 2)
-            .filter(|&c| c != cell && (!street || world.parcel(c).occupant.is_some()))
-            .any(|c| roads.plot(c).is_some_and(|p| p.meets(&plot)));
-        if taken {
+            .filter(|&c| c != cell && roads.plot(c).is_some_and(|p| p.meets(&plot)))
+            .any(|c| !street || world.parcel(c).occupant.is_some());
+        // A large building covers more than its own lots.
+        let ground = Ground::of(plot);
+        if taken || sites.iter().any(|s| s.ground.meets(&ground, 0.5)) {
             continue;
         }
         let (low, high) = scene::relief(plot);
-        let Some(model) = model.filter(|_| high - low <= STEEPEST) else {
+        if high - low > STEEPEST {
             continue;
-        };
+        }
         *lot = Lot::Taken;
-        lay(piece, catalog, model, plot, (country, view));
+        lay(out, catalog, model, plot, (country, view));
     }
     lots
 }
@@ -179,14 +193,14 @@ fn square(x: u32, z: u32, reach: u32) -> impl Iterator<Item = (u32, u32)> {
 
 /// One filled lot: its ground, its model and what is marked there.
 fn lay(
-    piece: &mut Piece,
+    part: &mut Drawing,
     catalog: &Catalog,
     model: Model,
     plot: Plot,
     (country, view): (Country, ChunkView),
 ) {
     let near = view.detail == Detail::Near;
-    let out = &mut piece.instances;
+    let out = &mut part.instances;
     crate::city::lot(out, plot, model.has_lawn());
     let (_, mut high) = scene::relief(plot);
     // Its large parts cost little from afar. Farther still the bare ground
@@ -218,18 +232,12 @@ fn lay(
             Item::Tree { height, radius } => {
                 trees += 1;
                 if all || trees <= 2 {
-                    out.push(Instance {
-                        center: at,
-                        half: [radius, height, radius],
-                        turn: 0.0,
-                        key: VisualKey::Tree,
-                        layer: Layer::Opaque,
-                    });
+                    out.push(flora::garden_tree(country, at, height, radius));
                 }
             }
             Item::Car if near => {
                 let own = (at[0] * 8.0) as u32 ^ ((at[2] * 8.0) as u32) << 16;
-                piece.parked.push(traffic::parked(country, own, at, turn));
+                part.parked.push(traffic::parked(country, own, at, turn));
             }
             Item::Person(pose) if near => out.push(Instance {
                 center: at,
@@ -347,7 +355,7 @@ mod tests {
         for (&(x, z), (_, model)) in &lots {
             let cell = Cell::new(x, z).unwrap();
             let plan = snapshot.land_use().at(cell);
-            assert!(!matches!(plan, CellUse::Road | CellUse::RoadWorks));
+            assert!(!plan.is_paved());
             let free = plan == CellUse::Unzoned;
             assert!(
                 free || *model == Model::BuildingPlot,

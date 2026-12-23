@@ -1,6 +1,6 @@
 //! Posted material prices and cross-border purchases. Runs only when the
 //! scenario has a `[trade]` table.
-use crate::Simulation;
+use crate::{Nation, Simulation, scenario::Scenario};
 use game_core::{
     NationId, Tick,
     commands::{Fact, Rejection, RequestId},
@@ -44,58 +44,66 @@ pub(crate) struct MaterialQuote {
     imports: [(u32, u64); 4],
 }
 
-impl Simulation {
-    /// The nation's posted price, or the scenario price without trade.
-    pub(crate) fn material_price(&self, i: usize) -> u64 {
-        self.nations[i]
-            .budget
-            .and_then(|b| b.posted_price_minor)
-            .unwrap_or(self.scenario.material.price_minor)
-    }
+/// The nation's posted price, or the scenario price without trade.
+pub(crate) fn material_price(scenario: &Scenario, nations: &[Nation; 4], i: usize) -> u64 {
+    nations[i]
+        .budget
+        .and_then(|b| b.posted_price_minor)
+        .unwrap_or(scenario.material.price_minor)
+}
 
-    /// Stock a nation keeps for its own use before it sells abroad.
-    fn reserve(&self, j: usize, months: u64) -> u64 {
-        let used: u64 = self.nations[j]
-            .budget
-            .map_or(0, |b| b.material_use.iter().sum());
-        (u128::from(used) * u128::from(months))
-            .div_ceil(12)
-            .try_into()
-            .unwrap_or(u64::MAX)
-    }
+/// Stock a nation keeps for its own use before it sells abroad.
+fn reserve(n: &Nation, months: u64) -> u64 {
+    let used: u64 = n.budget.map_or(0, |b| b.material_use.iter().sum());
+    (u128::from(used) * u128::from(months))
+        .div_ceil(12)
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
 
-    /// Home stock at the home price, then the cheapest sellers' surplus.
-    pub(crate) fn quote_material(&self, i: usize, units: u32) -> Result<MaterialQuote, Rejection> {
-        let mut q = MaterialQuote::default();
-        let home = self.nations[i].stock.units.min(units);
-        q.home = (home, price_of(self.material_price(i), home)?);
-        q.total = q.home.1;
-        let mut rest = units - home;
-        if rest > 0
-            && let Some(rules) = &self.scenario.trade
-        {
-            let mut sellers: Vec<usize> = (0..self.nations.len()).filter(|&j| j != i).collect();
-            sellers.sort_by_key(|&j| (self.material_price(j), self.nations[j].id));
-            for j in sellers {
-                let reserve = self.reserve(j, rules.reserve_months);
-                let surplus = u64::from(self.nations[j].stock.units).saturating_sub(reserve);
-                let take = u32::try_from(surplus.min(u64::from(rest))).expect("at most rest");
-                if take == 0 {
-                    continue;
-                }
-                let amount = price_of(self.material_price(j), take)?;
-                q.imports[j] = (take, amount);
-                q.total = q.total.checked_add(amount).ok_or(Rejection::Overflow)?;
-                rest -= take;
-                if rest == 0 {
-                    break;
-                }
+/// Home stock at the home price, then the cheapest sellers' surplus.
+pub(crate) fn quote(
+    scenario: &Scenario,
+    nations: &[Nation; 4],
+    i: usize,
+    units: u32,
+) -> Result<MaterialQuote, Rejection> {
+    let price = |j| material_price(scenario, nations, j);
+    let mut q = MaterialQuote::default();
+    let home = nations[i].stock.units.min(units);
+    q.home = (home, price_of(price(i), home)?);
+    q.total = q.home.1;
+    let mut rest = units - home;
+    if rest > 0
+        && let Some(rules) = &scenario.trade
+    {
+        let mut sellers: Vec<usize> = (0..nations.len()).filter(|&j| j != i).collect();
+        sellers.sort_by_key(|&j| (price(j), nations[j].id));
+        for j in sellers {
+            let reserve = reserve(&nations[j], rules.reserve_months);
+            let surplus = u64::from(nations[j].stock.units).saturating_sub(reserve);
+            let take = u32::try_from(surplus.min(u64::from(rest))).expect("at most rest");
+            if take == 0 {
+                continue;
+            }
+            let amount = price_of(price(j), take)?;
+            q.imports[j] = (take, amount);
+            q.total = q.total.checked_add(amount).ok_or(Rejection::Overflow)?;
+            rest -= take;
+            if rest == 0 {
+                break;
             }
         }
-        if rest > 0 {
-            return Err(Rejection::InsufficientMaterials);
-        }
-        Ok(q)
+    }
+    if rest > 0 {
+        return Err(Rejection::InsufficientMaterials);
+    }
+    Ok(q)
+}
+
+impl Simulation {
+    pub(crate) fn quote_material(&self, i: usize, units: u32) -> Result<MaterialQuote, Rejection> {
+        quote(&self.scenario, &self.nations, i, units)
     }
 
     /// Move the quoted units and pay each industry. The payer was debited.

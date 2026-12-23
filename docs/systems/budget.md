@@ -40,8 +40,8 @@ For each nation in ID order:
    workplaces.
 5. **Interest.** The treasury pays the yearly rate on debt to creditors.
    Unpaid interest is added to the debt.
-6. **Upkeep.** The treasury pays `road_upkeep_minor` per road cell to
-   households as maintenance wages. Unpaid upkeep is maintenance not done.
+6. **Upkeep.** The treasury pays `road_upkeep_minor` per road cell, by its width, and
+   `bridge_upkeep_minor` per cell over water, to households as maintenance wages. Unpaid upkeep is maintenance not done.
 7. **Staff.** With [public works](public-works.md), the treasury pays each
    clinic's `staff_minor` to households.
 

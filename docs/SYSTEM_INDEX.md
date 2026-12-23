@@ -12,7 +12,7 @@ and source link when a system acquires implementation details worth documenting.
 | Session, stable IDs, tick phases | [Simulation](agents/SIMULATION.md) | [Implementation](systems/simulation.md), [order](contracts/SIMULATION_ORDER.md), [owners](contracts/STATE_OWNERSHIP.md) |
 | Map, land and scenario input | [Simulation](agents/SIMULATION.md) | [World](systems/world.md), [schema](contracts/DATA_SCHEMA.md) |
 | Drawn town plans, villages, sizes of homes | [Simulation](agents/SIMULATION.md), [Construction](agents/CONSTRUCTION.md) | [Drawn towns](adr/0029-drawn-towns.md), [opening city](systems/world.md#opening-city), [housing](systems/construction.md), [schema](contracts/DATA_SCHEMA.md) |
-| Roads, zones, reachable parcels | [Simulation](agents/SIMULATION.md), [Construction](agents/CONSTRUCTION.md) | [Roads and zones](systems/land-use.md), [commands](contracts/COMMANDS.md), [owners](contracts/STATE_OWNERSHIP.md) |
+| Roads of every width, bridges, zones, reachable parcels | [Simulation](agents/SIMULATION.md), [Construction](agents/CONSTRUCTION.md) | [Roads and zones](systems/land-use.md), [commands](contracts/COMMANDS.md), [owners](contracts/STATE_OWNERSHIP.md) |
 | Accounts, resource flows, activity | [Economy](agents/ECONOMY.md) | [Accounting](contracts/STATE_OWNERSHIP.md) |
 | Taxes, monthly money cycle, debt, fiscal crisis | [Economy](agents/ECONOMY.md), [Policy](agents/POLICY.md) | [Budget](systems/budget.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
 | Firms, workplaces, commercial and industrial zones, material production | [Economy](agents/ECONOMY.md), [Construction](agents/CONSTRUCTION.md) | [Firms](systems/business.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
@@ -28,12 +28,17 @@ and source link when a system acquires implementation details worth documenting.
 | AI governors for nations without a player | [Game AI](agents/GAME_AI.md) | [AI governors](systems/ai.md), [commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
 | Future units and logistics | [Military](agents/MILITARY.md) | [Vision](VISION.md), [order](contracts/SIMULATION_ORDER.md) |
 | Building models, textures and companies | [Graphics](agents/GRAPHICS.md) | [Build and add a design](../assets/README.md#buildings), [building models](systems/client.md#building-models), decisions on [models](adr/0031-own-building-models.md), [storeys and companies](adr/0033-stacked-buildings-and-companies.md) and [walls and roofs](adr/0036-walls-and-roofs-with-detail.md) |
+| Large buildings that the client makes | [Graphics](agents/GRAPHICS.md) | [How they are made](systems/client.md#large-buildings), decisions on [making](adr/0042-buildings-made-by-the-client.md) and [making ahead](adr/0043-buildings-made-ahead.md) |
+| Video walls and their clips | [Graphics](agents/GRAPHICS.md) | [Add a video](../assets/README.md#video-walls), [how they play](systems/client.md#video-walls), [decision](adr/0041-video-walls-and-unusual-towers.md) |
 | Gardens, squares, markets and car parks on empty lots | [Graphics](agents/GRAPHICS.md) | [Open ground](systems/client.md#open-ground), [decision](adr/0035-open-ground-on-empty-lots.md) |
 | World map: coasts, rivers, heights, borders, baking a map | [Simulation](agents/SIMULATION.md), [Graphics](agents/GRAPHICS.md) | [World geometry](systems/world.md#ground), [scene](systems/client.md#scene), [decision](adr/0038-a-world-with-seas.md) |
-| How roads look, and where lots lie beside them | [Graphics](agents/GRAPHICS.md) | [Scene](systems/client.md#scene), [decision](adr/0037-roads-that-run-smoothly.md) |
+| How roads and bridges look, and where lots lie beside them | [Graphics](agents/GRAPHICS.md) | [Scene](systems/client.md#scene), [roads](adr/0037-roads-that-run-smoothly.md), [bridges](adr/0040-bridges.md) |
+| Drawing, widening and removing roads with the mouse | [Graphics](agents/GRAPHICS.md) | [Map tools](systems/client.md#map-tools), [decision](adr/0039-roads-of-any-course.md) |
 | Vehicle models and ambient traffic | [Graphics](agents/GRAPHICS.md) | [Build and add a vehicle](../assets/README.md#vehicles), [ambient life](systems/client.md#ambient-life), [decision](adr/0032-traffic-of-own-vehicles.md) |
+| Models of people, how they walk and what they wear | [Graphics](agents/GRAPHICS.md) | [Build and add a person](../assets/README.md#people), [ambient life](systems/client.md#ambient-life), [decision](adr/0044-people-of-our-own.md) |
+| Trees, shrubs, flowers and pots, and what grows where | [Graphics](agents/GRAPHICS.md) | [Build and add a plant](../assets/README.md#plants), [plants](systems/client.md#plants), [decision](adr/0045-plants-of-our-own.md) |
 | Client, UI, visuals, terrain and picking | [Graphics](agents/GRAPHICS.md) | [Phase 7 brief](PHASE_7.md), [review client](systems/client.md), [views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
-| Renderer: passes, light, shadows, culling, foliage | [Graphics](agents/GRAPHICS.md) | [Drawing a frame](systems/client.md#drawing-a-frame), [decision](adr/0034-frame-and-culling.md) |
+| Renderer: passes, light, shadows, culling | [Graphics](agents/GRAPHICS.md) | [Drawing a frame](systems/client.md#drawing-a-frame), [decision](adr/0034-frame-and-culling.md) |
 | Interface toolkit, screens, fonts and pictograms | [Graphics](agents/GRAPHICS.md) | [Interface](systems/client.md#interface), [decision](adr/0028-own-interface.md) |
 | Player-facing wording, translations, a new language | [Graphics](agents/GRAPHICS.md) | [Languages](systems/client.md#languages), [decision and word list](adr/0030-languages.md) |
 | Server, replication, session identity | [Network](agents/NETWORK.md) | [Network proof](systems/network.md), [commands](contracts/COMMANDS.md), [data](contracts/DATA_SCHEMA.md) |
@@ -84,3 +89,9 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0036 • Walls and roofs with something to see](adr/0036-walls-and-roofs-with-detail.md)
 - [0037 • Roads that run smoothly, and lots that face them](adr/0037-roads-that-run-smoothly.md)
 - [0038 • A world with seas, rivers and borders of its own](adr/0038-a-world-with-seas.md)
+- [0039 • Roads of any course and three widths](adr/0039-roads-of-any-course.md)
+- [0040 • Bridges](adr/0040-bridges.md)
+- [0041 • Video walls and towers of unusual shape](adr/0041-video-walls-and-unusual-towers.md)
+- [0042 • Large buildings made by the client](adr/0042-buildings-made-by-the-client.md)
+- [0043 • Buildings made ahead of the view](adr/0043-buildings-made-ahead.md)
+- [0044 • People of our own models](adr/0044-people-of-our-own.md)

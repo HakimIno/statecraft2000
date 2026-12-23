@@ -3,7 +3,7 @@
 ## Buildings
 
 Graphics owns the building models in [runtime/buildings](runtime/buildings/):
-62 GLBs and 23 [materials](runtime/buildings/textures/), all made by our own
+69 GLBs and 23 [materials](runtime/buildings/textures/), all made by our own
 [scripts](../tools/buildings) ([ADR 0031](../docs/adr/0031-own-building-models.md),
 [ADR 0033](../docs/adr/0033-stacked-buildings-and-companies.md),
 [ADR 0035](../docs/adr/0035-open-ground-on-empty-lots.md)).
@@ -13,8 +13,13 @@ The client embeds them. Do not edit them by hand: the next build overwrites them
 | --- | --- |
 | [china.py](../tools/buildings/china.py), [japan.py](../tools/buildings/japan.py), [korea.py](../tools/buildings/korea.py), [singapore.py](../tools/buildings/singapore.py) | Homes, shops, halls and landmarks of each country |
 | [blocks.py](../tools/buildings/blocks.py), [works.py](../tools/buildings/works.py) | Flats, offices, works, clinics and hospitals found everywhere |
+| [skyline.py](../tools/buildings/skyline.py) | Towers of unusual shape and buildings with video walls |
 | [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
 | [homes.py](../tools/buildings/homes.py) | Spare designs that the game does not use |
+
+In towns the client now [makes](../docs/systems/client.md#large-buildings) homes for more
+than 7 households, and workplaces of more than 20 jobs. The designs here of that size show
+only in the tool bar and on pages.
 
 Run from the repository root with [uv](https://docs.astral.sh/uv/). The
 environment takes about 800 MB and is only needed to change a building.
@@ -40,10 +45,47 @@ each from height zero. Then add a line to `designs!` in
 [models.rs](../apps/client/src/models.rs) and an offer to a company in
 [companies.rs](../apps/client/src/companies.rs). Open ground
 starts with `ground`, which fills the lot, and has no company: it gets a place in an order in
-[grounds.rs](../apps/client/src/grounds.rs). `mark` leaves room for a tree, a car or a
-person that the client draws. A new texture is a function in [textures.py](../tools/buildings/textures.py)
+[grounds.rs](../apps/client/src/grounds.rs). `mark` leaves room for a car or a
+person that the client draws, and `plant`, `shrub`, `hedge`, `planter` and their like for a
+[plant](#plants) of the country. A new texture is a function in [textures.py](../tools/buildings/textures.py)
 with a tile size in `METRES`, and a line in
 [material_maps.rs](../apps/client/src/material_maps.rs) in the same order.
+
+`curtain` lays a glass skin between outlines that may turn or shrink from floor to
+floor. `display` hangs a flat video wall on a front. For a bent one call `screen`
+for each part of it and `shows` for its shape from afar.
+
+`cloth` makes a flag, a banner or a piece of washing. Model it flat: the client moves it in
+the wind. `hold` says what carries it: `"flag"` a pole, `"banner"` a pole and a rod along the
+top, `"hung"` a line. Write on a banner with `cloth_glyph`, which moves along with it. A box
+as thin as cloth stays as stiff as a board.
+
+## Video walls
+
+Graphics owns the clips in [runtime/screens](runtime/screens/)
+([ADR 0041](../docs/adr/0041-video-walls-and-unusual-towers.md)). Our own six come from
+[build.py](../tools/screens/build.py), in the same environment as the buildings.
+
+To show a video of yours in the city, run from the repository root:
+
+```sh
+tools/buildings/.venv/bin/python tools/screens/build.py --video ad.mp4 my_ad --preview previews
+tools/buildings/.venv/bin/python tools/screens/build.py --video ad.mp4 my_tall_ad --tall --start 3 --seconds 8
+cargo run --release -p client
+```
+
+The first line makes a wide clip of 6 s, the second an upright one from second 3 to
+11. The picture fills the screen and loses what sticks out. The end fades into the
+start, sound is dropped, and 20 s is the limit. To take a clip off the
+screens, delete its `.reel` file and build again. Only use videos that you may show.
+
+```sh
+tools/buildings/.venv/bin/python tools/screens/build.py
+tools/buildings/.venv/bin/python tools/screens/build.py koi dragon --quick --preview previews
+```
+
+These render our own clips, all of them or a few frames of two. To add one, write a
+function and add it to `CLIPS`.
 
 ## Vehicles
 
@@ -75,6 +117,65 @@ To add one, write a function and add it to its file's `DESIGNS`. Then add a line
 `designs!` in [vehicles.rs](../apps/client/src/vehicles.rs), and in
 [traffic.rs](../apps/client/src/traffic.rs) its share in each country and its colours.
 A test fails if no country uses it.
+
+## People
+
+Graphics owns the 16 people in [runtime/people](runtime/people/), made by our
+own [scripts](../tools/people) ([ADR 0044](../docs/adr/0044-people-of-our-own.md)). The client embeds them. Do
+not edit them by hand: the next build overwrites them.
+
+| File | Holds |
+| --- | --- |
+| [people.py](../tools/people/people.py) | The designs |
+| [wardrobe.py](../tools/people/wardrobe.py) | Faces, hair, hands, clothes, shoes and bags |
+| [flesh.py](../tools/people/flesh.py) | The shared kit: soft shapes, bodies, meshes and joints |
+
+They use the same environment as the buildings.
+
+```sh
+tools/buildings/.venv/bin/python tools/people/build.py
+tools/buildings/.venv/bin/python tools/people/build.py clerk dress --preview previews
+tools/buildings/.venv/bin/python tools/people/build.py clerk --face --preview previews
+```
+
+The first line builds everyone in about a minute, the second two designs with pictures of each,
+and the third shows the face from close by. `--far` shows the plain model for the distance. The build
+fails if a model has too many triangles. Pictures show skin, hair, tops and trousers in one
+sample colour each. The client picks the real ones.
+
+To add someone, write a function and add it to `DESIGNS`. Then add a line to `designs!` in
+[people.rs](../apps/client/src/people.rs), and in [crowd.rs](../apps/client/src/crowd.rs) how
+often they come and their colours. A test fails if nobody or a colour is never seen.
+
+## Plants
+
+Graphics owns the 36 plants in [runtime/plants](runtime/plants/) and the pictures of their leaves
+(`sprigs`, `boughs`, `strands`, `blooms` and `beds` in
+[textures](runtime/buildings/textures/)), made by our own [scripts](../tools/plants)
+([ADR 0045](../docs/adr/0045-plants-of-our-own.md)). The client embeds them. Do
+not edit them by hand: the next build overwrites them.
+
+| File | Holds |
+| --- | --- |
+| [plants.py](../tools/plants/plants.py) | The designs |
+| [grow.py](../tools/plants/grow.py) | The shared kit: trunks, clumps of twigs, fronds, beds and pots |
+| [leaves.py](../tools/plants/leaves.py) | The pictures of leaves and flowers |
+
+They use the same environment as the buildings.
+
+```sh
+tools/buildings/.venv/bin/python tools/plants/build.py
+tools/buildings/.venv/bin/python tools/plants/build.py cherry pine --preview previews
+tools/buildings/.venv/bin/python tools/plants/build.py leaves
+```
+
+The first line builds everything, the second two designs with a picture of each, and the third the
+pictures of leaves alone. The build fails if a plant has too many triangles. Pictures show
+one sample colour of leaves and petals. The client picks the real ones.
+
+To add one, write a function and add it to `DESIGNS`. Then add a line to the list in
+[plants.rs](../apps/client/src/plants.rs), and in [flora.rs](../apps/client/src/flora.rs) where it
+grows, its size and its colours. Rebuild the client after you change a model or a picture.
 
 ## Downtown City assets
 

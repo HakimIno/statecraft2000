@@ -270,12 +270,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Fact::WorksCompleted { work, .. } => {
                     format!("Nation {} completed {work:?}", event.nation.get())
                 }
-                Fact::RoadBuilt { min, max, cells } => format!(
-                    "Nation {} built {cells} road cells from {:?} to {:?}",
-                    event.nation.get(),
-                    min.coordinates(),
-                    max.coordinates()
-                ),
+                Fact::RoadBuilt { path, cells } => {
+                    let [a, b] = path.ends().map(game_core::grid::Cell::coordinates);
+                    format!(
+                        "Nation {} built {cells} road cells from {a:?} to {b:?}",
+                        event.nation.get()
+                    )
+                }
+                Fact::RoadRemoved { cells } => {
+                    format!("Nation {} took up {cells} road cells", event.nation.get())
+                }
                 Fact::TaxRateScheduled {
                     tax,
                     old_ppm,

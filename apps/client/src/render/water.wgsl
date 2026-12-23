@@ -9,8 +9,8 @@ struct Water {
     way: vec2<f32>,  // toward the shore at sea, and the current in a river: `WAYS`
 };
 
-// Where the wind blows to.
-const WIND: vec2<f32> = vec2(0.83, 0.56);
+// Where the wind blows to over water. Trees and cloth have `WIND`.
+const SEA_WIND: vec2<f32> = vec2(0.83, 0.56);
 // Metres to the bottom of the open sea outside the map.
 const OFFSHORE: f32 = 60.;
 // Metres of beach for each metre that the sea gets deeper. Matches the map.
@@ -68,7 +68,7 @@ fn chop(p: vec2<f32>, scale: f32, first: i32, steep: f32) -> Chop {
             let turn = 1.25*(2.*fract(f32(i)*0.618 + 0.31) - 1.);
             let s = sin(turn);
             let c = cos(turn);
-            let d = vec2(WIND.x*c - WIND.y*s, WIND.x*s + WIND.y*c);
+            let d = vec2(SEA_WIND.x*c - SEA_WIND.y*s, SEA_WIND.x*s + SEA_WIND.y*c);
             let phase = dot(at, d)*k - t*sqrt(9.81*k) + f32(i)*2.4;
             // Narrow crests between broad troughs.
             let peak = exp(1.35*(sin(phase) - 1.));
@@ -152,8 +152,8 @@ fn sea(w: Water, vis: f32) -> vec3<f32> {
     let up = vec3(0.,1.,0.);
 
     // Gusts roughen the water in patches that wander with the wind.
-    let gust = smoothstep(0.30, 0.74, 0.62*noise(p*0.0031 - WIND*t*0.030)
-        + 0.38*noise(p*0.0112 - WIND*t*0.075));
+    let gust = smoothstep(0.30, 0.74, 0.62*noise(p*0.0031 - SEA_WIND*t*0.030)
+        + 0.38*noise(p*0.0112 - SEA_WIND*t*0.075));
     var slope = vec2(0.);
     var crest = 0.;
     var lost = 0.;
@@ -169,7 +169,7 @@ fn sea(w: Water, vis: f32) -> vec3<f32> {
         lost = own.lost*(1. - inland);
         // White horses on the open sea.
         let white = smoothstep(0.66, 0.97, own.top)*smoothstep(0.45, 0.95, gust)*smoothstep(4., 12., still)
-            *smoothstep(0.64, 0.82, noise(p*0.053 - WIND*t*0.27));
+            *smoothstep(0.64, 0.82, noise(p*0.053 - SEA_WIND*t*0.27));
         foam = 0.55*white*lace(p, 0.52, scale)*(1. - smoothstep(0.7, 1.9, scale));
 
         // Breakers: lines of surf that come in and fall apart on the way.
@@ -204,7 +204,7 @@ fn sea(w: Water, vis: f32) -> vec3<f32> {
         let along = w.way/max(speed, 1e-3);
         let near = 1. - smoothstep(0.35, 1.1, scale);
         // Breaths of wind cross a lake as dark patches.
-        let paws = smoothstep(0.34, 0.72, 0.6*noise(p*0.017 - WIND*t*0.11) + 0.4*noise(p*0.051 - WIND*t*0.23));
+        let paws = smoothstep(0.34, 0.72, 0.6*noise(p*0.017 - SEA_WIND*t*0.11) + 0.4*noise(p*0.051 - SEA_WIND*t*0.23));
         crest += inland*(0.30 - 0.34*paws)*(1. - smoothstep(2., 8., scale));
         for (var j = 0; j < 2; j++) {
             let turn = fract(t/3.6 + f32(j)*0.5);

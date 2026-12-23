@@ -357,6 +357,16 @@ impl Live {
             .get()
             .saturating_sub(self.host.snapshot().tick().get());
         let steps = u64::from(self.pacer.advance(elapsed)).min(left);
+        self.advance(steps)
+    }
+
+    /// One tick, if the session is paused. An order on the map then shows at
+    /// once, and the next one can build on it.
+    pub fn nudge(&mut self) -> Result<Option<(Snapshot, usize)>, String> {
+        self.advance(u64::from(self.paused() && !self.finished()))
+    }
+
+    fn advance(&mut self, steps: u64) -> Result<Option<(Snapshot, usize)>, String> {
         let first = self.events.len();
         let mut ignored = Vec::new();
         for _ in 0..steps {
@@ -372,6 +382,7 @@ impl Live {
 mod tests {
     use super::*;
     use crate::scene;
+    use game_core::road::{RoadKind, RoadPath};
     use simulation::{DeveloperDecision, StructureState};
 
     fn change() -> Option<FeeChange> {
@@ -584,30 +595,63 @@ mod tests {
         let mut live = Live::new(make, None).unwrap();
         let home = live.snapshot().nations()[0];
         let c = |x, z| Cell::new(x, z).unwrap();
-        let road = Tool::Road.area(c(70, 120), c(71, 126));
-        live.submit(Tool::Road.command(home, road)).unwrap();
-        let loose = Tool::Road.area(c(70, 140), c(70, 141));
-        live.submit(Tool::Road.command(home, loose)).unwrap();
+        let road = |a, b| Command::BuildRoad {
+            nation: home,
+            path: RoadPath::straight(a, b).unwrap(),
+            kind: RoadKind::Lane,
+        };
+        live.submit(road(c(70, 120), c(70, 126))).unwrap();
+        live.submit(road(c(70, 140), c(70, 141))).unwrap();
+        let shops = Tool::ZoneShops.area(c(90, 100), c(93, 103));
+        live.submit(Tool::ZoneShops.command(home, shops).unwrap())
+            .unwrap();
         run_to(&mut live, 2);
         let statuses: Vec<_> = live.requests().iter().map(|r| r.status).collect();
         assert_eq!(
             statuses,
-            [Status::Applied, Status::Rejected(Rejection::NotConnected)]
+            [
+                Status::Applied,
+                Status::Rejected(Rejection::NotConnected),
+                Status::Applied
+            ]
         );
-        // Public works: 7 cells at 20 ticks each.
+        // Public works: 7 cells at 10 ticks each.
         assert_eq!(
             live.snapshot().land_use().at(c(70, 126)),
-            CellUse::RoadWorks
+            CellUse::RoadWorks(RoadKind::Lane)
         );
-        run_to(&mut live, 142);
+        run_to(&mut live, 72);
         let s = live.snapshot();
-        assert_eq!(s.land_use().at(c(70, 126)), CellUse::Road);
-        assert_eq!(
-            s.land_use().at(c(71, 126)),
-            CellUse::Unzoned,
-            "straightened"
-        );
+        assert_eq!(s.land_use().at(c(70, 126)), CellUse::Road(RoadKind::Lane));
         assert_eq!(live.baseline().land_use().at(c(70, 126)), CellUse::Unzoned);
+    }
+
+    #[test]
+    fn an_order_while_paused_shows_at_once() {
+        use game_core::grid::{Cell, CellUse};
+        let make = || Simulation::from_toml(simulation::GRID_SCENARIO, None).unwrap();
+        let mut live = Live::new(make, None).unwrap();
+        assert!(live.nudge().unwrap().is_none(), "time runs already");
+        live.set_paused(true);
+        let c = |x, z| Cell::new(x, z).unwrap();
+        // The second road starts where the first will end.
+        for (a, b) in [(c(70, 120), c(70, 126)), (c(71, 126), c(75, 126))] {
+            let command = Command::BuildRoad {
+                nation: live.player(),
+                path: RoadPath::straight(a, b).unwrap(),
+                kind: RoadKind::Street,
+            };
+            live.submit(command).unwrap();
+            let (s, _) = live.nudge().unwrap().expect("one tick");
+            assert_eq!(
+                s.land_use().at(b),
+                CellUse::RoadWorks(RoadKind::Street),
+                "{b:?}"
+            );
+        }
+        assert_eq!(live.snapshot().tick().get(), 2);
+        assert_eq!(live.baseline().tick(), live.snapshot().tick());
+        assert!(live.paused());
     }
 
     #[test]
@@ -668,19 +712,15 @@ mod tests {
         // A drag still means the cell where it started.
         let area = Tool::Clinic.area(c(71, 120), c(75, 128));
         assert_eq!(area.cells_len(), 1);
-        live.submit(Tool::Clinic.command(home, area)).unwrap();
+        live.submit(Tool::Clinic.command(home, area).unwrap())
+            .unwrap();
         run_to(&mut live, 2);
         assert_eq!(live.requests()[0].status, Status::Applied);
         let s = live.snapshot();
         let n = s.nation(home).unwrap();
-        assert!(n.clinic_works().is_some_and(|(_, cell)| cell == c(71, 120)));
-        assert!(
-            live.baseline()
-                .nation(home)
-                .unwrap()
-                .public_project
-                .is_none()
-        );
+        assert!(n.clinic_works().any(|(_, cell)| cell == c(71, 120)));
+        let baseline = live.baseline();
+        assert!(baseline.nation(home).unwrap().public_projects.is_empty());
     }
 
     #[test]
@@ -692,7 +732,7 @@ mod tests {
         let nation = live.snapshot().nations()[0];
         let cell = Cell::new(71, 120).unwrap();
         let hospital = Tool::Hospital.command(nation, Tool::Hospital.area(cell, cell));
-        live.submit(hospital).unwrap();
+        live.submit(hospital.unwrap()).unwrap();
         live.submit(Command::SetRelocationGrant {
             nation,
             grant_minor: 1_000,
@@ -702,13 +742,8 @@ mod tests {
         for r in live.requests() {
             assert_eq!(r.status, Status::Rejected(Rejection::Locked));
         }
-        assert!(
-            live.snapshot()
-                .nation(nation)
-                .unwrap()
-                .public_project
-                .is_none()
-        );
+        let after = live.snapshot();
+        assert!(after.nation(nation).unwrap().public_projects.is_empty());
     }
 
     #[test]
@@ -721,7 +756,7 @@ mod tests {
         let c = |x, z| Cell::new(x, z).unwrap();
         for (tool, x) in [(Tool::ZoneShops, 90), (Tool::ZoneIndustry, 95)] {
             let area = tool.area(c(x, 100), c(x + 3, 103));
-            live.submit(tool.command(home, area)).unwrap();
+            live.submit(tool.command(home, area).unwrap()).unwrap();
         }
         run_to(&mut live, 2);
         assert!(live.requests().iter().all(|r| r.status == Status::Applied));

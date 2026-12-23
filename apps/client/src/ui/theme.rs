@@ -66,6 +66,8 @@ pub const FIGURES: Color = Color::rgb(0xb8f0c7);
 pub const WHITE: Color = Color::rgb(0xffffff);
 /// Labels and secondary text.
 pub const MUTED: Color = Color::rgb(0xc6c6cc);
+/// Roads on buttons, darker than any of their faces.
+pub const TAR: Color = Color::rgb(0x17171c);
 /// What cannot be used now.
 pub const DIM: Color = Color(0xc6c6_cc80);
 /// Over a map out of reach, and what panels cast on it.

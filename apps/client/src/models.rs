@@ -6,7 +6,9 @@
 //! [company](crate::companies) wants.
 use crate::{
     camera::{Ray, Vec3, cross, dot, sub},
+    flora::Grown,
     material_maps::MATERIALS,
+    plants::Plant,
 };
 use std::sync::LazyLock;
 
@@ -52,6 +54,12 @@ designs! {
     ChinaShop "china_shop",
     ChinaHall "china_hall",
     ChinaSpire "china_spire",
+    /// A slab with a round opening high up, like a garden's moon gate.
+    ChinaGate "china_gate",
+    /// A lantern of crossed steel tubes round a video skin.
+    ChinaBeacon "china_beacon",
+    /// A shopping centre whose round corner is one video wall.
+    ChinaMall "china_mall",
     // Japan: a tiled house, town houses, a housing slab, stacked signs.
     JapanHouse "japan_house",
     /// A maker's house with panels on its one slope.
@@ -111,6 +119,14 @@ designs! {
     Tower "tower",
     Office "office",
     Bureau "bureau",
+    /// Three lobes of glass that turn as they rise.
+    Helix "helix",
+    /// A crystal of eight tall triangles.
+    Prism "prism",
+    /// Offices behind a video wall in a white frame.
+    Vision "vision",
+    /// Homes like a pile of boxes, each pushed another way.
+    Pixel "pixel",
     /// Brick works with a chimney and silos.
     Factory "factory",
     /// A steel-clad hall with tanks.
@@ -136,7 +152,7 @@ designs! {
 }
 
 /// Whose architecture a nation builds in. Presentation only.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Country {
     China,
     Japan,
@@ -226,8 +242,9 @@ impl Model {
     pub fn use_(self) -> Use {
         use Model::*;
         match self {
-            Office | Bureau | ChinaShop | ChinaHall | ChinaSpire | JapanShop | JapanHall
-            | JapanSpire | KoreaShop | KoreaHall | KoreaSpire | SingaporeShop | SingaporeHall
+            Office | Bureau | Helix | Prism | Vision | ChinaShop | ChinaHall | ChinaSpire
+            | ChinaGate | ChinaBeacon | ChinaMall | JapanShop | JapanHall | JapanSpire
+            | KoreaShop | KoreaHall | KoreaSpire | SingaporeShop | SingaporeHall
             | SingaporeSpire => Use::Work,
             Factory | Plant | Clinic | Hospital => Use::Service,
             _ => Use::Homes,
@@ -262,6 +279,14 @@ pub const ROOF: u8 = 2;
 pub const ACCENT: u8 = 3;
 /// Colours hold a room number and the pane's size over 16 m instead.
 pub const GLASS: u8 = 4;
+/// Shines by itself. In place of red stands what it shows, by halves: a wide
+/// clip, a tall one or running light.
+pub const SCREEN: u8 = 5;
+/// A thin sheet that the wind moves. Its UVs are metres from the pole and below
+/// the top, and the next byte tells how it is held: one of [`HOLDS`].
+pub const CLOTH: u8 = 8;
+/// By a pole and free to turn with the wind, by a pole and its top, by its top.
+const HOLDS: [&str; 3] = ["cloth.flag", "cloth.banner", "cloth.hung"];
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -281,6 +306,15 @@ pub struct ModelVertex {
 /// a wall panel as large as it is high.
 pub const PART_SIZES: [f32; 7] = [0.03, 0.06, 0.12, 0.22, 0.4, 0.8, 1.6];
 
+/// What a distant block stands for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Part {
+    Wall,
+    Roof,
+    /// A video wall.
+    Screen,
+}
+
 /// What gives a distant block its colour.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Coat {
@@ -296,7 +330,7 @@ pub enum Coat {
 pub struct Block {
     pub center: Vec3,
     pub half: Vec3,
-    pub roof: bool,
+    pub part: Part,
     pub coat: Coat,
 }
 
@@ -342,6 +376,34 @@ impl ModelMesh {
     }
 }
 
+impl ModelMesh {
+    /// A mesh made by the client, which stands on the ground around the origin.
+    pub fn stood(vertices: Vec<ModelVertex>, indices: Vec<u16>) -> Self {
+        let mut mesh = Self {
+            vertices,
+            indices,
+            parts: [0; PART_SIZES.len()],
+            half: [0.0; 3],
+            rise: 0.0,
+            far: Vec::new(),
+        };
+        order_parts(&mut mesh);
+        let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+        for v in &mesh.vertices {
+            let [x, y, z] = v.position;
+            (low, high) = (low.min(y), high.max(y));
+            mesh.half[0] = mesh.half[0].max(x.abs());
+            mesh.half[2] = mesh.half[2].max(z.abs());
+        }
+        mesh.half[1] = (high - low) * 0.5;
+        mesh.rise = (low + high) * 0.5;
+        for v in &mut mesh.vertices {
+            v.position[1] -= mesh.rise;
+        }
+        mesh
+    }
+}
+
 /// Storeys of a design made in pieces, in metres.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stack {
@@ -373,7 +435,12 @@ pub enum Pose {
 /// Something that the client draws itself in a design.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Item {
-    Tree { height: f32, radius: f32 },
+    /// Of a kind that grows in the country.
+    Tree {
+        height: f32,
+        radius: f32,
+    },
+    Plant(Grown),
     Car,
     Person(Pose),
 }
@@ -382,9 +449,12 @@ pub enum Item {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mark {
     pub item: Item,
+    /// From the floor that its piece stands on.
     pub at: Vec3,
     /// Radians from the front, toward the east.
     pub turn: f32,
+    /// The mesh it belongs to, by its place in the design.
+    pub piece: u8,
 }
 
 #[derive(Debug)]
@@ -493,6 +563,12 @@ fn finish(name: &str) -> Result<[u8; 4], String> {
     if name == "glass" {
         return Ok([0, GLASS, 0, 0]);
     }
+    if name == "screen" {
+        return Ok([0, SCREEN, 0, 0]);
+    }
+    if let Some(hold) = HOLDS.iter().position(|h| *h == name) {
+        return Ok([0, CLOTH, hold as u8, 0]);
+    }
     let (texture, class) = name.split_once('.').unwrap_or((name, ""));
     let layer = MATERIALS.iter().position(|m| *m == texture);
     let class = match class {
@@ -507,8 +583,8 @@ fn finish(name: &str) -> Result<[u8; 4], String> {
 }
 
 /// `far wall 0 wall`, or `far floor 1 wall 0 e9e6db` in a design made in
-/// pieces: whether it is a roof, and its colour.
-fn block_name(name: &str) -> Result<(bool, Coat), String> {
+/// pieces: what it stands for, and its colour.
+fn block_name(name: &str) -> Result<(Part, Coat), String> {
     let mut words = name.rsplit(' ');
     let coat = match words.next().unwrap_or_default() {
         "wall" => Coat::Wall,
@@ -516,7 +592,12 @@ fn block_name(name: &str) -> Result<(bool, Coat), String> {
         "accent" => Coat::Accent,
         hex => Coat::Own(u32::from_str_radix(hex, 16).map_err(|_| format!("no colour: {name:?}"))?),
     };
-    Ok((words.nth(1) == Some("roof"), coat))
+    let part = match words.nth(1) {
+        Some("roof") => Part::Roof,
+        Some("screen") => Part::Screen,
+        _ => Part::Wall,
+    };
+    Ok((part, coat))
 }
 
 /// The mesh a node belongs to: the ground floor or the whole building, a
@@ -533,10 +614,31 @@ fn piece_name(name: &str) -> Option<usize> {
     }
 }
 
-/// `mark tree 6.0 2.1 #3`: a tree with its height and radius in metres.
+/// The colour of a mark such as `e8677f`, or `-` for none.
+fn tint(word: &str) -> Option<Option<u32>> {
+    match word {
+        "-" => Some(None),
+        hex => u32::from_str_radix(hex, 16).ok().map(Some),
+    }
+}
+
+/// `mark tree 6.0 2.1 #3`: a tree with its height and radius in metres, or
+/// `mark plant tulips 0.4 0.3 e8677f - #3`, which also names its kind and the
+/// colours of its flowers and leaves. Zero metres are for the model to say.
 fn item(name: &str) -> Option<Item> {
     let mut words = name.split(' ');
     Some(match (words.next()?, words.next()?) {
+        ("plant", kind) => {
+            let mut size = || words.next()?.parse().ok();
+            let (height, radius) = (size()?, size()?);
+            Item::Plant(Grown {
+                plant: Plant::named(kind)?,
+                height,
+                radius,
+                petal: tint(words.next()?)?,
+                leaf: tint(words.next()?)?,
+            })
+        }
         ("tree", height) => Item::Tree {
             height: height.parse().ok()?,
             radius: words.next()?.parse().ok()?,
@@ -583,10 +685,20 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
     for node in gltf.nodes() {
         if let Some(name) = node.name().and_then(|n| n.strip_prefix("mark ")) {
             let (at, [_, y, _, w], _) = node.transform().decomposed();
+            // Those of a floor or a roof begin with its name.
+            let piece = piece_name(name).ok_or_else(|| format!("piece {name:?}"))?;
+            let own = match name.split(' ').next() {
+                Some("floor") => name.splitn(3, ' ').nth(2),
+                Some("top") => name.split_once(' ').map(|n| n.1),
+                _ => Some(name),
+            };
             marks.push(Mark {
-                item: item(name).ok_or_else(|| format!("unknown mark {name:?}"))?,
+                item: own
+                    .and_then(item)
+                    .ok_or_else(|| format!("unknown mark {name:?}"))?,
                 at,
                 turn: 2.0 * y.atan2(w),
+                piece: piece.min(count - 1) as u8,
             });
         }
         let Some(mesh) = node.mesh() else { continue };
@@ -597,11 +709,11 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
         for primitive in mesh.primitives() {
             let own = primitive.bounding_box();
             if block.is_some() {
-                let (roof, coat) = block_name(name)?;
+                let (part, coat) = block_name(name)?;
                 meshes[piece].far.push(Block {
                     center: [0, 1, 2].map(|a| (own.min[a] + own.max[a]) * 0.5),
                     half: [0, 1, 2].map(|a| (own.max[a] - own.min[a]) * 0.5),
-                    roof,
+                    part,
                     coat,
                 });
                 continue;
@@ -635,7 +747,8 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
     bounds[0].1[1] -= sunk;
     let middle = [(low[0] + high[0]) * 0.5, sunk, (low[2] + high[2]) * 0.5];
     for mark in &mut marks {
-        mark.at = sub(mark.at, middle);
+        let sunk = if mark.piece == 0 { sunk } else { 0.0 };
+        mark.at = sub(mark.at, [middle[0], sunk, middle[2]]);
     }
     for (piece, (mesh, (min, max))) in meshes.iter_mut().zip(&bounds).enumerate() {
         let sunk = if piece == 0 { sunk } else { 0.0 };
@@ -719,7 +832,8 @@ fn add_primitive(
     }
     let finish = finish(primitive.material().name().unwrap_or_default())?;
     // Room numbers and sizes stay linear. Colours keep more dark steps.
-    let gamma = if finish[1] == GLASS { 1. } else { 1. / 2.2 };
+    let plain = matches!(finish[1], GLASS | SCREEN);
+    let gamma = if plain { 1. } else { 1. / 2.2 };
     let reader = primitive.reader(|buffer| match buffer.source() {
         gltf::buffer::Source::Bin => Some(blob),
         gltf::buffer::Source::Uri(_) => None,
@@ -759,6 +873,38 @@ mod tests {
     use super::*;
     use game_core::NationId;
 
+    /// The shader finds the corner that a sheet hangs from by going back along
+    /// its UVs. All of a sheet must lead to one, or it would tear.
+    #[test]
+    fn cloth_hangs_from_one_corner() {
+        let catalog = Catalog::load().unwrap();
+        let mut held = [0; HOLDS.len()];
+        for model in Model::ALL {
+            for mesh in &catalog.design(model).meshes {
+                for corners in mesh.indices.as_chunks::<3>().0 {
+                    let corners = corners.map(|i| mesh.vertices[usize::from(i)]);
+                    if corners[0].finish[1] != CLOTH {
+                        continue;
+                    }
+                    held[usize::from(corners[0].finish[2])] += 1;
+                    let from = corners.map(|v| {
+                        let [x, _, z] = [0, 1, 2].map(|a| f32::from(v.normal[a]) / 127.0);
+                        let ([u, down], [px, py, pz]) = (v.uv, v.position);
+                        assert!((-0.01..3.5).contains(&u) && (-0.01..3.5).contains(&down));
+                        [px - z * u, py + down, pz + x * u]
+                    });
+                    for a in 0..3 {
+                        let apart = (from[0][a] - from[1][a])
+                            .abs()
+                            .max((from[0][a] - from[2][a]).abs());
+                        assert!(apart < 0.02, "{model:?} {from:?}");
+                    }
+                }
+            }
+        }
+        assert!(held.iter().all(|&n| n > 0), "{held:?}");
+    }
+
     #[test]
     fn every_building_loads_inside_a_lot_with_known_materials() {
         let catalog = Catalog::load().unwrap();
@@ -770,7 +916,7 @@ mod tests {
                 // A floor is drawn many times over, so it has to stay light.
                 let range = match design.stack {
                     Some(_) => 100..=3_000,
-                    None => 1_500..=26_000,
+                    None => 1_000..=26_000,
                 };
                 assert!(range.contains(&triangles), "{model:?} {piece} {triangles}");
                 // Every mesh keeps its walls from afar, and most of them lose
@@ -790,10 +936,16 @@ mod tests {
             let glazed = vertices.any(|v| v.finish[1] == GLASS);
             let bare = matches!(model, Model::KoreaHouse | Model::SingaporeShop);
             assert_eq!(glazed, !bare, "{model:?}");
+            // Whoever shows a clip shows it from afar too. Running light is
+            // too fine for that.
+            let mut vertices = design.meshes.iter().flat_map(|m| &m.vertices);
+            let clip = vertices.any(|v| v.finish[1] == SCREEN && v.color[0] < 200);
+            let wall = design.far(8).any(|b| b.part == Part::Screen);
+            assert_eq!(clip, wall, "{model:?}");
             // The distant blocks stand on the ground, inside the building.
             let floors = 8;
             let height = design.height(floors);
-            assert!((6.0..=65.0).contains(&height), "{model:?} is {height} m");
+            assert!((6.0..=125.0).contains(&height), "{model:?} is {height} m");
             let low = |b: &Block| b.center[1] - b.half[1];
             assert!(design.far(floors).any(|b| low(&b) < 3.), "{model:?} floats");
             let half = design.meshes[0].half;
@@ -828,8 +980,14 @@ mod tests {
             for mark in &design.marks {
                 let [x, y, z] = mark.at;
                 assert!(x.abs() < 8.0 && z.abs() < 8.0, "{model:?} {mark:?}");
-                // A part below the ground would lift all the others.
-                assert!((0.0..0.7).contains(&y), "{model:?} {mark:?}");
+                // A part below the ground would lift all the others. Some plants
+                // lie on the tables of a market.
+                let high = if let Item::Plant(..) = mark.item {
+                    1.1
+                } else {
+                    0.7
+                };
+                assert!((0.0..high).contains(&y), "{model:?} {mark:?}");
             }
         }
         // The front of a car faces its bay's end, not the sky.
@@ -849,6 +1007,15 @@ mod tests {
         };
         assert_eq!(item("tree 6.0 2.1 #3"), Some(tree));
         assert_eq!(item("car #0"), Some(Item::Car));
+        let tulips = Item::Plant(Grown {
+            plant: Plant::Tulips,
+            height: 0.4,
+            radius: 0.0,
+            petal: Some(0xE8677F),
+            leaf: None,
+        });
+        assert_eq!(item("plant tulips 0.40 0.00 e8677f - #2"), Some(tulips));
+        assert_eq!(item("plant cactus 0.40 0.00 - - #2"), None);
         assert_eq!(item("person dance #1"), Some(Item::Person(Pose::Dance)));
         assert_eq!(item("person fly #1"), None);
         assert_eq!(item("tree tall wide #1"), None);
@@ -893,10 +1060,18 @@ mod tests {
 
     #[test]
     fn blocks_name_their_kind_and_colour() {
-        assert_eq!(block_name("far wall 0 wall").unwrap(), (false, Coat::Wall));
-        assert_eq!(block_name("far roof 2 roof").unwrap(), (true, Coat::Roof));
+        assert_eq!(
+            block_name("far wall 0 wall").unwrap(),
+            (Part::Wall, Coat::Wall)
+        );
+        assert_eq!(
+            block_name("far roof 2 roof").unwrap(),
+            (Part::Roof, Coat::Roof)
+        );
+        let screen = block_name("far screen 3 000000").unwrap();
+        assert_eq!(screen, (Part::Screen, Coat::Own(0)));
         let floor = block_name("far floor 1 wall 0 e9e6db").unwrap();
-        assert_eq!(floor, (false, Coat::Own(0xe9e6db)));
+        assert_eq!(floor, (Part::Wall, Coat::Own(0xe9e6db)));
         assert!(block_name("far wall one").is_err());
         assert_eq!(piece_name("base wall 0 ffffff"), Some(0));
         assert_eq!(piece_name("floor 2 wall 0 ffffff"), Some(3));
@@ -919,6 +1094,9 @@ mod tests {
         assert_eq!(finish("tiles.roof").unwrap(), [6, ROOF, 0, 0]);
         assert_eq!(finish("ceramic.accent").unwrap(), [15, ACCENT, 0, 0]);
         assert_eq!(finish("glass").unwrap()[1], GLASS);
+        assert_eq!(finish("screen").unwrap()[1], SCREEN);
+        assert_eq!(finish("cloth.hung").unwrap(), [0, CLOTH, 2, 0]);
+        assert!(finish("cloth").is_err());
         assert!(finish("marble").is_err() && finish("brick.floor").is_err());
     }
 }

@@ -1,7 +1,8 @@
 //! Who follows whom along the roads. Traffic keeps to the road it is on: it
 //! goes on through a junction where its road does, and ends where it does not.
 use super::{
-    Class, V2,
+    Bed, Bridge, Class, V2,
+    bridges::Decks,
     net::{Net, curve},
 };
 use std::collections::HashMap;
@@ -20,6 +21,10 @@ pub struct Hop {
     pub stream: u16,
     pub starts: bool,
     pub ends: bool,
+    /// Half of the tar where it enters and where it leaves.
+    pub tar: [f32; 2],
+    /// On a bridge, the heights of the three points of the line.
+    pub deck: Option<[f32; 3]>,
 }
 
 impl Hop {
@@ -35,7 +40,22 @@ impl Hop {
             stream,
             starts: false,
             ends: false,
+            tar: [Class::STREET.tar(); 2],
+            deck: None,
         }
+    }
+
+    /// It runs along an avenue here, or into one.
+    pub fn is_wide(&self) -> bool {
+        self.tar.iter().any(|&t| t > 6.0)
+    }
+
+    /// How high the road of a bridge lies at `t`. Elsewhere it lies on the
+    /// ground.
+    pub fn height(&self, t: f32) -> Option<f32> {
+        let [a, p, b] = self.deck?;
+        let (u, v) = (a + (p - a) * t, p + (b - p) * t);
+        Some(u + (v - u) * t)
     }
 
     /// The middle line at `t` in 0..1 and the unit direction of travel.
@@ -59,7 +79,8 @@ pub struct Passage {
 }
 
 /// Every stream, by the cell it passes.
-pub fn trace(net: &Net) -> HashMap<u32, Vec<Passage>> {
+pub fn trace(net: &Net, bridges: &[Bridge]) -> HashMap<u32, Vec<Passage>> {
+    let decks = Decks::new(bridges);
     let nodes = &net.nodes;
     // The side by which a stream came that leaves the cell before for `from`.
     let before = |node: u32, from: u8| -> Option<(u32, u8)> {
@@ -88,14 +109,29 @@ pub fn trace(net: &Net) -> HashMap<u32, Vec<Passage>> {
                 let id = x.wrapping_mul(0x9e37_79b9) ^ z.wrapping_mul(0x85eb_ca6b);
                 let id = (id ^ u32::from(from) << 11).wrapping_mul(0x2c1b_3c6d) >> 16;
                 let mut hops: Vec<(u32, Hop)> = Vec::new();
+                let mut classes = Vec::new();
                 let (mut node, mut enter, mut along) = (start, from, 0.0);
                 while let Some(leave) = nodes[node as usize].onward(enter)
                     && open(node)
                     && !std::mem::replace(&mut done[node as usize][usize::from(enter)], true)
                 {
-                    let hop = Hop::new(net.control(node, enter, leave), along, id as u16);
+                    let mut hop = Hop::new(net.control(node, enter, leave), along, id as u16);
+                    decks.lift(node, &mut hop);
                     along += hop.length;
                     hops.push((node, hop));
+                    // Where it crosses a wider road it stays in its lane.
+                    let own = &nodes[node as usize];
+                    let beside = [enter, leave].map(|a| {
+                        let next = own.next[usize::from(a)].expect("an arm");
+                        nodes[next as usize].class.kind
+                    });
+                    classes.push(match own.degree() {
+                        2 => own.class,
+                        _ => Class {
+                            kind: own.class.kind.min(beside[0].max(beside[1])),
+                            ..own.class
+                        },
+                    });
                     let next = nodes[node as usize].next[usize::from(leave)].expect("an arm");
                     enter = nodes[next as usize]
                         .arms()
@@ -103,6 +139,10 @@ pub fn trace(net: &Net) -> HashMap<u32, Vec<Passage>> {
                         .expect("neighbours know each other")
                         .0;
                     node = next;
+                }
+                let marks: Vec<f32> = hops.iter().map(|h| h.1.start).chain([along]).collect();
+                for ((_, hop), bed) in hops.iter_mut().zip(Bed::along(&classes, &marks)) {
+                    hop.tar = bed.tar;
                 }
                 if let Some((_, first)) = hops.first_mut() {
                     first.starts = true;
@@ -115,7 +155,7 @@ pub fn trace(net: &Net) -> HashMap<u32, Vec<Passage>> {
                         hop,
                         before: i.checked_sub(1).map(|i| hops[i].1),
                         after: hops.get(i + 1).map(|h| h.1),
-                        sidewalk: nodes[node as usize].class == Class::Street,
+                        sidewalk: nodes[node as usize].class.has_sidewalk(),
                     });
                 }
             }

@@ -19,7 +19,7 @@ struct Globals {
     eye: vec4<f32>,     // xyz eye, w haze distance
     right: vec4<f32>,   // xyz right * tan, w clip-space x of the focus
     up: vec4<f32>,      // xyz up * tan, w view distance
-    forward: vec4<f32>, // xyz forward, w seconds for people and traffic
+    forward: vec4<f32>, // xyz forward, w seconds for people, traffic and video walls
     cascades: array<Cascade, CASCADES>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;

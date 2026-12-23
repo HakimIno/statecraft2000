@@ -121,13 +121,13 @@ says why.
 | Top right | Menu button, and below it warnings. A click on one opens the page that deals with it. |
 | Left | Tabs for the pages Treasury, Housing, Economy, People, Works, Rivals and Records, and the open page beside them. Works and Rivals need their scenario tables and Records a live session. |
 | Bottom left | Pause, speed, and the date over the progress through the term. The milestones lie above while no page is open. |
-| Bottom centre | Map tools and the land value map. A level in each zone tile shows demand. A card above gives the cost, terms and demand of the tool in hand or under the pointer. |
+| Bottom centre | Map tools and the land value map. A level in each zone tile shows demand. A card above gives the cost, terms and demand of the tool in hand or under the pointer, and the three widths of a road. While a road is drawn it shrinks to the widths, and a label beside the pointer gives length, bridge, time and price, or why the road cannot be. |
 | Bottom right | The selected lot. It and a page can be open together. |
 
 Answers to orders appear for a few seconds below the bar. Every figure and
 pictogram explains itself under a resting pointer.
 
-Esc closes one thing at a time: the menu, the open page, the tool and selection.
+Esc closes one thing at a time: the menu, a road being drawn, the open page, the tool and selection.
 With nothing open it opens the game menu. H hides the interface and F3 shows
 measurements. Tab moves between controls and Enter presses them. A figure
 beside a slider can be typed.
@@ -184,11 +184,11 @@ draws open sea outside the map.
 Colours have no authority. Only the snapshot decides whether the player can build, and
 the inspector says when a lot is water or too steep.
 
-The renderer batches structures, trees, people, draped terrain and roads, translucent
+The renderer batches structures, plants, people, draped terrain and roads, translucent
 zones and previews, and contact shadows. Building bases extend
 down from the highest parcel corner to the lowest. Above 0.4 m per pixel,
 construction collapses to a block with a scaffold band and loses its contact
-shadow. [Trees](../../apps/client/src/woods.rs) grow in forests that follow
+shadow. [Trees](../../apps/client/src/woods.rs), of the [kinds](#plants) of each country, grow in forests that follow
 broad waves over the land, thin out at the edges and stand singly in meadows and between
 buildings. None grow in water or above the tree line, and few on beaches. They clear occupied, planned, selected and [filled](#open-ground) parcels. From 0.9 m per
 pixel one tree stands for those of a lot, and at 2.5 m per pixel
@@ -206,6 +206,16 @@ cells are road. The client works out the rest in this order:
 | [surface](../../apps/client/src/roads/surface.rs) | Legs, rounded kerbs and turning places, listed for every cell they touch |
 | [streams](../../apps/client/src/roads/streams.rs) | Who follows whom, for cars and walkers |
 | [plots](../../apps/client/src/roads/plots.rs) | Where the lots beside a road lie and which way they face |
+| [bridges](../../apps/client/src/roads/bridges.rs) | How high a road over water lies, from shore to shore |
+
+A road is as wide as its order says: a lane without a middle line, a street of two lanes or an
+avenue of four. Where the width changes, the road grows over 16 m.
+
+**Bridges** ([ADR 0040](../adr/0040-bridges.md)) rise from one shore and come down on the
+other. Their road is flat pieces of about 4 m, painted by the same shader. Near a shore the
+paint also goes on over the ground, because a bank slopes and a bridge is level across.
+[Bridgework](../../apps/client/src/bridgework.rs) adds slab, rails, piers and lamps, and two
+steel arches from 90 m of water. Cars and walkers take their height from the bridge.
 
 Each cell that a road touches is one small draped patch. The shader paints tar, sidewalk,
 kerb, lanes, crossings and stop lines on it from the listed shapes. A road
@@ -233,16 +243,43 @@ follow the scale at each fragment.
 | --- | --- | --- |
 | Shadows | Three squares around the view, each coarser and wider | [shadows.rs](../../apps/client/src/shadows.rs) |
 | Depth | What lies in front, at 4× MSAA, with leaves cut out | [frame.rs](../../apps/client/src/render/frame.rs) |
-| Openness | How much sky each point sees among its neighbours | [occlusion.wgsl](../../apps/client/src/render/occlusion.wgsl) |
+| Openness | How much sky each point sees among its neighbours, from one depth for each pixel | [occlusion.wgsl](../../apps/client/src/render/occlusion.wgsl) |
 | Scene | Light and colour in high range | [boxes.wgsl](../../apps/client/src/boxes.wgsl), [light.wgsl](../../apps/client/src/render/light.wgsl), [water.wgsl](../../apps/client/src/render/water.wgsl) |
 | Picture | Edges resolved, glow, exposure, film curve, sharpening | [post.wgsl](../../apps/client/src/render/post.wgsl) |
 
 [Culling](../../apps/client/src/render/cull.rs) picks instances for the eye and for each shadow
 square, and for each how many of its parts to draw.
 [Scene](../../apps/client/src/scene.rs) keeps one piece per chunk and gives each joined scene a
-revision, and the client sends it to the card only when that changes.
-[Foliage](../../apps/client/src/render/foliage.rs) holds the shapes of trees and people. A card of its own
-draws at `High`, others at `Light`. The client prints both at start.
+revision, and the client sends it to the card only when that changes. A piece has four parts, and
+each is made again only when something that it follows from has changed:
+
+| Part | Follows from the view, the roads, the zones, the large buildings and |
+| --- | --- |
+| Streets: land, zones, lights, traffic, bridges | How many structures stand there, up to where streets look busiest |
+| Buildings | What stands there, and the storeys of building sites |
+| Open lots | Where homes and work stand, tall or not, built lots just outside the chunk, the selection |
+| Woods | The same, and which lots are filled |
+
+So a building site that grows by a storey leaves the other three alone. A test plays the term and
+compares each scene with one made at once.
+A graphics card of its own draws at `High`, others at `Light`. The client prints both at start.
+
+## Plants
+
+[36 plants](../../apps/client/src/plants.rs) are our own [models](../../assets/README.md#plants)
+([ADR 0045](../adr/0045-plants-of-our-own.md)). [Flora](../../apps/client/src/flora.rs) lists what
+grows in each country, how large, and in which colours of leaf and petal.
+
+| Where | What stands there |
+| --- | --- |
+| Forest | Groves of a kind, with ferns and bushes at their feet. Willows, pines and silver grass by the water, coconut palms on warm shores |
+| Meadow | Single trees and a few shrubs |
+| Street | One kind of tree for a quarter |
+| Buildings and open ground | What the design marks: pots, hedges, beds, garden trees, plants that hang over an edge |
+
+A plant has three shapes. It keeps all its twigs down to 110 pixels of height at `High`, fewer down to
+34 pixels, and is plain below that. `Light` never shows all twigs. Shadows change four times
+as soon. Crowns bend in the wind, and pots stand still.
 
 ## Ambient life
 
@@ -260,11 +297,28 @@ what drives there: each country has its own mix, colours, taxis and buses, and J
 and Singapore keep to the left. [Traffic](../../apps/client/src/traffic.rs) picks a
 vehicle from its stream and place, and the
 [renderer](../../apps/client/src/render/traffic.rs) puts those in view on the road for
-each frame. The shader does the same for walkers and swings their arms and legs.
+each frame.
 
-Two presentation clocks drive the motion. People and traffic stop on pause. Trees,
-clouds and water never do. Captures hold both at zero, or take a picture at each
-second that `--clock` lists. None of this is simulated.
+There are 16 [models of people](../../assets/README.md#people)
+([ADR 0044](../adr/0044-people-of-our-own.md)). [Crowd](../../apps/client/src/crowd.rs)
+picks a person, their size and their colours from a stream and a place in it, as traffic
+does, and works out how their joints bend. A foot on the ground stays where it is. The
+[renderer](../../apps/client/src/render/crowd.rs) puts those in view on the sidewalk, and the
+shader bends the limbs. Beyond 0.22 m per pixel nobody is drawn.
+
+Flags, shop banners, door curtains and washing are thin sheets that the shader moves
+(`CLOTH` in [models.rs](../../apps/client/src/models.rs), `sheet` in
+[boxes.wgsl](../../apps/client/src/boxes.wgsl)). The place of a corner is worked out from its
+distance to the pole and to the top of the sheet, so what is held stays held. Flags on poles
+all fly the way that the wind blows, however their lot is turned. The others keep their
+place and billow. Their shadows move along, the sun shines through them, and folds, hems and
+threads show up close. A flag may reach 0.8 m out of its lot, which
+[culling](../../apps/client/src/render/cull.rs) allows for. [Making cloth](../../assets/README.md)
+takes one call.
+
+Two presentation clocks drive the motion. People, traffic and video walls stop on pause.
+Trees, cloth, clouds and water never do. Captures hold both at zero, or take a picture at
+each second that `--clock` lists. None of this is simulated.
 
 An active project at near detail draws a foundation, floor slabs,
 columns, a core and scaffold. Built floors come from the view tick and the
@@ -314,11 +368,11 @@ or a market hall, and industrial ones brick works or a steel-clad hall with tank
 
 ## Public works
 
-With `[public_works]` the Works page shows the treasury's current project with its
-progress, the number of clinics and the share of residents covered. The map
+With `[public_works]` the Works page shows the orders of both public crews with the
+progress of the one under way, the number of clinics and the share of residents covered. The map
 tools add **Clinic** and, once unlocked, **Hospital**: a click submits
 `BuildService` for that cell. The hint lists costs, durations and monthly staff.
-Road works draw as brown slabs. Clinics are low white buildings and hospitals
+Road works draw as bare earth, and a bridge under construction as bare concrete. Clinics are low white buildings and hospitals
 white towers with a rooftop helipad.
 
 ## Goals and rivals
@@ -337,19 +391,38 @@ in view. The People page sets the relocation grant once it is unlocked.
 ## Map tools
 
 In a live session with a `[zoning]` scenario, the bar at the bottom
-offers Select, Road, Zone homes, Zone shops, Zone industry, Unzone and,
-with public works, Clinic and Hospital. With a tool active, a left drag
+offers Select, Road, Remove road, Zone homes, Zone shops, Zone industry, Unzone and,
+with public works, Clinic and Hospital. With a zone tool active, a left drag
 previews a rectangle and its release submits one governor command; arrows
-still pan and Esc returns to Select. Roads follow the longer side of the drag,
-one cell wide. Select, Road, Clinic and Hospital take the road or lot drawn under the
+still pan and Esc returns to Select. Select, Road, Clinic and Hospital take the road or lot drawn under the
 pointer, and zones take squares of the map. The request list shows each command and its receipt, such as
 `a new road must touch an existing road`. Zones
 draw as translucent tints while a tool is in hand. Roads and zones are remeshed only for
 chunks near a change of land use.
 
+**Drawing roads** ([drafting](../../apps/client/src/drafting.rs),
+[ADR 0039](../adr/0039-roads-of-any-course.md)):
+
+| Gesture | What it does |
+| --- | --- |
+| Drag | A straight road at any angle, ordered on release |
+| Click, click, … | Points of a smooth curve |
+| Click the last point again, Enter, or click on a road | Orders the road |
+| Right click or Backspace | Takes the last point back. With none left, puts the tool away |
+| Esc | Drops the drawing, then the tool |
+
+The preview is the road as it would lie: green where it is new, amber where a road gets
+wider, red where it cannot be, with the reason in the label. An order that would be refused is
+not sent, and the points stay. A path along roads that are there follows them round every bend, for
+widening and removal. One that begins or ends on a bridge takes the whole bridge. Over water a road
+becomes a bridge by itself. An order that is given while paused runs one tick, so that it shows.
+
+`--draw street 81,135:73,145` opens a capture with a road being drawn, and `--order` gives an order at
+the start of a live one.
+
 ## Building models
 
-The [catalog](../../apps/client/src/models.rs) reads our 62
+The [catalog](../../apps/client/src/models.rs) reads our 69
 [models](../../assets/README.md#buildings) once at startup
 ([ADR 0031](../adr/0031-own-building-models.md)). They share 23 textures with the
 roads, lawns and trees. Taller buildings are piled up from a ground
@@ -367,13 +440,65 @@ pane, and no two panes have quite the same tone.
 | --- | --- | --- | --- | --- |
 | 1 or 2 households | Courtyard house, white Huizhou house, village villa | Tiled house, maker's house | Hanok, brick house, white modern house | Black-and-white bungalow, pair of houses, modern house with a pool |
 | 3 to 7 | Lane row | Town houses | Brick villas | Shophouses |
-| 8 to 14 | Work-unit flats, tiled slab | Public housing slab, mansion, bare concrete flats | Flats on columns, flats over shops | Public housing, 1930s walk-up, condominium |
-| 15 to 29 | Estate tower | Brown tiled tower, mansion, tower with decks | Estate slab, flats over shops | Public housing, condominium, garden tower |
-| 30 or more | Stepped highrise | Tower with a helipad, tiled towers | Glass highrise | Garden tower |
 
-Every country also gets the round, twin and tall flats of Horizon Residences,
-two kinds of office, the works, the clinic and the hospital. Shops, halls and the
-few landmark offices are each country's own.
+Shops, works, clinics and hospitals are designs as well. Homes for more households and
+workplaces of more than 20 jobs are [made by the client](#large-buildings).
+
+### Large buildings
+
+[Buildings](../../apps/client/src/buildings/mod.rs) makes offices, malls and blocks of
+flats from a short description ([ADR 0042](../adr/0042-buildings-made-by-the-client.md)).
+It is presentation only.
+
+| Step | What it decides | Follows from |
+| --- | --- | --- |
+| [Site](../../apps/client/src/buildings/site.rs) | Which lots stand together, and how wide and deep the ground is | Opening town, roads, ground, open land in the chunk |
+| [Choice](../../apps/client/src/buildings/choice.rs) | Form, walls, colours, storeys | Country's [list](../../apps/client/src/buildings/style.rs), jobs and homes around, neighbours |
+| [Form](../../apps/client/src/buildings/form.rs) | The mesh, and plain blocks for afar | The blueprint alone |
+| [Skin](../../apps/client/src/buildings/skin.rs) | Bays, storeys, frames and depth of windows | The wall. The shader reads the same table |
+
+| Work | Homes |
+| --- | --- |
+| Slab, tower on a base, stepped, L-shaped, around a court, twin towers, folded crystal, sky gardens on columns, tapering, twisting, stacked boxes, lattice, slim house of shops, mall with a round corner | Long house with several stairs, tower with four wings, flats with terraces all around |
+
+China builds the widest mix, Japan slim houses and stepped offices, South Korea towers on a
+base and malls, and Singapore sky gardens and planted terraces. Tapering, twin and crystal
+towers need many jobs around them, and so do twisting ones.
+
+- **Reads:** the snapshot, roads and terrain. **Writes:** nothing but its own cache.
+- **When:** [ahead of the view](../../apps/client/src/buildings/ahead.rs), by one thread that
+  goes through the map from the nearest chunk ([ADR 0043](../adr/0043-buildings-made-ahead.md)). A frame
+  that needs a chunk sooner makes it itself. Again only if a road near it changes,
+  or someone zones or builds in it. Then a building on claimed open land shrinks to its own lots.
+- **To the graphics card:** about 256 KiB of new meshes in a frame before the scene shows them, and all
+  that are missing when it does.
+- **Always:** the same town gives the same buildings. Ground of two sites never overlaps by more
+  than their lots already do. A click finds the lot nearest to where it hit.
+- **If it fails:** without the catalog of designs there are no sites, and detailed boxes stand
+  on the lots. Without the thread each frame makes what it shows, and halts for it.
+
+To add a form, extend `Form` with its `least` size and a function that builds it, then name it
+in a country's list. The tests build every form in every wall that a list names and check that
+it stays on its ground. A new wall needs only a row in `Skin::layout`.
+
+### Video walls
+
+Some offices, malls and towers carry screens
+([ADR 0041](../adr/0041-video-walls-and-unusual-towers.md)).
+[screens](../../apps/client/src/render/screens.rs) plays short clips in a loop on
+them, and thin lines of light run along edges and grooves. A clip follows the
+[clock](#ambient-life) of people and traffic, so it stops while the game is paused. The cell of a
+building decides which clip it shows, also from afar. Up close the picture falls apart into
+its lamps. A broken clip is left out with a warning, and without any clip the
+screens are dark. [Adding a video](../../assets/README.md#video-walls) needs no code.
+
+`--clock` moves the ambient motion of a capture ahead:
+
+```sh
+cargo run --release -p client -- --scenario content/scenarios/term_2000.toml --hold 1 --focus 79 101 --zoom 40 --turn 270 --clock 2 --capture captures
+```
+
+### On a street
 
 Several styles of one size mix along a street by cell. The front faces the road
 that the lot [turned to](#scene). A plinth levels the centred mesh over sloping
@@ -403,8 +528,8 @@ stay free, and a filling goes when its lot is built on, zoned or selected.
 | Between towers | Shared garden, dancing square, playground, garden with a pavilion, ball court | Shared garden, playground, ball court |
 | Zoned, on a street | Building plot on one lot in five | The same |
 
-The design's file marks where trees, parked cars and people stand, and the client
-draws its own there. Cars and people show at near detail. Where one tree
+The design's file marks where plants, parked cars and people stand, and the client
+draws its own there. People stand, dance or play there. Cars and people show at near detail. Where one tree
 stands for a lot, bare ground and two trees stand for the design.
 
 ## Opening city
@@ -429,6 +554,12 @@ with the fallback colour and runs the same scenario.
 ```sh
 cargo run --release -p client -- --permit-fee 1 2000 --profile [--no-assets] [--size WxH]
 ```
+
+`--profile --buildings` draws made-up cities of 1,000, 10,000 and 100,000 large buildings
+instead, with designs from files and with made ones ([source](../../apps/client/src/profile/buildings.rs)).
+`--profile --pan` moves the camera over a town, to another one and out to the whole map
+([source](../../apps/client/src/profile/pan.rs)). It shows the halts at places that come into view for
+the first time, which the views that stand still cannot.
 
 The profile renders offscreen with the interface and its longest page at 60 frames per second, so it
 covers 200 ticks in eight views. Three show nation 1 of `term_2000.toml`: its town twice, and its coast. It times the host step (played and baseline
@@ -480,6 +611,144 @@ machine and settings below but with 270 frames. The runs of each kind agree with
 | Term centre, 256 vehicles | 79 / 129 | 44.48 / 51.31 | 44.66 / 51.23 |
 
 Vehicles cost about 0.2 ms, which is within the noise. Their models take about 4 MiB of GPU memory.
+
+### People
+
+On 23 December 2026 two runs with people and two without, in turn, on the same
+machine at 300 frames. Other programs were compiling, so runs of one kind differ by up to 7 ms at
+p50, even in the term town, where nobody is drawn.
+
+| View | Draws without / with | Without p50 (ms) | With p50 (ms) |
+| --- | ---: | ---: | ---: |
+| Close-up, 114 people | 455 / 505 | 14.8, 15.8 | 15.7, 15.5 |
+| Term centre, 143 people | 754 / 829 | 28.9, 29.3 | 27.2, 30.8 |
+| Term town, nobody | 673 / 673 | 31.0, 29.9 | 27.7, 34.8 |
+
+What people cost is less than the noise. Their models take about 2 MiB of GPU memory.
+
+### Large buildings, measured
+
+On 23 December 2026 three runs each of `main` at `4ad5e45` and of the same with
+[large buildings made by the client](../adr/0042-buildings-made-by-the-client.md), at
+1600 × 900 and `High` on an AMD Radeon Pro 5300M with Metal. Each figure is the p50 frame in ms
+with the interface. The runs after came some 15 minutes later than those before, all while the
+virus scanner was quiet. While it works, even the border view, which has no large buildings, takes
+26 ms instead of 14, so such runs are left out.
+
+| View | Draws before / after | Before | After |
+| --- | ---: | ---: | ---: |
+| Close-up | 209 / 460 | 23.3, 23.2, 23.4 | 18.2, 17.1, 18.1 |
+| District | 134 / 561 | 26.4, 25.6, 28.6 | 21.3, 21.1, 25.3 |
+| Border | 30 / 30 | 14.3, 14.8, 15.2 | 15.5, 14.5, 15.5 |
+| Whole map | 12 / 12 | 15.6, 15.4, 15.2 | 15.3, 15.2, 15.7 |
+| Town | 321 / 767 | 32.5, 32.1, 31.3 | 24.5, 24.0, 24.5 |
+| Term centre | 572 / 758 | 37.9, 31.4, 30.5 | 29.2, 28.8, 27.9 |
+| Term town | 73 / 673 | 32.5, 24.9, 28.5 | 27.5, 27.4, 27.0 |
+
+At the median the close-up, the district and the town are faster by 5 to 8 ms, and the term centre by
+3. The term town is within the noise, though it draws nine times the calls. GPU memory rose by up to
+18 MiB. No near view reaches 60 frames per second on this card.
+
+`--profile --buildings` compares cities of large buildings alone, one run, without the
+interface. A city of 1,000 stands in 9 chunks, and one of 100,000 in 437.
+
+| | 1,000 | 10,000 | 100,000 |
+| --- | ---: | ---: | ---: |
+| Choosing all buildings, one thread (ms) | 9 | 78 | 854 |
+| Making and placing their meshes, up to 8 threads (ms) | 132 | 276 | 576 |
+| The slowest chunk, choosing / meshes (ms) | 2.7 / 37 | 3.0 / 9.9 | 3.5 / 5.9 |
+| Different meshes, and their memory (MiB) | 831, 60 | 3,668, 266 | 6,533, 443 |
+| Buildings that share a mesh | 17% | 63% | 93% |
+| Likeness to the most similar workplace in sight, p50 / p95 / most | 0.32 / 0.41 / 0.50 | 0.32 / 0.41 / 0.53 | 0.33 / 0.41 / 0.54 |
+| Street, p50 from files / made (ms) | 20.8 / 16.5 | 21.2 / 18.8 | 21.8 / 18.0 |
+| District, p50 from files / made (ms) | 27.7 / 23.0 | 30.1 / 28.6 | 28.8 / 27.9 |
+| Whole city, p50 from files / made (ms) | 14.0 / 15.0 | 20.9 / 16.6 | 54.8 / 47.6 |
+| District, draws from files / made | 488 / 1,938 | 506 / 3,212 | 483 / 3,184 |
+| District, GPU memory from files / made (MiB) | 302 / 360 | 303 / 428 | 303 / 424 |
+| District, first upload from files / made (ms) | 1 / 131 | 3 / 307 | 3 / 261 |
+
+Two costs remained. A whole district of new meshes takes 0.1 to 0.3 s to send at once. In play they
+are now [made and sent ahead](#a-moving-camera). A city of 100,000 seen whole
+takes 48 ms, as every building in it is still a few plain blocks.
+
+### A moving camera
+
+On 23 December 2026 three runs of `main` at `10d6218` and three with
+[buildings made ahead of the view](../adr/0043-buildings-made-ahead.md), in turn, on
+`term_2000.toml` at 1600 × 900 and `High` on an AMD Radeon Pro 5300M with Metal. `--profile --pan`
+gave the longest time in ms of each run, before and after:
+
+| Way | Making the scene | Sending it | Whole frame |
+| --- | ---: | ---: | ---: |
+| Pan over a town | 24, 26, 27 / 5, 7, 5 | 27, 27, 27 / 4, 4, 4 | 82, 86, 86 / 65, 41, 38 |
+| Fly to another town | 44, 31, 72 / 9, 9, 9 | 28, 20, 32 / 5, 5, 5 | 104, 83, 138 / 44, 42, 43 |
+| Zoom out to the map | 69, 77, 126 / 12, 13, 14 | 7, 6, 8 / 7, 6, 6 | 100, 110, 160 / 50, 82, 53 |
+
+Single frames of 60 to 140 ms still turn up now and then before and after, also in the border view where
+nothing moves. They come from outside the scene and its upload, and their cause is not known.
+
+The openness pass changed at the same time. It gives the same picture: four captures of 1600 × 900 did not
+differ in one byte. Standing still, p50 frame in ms:
+
+| View | Before | After |
+| --- | ---: | ---: |
+| Close-up | 17.9, 18.0, 17.2 | 14.7, 14.5, 14.8 |
+| District | 24.3, 23.5, 22.2 | 23.2, 20.3, 19.7 |
+| Border | 14.6, 15.0, 15.2 | 13.8, 13.1, 13.9 |
+| Whole map | 15.3, 15.4, 15.2 | 14.4, 15.0, 14.7 |
+| Town | 24.5, 23.4, 23.8 | 21.4, 22.9, 22.7 |
+| Term centre | 29.3, 28.7, 29.0 | 26.2, 29.3, 25.0 |
+| Term town | 26.5, 28.2, 28.2 | 27.1, 29.7, 26.8 |
+
+The close-up gains 3 ms and most views 1 to 2. The term town gains nothing that shows above the noise.
+
+Most of a frame is the cost of its pixels. The border view takes 3.9 ms at 400 × 225, 5.6 at 800 × 450,
+15.1 at 1600 × 900 and 28.2 at 2400 × 1350, with 10 to 30 draws.
+
+### A growing town
+
+On 23 December 2026 three runs of `8b35b2e` and three of the same with chunks kept in
+[four parts](#drawing-a-frame), in turn, at 1600 × 900 and `High` on the same machine, before
+people had models. The scene changes six times in the 270 frames of each view. ms at p50 / most:
+
+| View | Making the scene before | After | Sending it before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Term centre | 14.9, 11.7, 9.0 / 19.4, 19.1, 13.3 | 8.3, 8.2, 3.2 / 11.0, 10.5, 5.2 | 5.8, 6.5, 4.6 | 3.8, 4.4, 2.5 |
+| Term town | 7.7, 9.5, 11.3 / 15.3, 17.8, 20.9 | 5.6, 10.1, 2.9 / 9.9, 11.5, 4.7 | 4.7, 6.3, 4.6 | 3.0, 4.2, 1.5 |
+
+The processor was hot. It ended the runs at 40 to 53% of its speed, but the last one after at 82%, so
+that one flatters the change. The longest halts and the sending are shorter in every run after than in
+any before. At p50 the term town overlaps. The p50 of whole frames shows no change above the noise.
+
+A step that only adds a storey took about 0.9 ms per chunk in one run with timers, and about 6 before.
+A new project still makes the lots and trees of its chunk again.
+
+### Screens and towers
+
+On 23 December 2026 one run of `main` at `bd0768a` and one with [video walls and
+new towers](../adr/0041-video-walls-and-unusual-towers.md), on the opening town of
+`term_2000.toml` among others, at 1600 × 900 and `High` on an AMD Radeon Pro 5300M
+with Metal. Since then the clock runs during the profile, so traffic, wind and clips
+move in the second run and stood still in the first.
+
+| View | Draws before / after | Before p50 / p95 (ms) | After p50 / p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Close-up | 190 / 209 | 22.79 / 24.10 | 23.04 / 24.03 |
+| District | 124 / 134 | 26.19 / 34.67 | 23.61 / 27.91 |
+| Border | 30 / 30 | 14.33 / 15.58 | 14.02 / 15.79 |
+| Whole map | 12 / 12 | 14.80 / 16.41 | 15.24 / 16.33 |
+| Town | 302 / 321 | 32.15 / 33.77 | 31.69 / 35.44 |
+| Term centre | 512 / 572 | 31.31 / 36.30 | 32.13 / 35.16 |
+| Term town | 73 / 73 | 25.60 / 34.16 | 28.33 / 30.05 |
+
+With one run each, differences of a few milliseconds are noise. GPU memory rose by
+12 MiB, 8 of them for the packed clips. The near views miss 60 frames per second
+on this GPU, as before.
+
+Three runs each with the clips playing and stopped, in turn, differ by less than 1 ms
+in the border and town views. The first version unpacked frames on the CPU and
+sent them during play. Then p95 rose from 16 to 28 ms at the border and from 33
+to 44 ms in the town, twice out of two, although unpacking took 0.15 ms.
 
 ### Walls and roofs
 
@@ -711,7 +980,12 @@ For step 21 the [road tests](../../apps/client/src/roads.rs) check that a stairc
 cells becomes a smooth road, that corners are round, that every
 stream hands its cars on to the next cell, that lots face their road and nearly all keep
 clear of roads and other lots, that a point belongs to the road or lot seen there, and
-that a new road changes only the chunks near it. The
+that a new road changes only the chunks near it. [Drafting tests](../../apps/client/src/drafting.rs)
+check drags at any angle, curves through every point, ends at other roads, widening, removal and
+colours, and [mouse tests](../../apps/client/src/main.rs) draw roads by pressing, moving and
+releasing without a window. [Bridge tests](../../apps/client/src/roads/bridges.rs) check that both ends
+meet the ground, that the road clears the water, that no car jumps between two cells and
+that every point is painted once. The
 [traffic tests](../../apps/client/src/traffic.rs) follow every vehicle on the roads of
 `term_2000.toml` from one frame to the next.
 For step 15B the [menu tests](../../apps/client/src/menu.rs) check the one city on

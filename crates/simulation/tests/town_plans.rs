@@ -1,5 +1,8 @@
 //! Step 21: drawn towns and villages, and homes sized by the value of the land.
-use game_core::grid::{Cell, CellUse};
+use game_core::{
+    grid::{Cell, CellUse},
+    road::RoadKind,
+};
 use simulation::{Simulation, Snapshot, TERM_SCENARIO, Use};
 use std::collections::BTreeSet;
 
@@ -29,7 +32,7 @@ fn every_town_is_one_street_network_of_single_lanes() {
         for &(x, z) in &streets {
             let cell = Cell::new(x, z).unwrap();
             assert!(town.is_street(cell) && town.at(cell).is_none());
-            assert_eq!(land_use.at(cell), CellUse::Road);
+            assert_eq!(land_use.at(cell), CellUse::Road(RoadKind::Street));
             let square = [(x + 1, z), (x, z + 1), (x + 1, z + 1)];
             assert!(
                 !square.iter().all(|c| streets.contains(c)),

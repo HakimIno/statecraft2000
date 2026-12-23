@@ -59,11 +59,15 @@ and plays the term at 1×, 2× or 4×, saving to and loading from three slots. T
 loopback host can seat AI governors until clients claim their nations, at
 protocol 10. **Step 16 (art and feel) has started.** A [perspective orbit
 camera](adr/0023-perspective-camera.md) with sky, haze and ambient traffic is
-awaiting review. All 53 building designs and their textures are now
+awaiting review. All 60 building designs and their textures are now
 [our own](adr/0031-own-building-models.md), made with Blender scripts. Taller ones
 are [piled up in storeys](adr/0033-stacked-buildings-and-companies.md) by
-companies with their own styles, also awaiting review. Streets carry 36 kinds of
-[our own vehicles](adr/0032-traffic-of-own-vehicles.md), different in each country,
+companies with their own styles, also awaiting review. Offices and blocks of flats
+are now [made by the client](adr/0042-buildings-made-by-the-client.md) in 17 forms and
+[ahead of the view](adr/0043-buildings-made-ahead.md), also awaiting review, and [video plays](adr/0041-video-walls-and-unusual-towers.md) on screens in
+the centre, also awaiting review. Streets carry 36 kinds of
+[our own vehicles](adr/0032-traffic-of-own-vehicles.md), different in each country, and 16 kinds of
+[our own people](adr/0044-people-of-our-own.md),
 also awaiting review. The client draws its own
 [interface](systems/client.md#interface) and no longer uses egui, also
 awaiting review. **Step 17 (growth loop) is awaiting
@@ -97,7 +101,12 @@ Roads now [run smoothly](adr/0037-roads-that-run-smoothly.md) and lots turn to f
 them, as presentation only, also awaiting review.
 The four equal squares gave way to [a world with seas](adr/0038-a-world-with-seas.md): a
 mainland, a peninsula, a chain of islands and one small island, with rivers, lakes and
-mountains that the rules respect. Nothing crosses water yet. Also awaiting review.
+mountains that the rules respect. Also awaiting review.
+Governors now draw [roads of any course](adr/0039-roads-of-any-course.md) in three widths,
+see what they cost before they order them, widen and remove them, and queue up to eight
+orders. A road over up to 192 m of water becomes a [bridge](adr/0040-bridges.md). AI governors
+build no bridges yet. Views are at protocol 13 and saves at ruleset 5. Also awaiting
+review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

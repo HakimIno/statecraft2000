@@ -1,13 +1,13 @@
 //! What each view of a frame draws: the eye and every square of the sun. Only
 //! instances that the view can show are sent, each with as many of its parts as
 //! are large enough to see there.
-use super::{Batches, GpuBox, foliage::SPECIES};
+use super::{Batches, BuildingMesh, GpuBox};
 use crate::{
     camera::{Camera, Frustum, Vec3},
-    models::{Model, PART_SIZES},
+    models::PART_SIZES,
+    plants::{self, PLANTS, Plant},
     scene::{SUN, extents},
     shadows::{CASCADES, Cascade},
-    terrain,
 };
 use std::ops::Range;
 
@@ -15,28 +15,24 @@ use std::ops::Range;
 pub const VIEWS: usize = 1 + CASCADES;
 /// Parts below this share of a pixel, or of a texel of a shadow, are left out.
 const SMALLEST: f32 = 0.8;
-/// Metres per pixel up to which trees keep their twigs, and then their lumps.
-const TREE_SCALES: [f32; 2] = [0.17, 0.5];
-/// Metres before the eye that are kept free of leaves.
+/// Pixels of height down to which a plant keeps all its twigs, and then some.
+const PLANT_PIXELS: [f32; 2] = [110.0, 34.0];
+/// Metres before the eye that are kept free of trees.
 const CLEARING: f32 = 3.0;
-/// How much sooner a tree gets simpler in a shadow than in the picture.
-const SHADOW_TREE: f32 = 2.5;
+/// How much sooner a plant gets simpler in a shadow than in the picture.
+const SHADOW_PLANT: f32 = 4.0;
 /// Instances that are tested as one before each is on its own.
 const BLOCK: usize = 48;
-/// Metres per pixel beyond which people are specks.
-const PERSON_SCALE: f32 = 0.22;
-/// The most that `level` tells apart: parts of buildings, or shapes of trees.
+/// The most that `level` tells apart: parts of buildings, or shapes of plants.
 const LEVELS: usize = 9;
-const _: () = assert!(LEVELS > PART_SIZES.len() && LEVELS >= 3 * SPECIES);
+const _: () = assert!(LEVELS > PART_SIZES.len() && LEVELS >= plants::LEVELS);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     /// A mesh of a design, by its place in it.
-    Model(Model, u8),
+    Model(BuildingMesh),
     Cube,
-    Tree,
-    Palm,
-    Person,
+    Plant(Plant),
 }
 
 /// Instances of one mesh in one view.
@@ -44,7 +40,7 @@ pub enum Kind {
 pub struct Draw {
     pub kind: Kind,
     /// Zero draws the whole mesh. A model draws the parts of at least
-    /// `PART_SIZES[level - 1]`, and a tree one of its shapes.
+    /// `PART_SIZES[level - 1]`, and a plant one of its shapes.
     pub level: usize,
     pub range: Range<u32>,
 }
@@ -70,15 +66,13 @@ impl Solids {
     pub fn new(boxes: &[GpuBox], batches: &Batches) -> Self {
         let models = batches
             .model_ranges()
-            .map(|(m, p, r)| (Kind::Model(m, p), r));
-        let rest = [
-            (Kind::Cube, batches.boxes()..batches.solid),
-            (Kind::Tree, batches.solid..batches.trees),
-            (Kind::Palm, batches.trees..batches.palms),
-            (Kind::Person, batches.palms..batches.people),
-        ];
+            .map(|(mesh, r)| (Kind::Model(mesh), r));
+        let plants = batches
+            .plant_ranges()
+            .map(|(plant, r)| (Kind::Plant(plant), r));
         let groups: Vec<_> = models
-            .chain(rest)
+            .chain([(Kind::Cube, batches.boxes()..batches.solid)])
+            .chain(plants)
             .map(|(kind, r)| (kind, r.start as usize..r.end as usize))
             .filter(|(_, r)| !r.is_empty())
             .collect();
@@ -92,7 +86,7 @@ impl Solids {
             .collect();
         Self {
             blocks,
-            boxes: boxes[..batches.people as usize].to_vec(),
+            boxes: boxes[..batches.land() as usize].to_vec(),
             bounds,
             groups,
         }
@@ -115,46 +109,36 @@ impl Bounds {
     }
 }
 
+/// How far a flag at the edge of its lot may blow out of it, in metres.
+const BLOWN: f32 = 0.8;
+
 fn bounds(kind: Kind, b: &GpuBox) -> Bounds {
-    let [x, y, z] = b.center;
     // A shape turned inside out by mistake is still only a wrong shape.
     let [w, h, d] = b.half.map(f32::abs);
-    if let Kind::Model(..) | Kind::Cube = kind {
-        let turn = (b.kind >> 16) as f32 / 65536.0 * std::f32::consts::TAU;
-        // Slanting braces reach out of their box.
-        let h = if matches!(b.kind & 255, 8..=11) {
-            h + 0.8
-        } else {
-            h
-        };
+    // Crowns are round, and lean a little in the wind.
+    if let Kind::Plant(..) = kind {
+        let w = w.max(d) + 0.08 * h;
         return Bounds {
             center: b.center,
-            half: extents([w, h, d], turn),
+            half: [w, h * 1.02, w],
         };
     }
-    match kind {
-        // Unit crowns are wider than one and stand on their centre.
-        Kind::Tree | Kind::Palm => Bounds {
-            center: [x, y + 0.65 * h, z],
-            half: [1.4 * w.max(d), 0.8 * h, 1.4 * w.max(d)],
-        },
-        // Someone who stays, with room for the arms and a step.
-        Kind::Person if b.kind & 255 == super::PERSON => Bounds {
-            center: [x, y + 1.0, z],
-            half: [1.2, 1.2, 1.2],
-        },
-        // The shader moves walkers through their cell and drapes them.
-        Kind::Person => {
-            let (x, z) = (x + b.color[0] * 0.5, z + b.color[1] * 0.5);
-            Bounds {
-                center: [x, terrain::height(x, z), z],
-                half: [16.0, 6.0, 16.0],
-            }
-        }
-        _ => Bounds {
-            center: b.center,
-            half: [w, h, d],
-        },
+    let turn = (b.kind >> 16) as f32 / 65536.0 * std::f32::consts::TAU;
+    // Slanting braces reach out of their box.
+    let h = match b.kind & 255 {
+        8..=11 => h + 0.8,
+        super::SLOPING => h + b.contact.abs() * d,
+        _ => h,
+    };
+    let [w, h, d] = extents([w, h, d], turn);
+    let blown = if let Kind::Model(..) = kind {
+        BLOWN
+    } else {
+        0.0
+    };
+    Bounds {
+        center: b.center,
+        half: [w + blown, h, d + blown],
     }
 }
 
@@ -212,20 +196,11 @@ impl View<'_> {
 fn level(kind: Kind, scale: f32, b: &GpuBox) -> usize {
     match kind {
         Kind::Model(..) => PART_SIZES.partition_point(|&s| s <= scale * SMALLEST),
-        Kind::Tree => {
-            let [x, _, z] = b.center.map(|c| (c * 8.0) as u32);
-            let mixed = x.wrapping_mul(0x9e37_79b9) ^ z.wrapping_mul(0x85eb_ca6b);
-            // Two broad trees for every slender one, and firs in between.
-            let species = [0, 1, 0, 2, 0, 1, 0, 1][(mixed >> 13) as usize % 8];
-            // Slim ones were planted along a street.
-            let species = if b.half[0] < 0.3 * b.half[1] {
-                1
-            } else {
-                species
-            };
-            species + SPECIES * TREE_SCALES.partition_point(|&s| s < scale)
+        Kind::Plant(..) => {
+            let pixels = 2.0 * b.half[1] / scale.max(1e-6);
+            PLANT_PIXELS.partition_point(|&least| least > pixels)
         }
-        Kind::Cube | Kind::Palm | Kind::Person => 0,
+        Kind::Cube => 0,
     }
 }
 
@@ -234,8 +209,8 @@ fn level(kind: Kind, scale: f32, b: &GpuBox) -> usize {
 pub struct Shown {
     pub boxes: Vec<GpuBox>,
     pub views: [Vec<Draw>; VIEWS],
-    /// Trees never get twigs, which are costly to cut out.
-    pub plain_trees: bool,
+    /// Plants never get all their twigs, which are costly to cut out.
+    pub plain_plants: bool,
 }
 
 impl Shown {
@@ -265,20 +240,23 @@ impl Shown {
                     let b = &solids.bounds[at];
                     let Some(scale) = view.scale(b) else { continue };
                     let size = b.half[0].max(b.half[1]).max(b.half[2]);
-                    let speck = match kind {
-                        Kind::Person => scale > PERSON_SCALE,
-                        _ => 2.0 * size < scale * SMALLEST,
+                    // The shadow of a flower pot is lost sooner than the pot.
+                    let least = match kind {
+                        Kind::Plant(..) if i > 0 => SMALLEST * SHADOW_PLANT,
+                        _ => SMALLEST,
                     };
+                    let speck = 2.0 * size < scale * least;
                     let veil = i == 0
-                        && matches!(kind, Kind::Tree | Kind::Palm)
+                        && matches!(kind, Kind::Plant(p) if p.is_tree())
                         && scale < CLEARING * camera.pixel_angle();
                     if !speck && !veil {
-                        let scale = match kind {
-                            Kind::Tree if i > 0 => scale * SHADOW_TREE,
-                            Kind::Tree if self.plain_trees => scale.max(TREE_SCALES[0] * 1.01),
-                            _ => scale,
+                        let own = &solids.boxes[at];
+                        let level = match kind {
+                            Kind::Plant(..) if i > 0 => level(*kind, scale * SHADOW_PLANT, own),
+                            Kind::Plant(..) if self.plain_plants => level(*kind, scale, own).max(1),
+                            _ => level(*kind, scale, own),
                         };
-                        found[level(*kind, scale, &solids.boxes[at])].push(at as u32);
+                        found[level].push(at as u32);
                     }
                 }
                 for (level, own) in found.iter_mut().enumerate() {
@@ -299,16 +277,26 @@ impl Shown {
     }
 
     pub fn draw_calls(&self) -> u32 {
-        // Depth and colour both draw what the eye sees.
-        let [eye, sun @ ..] = &self.views;
-        2 * eye.len() as u32 + sun.iter().map(|d| d.len() as u32).sum::<u32>()
+        // Depth and colour both draw what the eye sees. Depth alone draws the
+        // solid part of a plant and its leaves apart.
+        let depth = |d: &Draw| match d.kind {
+            Kind::Plant(p) => PLANTS
+                .shape(p)
+                .parts(d.level)
+                .iter()
+                .filter(|r| !r.is_empty())
+                .count(),
+            _ => 1,
+        };
+        let depths: usize = self.views.iter().flatten().map(depth).sum();
+        (self.views[0].len() + depths) as u32
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shadows;
+    use crate::{shadows, terrain};
 
     fn cube(center: Vec3, half: f32) -> GpuBox {
         GpuBox {
@@ -324,9 +312,6 @@ mod tests {
         let end = boxes.len() as u32;
         let batches = Batches {
             solid: end,
-            trees: end,
-            palms: end,
-            people: end,
             ..Default::default()
         };
         Solids::new(&boxes, &batches)
@@ -376,13 +361,15 @@ mod tests {
 
     #[test]
     fn far_models_leave_out_small_parts() {
-        let model = Kind::Model(Model::ALL[0], 0);
+        let model = Kind::Model(BuildingMesh::Made(0));
         let any = cube([0.0; 3], 1.0);
         assert_eq!(level(model, 0.0, &any), 0);
         let last = PART_SIZES[PART_SIZES.len() - 1];
         assert_eq!(level(model, last * 2.0, &any), PART_SIZES.len());
-        assert!(level(Kind::Tree, 0.0, &any) < SPECIES);
-        assert!((2 * SPECIES..3 * SPECIES).contains(&level(Kind::Tree, 1.0, &any)));
+        let plant = Kind::Plant(Plant::Pine);
+        let levels = [0.0, 0.05, 1.0].map(|scale| level(plant, scale, &any));
+        assert_eq!(levels, [0, 1, 2]);
+        assert_eq!(levels.len(), plants::LEVELS);
         assert!(PART_SIZES.is_sorted());
     }
 }

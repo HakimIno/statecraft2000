@@ -2,7 +2,8 @@
 //! open lots on its streets, and the next side street once those run out.
 use crate::{NationStatic, Patch, Static, cells};
 use game_core::{
-    grid::{Area, Cell, CellUse},
+    grid::{Cell, CellUse},
+    road::RoadPath,
     view::{LandRow, View},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,12 +55,14 @@ impl<'a> Land<'a> {
     }
 
     pub fn reachable(&self, cell: Cell) -> bool {
-        cell.neighbours().any(|c| self.at(c) == CellUse::Road)
+        let map = self.rules.places.map();
+        let mut sides = cell.neighbours();
+        sides.any(|c| self.at(c).road().is_some() && !map.is_water(c))
     }
 
     /// A street, finished or not.
     fn paved(&self, cell: Cell) -> bool {
-        matches!(self.at(cell), CellUse::Road | CellUse::RoadWorks)
+        self.at(cell).is_paved()
     }
 
     /// The nation may build here and nothing stands or is paved here yet.
@@ -84,7 +87,7 @@ impl<'a> Land<'a> {
         let cells: BTreeSet<At> = opening
             .flat_map(|t| t.streets())
             .chain(changed)
-            .filter(|&c| self.at(c) == CellUse::Road)
+            .filter(|&c| self.at(c).road().is_some())
             .filter(|&c| places.map().land(c).owner == self.home.id)
             .map(key)
             .collect();
@@ -133,7 +136,7 @@ impl<'a> Land<'a> {
 
     /// The straight street nearest the centre of a drawn town that opens enough
     /// free lots. Blocks have streets around them already.
-    pub fn side_street(&self) -> Option<Area> {
+    pub fn side_street(&self) -> Option<RoadPath> {
         if !self.home.blocks.is_empty() {
             return None;
         }
@@ -147,7 +150,7 @@ impl<'a> Land<'a> {
         offers
             .iter()
             .find(|(_, s)| self.fits(s))
-            .and_then(|(_, s)| Some(Area::spanning(s.cell(1, 0)?, s.cell(s.length, 0)?)))
+            .and_then(|(_, s)| RoadPath::straight(s.cell(1, 0)?, s.cell(s.length, 0)?))
     }
 
     /// Free from end to end, with two lots between it and any other street on

@@ -135,7 +135,7 @@ impl Static {
             zone_minor: snapshot.zoning_costs().map(|(_, zone)| zone),
             road: snapshot
                 .public_works_rules()
-                .map(|p| (p.road_material_per_cell, p.road_wage_per_cell_minor)),
+                .map(|p| (p.roads.street.material_units, p.roads.street.wage_minor)),
             price_minor: snapshot.material().price_minor,
         }
     }

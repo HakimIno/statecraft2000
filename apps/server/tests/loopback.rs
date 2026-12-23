@@ -247,13 +247,16 @@ fn deltas_stay_small_after_the_baseline() {
 
 #[test]
 fn a_remote_road_reaches_every_view_as_land_rows() {
-    use game_core::grid::{Cell, CellUse};
+    use game_core::{
+        grid::{Cell, CellUse},
+        road::{RoadKind, RoadPath},
+    };
     let mut net = Net::with(GRID_SCENARIO, &["nation-1", "nation-2"]);
     assert_eq!(net.remotes[1].client.view().unwrap().land, []);
     let road = Command::BuildRoad {
         nation: nation(1),
-        min: Cell::new(70, 120).unwrap(),
-        max: Cell::new(70, 124).unwrap(),
+        path: RoadPath::straight(Cell::new(70, 120).unwrap(), Cell::new(70, 124).unwrap()).unwrap(),
+        kind: RoadKind::Street,
     };
     let sequence = net.submit(0, road);
     net.run_to(3);
@@ -264,7 +267,8 @@ fn a_remote_road_reaches_every_view_as_land_rows() {
         assert!(net.view_matches_host(who));
         let land = &net.remotes[who].client.view().unwrap().land;
         assert_eq!(land.len(), 5);
-        assert!(land.iter().all(|r| r.runs[0].kind == CellUse::Road));
+        let street = CellUse::Road(RoadKind::Street);
+        assert!(land.iter().all(|r| r.runs[0].kind == street));
     }
     // A governor cannot plan another nation's land.
     let foreign = Command::SetZone {

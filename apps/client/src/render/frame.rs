@@ -7,6 +7,8 @@ use super::{DEPTH_FORMAT, timing::Timing};
 pub const SAMPLES: u32 = 4;
 pub const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const OPENNESS: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+/// Metres ahead of the eye.
+const AHEAD: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 /// Sizes of the glow around bright spots, each half the one before.
 const GLOWS: usize = 6;
 
@@ -49,11 +51,14 @@ struct Fitted {
     depth: wgpu::TextureView,
     samples: wgpu::TextureView,
     light: wgpu::TextureView,
+    /// One depth for each pixel. Searching all samples takes far longer.
+    ahead: wgpu::TextureView,
     /// Searched and smoothed.
     openness: [wgpu::TextureView; 2],
     glows: [wgpu::TextureView; GLOWS],
     /// For the scene: shadows and the smoothed openness.
     surroundings: wgpu::BindGroup,
+    measure: wgpu::BindGroup,
     search: wgpu::BindGroup,
     smooth: wgpu::BindGroup,
     resolve: wgpu::BindGroup,
@@ -68,7 +73,9 @@ pub struct Frame {
     /// The second group of every pipeline that draws the scene.
     pub scene_layout: wgpu::BindGroupLayout,
     depth_layout: wgpu::BindGroupLayout,
+    ahead_layout: wgpu::BindGroupLayout,
     post_layout: wgpu::BindGroupLayout,
+    measure: wgpu::RenderPipeline,
     search: wgpu::RenderPipeline,
     smooth: wgpu::RenderPipeline,
     resolve: wgpu::RenderPipeline,
@@ -152,9 +159,13 @@ impl Frame {
             ],
         );
         let depth_layout = layout(
+            "depth",
+            &[texture(2, wgpu::TextureSampleType::Depth, false, true)],
+        );
+        let ahead_layout = layout(
             "openness",
             &[
-                texture(0, wgpu::TextureSampleType::Depth, false, true),
+                texture(0, PLAIN, false, false),
                 texture(1, SMOOTH, false, false),
             ],
         );
@@ -185,7 +196,8 @@ impl Frame {
                 immediate_size: 0,
             })
         };
-        let search_layout = pipeline_layout(&[Some(globals), Some(&depth_layout)]);
+        let measure_layout = pipeline_layout(&[Some(globals), Some(&depth_layout)]);
+        let search_layout = pipeline_layout(&[Some(globals), Some(&ahead_layout)]);
         let picture_layout = pipeline_layout(&[Some(&post_layout)]);
         let searched = match quality {
             Quality::High => [("LINES", 3.0), ("STEPS", 5.0), ("COARSE", 1.0)],
@@ -197,8 +209,11 @@ impl Frame {
             _ => &[],
         };
         let pipeline = |entry_point: &'static str, format, added: bool| {
-            let open = format == OPENNESS;
-            let module = if open { &occlusion } else { &post };
+            let (module, layout) = match format {
+                AHEAD => (&occlusion, &measure_layout),
+                OPENNESS => (&occlusion, &search_layout),
+                _ => (&post, &picture_layout),
+            };
             // Wider glows are added to the finer ones, which keep most weight.
             let blend = added.then_some(wgpu::BlendState {
                 color: wgpu::BlendComponent {
@@ -210,11 +225,7 @@ impl Frame {
             });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry_point),
-                layout: Some(if open {
-                    &search_layout
-                } else {
-                    &picture_layout
-                }),
+                layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module,
                     entry_point: Some(if entry_point == "fs_finish" {
@@ -247,6 +258,7 @@ impl Frame {
         };
         Self {
             quality,
+            measure: pipeline("fs_measure", AHEAD, false),
             search: pipeline("fs_search", OPENNESS, false),
             smooth: pipeline("fs_smooth", OPENNESS, false),
             resolve: pipeline("fs_resolve", LIGHT, false),
@@ -257,6 +269,7 @@ impl Frame {
             cutout: pipeline("fs_cutout", format, false),
             scene_layout,
             depth_layout,
+            ahead_layout,
             post_layout,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("picture"),
@@ -272,9 +285,9 @@ impl Frame {
     pub fn bytes(&self) -> u64 {
         self.fitted.as_ref().map_or(0, |f| {
             let pixels = u64::from(f.size.0) * u64::from(f.size.1);
-            // Depth and light per sample, resolved light, two bytes of
-            // openness, and glows that sum to a third of the light.
-            pixels * (u64::from(SAMPLES) * (4 + 8) + 8 + 2 + 8 / 3)
+            // Depth and light per sample, resolved light and depth, two bytes
+            // of openness, and glows that sum to a third of the light.
+            pixels * (u64::from(SAMPLES) * (4 + 8) + 8 + 4 + 2 + 8 / 3)
         })
     }
 
@@ -310,6 +323,7 @@ impl Frame {
         let depth = make("depth", DEPTH_FORMAT, 1, SAMPLES);
         let samples = make("light samples", LIGHT, 1, SAMPLES);
         let light = make("light", LIGHT, 1, 1);
+        let ahead = make("metres ahead", AHEAD, 1, 1);
         let openness = [self.quality.coarse(), 1].map(|by| make("openness", OPENNESS, by, 1));
         let glows: [_; GLOWS] = std::array::from_fn(|i| make("glow", LIGHT, 2 << i, 1));
         let group =
@@ -348,15 +362,16 @@ impl Frame {
                     view(2, &openness[1]),
                 ],
             ),
+            measure: group("depth", &self.depth_layout, &[view(2, &depth)]),
             search: group(
                 "openness",
-                &self.depth_layout,
-                &[view(0, &depth), view(1, &openness[1])],
+                &self.ahead_layout,
+                &[view(0, &ahead), view(1, &openness[1])],
             ),
             smooth: group(
                 "openness",
-                &self.depth_layout,
-                &[view(0, &depth), view(1, &openness[0])],
+                &self.ahead_layout,
+                &[view(0, &ahead), view(1, &openness[0])],
             ),
             resolve: post(&glows[0], &glows[0]),
             shrink: std::array::from_fn(|i| {
@@ -368,6 +383,7 @@ impl Frame {
             depth,
             samples,
             light,
+            ahead,
             openness,
             glows,
         });
@@ -442,6 +458,7 @@ impl Frame {
     ) {
         let f = self.fitted();
         for (target, pipeline, group) in [
+            (&f.ahead, &self.measure, &f.measure),
             (&f.openness[0], &self.search, &f.search),
             (&f.openness[1], &self.smooth, &f.smooth),
         ] {

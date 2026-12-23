@@ -98,7 +98,10 @@ fn money(s: &Snapshot) -> u128 {
                 b.employers_minor,
                 b.creditors_minor,
                 n.projects.iter().map(|p| p.escrow.wages_minor).sum::<u64>(),
-                n.public_project.map_or(0, |p| p.escrow.wages_minor),
+                n.public_projects
+                    .iter()
+                    .map(|p| p.escrow.wages_minor)
+                    .sum::<u64>(),
                 n.business_projects
                     .iter()
                     .map(|p| p.escrow.wages_minor)
@@ -173,12 +176,7 @@ fn a_hospital_serves_as_many_as_four_clinics_on_one_lot() {
     let opening = money(&sim.snapshot());
     assert_eq!(order(&mut sim, 1, hospital()), Ok(()));
     let started = sim.snapshot().tick().get();
-    let p = sim
-        .snapshot()
-        .nation(nation(1))
-        .unwrap()
-        .public_project
-        .unwrap();
+    let p = sim.snapshot().nation(nation(1)).unwrap().public_projects[0];
     assert_eq!(p.finish_at.get(), started + 3_600);
     assert_eq!(p.escrow.wages_minor, 400_000);
     run_to(&mut sim, started + 3_600 + MONTH);

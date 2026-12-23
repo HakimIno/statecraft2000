@@ -55,9 +55,66 @@ DECKS = [DECK, *(Finish("felt", c) for c in (0x8B9297, 0xB7B3A9, 0x7E7871))]
 PAVING = Finish("paving", 0xBDB5A4)
 HEDGE = Finish("leaves", 0x5C7F33)
 SHRUB = Finish("leaves", 0x6F9140)
+
+# What grows in each country: beside a house, in rows, in pots and as a tree.
+SHRUBS = {
+    "china": ("boxwood", "bush", "azalea", "hydrangea"),
+    "japan": ("boxwood", "azalea", "hydrangea", "fern", "azalea"),
+    "korea": ("boxwood", "bush", "azalea", "silvergrass"),
+    "singapore": ("strelitzia", "fern", "bush", "azalea", "strelitzia"),
+}
+BEDS = {
+    "china": ("boxwood", "azalea", "tulips", "hydrangea", "bush", "daisies"),
+    "japan": ("azalea", "hydrangea", "boxwood", "silvergrass", "fern", "lavender"),
+    "korea": ("azalea", "boxwood", "daisies", "lavender", "silvergrass", "tulips"),
+    "singapore": ("strelitzia", "fern", "azalea", "bush", "strelitzia"),
+}
+# Those of a step or a sill, and those that stand beside a door.
+POTS = {
+    "china": ("geranium_pot", "kumquat_pot", "snake_pot", "hydrangea_pot", "bonsai_pot"),
+    "japan": ("bonsai_pot", "hydrangea_pot", "geranium_pot", "boxwood_pot", "snake_pot"),
+    "korea": ("geranium_pot", "snake_pot", "hydrangea_pot", "boxwood_pot"),
+    "singapore": ("areca_pot", "snake_pot", "geranium_pot", "areca_pot"),
+}
+DOORS = {"china": "kumquat_pot", "japan": "boxwood_pot", "korea": "boxwood_pot", "singapore": "areca_pot"}
+TREES = {
+    "china": ("magnolia", "ginkgo", "camphor"),
+    "japan": ("maple", "zelkova", "maple"),
+    "korea": ("zelkova", "maple", "ginkgo"),
+    "singapore": ("camphor", "magnolia"),
+}
+BLOOMS = {
+    "azalea": (0xD8466F, 0xF1EEE6, 0xE56F9A, 0xC8322F, 0xB04AA0),
+    "hydrangea": (0x6F86D6, 0x9A7CCB, 0xDD86A8, 0xE4E9F4),
+    "bougainvillea": (0xD0307E, 0xC2408F, 0xE0663A, 0xF0EDE6),
+    "tulips": (0xD8352F, 0xF2C43C, 0xE8677F, 0xF1EEE6),
+    "daisies": (0xF4F1EA, 0xF2B62C, 0xE8862C),
+    "lavender": (0x8A6BC9, 0x7657B8),
+    "silvergrass": (0xE6DCC8, 0xD9C2B4),
+    "geranium_pot": (0xD8352F, 0xE5557F, 0xF0EDE6, 0xE8862C),
+    "hydrangea_pot": (0x6F86D6, 0x9A7CCB, 0xDD86A8),
+    "magnolia": (0xF1E4EA, 0xD995BC),
+}
+# How large they mostly are: radius and height in metres.
+SIZES = {
+    "boxwood": (0.5, 0.95), "bush": (0.9, 1.3), "azalea": (0.75, 0.85), "hydrangea": (0.75, 1.05), "fern": (0.6, 0.45), "silvergrass": (0.75, 1.4),
+    "strelitzia": (0.8, 1.45), "tulips": (0.45, 0.45), "daisies": (0.45, 0.3), "lavender": (0.5, 0.55),
+}
+# These keep their own height, however low what they stand for was.
+LOOSE = ("fern", "silvergrass", "strelitzia")
+
+
+def is_green(colour):
+    red, green, blue = colour >> 16, colour >> 8 & 255, colour & 255
+    return green >= max(red, blue)
 SOIL = Finish("smooth", 0x4A382B)
 SOLAR = Finish("solar")
 GLASS = "glass"
+# A surface that shines by itself: see `Model.screen`.
+SCREEN = "screen"
+WIDE, TALL, RIBBON = 0, 1, 2
+# Thin sheets that the client moves in the wind: see `Model.cloth`.
+CLOTH = "cloth"
 # The dark behind every wall. It never shows from afar.
 INSIDE = Finish("smooth", 0x15191C)
 
@@ -206,11 +263,15 @@ class Model:
         # What the object is called in the file, for a piece of a stack.
         self.label = ""
         self.random = random.Random(name)
+        # Whose gardens it has, and what grows where in them.
+        self.flora = "china"
+        self.garden = random.Random(f"{name} garden")
 
     def mark(self, what, x, y, z=0.0, turn=0.0):
         """A place for something the client draws itself: `tree HEIGHT RADIUS`,
-        `car`, or `person stand`, `dance` or `play`. `turn` is in degrees; at zero
-        a car's nose and a person's face look to the front."""
+        `plant` as in `plant` below, `car`, or `person stand`, `dance` or `play`.
+        `turn` is in degrees; at zero a car's nose and a person's face look to
+        the front."""
         self.marks.append((what, x, y, z, turn))
 
     # Faces and solids
@@ -379,7 +440,10 @@ class Model:
         self.mesh(points, faces, finish, True)
 
     def blob(self, x, y, z, radius, finish=SHRUB, tall=1.0, detail=2):
-        """A shrub or tree crown."""
+        """Something round, such as a stone. Of leaves it is a shrub."""
+        if finish.material == "leaves" and (radius > 0.16 or is_green(finish.colour)):
+            turn = 360 * self.random.random()
+            return self.shrub(x, y, z - radius * tall * 0.9, radius, tall, finish.colour, turn)
         bm = bmesh.new()
         bmesh.ops.create_icosphere(bm, subdivisions=detail, radius=1)
         seed = Vector((self.random.random() * 99, x, y))
@@ -463,6 +527,88 @@ class Model:
             v = v0 + (v1 - v0) * k / rows
             self.bar(f, u0, u1, v - half, v + half, n, n + out * 0.8, bar, ends=False)
 
+    def curtain(self, rings, band, bar=None, share=0.2, rooms=3, sides=None, fin=0.16, every=1, skip=()):
+        """A glass skin between the outlines `[(z, footprint), ...]`, one for each
+        floor from the bottom up. They have equally many corners but may turn,
+        grow and shift, so a tower can twist or lean. `band` covers the lowest
+        `share` of a floor. `bar` stands on every `every`th corner and comes out by
+        `fin`. `sides` limits the skin to some sides, and `skip` leaves the glass
+        of others to something else."""
+        for (z, low), (y, high) in zip(rings, rings[1:]):
+            count = len(low)
+            a = [Vector((*p, z)) for p in low]
+            b = [Vector((*p, y)) for p in high]
+            for i in range(count) if sides is None else sides:
+                j = (i + 1) % count
+                if i % rooms == 0 or sides is not None and i == sides[0]:
+                    room = self.random.randrange(16)
+                if i not in skip:
+                    p, q = a[i].lerp(b[i], share), a[j].lerp(b[j], share)
+                    self.face([a[i], a[j], q, p], band)
+                    # The bays of a room show parts of one window.
+                    k, wide = i % rooms, (q - p).length * rooms
+                    uv = [(k / rooms, 0), ((k + 1) / rooms, 0), ((k + 1) / rooms, 1), (k / rooms, 1)]
+                    pick = (room * 16 + self.random.randrange(16)) / 255
+                    tall = (b[i] - p).length
+                    self.face([p, q, b[j], b[i]], Finish(GLASS), uv, (pick, min(wide / 16, 1), min(tall / 16, 1)))
+                if bar and i % every == 0:
+                    way = ((a[j] - a[i]).normalized() + (a[i] - a[i - 1]).normalized()).normalized()
+                    self.fin(a[i], b[i], way, fin, bar)
+
+    def fin(self, low, high, way, out, finish, wide=0.12):
+        """A slim upright from one point to another on a skin that runs `way`."""
+        finish = small(finish)
+        n, h = way.cross(UP) * out, way * (wide / 2)
+        for p, q in ((-h, -h + n), (-h + n, h + n), (h + n, h)):
+            self.face([low + p, low + q, high + q, high + p], finish)
+
+    def cloth(self, f, u0, u1, v0, v1, finish, hold="hung", n=0.0, held=None, step=0.16):
+        """A sheet of cloth, flat here and blown by the wind in the client. A
+        "flag" is held by a pole at `u0` and flies with the wind, whichever way
+        it is made. A "banner" is held at `u0` and by its top, and one that is
+        "hung" by its top alone. `held` is the corner that they hang from, for a
+        sign on a sheet that moves along with it."""
+        if u1 < u0:
+            # Seen from the other side it runs to the right.
+            f, n = Frame(f.origin, f.degrees + 180), -n
+            u0, u1, held = -u0, -u1, held and (-held[0], held[1])
+        u, v = held or (u0, v1)
+        across, down = (max(1, math.ceil(size / step - 0.01)) for size in (u1 - u0, v1 - v0))
+        at = [(u0 + (u1 - u0) * i / across, v1 - (v1 - v0) * j / down) for j in range(down + 1) for i in range(across + 1)]
+        row = across + 1
+        faces = [(k, k + row, k + row + 1, k + 1) for j in range(down) for k in range(j * row, j * row + across)]
+        # Metres from the pole and below the top. The exporter turns v over.
+        uv = [[(at[k][0] - u, 1 - (v - at[k][1])) for k in face] for face in faces]
+        self.mesh([f.at(a, b, n) for a, b in at], faces, Finish(f"{CLOTH}.{hold}", finish.colour), True, uv)
+
+    def screen(self, corners, uv=((0, 0), (1, 0), (1, 1), (0, 1)), show=WIDE):
+        """A surface that shines by itself. A `WIDE` one shows a clip of 16 by 9
+        and a `TALL` one of 9 by 16, and `uv` tells which part. On a `RIBBON`
+        light runs along v, which counts metres."""
+        self.face(corners, Finish(SCREEN), list(uv), (show / 2, 0, 0))
+
+    def display(self, f, u0, u1, v0, v1, n=0.0, deep=0.35, frame=DARK, rim=0.16):
+        """A flat video wall in a frame. The clip fills it and loses its edges
+        where the shape is another."""
+        w, h = u1 - u0, v1 - v0
+        show, shape = (WIDE, 16 / 9) if w >= h else (TALL, 9 / 16)
+        a, b = min(1, w / h / shape) / 2, min(1, shape * h / w) / 2
+        self.bar(f, u0 - rim, u1 + rim, v0 - rim, v1 + rim, n, n + deep, frame)
+        front = n + deep + 0.03
+        self.screen(
+            [f.at(u0, v0, front), f.at(u1, v0, front), f.at(u1, v1, front), f.at(u0, v1, front)],
+            [(0.5 - a, 0.5 - b), (0.5 + a, 0.5 - b), (0.5 + a, 0.5 + b), (0.5 - a, 0.5 + b)],
+            show,
+        )
+        for a, b, c, d in ((u0 - rim, u1 + rim, v1, v1 + rim), (u0 - rim, u1 + rim, v0 - rim, v0), (u0 - rim, u0, v0, v1), (u1, u1 + rim, v0, v1)):
+            self.bar(f, a, b, c, d, n + deep, n + deep + 0.1, frame)
+        self.shows(f, u0, u1, v0, v1, n + deep)
+
+    def shows(self, f, u0, u1, v0, v1, n):
+        """The block that stands for a screen from afar. `f` faces along an axis."""
+        p, q = f.at(u0, 0, n - 0.3), f.at(u1, 0, n + 0.05)
+        self.far.append(("screen", (p.x + q.x) / 2, (p.y + q.y) / 2, abs(p.x - q.x), abs(p.y - q.y), v0, v1))
+
     def window(self, f, u, v, s, reveal):
         """Frame, glass and trim of one opening. The wall leaves the hole."""
         shape = outline(u, v, s.w, s.h, s.arch)
@@ -524,7 +670,11 @@ class Model:
             x = u - w / 2 + w * (k + 0.5) / max(2, round(w / 0.4))
             p = f.at(x, v + 0.05, 0.17)
             tint = self.random.choice([0xC8453E, 0xE3A33B, 0xD9789A, 0x6F9140, 0x6F9140])
-            self.blob(*p, 0.2, Finish("leaves", tint), detail=1)
+            turn = 360 * self.random.random()
+            if is_green(tint):
+                self.plant("fern", p.x, p.y, p.z - 0.08, 0.26, 0.26, turn)
+            else:
+                self.plant("azalea", p.x, p.y, p.z - 0.1, 0.36, 0.25, turn, tint)
 
     def door(self, f, u, v, w=1.0, h=2.2, leaf=ACCENT, frame=WHITE, fanlight=0.0, leaves=1, inset=0.2, glazed=False, reveal=WHITE):
         """A panelled door, with a light above it if asked for."""
@@ -828,18 +978,59 @@ class Model:
         self.slab(rect(x, y, w, d), z, z + high, pot, SOIL)
         long, short = max(w, d), min(w, d)
         count = max(1, round(long / 0.75))
+        pair = [(kind, self.bloom(kind)) for kind in self.garden.sample(BEDS[self.flora], 2)]
         for k in range(count):
             t = (k + 0.5) / count - 0.5
             px, py = (x + t * w, y) if w > d else (x, y + t * d)
-            r = short * 0.5 * (0.85 + 0.35 * self.random.random())
-            self.blob(px, py, z + high + r * 0.55, min(r, 0.55), plant, 1.1)
+            grow, turn = 0.9 + 0.2 * self.random.random(), 360 * self.random.random()
+            kind, petal = pair[k % 2]
+            radius, tall = SIZES[kind]
+            # Beds lie close, and leaves reach a little over the edge.
+            room = min(radius, short * 0.62, 0.62) * grow
+            self.plant(kind, px, py, z + high - 0.04, tall * math.sqrt(room / radius), room, turn, petal)
+
+    # Plants. The client draws those of tools/plants.
+
+    def plant(self, kind, x, y, z, high=0.0, wide=0.0, turn=0.0, petal=None, leaf=None):
+        """Stands at `z`, this high and with this radius. Zero keeps the shape it
+        was modelled in. Without a colour the client picks one."""
+        tints = " ".join("-" if c is None else f"{c:06x}" for c in (petal, leaf))
+        self.mark(f"plant {kind} {high:.2f} {wide:.2f} {tints}", x, y, z, turn)
+
+    def bloom(self, kind):
+        """A colour for its flowers, if it has any."""
+        return self.garden.choice(BLOOMS[kind]) if kind in BLOOMS else None
+
+    def shrub(self, x, y, z, radius, tall, colour, turn=0.0):
+        """About this large, and in flower if the colour is no green."""
+        if radius < 0.16:
+            return self.plant("cabbage", x, y, z, radius * 1.2, radius * 1.3, turn, leaf=colour)
+        if is_green(colour):
+            kind = self.garden.choice(SHRUBS[self.flora])
+            petal = self.bloom(kind)
+        else:
+            kind, petal = self.garden.choice(("azalea", "hydrangea")), colour
+        wide, high = SIZES[kind]
+        own = high / wide * radius * 1.15
+        self.plant(kind, x, y, z, own if kind in LOOSE else (own + 2 * radius * tall) / 2, radius * 1.15, turn, petal)
 
     def hedge(self, x, y, w, d, high=0.8, z=0.0):
-        self.ring(rect(x, y, w, d), [(0, z), (0.02, z + high * 0.85), (-0.08, z + high)], HEDGE)
-        self.face([(a, b, z + high) for a, b in offset(rect(x, y, w, d), -0.08)], HEDGE)
+        """Clipped, in pieces that stand close."""
+        long, deep = max(w, d), min(w, d)
+        count = max(1, round(long / (deep * 1.6)))
+        for k in range(count):
+            t = long * ((k + 0.5) / count - 0.5)
+            a, b = (x + t, y) if w >= d else (x, y + t)
+            self.plant("hedge", a, b, z, high * 1.12, long / count * 0.67, (0 if w >= d else 90) + 180 * (k % 2))
+
+    def trail(self, f, u, v, n, radius, petal=None):
+        """Hangs over an edge."""
+        p = f.at(u, v, n)
+        kind = "bougainvillea"
+        self.plant(kind, p.x, p.y, p.z - radius * 1.1, radius * 1.9, radius * 1.1, f.degrees, petal or self.bloom(kind))
 
     def cypress(self, x, y, high=4.0, z=0.0, radius=0.55):
-        self.lathe(x, y, [(0.1, z), (radius * 0.75, z + 0.3), (radius, z + high * 0.28), (radius * 0.7, z + high * 0.65), (0, z + high)], Finish("leaves", 0x3F6134), 9)
+        self.plant("cedar", x, y, z, high, radius * 1.2)
 
     def yard(self, x, y, w, d, finish=PAVING, z=0.045):
         self.box(x, y, 0, w, d, z, finish)
@@ -869,7 +1060,7 @@ class Model:
         colours, or the colour of the finish that covers most of them."""
         areas = {}
         for face, finish, *_ in self.faces:
-            if finish.material == GLASS or finish.colour == INSIDE.colour:
+            if finish.material in (GLASS, SCREEN) or finish.colour == INSIDE.colour:
                 continue
             normal = Vector((0, 0, 0))
             ring = [self.points[i] for i in face]
@@ -888,12 +1079,12 @@ class Model:
         """The distant blocks as objects, named by what they stand for and how
         they are coloured."""
         out = []
-        paints = {kind: self.paint(kind == "roof") for kind in ("wall", "roof")}
+        paints = {kind: self.paint(kind == "roof") for kind in ("wall", "roof")} | {"screen": "000000"}
         # From afar a small part is a few pixels, and every block counts. A
         # chimney or a spire stays, since it makes the outline.
         size = lambda b: b[3] * b[4] * (b[6] - b[5])
         largest = max(map(size, self.far), default=0)
-        kept = [b for b in self.far if size(b) >= 0.12 * largest]
+        kept = [b for b in self.far if size(b) >= 0.12 * largest or b[0] == "screen"]
         for b in sorted(self.far, key=lambda b: b[6]):
             if b not in kept and b[6] > max(k[6] for k in kept) + 1.5:
                 kept.append(b)
@@ -907,9 +1098,11 @@ class Model:
     def places(self):
         """The marks as empty objects, which the file holds as bare nodes."""
         out = []
+        # A floor of a stack says so, and what it holds is measured from it.
+        piece = f"{self.label} " if self.label not in ("", "base") else ""
         for i, (what, x, y, z, turn) in enumerate(self.marks):
             # Numbered, since Blender gives no two objects one name.
-            out.append(bpy.data.objects.new(f"mark {what} #{i}", None))
+            out.append(bpy.data.objects.new(f"mark {piece}{what} #{i}", None))
             out[-1].location = (x, y, z)
             out[-1].rotation_euler.z = math.radians(turn)
             bpy.context.scene.collection.objects.link(out[-1])
@@ -971,14 +1164,14 @@ class Stack:
     def __init__(self, name):
         self.name, self.pieces = name, []
         self.ground = self.floor = 0.0
-        self.cladding = "painted"
+        self.cladding, self.flora = "painted", "china"
 
     def heights(self, ground, floor):
         self.ground, self.floor = ground, floor
 
     def piece(self, label):
         out = Model(f"{self.name} {label}")
-        out.label, out.cladding = label, self.cladding
+        out.label, out.cladding, out.flora = label, self.cladding, self.flora
         out.rise = {"base": self.ground, "top": 0.0}.get(label, self.floor)
         self.pieces.append(out)
         return out
@@ -1074,6 +1267,19 @@ def material(name):
     if name == GLASS:
         shader.inputs["Base Color"].default_value = (0.03, 0.055, 0.07, 1)
         shader.inputs["Roughness"].default_value = 0.08
+        return out
+    if name.startswith(CLOTH):
+        tint = nodes.new("ShaderNodeVertexColor")
+        tint.layer_name = "Colour"
+        links.new(tint.outputs["Color"], shader.inputs["Base Color"])
+        shader.inputs["Roughness"].default_value = 0.9
+        return out
+    if name == SCREEN:
+        # Any picture will do for a preview.
+        place = nodes.new("ShaderNodeUVMap")
+        links.new(place.outputs["UV"], shader.inputs["Emission Color"])
+        shader.inputs["Base Color"].default_value = (0, 0, 0, 1)
+        shader.inputs["Emission Strength"].default_value = 1.0
         return out
     base, _, kind = name.partition(".")
     tint = nodes.new("ShaderNodeVertexColor")

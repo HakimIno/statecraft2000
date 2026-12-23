@@ -152,6 +152,8 @@ status = "{zone}: {status}"
 [tool]
 select = "Select"
 road = "Road"
+remove_road = "Remove road"
+remove_road_tile = "Remove"
 homes = "Zone homes"
 shops = "Zone shops"
 industry = "Zone industry"
@@ -162,7 +164,9 @@ hospital = "Hospital"
 value = "Land value map"
 value_tile = "Value"
 select_note = "Click a lot to inspect it."
-road_note = "Drag a straight line. It must touch an existing road."
+road_note = "Drag for a straight road, click points for a bend. Over water it is a bridge."
+drawing_note = "Click the last point again to build. Right-click takes it back."
+remove_road_note = "Drag along a road to take it up. No building may lose its only road."
 homes_note = "Drag a rectangle. Homes need a zoned lot on a road."
 shops_note = "Drag a rectangle. Shops need a zoned lot on a road."
 industry_note = "Drag a rectangle beside a road, away from homes."
@@ -172,6 +176,7 @@ hospital_note = "Click one lot. A hospital covers many more residents."
 value_note = "Homes are worth more near jobs and clinics, less beside industry."
 service_cost = "{cost}, {time}\nStaff {staff} a month for {residents} residents"
 road_cost = "{cost} and {time} a cell"
+road_upkeep = "{build}\nUpkeep {upkeep} a month a cell"
 cell_cost = "{cost} a cell"
 zone_cost = "{cost} a change"
 
@@ -224,6 +229,11 @@ debt_limit = "debt would exceed the limit"
 crisis = "no borrowing during a fiscal crisis"
 term_ended = "the term ended in a fiscal crisis"
 locked = "not unlocked yet: a population milestone opens it"
+queue_full = "the crew has as many orders waiting as it takes"
+cuts_off = "a building or a road would be cut off"
+too_close = "it runs too close to another road"
+no_landing = "a bridge has to go from shore to shore"
+bridge_long = "the water is too wide: a bridge crosses at most 192 m"
 
 [warning]
 crisis = { one = "Fiscal crisis, month {month}. Pay what is due within {n} month or the term ends.", other = "Fiscal crisis, month {month}. Pay what is due within {n} months or the term ends." }
@@ -241,10 +251,9 @@ heading = "Lot"
 place = "Nation {nation} · ({x}, {z})"
 protected = "Protected land. Nothing can be built here."
 water = "Water"
+bridge = "Bridge"
 steep = "Mountainside, too steep to build on"
 vacant = "Vacant"
-road = "Road"
-road_works = "Road under construction"
 homes_zone = "Zoned for homes"
 shops_zone = "Zoned for shops"
 industry_zone = "Zoned for industry"
@@ -365,16 +374,30 @@ prices = "Prices abroad"
 land = "Land"
 buildable = "Buildable cells"
 
+[road]
+lane = "Lane"
+street = "Two-lane street"
+avenue = "Four-lane avenue"
+works = "{road} under construction"
+widening = "Being widened: {road}"
+
+[sketch]
+length = { one = "{n} metre", other = "{n} metres" }
+bridge = "with a bridge of {n} m"
+first = "{length} · {time}"
+
 [works]
-busy = "The public crew is at work"
-free = "The public crew is free"
+busy = "The public crews are at work"
+free = "The public crews are free"
+waiting = "Waiting their turn"
+due = "due {date}"
 pick = "Pick a road, a clinic or a hospital below."
 health = "Health"
 covered = "Residents covered"
 clinics = "Clinics"
 hospitals = "Hospitals"
 costs = "Costs"
-road = { one = "Road, {n} cell", other = "Road, {n} cells" }
+road = { one = "{road}, {n} cell", other = "{road}, {n} cells" }
 clinic = "Clinic at ({x}, {z})"
 hospital = "Hospital at ({x}, {z})"
 
@@ -422,7 +445,8 @@ fee = "Permit fee {amount}"
 homes = "Homes at ({x}, {z})"
 shops = "Shops at ({x}, {z})"
 industry = "Factory at ({x}, {z})"
-road = "Road {area}"
+road = "{road} {area}"
+remove_road = "Remove road {area}"
 tax = "{tax} {rate}"
 borrow = "Borrow {amount}"
 repay = "Repay {amount}"
@@ -445,6 +469,7 @@ homes_started = { one = "Homes started at ({x}, {z}) with {n} worker", other = "
 homes_completed = { one = "{n} home finished at ({x}, {z})", other = "{n} homes finished at ({x}, {z})" }
 homes_wanted = { one = "{homes}. {n} household still lacks one.", other = "{homes}. {n} households still lack one." }
 road_built = { one = "Road built, {n} cell", other = "Road built, {n} cells" }
+road_removed = { one = "Road removed, {n} cell", other = "Road removed, {n} cells" }
 shops_started = "Shops started, due {date}"
 industry_started = "Factory started, due {date}"
 shops_opened = { one = "Shops opened with {n} job", other = "Shops opened with {n} jobs" }

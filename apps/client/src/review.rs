@@ -1,13 +1,22 @@
 //! Held snapshots, current selection and the scene derived from them.
 use crate::{
+    drafting::Order,
     inspect,
     land::LandCache,
     models::CATALOG,
     portraits::Picture,
-    scene::{self, Scene, ViewParams},
+    scene::{self, Scene, Shown, ViewParams},
 };
 use game_core::grid::{Area, Cell};
-use simulation::Snapshot;
+use simulation::{RoadPlan, Snapshot};
+
+/// What the player is about to do with a map tool.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Plan {
+    /// Zones or a building.
+    Area(Area),
+    Road(Order),
+}
 
 pub struct Review {
     snapshots: Vec<Snapshot>,
@@ -17,11 +26,12 @@ pub struct Review {
     params: ViewParams,
     /// Selection is a parcel. It survives snapshot changes and completion.
     selected: Option<Cell>,
-    /// The rectangle a map tool is being dragged over.
-    plan: Option<Area>,
+    plan: Option<Plan>,
+    /// What the current snapshot says to a planned road.
+    answer: Option<RoadPlan>,
     scene: Scene,
     /// What the scene was joined for, and how often it was.
-    drawn: Option<(ViewParams, Option<Cell>, Option<Area>)>,
+    drawn: Option<(ViewParams, Option<Cell>, Option<Shown>)>,
     revision: u64,
 }
 
@@ -38,6 +48,7 @@ impl Review {
             params,
             selected,
             plan: None,
+            answer: None,
             scene,
             drawn: None,
             revision: 0,
@@ -61,16 +72,35 @@ impl Review {
             self.selected,
             catalog,
         );
-        let wanted = (self.params.clone(), self.selected, self.plan);
+        self.answer = None;
+        let shown = self.plan.map(|plan| match plan {
+            Plan::Area(area) => Shown::Area(area),
+            Plan::Road(order) => {
+                let answer = order.plan(snapshot);
+                let marks = order.marks(snapshot, &answer);
+                self.answer = order.started.then_some(answer);
+                Shown::Road(marks)
+            }
+        });
+        let wanted = (self.params.clone(), self.selected, shown);
         if !changed && self.drawn.as_ref() == Some(&wanted) {
             self.scene.tick = snapshot.tick();
             return;
         }
-        self.drawn = Some(wanted);
         self.revision += 1;
         self.scene = scene::join(snapshot.tick(), &self.land, &self.params, self.selected);
-        if let Some(area) = self.plan {
-            scene::preview(&mut self.scene, &self.land.roads, area);
+        if let Some(shown) = &wanted.2 {
+            scene::preview(&mut self.scene, &self.land.roads, shown);
+        }
+        self.drawn = Some(wanted);
+    }
+
+    /// Work out places before they come into view, from now on. For play:
+    /// pictures and tests make what they show, and look the same.
+    pub fn look_ahead(&mut self) {
+        self.land.ahead = CATALOG.is_some();
+        if self.land.ahead {
+            scene::look_ahead(&self.snapshots[self.index], &mut self.land, &self.params);
         }
     }
 
@@ -100,10 +130,22 @@ impl Review {
         changed
     }
 
-    pub fn set_plan(&mut self, plan: Option<Area>) {
-        if plan != self.plan {
+    /// Returns whether it is another plan than before.
+    pub fn set_plan(&mut self, plan: Option<Plan>) -> bool {
+        let changed = plan != self.plan;
+        if changed {
             self.plan = plan;
             self.rebuild();
+        }
+        changed
+    }
+
+    /// The planned road and what the current snapshot says to it. `None`
+    /// before its first point.
+    pub fn planned_road(&self) -> Option<(&Order, &RoadPlan)> {
+        match &self.plan {
+            Some(Plan::Road(order)) => Some((order, self.answer.as_ref()?)),
+            _ => None,
         }
     }
 
@@ -170,7 +212,10 @@ impl Review {
 
     /// What stands on the selected lot, for its picture.
     pub fn picture(&self) -> Option<Picture> {
-        inspect::picture(self.snapshot(), self.selected?)
+        let cell = self.selected?;
+        let made = self.land.sites.at(cell);
+        let made = made.map(|site| Picture::Made(site.shape, site.paint));
+        made.or_else(|| inspect::picture(self.snapshot(), cell))
     }
 
     /// The selection in a player's words.
@@ -227,7 +272,7 @@ mod tests {
                     VisualKey::Land { .. }
                         | VisualKey::Water
                         | VisualKey::Selection
-                        | VisualKey::Tree
+                        | VisualKey::Plant { .. }
                 )
             })
             .collect()
@@ -308,7 +353,7 @@ mod tests {
             190
         );
         let k = keys(review.scene());
-        let model = k.iter().any(|k| matches!(k, VisualKey::Building { .. }));
+        let model = k.iter().any(|k| matches!(k, VisualKey::Made { .. }));
         assert!(model && !k.contains(&VisualKey::Scaffold));
         assert_eq!(
             review.selected(),
@@ -366,6 +411,26 @@ mod tests {
                 .iter()
                 .any(|i| i.key == VisualKey::Frame)
         );
+    }
+
+    #[test]
+    fn a_place_worked_out_ahead_shows_the_same_scene() {
+        let snapshot = Simulation::from_toml(simulation::TERM_SCENARIO, None)
+            .unwrap()
+            .snapshot();
+        let over = |x, z| {
+            let focus = crate::focus_point(Cell::new(x, z).unwrap());
+            ViewParams::from_camera(&Camera::new(focus, 100.0, 1600, 900))
+        };
+        let review = || Review::new(vec![snapshot.clone()], over(82, 100), None);
+        let (mut plain, mut ahead) = (review(), review());
+        ahead.look_ahead();
+        // The thread may be done with some of these places and not with others.
+        for (x, z) in [(82, 100), (82, 112), (580, 100), (78, 602)] {
+            plain.set_view(over(x, z));
+            ahead.set_view(over(x, z));
+            assert!(plain.scene() == ahead.scene(), "at {x} {z}");
+        }
     }
 
     #[test]

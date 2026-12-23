@@ -1,4 +1,5 @@
 //! Horizontal coordinates. X increases eastward and Z southward from the northwest corner.
+use crate::road::RoadKind;
 
 pub const WORLD_METRES: u32 = 16_000;
 pub const CELL_METRES: u32 = 16;
@@ -44,12 +45,42 @@ impl WorldPosition {
 pub enum CellUse {
     #[default]
     Unzoned,
-    Road,
+    Road(RoadKind),
     Residential,
     /// A road under construction. Reserved, not yet usable.
-    RoadWorks,
+    RoadWorks(RoadKind),
+    /// A road that stays open while it is made wider.
+    Widening {
+        from: RoadKind,
+        to: RoadKind,
+    },
     Commercial,
     Industrial,
+}
+
+impl CellUse {
+    /// The width of the road that is open here now.
+    pub fn road(self) -> Option<RoadKind> {
+        match self {
+            Self::Road(kind) | Self::Widening { from: kind, .. } => Some(kind),
+            _ => None,
+        }
+    }
+
+    /// The width of the road once all ordered works are done.
+    pub fn planned_road(self) -> Option<RoadKind> {
+        match self {
+            Self::Road(kind) | Self::RoadWorks(kind) | Self::Widening { to: kind, .. } => {
+                Some(kind)
+            }
+            _ => None,
+        }
+    }
+
+    /// A road, finished or not. Nothing else can use the cell.
+    pub fn is_paved(self) -> bool {
+        self.planned_road().is_some()
+    }
 }
 
 /// An inclusive rectangle of cells.

@@ -61,7 +61,8 @@ lets construction draw workers from regular jobs.
 
 The optional `[budget]` table enables the [monthly money cycle](../systems/budget.md).
 It gives `wage_minor`, `rent_per_slot_minor`, `consumption_ppm` (monthly),
-`road_upkeep_minor`, yearly `interest_ppm`, `debt_base_minor`,
+`road_upkeep_minor` for `lane`, `street` and `avenue`, optional
+`bridge_upkeep_minor` for the same, yearly `interest_ppm`, `debt_base_minor`,
 `debt_revenue_multiple`, a positive `crisis_months`, and `income_tax` and
 `property_tax` with `initial_ppm`, `min_ppm`, `max_ppm`,
 `administration_minor`, `delay_ticks` and `cooldown_ticks` under the permit fee
@@ -72,9 +73,11 @@ or zero. Every opening balance counts toward the overflow-checked map total.
 The optional `[public_works]` table needs `[zoning]` and `[budget]`. It
 gives:
 
-- a positive crew `workers`
-- road `road_ticks_per_cell`, `road_material_per_cell` and
-  `road_wage_per_cell_minor`
+- a positive `workers` for each crew
+- `roads` with `material_units`, `wage_minor` and `ticks` per cell for each of `lane`,
+  `street` and `avenue`
+- optional `bridges` of the same form. It needs `bridge_upkeep_minor` in `[budget]`,
+  and the other way round. Without them no road crosses water
 - `clinic` with `material_units`, `wage_minor`, `duration_ticks`,
   `capacity`, monthly `staff_minor` and `death_reduction_ppm` at most
   1,000,000

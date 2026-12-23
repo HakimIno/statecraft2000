@@ -20,7 +20,7 @@ pub use gpu::{Painter, view_format};
 pub use kit::Ui;
 pub use pages::Page;
 pub use screens::{start_cover, start_screen};
-pub use words::work_name;
+pub use words::{road_name, work_name};
 
 use crate::{
     governor::NationSummary,
@@ -34,7 +34,8 @@ use crate::{
 };
 use game_core::{
     NationId,
-    commands::{Event, Tax},
+    commands::{Command, Event, Rejection, Tax},
+    road::RoadKind,
 };
 use simulation::PermitRules;
 
@@ -109,12 +110,29 @@ pub struct LiveState<'a> {
     pub requests: &'a [PlayerRequest],
     pub recent: &'a [Event],
     pub tool: Option<Tool>,
+    /// The road that the player is drawing.
+    pub sketch: Option<Sketch>,
     /// Per new road cell and per zoning command. None without zoning rules.
     pub zoning_costs: Option<(u64, u64)>,
     /// Public works rules and the material price, when roads are projects.
     pub works: Option<(&'a simulation::PublicWorksRules, u64)>,
+    /// What a cell of road costs a month.
+    pub road_upkeep: Option<simulation::PerKind<u64>>,
     /// Land value rules and whether the map shows them.
     pub land_value: Option<(&'a simulation::LandValueRules, bool)>,
+}
+
+/// What a road that is being drawn would take, beside the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sketch {
+    /// The pointer in window pixels.
+    pub at: [f32; 2],
+    pub metres: u32,
+    /// Metres of bridge in it.
+    pub bridge: u32,
+    pub cost_minor: u64,
+    pub ticks: u64,
+    pub refused: Option<Rejection>,
 }
 
 /// What the start screen shows.
@@ -185,6 +203,8 @@ pub struct Panel {
     /// Drafts in tenths of a percent for income and property tax.
     draft_tax: [Option<u64>; 2],
     draft_loan: u64,
+    /// The width of road chosen last.
+    road: RoadKind,
 }
 
 impl Panel {
@@ -194,6 +214,15 @@ impl Panel {
             page,
             ..Self::default()
         }
+    }
+
+    /// Say why an order was not given.
+    pub fn refuse(&mut self, command: &Command, reason: Rejection) {
+        self.notices.push(Notice {
+            text: words::refusal_text(command, reason),
+            color: theme::BAD,
+            age: 0.0,
+        });
     }
 
     /// A fresh interface for another term. The debug section stays as it is.

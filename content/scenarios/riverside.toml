@@ -149,7 +149,8 @@ end = [600, 620]
 wage_minor = 1000
 rent_per_slot_minor = 30
 consumption_ppm = 300000
-road_upkeep_minor = 500
+road_upkeep_minor = { lane = 300, street = 500, avenue = 1200 }
+bridge_upkeep_minor = { lane = 1200, street = 2000, avenue = 4800 }
 interest_ppm = 50000
 debt_base_minor = 10000000
 debt_revenue_multiple = 2
@@ -157,15 +158,15 @@ crisis_months = 12
 income_tax = { initial_ppm = 100000, min_ppm = 0, max_ppm = 400000, administration_minor = 5000, delay_ticks = 300, cooldown_ticks = 900 }
 property_tax = { initial_ppm = 10000, min_ppm = 0, max_ppm = 50000, administration_minor = 5000, delay_ticks = 300, cooldown_ticks = 900 }
 
-# The treasury builds roads and clinics, one project at a time, with a crew
-# hired from regular jobs if needed. A road takes 2 days and costs one unit of
-# material plus wages per cell. A clinic serves 3,000 residents and lowers
+# The treasury builds with two crews, one for roads and one for clinics and
+# hospitals, hired from regular jobs while they have orders. Each works on up to
+# 8 orders in turn. Road terms are per cell, new or made wider: a two-lane
+# street takes 2 days and one unit of material plus wages. A clinic serves 3,000 residents and lowers
 # death rates by up to 30% while the nation is not in a fiscal crisis.
 [public_works]
 workers = 12
-road_ticks_per_cell = 20
-road_material_per_cell = 1
-road_wage_per_cell_minor = 4000
+roads = { lane = { material_units = 1, wage_minor = 2000, ticks = 10 }, street = { material_units = 1, wage_minor = 4000, ticks = 20 }, avenue = { material_units = 3, wage_minor = 9000, ticks = 40 } }
+bridges = { lane = { material_units = 4, wage_minor = 8000, ticks = 40 }, street = { material_units = 6, wage_minor = 16000, ticks = 60 }, avenue = { material_units = 14, wage_minor = 34000, ticks = 110 } }
 clinic = { material_units = 60, wage_minor = 60000, duration_ticks = 1800, capacity = 3000, staff_minor = 80000, death_reduction_ppm = 300000 }
 
 # Firms build workplaces on the housing investment rule, paid from their own

@@ -128,6 +128,7 @@ mod tests {
         NationId,
         commands::{ActorId, RequestId},
         grid::{Cell, CellUse},
+        road::RoadKind,
         view::{BuiltState, LandRun},
     };
 
@@ -191,14 +192,20 @@ mod tests {
     #[test]
     fn land_rows_are_replaced_whole_and_cleared_rows_are_sent_empty() {
         let mut old = view(4, 90, &[]);
-        old.land = vec![row(2, 0, CellUse::Road), row(9, 5, CellUse::Residential)];
+        old.land = vec![
+            row(2, 0, CellUse::Road(RoadKind::Street)),
+            row(9, 5, CellUse::Residential),
+        ];
         let mut new = view(5, 90, &[]);
-        new.land = vec![row(2, 0, CellUse::Road), row(5, 1, CellUse::Road)];
+        new.land = vec![
+            row(2, 0, CellUse::Road(RoadKind::Street)),
+            row(5, 1, CellUse::Road(RoadKind::Street)),
+        ];
         let delta = Delta::between(&old, &new);
         assert_eq!(
             delta.land,
             [
-                row(5, 1, CellUse::Road),
+                row(5, 1, CellUse::Road(RoadKind::Street)),
                 LandRow {
                     z: 9,
                     runs: Vec::new()

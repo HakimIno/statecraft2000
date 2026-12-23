@@ -183,7 +183,7 @@ impl WorldView<'_> {
             .or_else(|| n.clinic_at(cell).map(|c| Structure::clinic(n.id, c)))
             .or_else(|| {
                 n.clinic_works()
-                    .filter(|&(_, c)| c == cell)
+                    .find(|&(_, c)| c == cell)
                     .map(|(p, c)| Structure::clinic_works(n.id, p, c))
             })
             .or_else(|| n.workplace_at(cell).map(|w| Structure::firm(n.id, w)))
@@ -205,7 +205,7 @@ impl WorldView<'_> {
 
     /// Nation order. Within a nation: opening structures, then completed
     /// buildings, each in local row-major order, then housing projects in
-    /// request order, then clinics in completion order and a clinic under
+    /// request order, then clinics in completion order and those under
     /// construction, then firms' workplaces in completion order and their
     /// projects in request order.
     /// Chunks may cross borders. Out-of-range indices yield an empty iterator.
@@ -236,7 +236,7 @@ impl WorldView<'_> {
                     )
                     .chain(
                         n.clinic_works()
-                            .filter(|&(_, c)| c.chunk_address().0 == chunk)
+                            .filter(move |&(_, c)| c.chunk_address().0 == chunk)
                             .map(move |(p, c)| Structure::clinic_works(n.id, p, c)),
                     )
                     .chain(

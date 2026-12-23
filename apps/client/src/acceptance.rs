@@ -79,12 +79,11 @@ fn first_playable_scenario_through_the_client() {
         assert_eq!(town.slots(), u64::from(nation.housing_slots));
         assert_eq!(town.jobs(), u64::from(nation.jobs));
     }
-    // Some buildings are several blocks from afar, all on one lot.
+    // Every lot has its own building or shares one with its neighbours.
     let drawn: BTreeSet<_> = map
-        .instances
+        .pickables
         .iter()
-        .filter(|i| matches!(i.key, VisualKey::Distant { .. }))
-        .filter_map(|i| scene::cell_at(i.center[0], i.center[2]))
+        .flat_map(|p| p.lots.iter().map(|l| l.0).chain([p.cell]))
         .map(Cell::coordinates)
         .collect();
     let towns: usize = start
@@ -101,7 +100,9 @@ fn first_playable_scenario_through_the_client() {
         .unwrap();
     let mut centre = crate::focus_point(workplace.cell);
     centre[1] += 3.0;
-    let street = Camera::new(centre, 60.0, 1600, 900);
+    // A tower hides it from the south-east, so look from the other side.
+    let mut street = Camera::new(centre, 60.0, 1600, 900);
+    street.orbit(std::f32::consts::PI, 0.0);
     let mut land = LandCache::default();
     let view = ViewParams::from_camera(&street);
     let local = scene::build(&start, &mut land, &view, None);
@@ -240,7 +241,11 @@ fn first_playable_scenario_through_the_client() {
     // Instanced placeholders, and the same scenario with no visual assets.
     let (boxes, _) = render::gpu_instances(review.scene(), &Palette::placeholder());
     let (bare, _) = render::gpu_instances(review.scene(), &Palette::empty());
-    assert_eq!(boxes.len(), review.scene().instances.len());
+    // People are no boxes. The crowd draws them.
+    let person = |i: &&scene::Instance| matches!(i.key, scene::VisualKey::Person { .. });
+    let instances = &review.scene().instances;
+    let people = instances.iter().filter(person).count();
+    assert_eq!(boxes.len() + people, instances.len());
     for (a, b) in boxes.iter().zip(&bare) {
         assert_eq!((a.center, a.half), (b.center, b.half));
         assert_eq!(b.color, FALLBACK);
@@ -291,7 +296,10 @@ fn every_mesh_in_view_is_drawn_once_and_the_whole_map_casts_no_shadows() {
             .instances
             .iter()
             .filter_map(|i| match i.key {
-                VisualKey::Building { model, piece, .. } => Some((model, piece)),
+                VisualKey::Building { model, piece, .. } => {
+                    Some(render::BuildingMesh::Design(model, piece))
+                }
+                VisualKey::Made { shape, .. } => Some(render::BuildingMesh::Made(shape)),
                 _ => None,
             })
             .collect();
@@ -312,8 +320,8 @@ fn every_mesh_in_view_is_drawn_once_and_the_whole_map_casts_no_shadows() {
             assert!(!met.contains(&(d.kind, d.level)), "{d:?} twice");
             met.push((d.kind, d.level));
             assert!(!d.range.is_empty() && d.range.end as usize <= street.boxes.len());
-            if let render::Kind::Model(model, piece) = d.kind {
-                assert!(meshes.contains(&(model, piece)), "{d:?}");
+            if let render::Kind::Model(mesh) = d.kind {
+                assert!(meshes.contains(&mesh), "{d:?}");
             }
         }
         assert!(!draws.is_empty(), "the eye and every square of the sun");

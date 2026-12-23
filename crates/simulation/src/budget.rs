@@ -3,11 +3,12 @@
 //! already exist, so the map's total never changes.
 use crate::{
     Nation, PermitFee, PermitRules, Simulation, economy::AdministrationPayment,
-    population::POPULATION_INTERVAL,
+    population::POPULATION_INTERVAL, roads::PerKind,
 };
 use game_core::{
     NationId, Tick,
     commands::{Fact, Rejection, RequestId, Sector, Tax},
+    road::RoadKind,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -28,7 +29,9 @@ pub struct BudgetRules {
     /// Share of the household balance spent at employers each month.
     pub consumption_ppm: u64,
     /// Monthly upkeep per road cell, paid to households as maintenance wages.
-    pub road_upkeep_minor: u64,
+    pub road_upkeep_minor: PerKind<u64>,
+    /// The same for a cell of a bridge. Only where bridges can be built.
+    pub bridge_upkeep_minor: Option<PerKind<u64>>,
     /// Yearly interest on debt.
     pub interest_ppm: u64,
     /// Debt ceiling: this base plus a multiple of the last 12 months of taxes.
@@ -254,7 +257,7 @@ impl BudgetRules {
     fn month(
         &self,
         n: &mut Nation,
-        road_cells: u32,
+        [roads, bridges]: [[u32; 3]; 2],
         opening_slots: u32,
         staff_due: u64,
         units_per_worker: u32,
@@ -327,7 +330,13 @@ impl BudgetRules {
         b.debt_minor += m.interest_due - m.interest_paid;
 
         // Unpaid upkeep is maintenance not done. No money moves for it.
-        m.upkeep_due = u64::from(road_cells).saturating_mul(self.road_upkeep_minor);
+        let bridge = self.bridge_upkeep_minor.unwrap_or(self.road_upkeep_minor);
+        m.upkeep_due = [(roads, self.road_upkeep_minor), (bridges, bridge)]
+            .iter()
+            .flat_map(|(cells, each)| {
+                RoadKind::ALL.map(|k| u64::from(cells[k as usize]).saturating_mul(each.of(k)))
+            })
+            .fold(0, u64::saturating_add);
         m.upkeep_paid = m.upkeep_due.min(n.treasury_minor);
         n.treasury_minor -= m.upkeep_paid;
         n.households_minor += m.upkeep_paid;

@@ -10,11 +10,15 @@ struct Shape {
     ends: vec4<f32>,
     more: vec4<f32>,
     look: vec4<f32>,
+    bed: vec4<f32>,
 };
 @group(0) @binding(2) var<storage, read> shapes: array<Shape>;
 @group(2) @binding(0) var albedo_ao: texture_2d_array<f32>;
 @group(2) @binding(1) var normal_rm: texture_2d_array<f32>;
 @group(2) @binding(2) var material_filter: sampler;
+// The clips on video walls, a layer for each.
+@group(2) @binding(3) var wide_clips: texture_2d_array<f32>;
+@group(2) @binding(4) var tall_clips: texture_2d_array<f32>;
 
 // The low half of `kind` tells what it is, and the high half how far it is
 // turned about the vertical. `half_size` is measured before the turn.
@@ -61,7 +65,6 @@ const PAVING: u32 = 11u;
 const LEAVES: u32 = 12u;
 const GRASS: u32 = 17u;
 const ASPHALT: u32 = 18u;
-const SPRIGS: u32 = 19u;
 const PAINTED: u32 = 20u;
 const PANEL: u32 = 21u;
 
@@ -90,59 +93,16 @@ fn turf_at(p: vec2<f32>) -> vec3<f32> {
     return t.rgb*2.*t.a;
 }
 
+// Boxes that climb along their length, and the roads on a cell and on a piece of
+// a bridge. Match `render.rs`.
+const SLOPING: u32 = 17u;
+// A video wall from afar. Matches `render.rs`.
+const SCREEN: u32 = 18u;
+const ROAD: u32 = 64u;
+const DECK: u32 = 65u;
+
 fn missing(c: vec4<f32>) -> bool {
     return all(c.rgb == vec3(0.8, 0., 0.8));
-}
-
-// Ground height with the same diagonal as the client's terrain module.
-fn ground_at(p: vec2<f32>) -> f32 {
-    let t = clamp(p / 16., vec2(0.), vec2(1000.));
-    let k = min(floor(t), vec2(999.));
-    let f = t - k;
-    let c = vec2<i32>(k);
-    let a = elevation(c);
-    let b = elevation(c + vec2(1,0));
-    let d = elevation(c + vec2(0,1));
-    let e = elevation(c + vec2(1,1));
-    if f.x + f.y <= 1. { return a + f.x*(b-a) + f.y*(d-a); }
-    return e + (1.-f.x)*(d-e) + (1.-f.y)*(b-e);
-}
-
-// The low byte of a walker's kind is 41. The next tell whether its stream begins
-// or ends here, and the high half which stream it is. In place of a box come the
-// ways from the start of a curve to its other two points, and metres along the
-// stream. The client places vehicles itself. Matches `render::walker`.
-struct Walk {
-    at: vec2<f32>,  // on the ground
-    way: vec2<f32>,
-    step: f32,      // metres walked
-    id: f32,        // stable index of the walker in its stream
-    size: f32,      // zero out of sight
-};
-
-// Walkers of a stream keep their distance. A cell knows how many metres of the
-// stream lie before it, so a walker leaves one cell as it enters the next.
-// Ambient only: no simulated trips.
-fn walk(v: ModelIn) -> Walk {
-    let stream = f32(v.kind >> 16u) + 16.;
-    let p = v.half_size.xz;
-    // Without a colour there is no curve to follow, but still someone there.
-    let bare = missing(v.color);
-    let b = select(v.color.xy, p*2., bare);
-    let length = select(v.color.z, max(distance(b, vec2(0.)), 1.), bare);
-    let x = g.forward.w*1.3 + hash(vec2(stream, 3.))*v.contact - v.half_size.y;
-    let id = floor(x / v.contact);
-    let into = x - id*v.contact;
-    let t = min(into/length, 1.);
-    // Matches `Hop::course`.
-    let way = normalize(p*(1. - t) + (b - p)*t);
-    let at = v.center.xz + 2.*t*(1. - t)*p + t*t*b;
-    let right = vec2(-way.y, way.x);
-    // Where a stream begins or ends its walkers grow and shrink out of sight.
-    let start = select(1., smoothstep(0., 6., into), (v.kind & 256u) != 0u);
-    let end = select(1., smoothstep(0., 6., length - into), (v.kind & 512u) != 0u);
-    let apart = 4.75 + 0.45*(hash(vec2(id, stream)) - 0.5);
-    return Walk(at + right*apart, way, x, id, select(0., start*end, into < length));
 }
 
 struct Placed {
@@ -159,6 +119,11 @@ fn solid_position(v: VertexIn) -> Placed {
         let t = select(v.position.z,v.position.x,kind>=10u);
         q.y += select(-0.8,0.8,(kind & 1u)==1u)*t;
     }
+    if kind == SLOPING {
+        // A part of a bridge climbs along its length.
+        q.y += v.contact*q.z;
+        if n.y != 0. { n = normalize(vec3(0., n.y, -v.contact*n.y)); }
+    }
     if kind == 16u {
         // A distant roof: the top closes to a ridge along the longer side.
         let across = v.half_size.x < v.half_size.z;
@@ -172,6 +137,43 @@ fn solid_position(v: VertexIn) -> Placed {
     return Placed(q, n);
 }
 
+// Video walls shine by themselves, bright enough for a sunny day.
+const SCREENLIGHT: f32 = 1.75;
+
+// Light that runs along a line of lamps, `run` metres from its start. Each
+// building has a colour of its own.
+fn running(run: f32, show: u32) -> vec3<f32> {
+    var tones = array(vec3(0.10,0.75,1.00), vec3(1.00,0.52,0.10), vec3(1.00,0.12,0.45),
+                      vec3(0.15,0.95,0.55), vec3(0.45,0.30,1.00));
+    let a = tones[show % 5u];
+    let b = tones[(show/5u + show + 1u) % 5u];
+    let wave = 0.5 + 0.5*sin(run*0.16 - g.forward.w*0.9);
+    let pulse = pow(0.5 + 0.5*sin(run*0.42 - g.forward.w*3.1), 6.);
+    return mix(a, b, wave)*(1. + 0.5*wave) + vec3(0.45)*pulse;
+}
+
+// What a video wall shows at a place on its clip, which starts at the top left.
+// `step_u` and `step_v` tell how the place moves from pixel to pixel.
+fn clip_at(uv: vec2<f32>, show: u32, tall: bool, step_u: vec2<f32>, step_v: vec2<f32>) -> vec3<f32> {
+    let size = select(vec2(256.,144.), vec2(144.,256.), tall);
+    // A wall may show a clip several times over, without a seam between them.
+    let at = clamp(fract(uv), 0.5/size, 1. - 0.5/size);
+    var c: vec3<f32>;
+    if tall {
+        c = textureSampleGrad(tall_clips, material_filter, at, show % textureNumLayers(tall_clips), step_u, step_v).rgb;
+    } else {
+        c = textureSampleGrad(wide_clips, material_filter, at, show % textureNumLayers(wide_clips), step_u, step_v).rgb;
+    }
+    // Up close the picture falls apart into its lamps.
+    let wide = max(length(step_u*size), length(step_v*size));
+    let close = 1. - smoothstep(0.16, 0.42, wide);
+    if close > 0. {
+        let lamp = 1. - smoothstep(0.24, 0.52, length(fract(uv*size) - 0.5));
+        c *= mix(1., 0.22 + 1.35*lamp, close);
+    }
+    return c*SCREENLIGHT;
+}
+
 @vertex
 fn vs_caster(v: VertexIn) -> @builtin(position) vec4<f32> {
     return sun_clip(v.center + turned(solid_position(v).pos, angle(v.kind)));
@@ -183,6 +185,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
     let by = angle(v.kind);
     var out = vertex(v, v.center + turned(placed.pos, by), turned(placed.normal, by), placed.pos);
     if out.kind == 5u || out.kind == 6u || out.kind == 16u { out.contact = hash(v.center.xz); }
+    if out.kind == SLOPING { out.contact = 0.; }
     return out;
 }
 
@@ -195,6 +198,19 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     let y = i.local.y + i.size.y;
     var occlusion = mix(1., clamp(0.60 + y*0.13,0.60,1.),select(i.contact,1.,shell));
     var c = i.color.rgb;
+    if i.kind == SCREEN {
+        // The block faces along its axes. Only its walls shine.
+        let side = turned(n, -i.turn);
+        if abs(side.y) > 0.5 { return vec4(air(vec3(0.02),i.world), 1.); }
+        let along = abs(side.x) > 0.5;
+        let half = select(i.size.x, i.size.z, along);
+        let u = select(i.local.x*sign(side.z), -i.local.z*sign(side.x), along);
+        let uv = vec2(u/half, -i.local.y/i.size.y)*0.5 + 0.5;
+        // Seen from afar its slant hardly matters.
+        let pixel = scale_at(i.world)*0.5;
+        return vec4(air(clip_at(uv, u32(i.color.r + 0.5), i.size.y > half, vec2(pixel/half, 0.),
+                                vec2(0., pixel/i.size.y)), i.world), 1.);
+    }
     if i.kind == 16u { occlusion = 1.; }
     if shell {
         let seed = i.contact;
@@ -237,13 +253,13 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
 // colour, how open it is to the sky, a texture layer and a surface class.
 // Instances hold the centre of the bounds, their turn in the high half of
 // `kind`, the floors below in `contact`, and the colours of walls, roof and
-// accents as 24-bit numbers in `color`.
+// accents as 24-bit numbers in `color`, with the number of a clip.
 struct ModelIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec4<f32>,
     @location(7) shade: vec4<f32>, // gamma-encoded rgb, openness
     @location(8) uv: vec2<f32>,
-    @location(9) finish: vec4<u32>, // layer, class: 0 plain, 1 wall, 2 roof, 3 accent, 4 glass
+    @location(9) finish: vec4<u32>, // layer, class: 0 plain, 1 wall, 2 roof, 3 accent, 4 glass, 5 screen, 6 facade, 7 lamp; a facade's skin and 40ths of a metre in its texture
     @location(2) center: vec3<f32>,
     @location(3) contact: f32,
     @location(4) half_size: vec3<f32>,
@@ -256,46 +272,120 @@ struct ModelOut {
     @location(0) normal: vec3<f32>,
     @location(1) @interpolate(flat) tint: vec4<f32>, // what the builder paints it
     @location(2) world: vec3<f32>,
-    @location(3) shade: vec4<f32>, // linear rgb, or a glass pane's room and size
+    @location(3) shade: vec4<f32>, // linear rgb, or a glass pane's room and size, or what a screen shows
     @location(4) @interpolate(flat) seed: f32,
     @location(5) height: f32,
     @location(6) uv: vec2<f32>,
-    @location(7) @interpolate(flat) finish: vec2<u32>,
+    @location(7) @interpolate(flat) finish: vec4<u32>,
+    @location(8) @interpolate(flat) pane: vec3<f32>, // the tone of a facade's glass
 };
+
+// One of the three colours that a builder paints a model in.
+fn painted(c: f32) -> vec3<f32> {
+    let bits = u32(c);
+    let bytes = vec3(f32(bits >> 16u), f32((bits >> 8u) & 255u), f32(bits & 255u));
+    return pow(bytes/255., vec3(2.2));
+}
+
+// Flags, banners and washing. Corners tell how far they are from the pole and
+// below the top, in metres, and `finish.z` how the sheet is held. Matches
+// `models.rs`.
+const CLOTH: u32 = 8u;
+const FLAG: u32 = 0u;
+const BANNER: u32 = 1u;
+// Where the wind blows, the way that trees sway.
+const WIND: vec3<f32> = vec3(0.93, 0., 0.37);
+
+// A place on a sheet from the corner `start` that it hangs from. `out` is where
+// its front faces.
+fn sheet(hold: u32, u: f32, down: f32, start: vec3<f32>, out: vec3<f32>) -> vec3<f32> {
+    let t = g.ground.w;
+    let up = vec3(0., 1., 0.);
+    // Gusts cross the town. No two sheets move alike.
+    let place = dot(start.xz, vec2(0.021, 0.034));
+    let gust = 0.5 + 0.28*sin(t*0.43 - place) + 0.22*sin(t*1.07 - place*2.3 + 1.7);
+    let own = dot(start.xz, vec2(2.1, 3.7));
+    if hold == FLAG {
+        // It turns with the wind. Waves run from the pole to the free end, which
+        // hangs lower when the wind drops.
+        let turn = 0.20*sin(t*0.37 - place) + 0.09*sin(t*1.3 + own);
+        let along = vec3(WIND.x*cos(turn) - WIND.z*sin(turn), 0., WIND.x*sin(turn) + WIND.z*cos(turn));
+        let a = 5.0*u + 1.5*down - 8.6*t + own;
+        let b = 8.9*u - 2.3*down - 12.7*t + own*1.7;
+        let wave = mix(0.085, 0.13, gust)*(1. - exp(-2.2*u))*(sin(a) + 0.32*sin(b));
+        let limp = mix(0.20, 0.07, gust);
+        return start + along*u*0.9 + cross(along, up)*wave - up*(down + limp*u*u);
+    }
+    let right = cross(up, out);
+    let push = dot(WIND, out)*gust;
+    var free = down/(down + 0.35);
+    var wave = 0.;
+    if hold == BANNER {
+        free = down/(down + 0.5)*u/(u + 0.25);
+        wave = 0.13*(sin(3.1*down + 2.4*u - 4.3*t + own) + 0.35*sin(5.6*down - 3.1*u - 6.9*t + own*1.7)) + 0.22*push;
+    } else {
+        // Washing keeps the folds that it dries in.
+        wave = 0.05*sin(3.3*down + 2.0*u - 3.1*t + own) + 0.035*sin(11.*u + own*3.) + 0.16*push;
+    }
+    wave *= free*mix(0.55, 1., gust);
+    // What swings out also rises.
+    return start + right*u + out*wave - up*(down - 0.5*wave*wave/max(down, 0.3));
+}
+
+// A corner of a model where it stands. Only cloth moves.
+fn blown(v: ModelIn) -> Placed {
+    let by = angle(v.kind);
+    let at = v.center + turned(v.position, by);
+    let n = turned(v.normal.xyz, by);
+    if v.finish.y != CLOTH { return Placed(at, n); }
+    let out = normalize(n);
+    let u = v.uv.x;
+    let down = v.uv.y;
+    let start = at - cross(vec3(0., 1., 0.), out)*u + vec3(0., down, 0.);
+    let pos = sheet(v.finish.z, u, down, start, out);
+    let over = sheet(v.finish.z, u + 0.02, down, start, out) - pos;
+    let below = sheet(v.finish.z, u, down + 0.02, start, out) - pos;
+    return Placed(pos, normalize(cross(below, over)));
+}
 
 @vertex
 fn vs_model_caster(v: ModelIn) -> @builtin(position) vec4<f32> {
-    return sun_clip(v.center + turned(v.position, angle(v.kind)));
+    return sun_clip(blown(v).pos);
 }
 
 @vertex
 fn vs_model(v: ModelIn) -> ModelOut {
-    let by = angle(v.kind);
-    let world = v.center + turned(v.position, by);
-    let glass = v.finish.y == 4u;
-    let shade = select(pow(v.shade.rgb, vec3(2.2)), v.shade.rgb, glass);
+    let stands = blown(v);
+    let world = stands.pos;
+    // Glass and screens hold numbers in place of a colour.
+    let shade = select(pow(v.shade.rgb, vec3(2.2)), v.shade.rgb, v.finish.y == 4u || v.finish.y == 5u);
     var tint = vec4(1.);
+    var pane = vec3(1.);
     if missing(v.color) {
         tint = v.color;
     } else if v.finish.y >= 1u && v.finish.y <= 3u {
-        let c = u32(v.color[v.finish.y - 1u]);
-        let bytes = vec3(f32(c >> 16u), f32((c >> 8u) & 255u), f32(c & 255u));
-        tint = vec4(pow(bytes/255., vec3(2.2)), 1.);
+        tint = vec4(painted(v.color[v.finish.y - 1u]), 1.);
+    } else if v.finish.y == 5u {
+        tint.a = v.color.w;
+    } else if v.finish.y == FACADE {
+        // The wall or the second colour. The tone of the glass takes the place
+        // of a roof's.
+        tint = vec4(painted(v.color[select(0u, 2u, v.finish.z >= 16u)]), 1.);
+        pane = painted(v.color[1]);
     }
     // Two floors of the same make have other rooms behind their windows.
     let seed = fract(hash(v.center.xz) + v.contact*0.618);
     let height = v.contact*3. + v.position.y + v.half_size.y;
-    return ModelOut(g.view_proj * vec4(world, 1.), turned(v.normal.xyz, by), tint, world,
-                    vec4(shade, v.shade.a), seed, height, v.uv, v.finish.xy);
+    return ModelOut(g.view_proj * vec4(world, 1.), stands.normal, tint, world,
+                    vec4(shade, v.shade.a), seed, height, v.uv, v.finish, pane);
 }
 
 // The room behind a pane, found by following the view ray into a box as wide
 // as the window. Curtains and blinds hang just behind the glass.
-fn room(i: ModelOut, n: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
-    let pick = fract(f32(u32(i.shade.r*255. + 0.5) >> 4u)/16. + i.seed*31.);
+// `at` is the place on it in metres from its lower left corner.
+fn room(pick: f32, size: vec2<f32>, at: vec2<f32>, n: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
     let other = fract(pick*57.31);
-    let size = i.shade.gb*16.;
-    let at = vec2(i.uv.x, 1.-i.uv.y)*size;
+    let share = at/size;
     let right = normalize(cross(vec3(0.,1.,0.), n));
     let ray = vec3(-dot(view,right), -view.y, max(dot(view,n),0.02));
     let low = vec3(-0.6, -0.9, 0.);
@@ -322,9 +412,9 @@ fn room(i: ModelOut, n: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
     let cloth = mix(vec3(0.66,0.61,0.52), vec3(0.42,0.47,0.50), other)*0.50;
     if size.x < 3.4 {
         let side = select(0., 0.13+0.16*other, pick < 0.42);
-        if min(i.uv.x, 1.-i.uv.x) < side { c = cloth*(0.82+0.18*sin(at.x*42.)); }
+        if min(share.x, 1.-share.x) < side { c = cloth*(0.82+0.18*sin(at.x*42.)); }
     }
-    if pick > 0.60 && pick < 0.88 && i.uv.y < 0.12+0.55*other {
+    if pick > 0.60 && pick < 0.88 && 1.-share.y < 0.12+0.55*other {
         c = cloth*(0.86+0.14*step(0.35,fract(at.y*9.)));
     }
     return c;
@@ -335,7 +425,11 @@ fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
     var inside = vec3(0.03,0.045,0.05);
     // From afar rooms and panes run together into one calm dark sheet.
     let far = smoothstep(0.05, 0.22, scale_at(i.world));
-    if abs(n.y) < 0.7 && far < 1. { inside = mix(room(i, n, view)*0.55, inside, far); }
+    if abs(n.y) < 0.7 && far < 1. {
+        let pick = fract(f32(u32(i.shade.r*255. + 0.5) >> 4u)/16. + i.seed*31.);
+        let size = i.shade.gb*16.;
+        inside = mix(room(pick, size, vec2(i.uv.x, 1.-i.uv.y)*size, n, view)*0.55, inside, far);
+    }
     // Panes never hang quite true and are never quite the same glass, so each
     // one has its own tone. A building keeps to one family, green or blue.
     let code = u32(i.shade.r*255. + 0.5);
@@ -351,6 +445,150 @@ fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
     let glare = SUNLIGHT*g.sun.w*vis*3.*pow(max(dot(ray,g.sun.xyz),0.),420.);
     return inside*(1.-fresnel)*mix(vec3(1.),coat,0.4) + env*(fresnel+0.24) + glare;
 }
+
+// Facades of buildings made by the client. A plain wall holds bays and storeys,
+// each with an opening, its reveal, a frame and panes. `SKINS` comes from
+// `buildings/skin.rs`. Places on the wall are in metres.
+const FACADE: u32 = 6u;
+const LAMP: u32 = 7u;
+const SIGNS: u32 = 12u;
+const SHOPS: u32 = 7u;
+
+// How much of a pixel as wide as `w` lies between two lines that come back
+// every `step` metres. Where a pixel spans whole steps it is their mean share.
+fn between(x: f32, low: f32, high: f32, w: f32, step: f32) -> f32 {
+    let near = clamp((min(x + w*0.5, high) - max(x - w*0.5, low))/w, 0., 1.);
+    return mix(near, (high - low)/step, smoothstep(0.35, 1.1, w/step));
+}
+
+fn within(p: vec2<f32>, low: vec2<f32>, high: vec2<f32>, w: vec2<f32>, step: vec2<f32>) -> f32 {
+    return between(p.x, low.x, high.x, w.x, step.x)*between(p.y, low.y, high.y, w.y, step.y);
+}
+
+// What stands across the street in the glass of a tower: a dark, uneven line of
+// roofs with light windows, and the sky above. The view looks down on the city,
+// where a true mirror would show little but the street, so the ray is lifted.
+fn city_glass(ray: vec3<f32>, height: f32, seed: f32) -> vec3<f32> {
+    let turn = atan2(ray.x, ray.z);
+    let up = ray.y*0.5 + 0.46 + height*0.0045;
+    let tall = 0.22 + 0.30*noise(vec2(turn*3.1, seed*17.)) + 0.12*step(0.62, noise(vec2(turn*7.3, seed*5.)));
+    let dir = normalize(vec3(ray.x, clamp(up, 0.06, 0.95), ray.z));
+    var heaven = mix(clear_sky(dir), vec3(0.42,0.52,0.62), 0.35);
+    let puffs = clouds(dir);
+    heaven = mix(heaven, puffs.rgb*0.72, puffs.w*puffs.w*0.55);
+    let block = vec3(0.15,0.17,0.19)*(0.75 + 0.6*noise(vec2(turn*13., up*9.)));
+    return mix(block, heaven, smoothstep(tall - 0.05, tall + 0.05, up));
+}
+
+// Blocks that read as writing from a street away.
+fn writing(p: vec2<f32>, seed: f32) -> f32 {
+    let cell = floor(p*vec2(5., 5.));
+    let word = step(0.25, hash(floor(p) + seed*7.));
+    let edge = min(fract(p.x), 1. - fract(p.x));
+    return step(0.42, hash(cell + floor(seed*91.)))*step(0.14, edge)*word;
+}
+
+fn sign_colour(pick: f32) -> vec3<f32> {
+    var tones = array(vec3(0.62,0.04,0.03), vec3(0.03,0.11,0.32), vec3(0.80,0.78,0.72), vec3(0.02,0.20,0.13),
+                      vec3(0.85,0.42,0.04), vec3(0.05,0.05,0.06), vec3(0.80,0.78,0.72), vec3(0.35,0.03,0.10));
+    return tones[u32(pick*7.99)];
+}
+
+struct Wall {
+    albedo: vec3<f32>,
+    openness: f32,  // what the reveal leaves of sky and sun
+    glass: f32,     // share of the pixel that is glass
+    behind: vec3<f32>, // light that comes from the glass
+};
+
+fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) -> Wall {
+    let which = i.finish.z & 15u;
+    let s = SKINS[which];
+    let step = vec2(s.bay, s.storey);
+    let cell = floor(i.uv/step);
+    let at = i.uv - cell*step;
+    // A curtain wall is glass before its floors too.
+    let low = vec2(s.pier, select(s.sill, 0., s.glassy > 0.5));
+    let high = step - vec2(s.pier, s.head);
+    let view = eye_direction(i.world);
+    let right = normalize(cross(vec3(0.,1.,0.), n) + vec3(1e-5,0.,0.));
+    let facing = max(dot(view, n), 0.08);
+    // Through the opening the eye meets the glass farther along.
+    let slip = clamp(-vec2(dot(view,right), view.y)/facing*s.deep, -step*0.45, step*0.45);
+    let seen = at + slip;
+    let opening = within(at, low, high, w, step);
+    // Seen from far away the reveal is a share of the opening as well.
+    let hidden = 1. - clamp(abs(slip)/(high - low), vec2(0.), vec2(0.9));
+    let clear = mix(within(seen, low, high, w, vec2(1e4)), hidden.x*hidden.y,
+                    smoothstep(0.35, 1.1, max(w.x/step.x, w.y/step.y)));
+    // The sun gets past the reveal onto part of the glass only.
+    let toward = dot(g.sun.xyz, n);
+    var lit = 0.;
+    if toward > 0.02 {
+        let sunward = clamp(vec2(dot(g.sun.xyz,right), g.sun.y)/toward*s.deep, -step, step);
+        lit = vis*mix(within(seen + sunward, low, high, w, vec2(1e4)), 0.5, smoothstep(0.35, 1.1, w.y/step.y));
+    }
+
+    let part = (high - low)/vec2(s.panes, s.rows);
+    let inner = clamp(seen - low, vec2(0.), high - low - 1e-3);
+    let pane = floor(inner/part);
+    let spot = inner - pane*part;
+    let rim = vec2(s.bar*0.5);
+    let bare = within(spot, rim, part - rim, w, part);
+
+    let id = cell*vec2(s.panes, s.rows) + pane;
+    let far = smoothstep(0.10, 0.45, max(w.x, w.y));
+    let tone = mix(hash(id + i.seed*53.), 0.5, far*0.75);
+    let pick = hash(cell*1.37 + i.seed*31.);
+
+    // Every pane leans a little its own way, less where panes merge.
+    let lean = (vec2(hash(id + 3.7), hash(id + 9.1)) - 0.5)*0.035*(1. - 0.8*far);
+    let true_n = normalize(n + right*lean.x + vec3(0., lean.y, 0.));
+    let ray = reflect(-view, true_n);
+    let edge = pow(1. - clamp(dot(n, view), 0., 1.), 5.);
+    let mirror = select(0.20, 0.42, s.glassy > 0.5);
+    let fresnel = mirror + (1. - mirror)*edge;
+    let coat = i.pane*(0.86 + 0.28*tone);
+    let around = city_glass(ray, i.height, i.seed)*mix(0.45, 1., open_sky);
+
+    var inside = vec3(0.022,0.028,0.032);
+    if far < 1. && which != SIGNS {
+        let size = vec2(high.x - low.x, high.y - low.y);
+        let deep = room(pick, size, inner, n, view);
+        inside = mix(deep*(0.30 + 0.30*lit), inside*(0.7 + 0.6*tone), max(far, s.glassy*0.65));
+    }
+    // Back-painted glass covers the floors of a curtain wall.
+    let floors = s.glassy*(1. - between(at.y, s.sill, s.storey, w.y, s.storey));
+    inside = mix(inside, i.pane*0.16, floors*0.9);
+    inside += s.glow*vec3(1.05,0.80,0.52)*(0.45 + 0.75*hash(cell + 17.3 + i.seed*3.));
+
+    let glare = SUNLIGHT*g.sun.w*lit*1.6*pow(max(dot(ray,g.sun.xyz),0.),500.);
+    var out: Wall;
+    out.behind = inside*(1. - fresnel) + around*coat*(fresnel*1.35 + 0.05) + glare;
+    out.glass = opening*clear*bare;
+    // Frames take a darker tone of the wall.
+    let frame = opening*clear*(1. - bare);
+    let reveal = opening*(1. - clear);
+    let metal = mix(vec3(0.035), i.shade.rgb*i.tint.rgb, select(0.25, 0.55, s.glassy > 0.5));
+    out.albedo = mix(mix(wall, wall*0.8, reveal), metal, frame/max(1. - out.glass, 1e-3)*step2(1. - out.glass));
+    out.openness = mix(1., 0.42, clamp(reveal + frame*0.6, 0., 1.));
+    // Shops carry boards above their windows, each in its own colours.
+    if which == SHOPS || which == SIGNS {
+        let top = vec4(0.25, select(high.y + 0.18, 0.10, which == SIGNS), step.x - 0.25, step.y - 0.18);
+        let board = within(at, top.xy, top.zw, w, step)*step2(hash(cell + i.seed*77.) - select(0.16, 0., which == SIGNS));
+        let who = hash(cell*2.3 + i.seed*19.);
+        let back = sign_colour(who);
+        let ink = select(vec3(0.95,0.93,0.86), vec3(0.09,0.05,0.04), dot(back, vec3(0.33)) > 0.45);
+        let p = (at - top.xy)/max(top.w - top.y, 0.1);
+        let text = select(writing(p*vec2(1.25,1.) - vec2(0.3,0.), who), writing(p.yx*vec2(3.,1.), who), which == SIGNS);
+        let mark = mix(text*step2(p.y - 0.18)*step2(0.84 - p.y), 0.35, smoothstep(0.06, 0.3, w.x));
+        out.behind = mix(out.behind, mix(back, ink, mark)*(ambient(n)*0.6 + sunshine(n, vis)*0.7 + 0.45), board);
+        out.glass = max(out.glass, board);
+    }
+    return out;
+}
+
+fn step2(x: f32) -> f32 { return select(0., 1., x > 0.); }
 
 // A normal from a texture, without stored tangents. Screen derivatives give
 // the directions in which the texture's two axes grow.
@@ -369,6 +607,54 @@ fn bumped(n: vec3<f32>, world: vec3<f32>, uv: vec2<f32>, xy: vec2<f32>) -> vec3<
     return normalize((t*xy.x - s*xy.y)*scale + n*sqrt(max(0.05,1.-dot(xy,xy))));
 }
 
+// Light on a sheet of cloth, and the sun that shines through it.
+fn woven(i: ModelOut, facing: vec3<f32>) -> vec3<f32> {
+    var c = i.shade.rgb;
+    let soft = max(scale_at(i.world), 0.002);
+    // Small creases fan out from the corner that carries the sheet.
+    let fan = atan2(i.uv.y + 0.15, i.uv.x + 0.15);
+    let far = length(i.uv);
+    let crease = noise(vec2(fan*9., far*1.6 + i.seed*31.)) - 0.5;
+    let puck = noise(i.uv*vec2(5., 7.) + i.seed*57.) - 0.5;
+    let close = 1. - smoothstep(0.01, 0.06, soft);
+    var fold = crease*0.55 + puck*0.25;
+    if i.finish.z != FLAG && i.finish.z != BANNER {
+        // Washing falls in upright folds, deeper toward its foot.
+        let lie = i.uv.x + dot(c, vec3(3.1, 5.3, 7.7)) + i.seed;
+        let deep = min(0.35 + i.uv.y, 1.)*close;
+        fold += (0.75*sin(lie*27.) + 0.45*sin(lie*47. + 1.3))*deep;
+        // Worn cotton is never as bright as fresh paint.
+        c *= 0.80 - 0.12*deep*(sin(lie*27. + 1.) + 0.6*sin(lie*47. + 2.3));
+    }
+    let n = normalize(facing + cross(vec3(0., 1., 0.), facing)*fold*close);
+    if i.finish.z == FLAG {
+        // The town's own sign: three towers in a ring, on a flag of 1.6 by 1.06 m.
+        let p = vec2(i.uv.x - 0.82, 0.53 - i.uv.y);
+        let ring = abs(length(p) - 0.27) - 0.022;
+        let q = abs(vec3(p.x + 0.115, p.x, p.x - 0.115)) - 0.040;
+        let foot = -0.13 - p.y;
+        let tower = max(q, max(vec3(foot), p.y - vec3(0.03, 0.16, 0.09)));
+        let sign = min(ring, min(tower.x, min(tower.y, tower.z)));
+        let ink = select(vec3(0.80, 0.78, 0.70), vec3(0.85, 0.52, 0.06), c.r > 3.*max(c.g, c.b));
+        c = mix(ink, c, smoothstep(-0.5*soft, 0.5*soft, sign));
+        // A strip of canvas holds the rope.
+        c = mix(vec3(0.72, 0.70, 0.64), c, smoothstep(0.05 - soft, 0.05 + soft, i.uv.x));
+        // The hem is folded over, so less light passes.
+        let edge = min(1.6 - i.uv.x, min(i.uv.y, 1.06 - i.uv.y));
+        c *= mix(1., 0.80 + 0.20*smoothstep(0.022, 0.022 + soft, edge), close);
+    }
+    // Threads, while a pixel is finer than they are.
+    let thread = 1. - smoothstep(0.0008, 0.0022, scale_at(i.world));
+    c *= 1. + 0.13*thread*sin(i.uv.x*900.)*sin(i.uv.y*900.);
+    let sun = dot(n, g.sun.xyz);
+    // The side in the sun decides whether something else shades it.
+    let vis = visibility(i.world, select(-n, n, sun > 0.));
+    open_sky *= i.shade.a;
+    let through = SUNLIGHT*g.sun.w*vis*max(-sun, 0.);
+    let glow = c*mix(c, vec3(1.), 0.45);
+    return c*(ambient(n) + sunshine(n, vis)) + glow*(through*0.5 + ambient(-n)*0.12);
+}
+
 @fragment
 fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     look_around(i.clip);
@@ -381,13 +667,30 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
     var shift = select(vec2(0.), vec2(0.5,rows), coursed);
     // One panel of painted render is as wide as the picture.
     if layer == PAINTED { shift = vec2(0., 0.5); }
-    let uv = i.uv + shift*floor(i.seed*23.);
+    // Facades measure in metres, not in repeats of a texture.
+    let made = i.finish.y == FACADE;
+    let place = select(i.uv, i.uv/(f32(i.finish.w)*0.025), made);
+    let uv = place + shift*floor(i.seed*23.);
     // Half a mip sharper than the default. Anisotropy and MSAA hold it still.
     let base = textureSampleBias(albedo_ao,material_filter,uv,layer,-0.5);
     let detail = textureSampleBias(normal_rm,material_filter,uv,layer,-0.5);
     let geometric = normalize(i.normal)*select(-1.,1.,front);
-    let relief = bumped(geometric,i.world,i.uv,detail.rg*2.-1.);
+    let relief = bumped(geometric,i.world,place,detail.rg*2.-1.);
+    let step_u = dpdx(i.uv);
+    let step_v = dpdy(i.uv);
     if missing(i.tint) { return i.tint; }
+    if i.finish.y == 5u {
+        let show = u32(i.tint.a + 0.5);
+        // Halves: a wide clip, a tall one, running light.
+        let what = u32(i.shade.r*2. + 0.5);
+        // The dark front still catches a little of the sky.
+        var c = ambient(geometric)*0.03;
+        if what == 2u { c += running(1. - i.uv.y, show); }
+        else { c += clip_at(i.uv, show, what == 1u, step_u, step_v); }
+        return vec4(air(c,i.world),1.);
+    }
+    if i.finish.y == LAMP { return vec4(air(i.shade.rgb*2.6,i.world),1.); }
+    if i.finish.y == CLOTH { return vec4(air(woven(i,geometric),i.world),1.); }
     let vis = visibility(i.world,geometric);
     let open = i.shade.a*mix(0.72,1.,smoothstep(0.,1.8,i.height));
     if i.finish.y == 4u {
@@ -410,13 +713,23 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
     let view = eye_direction(i.world);
     // What the model itself shades counts against the sky, not against the sun.
     open_sky *= open;
-    let hollow = base.a;
+    var hollow = base.a;
+    var front_glass = 0.;
+    var behind = vec3(0.);
+    if made {
+        let width = vec2(length(vec2(step_u.x, step_v.x)), length(vec2(step_u.y, step_v.y)));
+        let own = facade(i, geometric, c, vis, max(width, vec2(1e-3)));
+        c = own.albedo;
+        hollow *= own.openness;
+        front_glass = own.glass;
+        behind = own.behind*mix(0.7, 1., open);
+    }
     let facing = max(dot(relief,view),0.);
     let mirror = mix(mirrored(reflect(-view,relief),i.height,rough,i.seed), ambient(relief), rough);
     let shine = SUNLIGHT*g.sun.w*vis*min(glint(relief,view,rough,0.04),6.)
         + mirror*sheen(0.04,rough,facing)*open_sky*hollow;
     let lit = c*(ambient(relief)*hollow + sunshine(relief,vis)*mix(1.,hollow,0.45));
-    return vec4(air(lit + shine,i.world),1.);
+    return vec4(air(mix(lit + shine, behind, front_glass),i.world),1.);
 }
 
 // Vehicles. Corners carry a colour, how open they are to the sky and a class:
@@ -509,83 +822,90 @@ fn fs_vehicle(i: VehicleOut, @builtin(front_facing) front: bool) -> @location(0)
     return vec4(air(c, i.world), 1.);
 }
 
-// Trees. A corner's finish tells bark, the dark heart of a crown and twigs, which
-// are cut out of a picture. Openness lies in the alpha of `shade`.
-const TWIG: u32 = 2u;
+// Plants. A corner tells the layer of its picture and its part: bark, the plain
+// shape of a crown, leaves that are cut out of the picture, or a pot. Bark and
+// pots carry a colour. Leaves carry how bright they are, and how warm in `b`,
+// and take the colours of leaf and flower from each plant. A picture says how
+// much of each is where. Matches `plants.rs`.
+const BARK: u32 = 0u;
+const LEAF: u32 = 2u;
+const POT: u32 = 3u;
+// Stamens and twigs, which every plant has alike.
+const STALK: vec3<f32> = vec3(0.45, 0.30, 0.12);
 
-struct TreeOut {
+struct PlantOut {
     @builtin(position) @invariant clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
-    @location(1) color: vec3<f32>,
+    @location(1) shade: vec4<f32>,
     @location(2) world: vec3<f32>,
     @location(3) uv: vec2<f32>,
-    @location(4) open: f32,
-    @location(5) @interpolate(flat) part: u32,
+    @location(4) @interpolate(flat) leaf: vec3<f32>,
+    @location(5) @interpolate(flat) petal: vec3<f32>,
+    @location(6) @interpolate(flat) finish: vec2<u32>, // layer and part
 };
 
-fn leaf_color(seed: f32, at: vec2<f32>) -> vec3<f32> {
-    // Most are green, in families that share a grove. Some groves blossom or turn.
-    let grove = noise(at*0.012);
-    let deep = mix(vec3(0.030,0.084,0.031), vec3(0.062,0.136,0.038), grove);
-    let fresh = mix(vec3(0.072,0.150,0.036), vec3(0.132,0.190,0.047), grove);
-    let green = mix(deep, fresh, fract(seed*7.31));
-    let kind = noise(at*0.021 + 40.);
-    if kind > 0.80 && seed > 0.35 { return vec3(0.62,0.34,0.37)*(0.85 + 0.25*fract(seed*5.)); }
-    if kind < 0.16 && seed > 0.45 { return mix(vec3(0.40,0.25,0.035), vec3(0.34,0.13,0.03), fract(seed*3.)); }
-    return green;
-}
-
-fn tree_vertex(v: ModelIn) -> TreeOut {
-    let seed = hash(v.center.xz);
-    let spin = seed * 6.28318;
-    let rot = mat2x2<f32>(cos(spin),sin(spin),-sin(spin),cos(spin));
+fn plant_vertex(v: ModelIn) -> PlantOut {
+    let turn = angle(v.kind);
     let p = v.position;
-    // A light breeze bends the crown, never the foot of the trunk, and stirs
-    // the twigs.
-    let sway = sin(g.ground.w * 1.1 + seed * 6.2832) * 0.035 * max(p.y + 0.3, 0.) * v.half_size.y;
-    let stir = select(0., 0.035*sin(g.ground.w*2.7 + p.x*9. + p.z*13. + seed*40.), v.finish.x == TWIG);
-    let xz = v.center.xz + rot * (p.xz * v.half_size.xz) + vec2(sway + stir, sway * 0.4);
-    let n = rot * v.normal.xz;
-    let world = vec3(xz.x, v.center.y + p.y * v.half_size.y + stir, xz.y);
-    var color = v.color.rgb;
-    if !missing(v.color) {
-        color = select(leaf_color(seed, v.center.xz), vec3(0.12,0.080,0.050), v.finish.x == 0u);
-        if (v.kind & 0xffffu) == 12u && v.finish.x != 0u { color = vec3(0.105,0.185,0.045); }
+    let high = 2.*v.half_size.y;
+    let t = g.ground.w;
+    // Gusts run over the land and bend the crowns, never the foot of a trunk.
+    // Leaves stir on their own.
+    let gust = sin(t*1.1 - dot(v.center.xz, vec2(0.093, 0.037))) + 0.35*sin(t*2.3 - dot(v.center.xz, vec2(0.31, 0.17)));
+    let up = max(p.y, 0.);
+    var sway = 0.024*high*up*sqrt(up)*gust;
+    var stir = 0.;
+    if v.finish.y == LEAF {
+        stir = clamp(high*0.006, 0.004, 0.032)*sin(t*2.7 + p.x*9. + p.z*13. + v.center.x*3.);
     }
-    return TreeOut(g.view_proj * vec4(world, 1.), normalize(vec3(n.x, v.normal.y, n.y)), color, world,
-                   v.uv, v.shade.a, v.finish.x);
+    if v.finish.y == POT { sway = 0.; }
+    let own = turned(vec3(p.x*v.half_size.x, 0., p.z*v.half_size.z), turn);
+    let xz = v.center.xz + own.xz + WIND.xz*sway + stir;
+    let world = vec3(xz.x, v.center.y - v.half_size.y + p.y*high + stir, xz.y);
+    let n = turned(normalize(v.normal.xyz), turn);
+    var leaf = v.color.rgb;
+    var petal = v.color.rgb;
+    if !missing(v.color) {
+        leaf = painted(v.color.x);
+        petal = painted(v.color.y);
+    }
+    return PlantOut(g.view_proj * vec4(world, 1.), n, v.shade, world,
+                    v.uv, leaf, petal, v.finish.xy);
 }
 
 @vertex
-fn vs_tree(v: ModelIn) -> TreeOut { return tree_vertex(v); }
+fn vs_plant(v: ModelIn) -> PlantOut { return plant_vertex(v); }
 
 struct LeafShadow {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    @location(1) @interpolate(flat) part: u32,
+    @location(1) @interpolate(flat) finish: vec2<u32>,
 };
 
 @vertex
 fn vs_canopy(v: ModelIn) -> LeafShadow {
-    let tree = tree_vertex(v);
-    return LeafShadow(sun_clip(tree.world), tree.uv, tree.part);
+    let plant = plant_vertex(v);
+    return LeafShadow(sun_clip(plant.world), plant.uv, plant.finish);
 }
 
 @fragment
 fn fs_canopy(i: LeafShadow) {
-    let mask = textureSample(normal_rm, material_filter, i.uv, SPRIGS).a;
-    if i.part == TWIG && mask < 0.4 { discard; }
+    let mask = textureSample(normal_rm, material_filter, i.uv, i.finish.x).a;
+    if i.finish.y == LEAF && mask < 0.4 { discard; }
 }
 
 // How much of a pixel leaves cover, as the share of its samples. Small leaves
 // melt together in the coarse mips, so those count a little more.
 @fragment
-fn fs_cut_tree(i: TreeOut) -> @builtin(sample_mask) u32 {
-    let mask = textureSampleBias(normal_rm, material_filter, i.uv, SPRIGS, -0.5).a;
-    if i.part != TWIG { return 15u; }
+fn fs_cut_plant(i: PlantOut) -> @builtin(sample_mask) u32 {
+    let mask = textureSampleBias(normal_rm, material_filter, i.uv, i.finish.x, -0.5).a;
+    if i.finish.y != LEAF { return 15u; }
     let texels = length(fwidth(i.uv))*512.;
-    let full = mask*(1. + 0.16*max(log2(max(texels, 1.)), 0.));
-    let edge = clamp((full - 0.45)/max(fwidth(mask), 0.08) + 0.5, 0., 1.);
+    // One seen from its edge would be a bright line.
+    let flat = normalize(cross(dpdx(i.world), dpdy(i.world)));
+    let seen = smoothstep(0.05, 0.30, abs(dot(flat, eye_direction(i.world))));
+    let full = mask*(1. + 0.11*max(log2(max(texels, 1.)), 0.));
+    let edge = seen*clamp((full - 0.45)/max(fwidth(mask), 0.08) + 0.5, 0., 1.);
     let count = u32(edge*4. + hash(i.clip.xy)*0.999);
     let turn = (u32(i.clip.x) + 2u*u32(i.clip.y)) & 3u;
     let bits = (1u << min(count, 4u)) - 1u;
@@ -593,120 +913,174 @@ fn fs_cut_tree(i: TreeOut) -> @builtin(sample_mask) u32 {
 }
 
 @fragment
-fn fs_tree(i: TreeOut) -> @location(0) vec4<f32> {
+fn fs_plant(i: PlantOut) -> @location(0) vec4<f32> {
     look_around(i.clip);
-    let twig = textureSampleBias(albedo_ao, material_filter, i.uv, SPRIGS, -0.5);
-    if all(i.color == vec3(0.8, 0., 0.8)) { return vec4(i.color, 1.); }
+    let picture = textureSampleBias(albedo_ao, material_filter, i.uv, i.finish.x, -0.5).rgb;
+    if all(i.leaf == vec3(0.8, 0., 0.8)) { return vec4(i.leaf, 1.); }
     let n = normalize(i.normal);
     let vis = visibility(i.world, n);
-    var c = i.color;
-    if i.part == 0u {
-        c *= 0.7 + 0.6*noise(vec2(i.uv.x*24., i.world.y*3.));
-        return vec4(air(c*diffuse(n, vis)*i.open, i.world), 1.);
-    }
-    if i.part == TWIG { c *= twig.rgb*2.; }
-    else { c *= 0.75 + 0.5*noise((i.world.xz + i.world.y)*1.3); }
-    open_sky = mix(open_sky, 1., 0.35)*i.open;
-    // Leaves are thin: light wraps round the crown and shines through it.
     let view = eye_direction(i.world);
+    let shine = max(dot(n, normalize(g.sun.xyz + view)), 0.);
+    if i.finish.y == BARK || i.finish.y == POT {
+        var c = pow(i.shade.rgb, vec3(2.2));
+        var gloss = 0.;
+        if i.finish.y == BARK { c *= 0.62 + 0.76*noise(vec2(i.uv.x*24., i.world.y*3.)); }
+        else { gloss = 0.35*pow(shine, 60.); }
+        c = c*diffuse(n, vis)*i.shade.a + gloss*vis*SUNLIGHT;
+        return vec4(air(c, i.world), 1.);
+    }
+    let warm = i.shade.b - 0.5;
+    let leaf = i.leaf*(1. + warm*vec3(0.42, 0.05, -0.25));
+    let c = 4.*i.shade.r*(picture.r*leaf + picture.g*i.petal + picture.b*STALK);
+    open_sky = mix(open_sky, 1., 0.35)*i.shade.a;
+    // Leaves are thin: light wraps round the crown and shines through it.
     let face = dot(n, g.sun.xyz);
     let sun = SUNLIGHT*g.sun.w*vis;
     let through = max(0., 0.35 - 0.65*face)*(0.35 + 0.9*pow(max(dot(-view, g.sun.xyz), 0.), 3.));
-    let lit = c*(ambient(n) + sun*(max(face*0.78 + 0.22, 0.)*mix(0.55, 1., i.open)
+    let lit = c*(ambient(n) + sun*(max(face*0.78 + 0.22, 0.)*mix(0.55, 1., i.shade.a)
         + through*vec3(0.95,1.15,0.45)));
-    let wax = pow(max(dot(n, normalize(g.sun.xyz + view)), 0.), 18.)*0.05*i.open;
+    let wax = select(0., 0.022*pow(shine, 18.)*i.shade.a, i.finish.y == LEAF);
     return vec4(air(lit + sun*wax, i.world), 1.);
 }
 
-// People on the sidewalks. A corner's finish tells what it wears and the limb it
-// swings with: none, a leg or an arm.
-const SHIRTS = array<vec3<f32>, 8>(
-    vec3(0.70,0.68,0.62), vec3(0.05,0.10,0.21), vec3(0.42,0.075,0.055), vec3(0.13,0.18,0.09),
-    vec3(0.60,0.40,0.12), vec3(0.035,0.036,0.042), vec3(0.24,0.38,0.52), vec3(0.62,0.42,0.42));
-const TROUSERS = array<vec3<f32>, 4>(
-    vec3(0.030,0.045,0.085), vec3(0.028,0.028,0.032), vec3(0.26,0.21,0.14), vec3(0.11,0.115,0.12));
+// People, in the clothes of our own models. A corner tells its class: 0 with a
+// colour of its own, or 1 skin, 2 hair, 3 top and 4 bottom, which take the
+// colours of each person. It also tells its limb, and in 85ths how far down the
+// joints of it the corner hangs: up to 1 with the first, then the second, then
+// the last. The client finds the angles. Matches `GpuPerson` and `people.rs`.
+struct PersonIn {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec4<f32>,
+    @location(7) shade: vec4<f32>,    // gamma-encoded rgb, openness
+    @location(9) finish: vec4<u32>,   // class, limb, place along it
+    @location(2) place: vec4<f32>,    // xyz on the ground, w size
+    @location(3) look: vec4<f32>,     // xy forward, z twist, w height of the elbows
+    @location(4) legs: vec4<f32>,     // hip and knee, left and then right
+    @location(5) arms: vec4<f32>,     // shoulder and elbow
+    @location(6) ends: vec4<f32>,     // both feet, both arms to the side
+    @location(8) joints: vec4<f32>,   // heights of hip, knee, ankle and shoulder
+    @location(10) colors: vec4<f32>,  // 24-bit numbers
+};
 
 struct PersonOut {
     @builtin(position) @invariant clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) color: vec3<f32>,
     @location(2) world: vec3<f32>,
+    @location(3) open: f32,
+    @location(4) @interpolate(flat) surface: u32,
 };
 
-// Someone who stays at a place: 0 stands, 1 dances with everyone near and 2 is
-// a child who hops about.
-fn stay(center: vec2<f32>, pose: u32, turn: f32) -> Walk {
-    let way = vec2(sin(turn), cos(turn));
-    let right = vec2(-way.y, way.x);
-    let id = floor(center.x*7.) + floor(center.y*7.)*61.;
-    let own = hash(vec2(id, 5.));
-    let t = g.forward.w;
-    switch pose {
-        case 1u: { return Walk(center + right*0.28*sin(t*2.1), way, t*1.0, id, 1.); }
-        case 2u: {
-            let round = t*(0.9 + 0.5*own) + own*40.;
-            let ahead = vec2(-sin(round), cos(round));
-            return Walk(center + vec2(cos(round), sin(round))*0.7, ahead, t*2.6, id, 0.66);
-        }
-        default: { return Walk(center, way, 0., id, 1.); }
-    }
+struct Posed {
+    pos: vec3<f32>,
+    normal: vec3<f32>,
+};
+
+// Turn about a joint from side to side. What hangs below swings forward.
+fn bent(q: Posed, height: f32, by: f32) -> Posed {
+    let s = sin(by);
+    let c = cos(by);
+    let p = q.pos - vec3(0., height, 0.);
+    let n = q.normal;
+    return Posed(vec3(p.x, height + p.y*c + p.z*s, p.z*c - p.y*s),
+                 vec3(n.x, n.y*c + n.z*s, n.z*c - n.y*s));
 }
 
-fn person(v: ModelIn) -> PersonOut {
-    let stays = (v.kind & 255u) == 42u;
-    let pose = (v.kind >> 8u) & 3u;
-    var w: Walk;
-    if stays { w = stay(v.center.xz, pose, v.contact); } else { w = walk(v); }
-    let pick = hash(vec2(w.id, f32(v.kind >> 16u) + 16.));
-    let tall = 0.92 + 0.15*fract(pick*31.7);
-    var p = v.position;
-    var n = v.normal.xyz;
-    if v.finish.y > 0u {
-        // Opposite legs and arms swing together, once in two steps.
-        let turn = select(-1., 1., v.finish.y == 1u || v.finish.y == 3u);
-        let leg = v.finish.y < 3u;
-        var a = sin(w.step*4.3/tall + pick*6.)*turn*select(0.42, 0.50, leg);
-        // Dancers keep time and lift their arms, and one who stands sways.
-        if stays && pose == 1u { a = select(1.35 + 0.75*sin(w.step*4.2), 0.32*sin(w.step*4.2)*turn, leg); }
-        if stays && pose == 0u { a = select(0.10 + 0.06*sin(g.forward.w*0.9 + pick*9.), 0.05*turn, leg); }
-        let pivot = select(1.40, 0.90, leg);
-        let s = sin(a);
-        let c = cos(a);
-        p = vec3(p.x*c - (p.y - pivot)*s, pivot + p.x*s + (p.y - pivot)*c, p.z);
-        n = vec3(n.x*c - n.y*s, n.x*s + n.y*c, n.z);
-    }
-    p *= tall*w.size;
-    let right = vec2(-w.way.y, w.way.x);
-    let xz = w.at + w.way*p.x + right*p.z;
-    let base = select(ground_at(w.at) + 0.06, v.center.y, stays);
-    let world = select(vec3(xz.x, base + p.y, xz.y),
-                       vec3(v.center.x, -1e4, v.center.z), w.size < 0.05);
-    let flat = w.way*n.x + right*n.z;
-    var color = v.color.rgb;
-    if !missing(v.color) {
-        switch v.finish.x {
-            case 0u: { color = mix(vec3(0.50,0.31,0.21), vec3(0.66,0.45,0.33), fract(pick*13.1)); }
-            case 1u: { color = SHIRTS[u32(pick*7.99)]; }
-            case 2u: { color = TROUSERS[u32(fract(pick*5.7)*3.99)]; }
-            case 3u: { color = mix(vec3(0.03), vec3(0.55), step(0.6, fract(pick*9.3))); }
-            default: { color = mix(vec3(0.012,0.010,0.009), vec3(0.075,0.040,0.020), step(0.75, fract(pick*3.9))); }
+fn posed(v: PersonIn) -> Posed {
+    let limb = v.finish.y;
+    let along = f32(v.finish.z)/85.;
+    let share = clamp(vec3(along, along - 1., along - 2.), vec3(0.), vec3(1.));
+    var q = Posed(v.position, v.normal.xyz);
+    let height = v.position.y;
+    // The left side is +X.
+    let left = limb == 1u || limb == 3u;
+    if limb == 1u || limb == 2u {
+        let leg = select(v.legs.zw, v.legs.xy, left);
+        q = bent(q, v.joints.z, select(v.ends.y, v.ends.x, left)*share.z);
+        q = bent(q, v.joints.y, -leg.y*share.y);
+        q = bent(q, v.joints.x, leg.x*share.x);
+    } else if limb > 2u {
+        let arm = select(v.arms.zw, v.arms.xy, left);
+        q = bent(q, v.look.w, arm.y*share.y);
+        q = bent(q, v.joints.w, arm.x*share.x);
+        let lift = select(v.ends.w, v.ends.z, left)*share.x;
+        if lift != 0. {
+            // To the side, about the middle of the shoulder.
+            let side = select(-1., 1., left);
+            let pivot = vec2(side*0.115*v.joints.w, v.joints.w);
+            let s = sin(lift)*side;
+            let c = cos(lift);
+            let p = q.pos.xy - pivot;
+            q.pos = vec3(pivot + vec2(p.x*c - p.y*s, p.x*s + p.y*c), q.pos.z);
+            q.normal = vec3(q.normal.x*c - q.normal.y*s, q.normal.x*s + q.normal.y*c, q.normal.z);
         }
     }
-    return PersonOut(g.view_proj*vec4(world, 1.), vec3(flat.x, n.y, flat.y), color, world);
+    // The shoulders turn against the hips, and the head looks ahead.
+    let chest = smoothstep(v.joints.x, v.joints.w, height)
+        *(1. - smoothstep(v.joints.w + 0.02, v.joints.w + 0.12, height));
+    let by = v.look.z*select(chest, max(chest, share.x), limb > 2u);
+    let s = sin(by);
+    let c = cos(by);
+    q.pos = vec3(q.pos.x*c + q.pos.z*s, q.pos.y, q.pos.z*c - q.pos.x*s);
+    q.normal = vec3(q.normal.x*c + q.normal.z*s, q.normal.y, q.normal.z*c - q.normal.x*s);
+    // To the way they look.
+    let ahead = vec3(v.look.x, 0., v.look.y);
+    let aside = vec3(v.look.y, 0., -v.look.x);
+    return Posed(v.place.xyz + (aside*q.pos.x + vec3(0., q.pos.y, 0.) + ahead*q.pos.z)*v.place.w,
+                 aside*q.normal.x + vec3(0., q.normal.y, 0.) + ahead*q.normal.z);
 }
 
 @vertex
-fn vs_person(v: ModelIn) -> PersonOut { return person(v); }
+fn vs_person_caster(v: PersonIn) -> @builtin(position) vec4<f32> { return sun_clip(posed(v).pos); }
 
 @vertex
-fn vs_person_caster(v: ModelIn) -> @builtin(position) vec4<f32> { return sun_clip(person(v).world); }
+fn vs_person(v: PersonIn) -> PersonOut {
+    let q = posed(v);
+    var color = pow(v.shade.rgb, vec3(2.2));
+    let worn = v.finish.x;
+    let own = v.colors[max(worn, 1u) - 1u];
+    if worn > 0u {
+        let c = u32(max(own, 0.));
+        color *= pow(vec3(f32(c >> 16u), f32(c >> 8u & 255u), f32(c & 255u))/255., vec3(2.2));
+    }
+    // A palette without people draws them magenta.
+    let bare = v.colors.x < 0.;
+    return PersonOut(g.view_proj*vec4(q.pos, 1.), q.normal, select(color, vec3(0.8, 0., 0.8), bare),
+                     q.pos, v.shade.a, select(worn, 9u, bare));
+}
 
 @fragment
 fn fs_person(i: PersonOut) -> @location(0) vec4<f32> {
     look_around(i.clip);
-    if all(i.color == vec3(0.8, 0., 0.8)) { return vec4(i.color, 1.); }
+    if i.surface == 9u { return vec4(i.color, 1.); }
     let n = normalize(i.normal);
-    return vec4(air(i.color*light(n, i.world), i.world), 1.);
+    let vis = visibility(i.world, n);
+    let view = eye_direction(i.world);
+    let facing = clamp(dot(n, view), 0., 1.);
+    let sun = dot(n, g.sun.xyz);
+    open_sky *= i.open;
+    let light_ = SUNLIGHT*g.sun.w*vis;
+    var c = i.color*diffuse(n, vis)*mix(0.72, 1., i.open);
+    switch i.surface {
+        case 1u: {
+            // Light goes a little way into skin and comes out red.
+            let round = max((sun + 0.35)/1.35, 0.) - max(sun, 0.);
+            c += i.color*vec3(0.85, 0.32, 0.18)*light_*round;
+            c += light_*glint(n, view, 0.55, 0.028)*i.open;
+        }
+        case 2u: {
+            c += light_*glint(n, view, 0.42, 0.05)*i.open*0.8;
+        }
+        case 3u, 4u: {
+            // The nap of cloth catches light at its edge.
+            let nap = pow(1. - facing, 3.);
+            c += (i.color*0.5 + 0.02)*nap*ambient(n);
+        }
+        default: {
+            c += light_*glint(n, view, 0.5, 0.03)*i.open;
+        }
+    }
+    return vec4(air(c, i.world), 1.);
 }
 
 fn levels(cell: vec2<i32>) -> vec4<f32> {
@@ -726,6 +1100,13 @@ const WATER: u32 = 3u;
 @vertex
 fn vs_ground(v: VertexIn) -> VertexOut {
     let by = angle(v.kind);
+    if (v.kind & 0xffffu) == DECK {
+        let at = min(v.position.xz, vec2(1.))*2. - 1.;
+        let side = at*v.half_size.xz;
+        let local = vec3(side.x, v.contact*side.y, side.y);
+        let up = normalize(vec3(0., 1., -v.contact));
+        return vertex(v, v.center + turned(local, by), turned(up, by), local);
+    }
     let across = abs(vec2(cos(by), sin(by)));
     let reach = vec2(dot(v.half_size.xz, across), dot(v.half_size.zx, across));
     let lo = floor((v.center.xz - reach) / 16.);
@@ -821,6 +1202,7 @@ fn landscape(i: VertexOut) -> vec3<f32> {
 struct Track {
     tar: f32,      // metres from the edge of the tar, negative on it
     edge: f32,     // metres from the outer edge of the sidewalk or shoulder
+    half: f32,     // metres from the middle line to the edge of the tar
     over: u32,     // the class of road whose tar is nearest
     beside: u32,   // the class whose border is nearest
     aside: f32,    // metres from the nearest middle line, positive to its right
@@ -834,19 +1216,49 @@ struct Track {
 
 const LEG: f32 = 0.;
 const CORNER: f32 = 1.;
+// A class of road is what is beside it, eight times its width and more on a
+// bridge. Matches `Class::number`.
 const COUNTRY: u32 = 1u;
 const WORKS: u32 = 2u;
-// Metres from the edge of the tar to the edge of the road, by class. Matches
-// `Class::border`.
-const BORDERS = array<f32, 3>(1.7, 0.75, 0.75);
+const WIDENING: u32 = 3u;
+const PLAN: u32 = 4u;
+const BRIDGE: u32 = 32u;
+const LANE: u32 = 0u;
+const AVENUE: u32 = 2u;
 
-fn track(p: vec2<f32>, first: u32, count: u32) -> Track {
-    var k = Track(1e3, 1e3, 0u, 0u, 1e3, 0., 1e3, 0., false, false, false);
+fn setting(class_: u32) -> u32 { return class_ & 7u; }
+fn width(class_: u32) -> u32 { return (class_ >> 3u) & 3u; }
+
+// Metres from a leg to a point.
+fn away(p: vec2<f32>, s: Shape) -> f32 {
+    let leg = s.ends.zw - s.ends.xy;
+    let into = clamp(dot(p - s.ends.xy, leg)/max(dot(leg, leg), 1e-8), 0., 1.);
+    return distance(p, s.ends.xy + leg*into);
+}
+
+// Pieces of a bridge reach into each other. Each point belongs to the nearest,
+// and on a tie to the first.
+fn others(p: vec2<f32>, first: u32) -> bool {
+    let own = away(p, shapes[first + 1u]);
+    return away(p, shapes[first]) <= own + 1e-3 || away(p, shapes[first + 2u]) + 1e-3 < own;
+}
+
+// The shapes of a cell on the ground, or of a piece of a bridge.
+fn track(p: vec2<f32>, first: u32, count: u32, deck: bool) -> Track {
+    var k = Track(1e3, 1e3, 3.9, 0u, 0u, 1e3, 0., 1e3, 0., false, false, false);
     var closest = 1e3;
+    var bridge = 1e3;
     for (var i = first; i < first + count; i++) {
         let s = shapes[i];
+        if !deck && u32(s.look.y) >= BRIDGE {
+            // Beyond its end the road on land goes on round the bend.
+            let leg = s.ends.zw - s.ends.xy;
+            let into = dot(p - s.ends.xy, leg);
+            if into > 0. && into < dot(leg, leg) { bridge = min(bridge, away(p, s)); }
+            continue;
+        }
         var tar = 0.;
-        var along = 0.;
+        var border = s.bed.z;
         if s.look.x == CORNER {
             // Only between the feet of the kerb. Matches `Shape::edge`.
             let v = p - s.ends.xy;
@@ -861,10 +1273,13 @@ fn track(p: vec2<f32>, first: u32, count: u32) -> Track {
             let into = clamp(dot(p - s.ends.xy, way), 0., long);
             let off = p - s.ends.xy - way*into;
             let d = length(off);
-            tar = d - s.more.w;
+            let half = mix(s.bed.x, s.bed.y, into/long);
+            border = mix(s.bed.z, s.bed.w, into/long);
+            tar = d - half;
             if s.look.x == LEG {
                 if d < closest {
                     closest = d;
+                    k.half = half;
                     k.aside = select(d, -d, dot(off, vec2(-way.y, way.x)) < 0.);
                     k.along = s.more.x + into;
                     k.out = s.more.y + s.more.z*into;
@@ -877,10 +1292,12 @@ fn track(p: vec2<f32>, first: u32, count: u32) -> Track {
             }
         }
         let class_ = u32(s.look.y);
-        let edge = tar - BORDERS[class_];
+        let edge = tar - border;
         if tar < k.tar { k.tar = tar; k.over = class_; }
         if edge < k.edge { k.edge = edge; k.beside = class_; }
     }
+    // The ground has no road where the bridge begins.
+    if bridge + 1e-3 < closest { k.edge = 1e3; }
     return k;
 }
 
@@ -891,10 +1308,11 @@ fn band(x: f32, half: f32, blur: f32) -> f32 {
 // Lines and crossings on the tar: how white it is.
 fn paint_on(k: Track, scale: f32) -> f32 {
     let far = 1. - smoothstep(0.15, 0.7, scale);
-    if far <= 0. || k.over == WORKS || k.round || k.tar > -0.15 { return 0.; }
+    let place = setting(k.over);
+    if far <= 0. || place == WORKS || k.round || k.tar > -0.15 { return 0.; }
     let blur = max(scale, 0.04);
     let away = abs(k.aside);
-    let zebra = k.crossing && k.over != COUNTRY;
+    let zebra = k.crossing && place != COUNTRY && place < PLAN;
     var white = 0.;
     if zebra {
         // Bars along the road, between the ways of people on both sidewalks.
@@ -909,42 +1327,83 @@ fn paint_on(k: Track, scale: f32) -> f32 {
         // Whole where a junction is near, and broken elsewhere.
         let dash = band(abs(fract(k.along/5.333) - 0.5), 0.225, blur/5.333);
         let whole = select(dash, 1., zebra && k.out < 16.);
-        white = max(white, band(away, 0.07, blur)*whole);
-        if k.over == COUNTRY { white = max(white, band(away - 3.45, 0.06, blur)*0.85); }
+        // Two lines part the ways of an avenue, each with two lanes. A narrow
+        // lane has none. Where the width changes they fade into each other.
+        let wide = smoothstep(4.6, 5.9, k.half);
+        white = max(white, band(away, 0.07, blur)*whole*(1. - wide)*smoothstep(3.0, 3.7, k.half));
+        white = max(white, band(away - 0.17, 0.06, blur)*wide);
+        white = max(white, band(away - 0.5*k.half, 0.07, blur)*whole*wide);
+        if place == COUNTRY && width(k.over) != LANE {
+            white = max(white, band(k.tar + 0.45, 0.06, blur)*0.85);
+        }
     }
     return white*0.85*far;
+}
+
+// How far from the middle of the lane that is driven here, across the road.
+fn off_lane(k: Track) -> f32 {
+    let away = abs(k.aside);
+    let wide = smoothstep(4.6, 5.9, k.half);
+    let two = abs(abs(away - 0.5*k.half) - 0.25*k.half);
+    return mix(abs(away - 0.5*k.half), two, wide);
+}
+
+// A road that is only planned: its width and lanes in clear colours.
+fn planned(k: Track, scale: f32, blur: f32) -> vec4<f32> {
+    let colours = array<vec3<f32>, 3>(
+        vec3(0.10,0.62,0.24), vec3(0.85,0.42,0.045), vec3(0.72,0.045,0.035));
+    var c = colours[min(setting(k.over) - PLAN, 2u)];
+    let inside = 1. - smoothstep(-blur, blur, k.edge);
+    // A bright rim, which stays in sight from afar.
+    let rim = band(k.edge + max(0.3, scale*1.2), max(0.3, scale*1.2), blur);
+    let bed = 1. - smoothstep(-blur, blur, k.tar);
+    c = mix(c, vec3(0.9), 0.75*paint_on(k, scale));
+    return vec4(mix(c, c*1.35 + 0.08, rim), inside*max(mix(0.45, 0.66, bed), 0.95*rim));
 }
 
 fn road(i: VertexOut) -> vec4<f32> {
     let pos = i.world.xz;
     let scale = scale_at(i.world);
     // The patch of the cell. Colours blend between corners, so round.
-    let k = track(pos, u32(i.color.x + 0.5), u32(i.color.y + 0.5));
+    let deck = i.kind == DECK;
+    let first = u32(i.color.x + 0.5);
+    if deck && others(pos, first) { return vec4(0.); }
+    let k = track(pos, first + u32(deck), select(u32(i.color.y + 0.5), 1u, deck), deck);
     let blur = max(scale*0.8, 0.06);
     let alpha = 1. - smoothstep(-blur, blur, k.edge);
     if alpha <= 0. { return vec4(0.); }
+    if setting(k.beside) >= PLAN {
+        let c = planned(k, scale, blur);
+        return vec4(air(c.rgb, i.world), c.a);
+    }
     let normal = normalize(i.normal);
     let near = 1. - smoothstep(0.08, 0.35, scale);
-    let country = k.beside != 0u;
+    let beside = setting(k.beside);
+    // A bridge is all concrete, also while it is built.
+    let country = beside != 0u && !deck;
     var concrete = vec3(0.445,0.436,0.410);
     var tar = vec3(0.135,0.139,0.143)*(0.88+0.24*noise(pos*0.21));
     // From afar both average out to their plain colours.
     let rough = scale < 0.5;
     if rough && k.tar > -blur && !country { concrete *= laid(pos, PAVING, 2.4); }
     if rough && k.tar < blur { tar *= laid(pos, ASPHALT, 5.); }
-    let lane = abs(k.aside);
-    if k.over == WORKS {
-        tar = vec3(0.30,0.205,0.115)*(0.75+0.5*noise(pos*0.9))*(0.88+0.22*noise(pos*3.));
+    // Wheels run on both sides of the middle of a lane.
+    let wheels = abs(off_lane(k) - 0.8);
+    if setting(k.over) == WORKS {
+        let soil = select(vec3(0.30,0.205,0.115), vec3(0.33,0.32,0.30), deck);
+        tar = soil*(0.75+0.5*noise(pos*0.9))*(0.88+0.22*noise(pos*3.));
         // Ruts where the lorries went.
-        tar *= 1. - 0.18*near*(1. - smoothstep(0.15,0.5,abs(abs(lane-1.95)-0.8)));
+        tar *= 1. - 0.18*near*(1. - smoothstep(0.15,0.5,wheels));
     } else {
         // Wheels polish two paler tracks into each lane.
         let open = smoothstep(-1., 3., k.out)*select(1., 0., k.round);
-        tar *= 1. + 0.10*open*(1.-smoothstep(0.2,0.75,abs(abs(lane-1.95)-0.8)));
+        tar *= 1. + 0.10*open*(1.-smoothstep(0.2,0.75,wheels));
         tar = mix(tar, vec3(0.74,0.72,0.64), paint_on(k, scale));
     }
     var gravel = vec3(0.32,0.29,0.22);
-    if k.beside == WORKS { gravel = vec3(0.27,0.20,0.125); }
+    if beside == WORKS || beside == WIDENING {
+        gravel = vec3(0.27,0.20,0.125)*(0.8+0.4*noise(pos*0.9));
+    }
     if rough && country { gravel *= laid(pos, GRAVEL, 2.4); }
     let border = select(concrete, gravel, country);
     var c = mix(tar, border, smoothstep(-blur, blur, k.tar));
@@ -1000,7 +1459,7 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
         return vec4(air(sea(water, vis), i.world), 1.);
     }
     if ground { return lot(i); }
-    if i.kind == 64u { return road(i); }
+    if i.kind == ROAD || i.kind == DECK { return road(i); }
     if i.kind == 13u {
         let edge = abs(i.local.xz)-i.size.xz+1.5;
         let d = length(max(edge,vec2(0.)))+min(max(edge.x,edge.y),0.);

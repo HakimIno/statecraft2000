@@ -1,7 +1,9 @@
 //! What the shader needs to paint the roads: legs of middle lines, rounded
 //! corners and turning places, listed for every cell that one of them touches.
 use super::{
-    Class, Posts, V2, distance,
+    Bed, Bridge, Class, Posts, V2,
+    bridges::Leg,
+    distance,
     net::{CELL, Net, Strand, middle},
 };
 use bytemuck::{Pod, Zeroable};
@@ -14,12 +16,15 @@ const CORNERS: [f32; 5] = [5.0, 3.8, 2.6, 1.6, 0.9];
 const MOUTH: f32 = 17.0;
 /// Blurred edges reach a little beyond the road.
 const SOFT: f32 = 0.8;
-/// How much wider than the road a place to turn round is.
-const BULB: f32 = 2.1;
+/// Metres from the middle of a place to turn round to the edge of its tar.
+const BULB: f32 = 6.0;
 /// Metres between two junctions that leave room for crossings.
 const ROOM: f32 = 17.0;
 /// Far from any junction.
 const NOWHERE: f32 = 1000.0;
+
+/// The lowest number of a planned setting. See [`Class`].
+pub const FIRST_PLAN: u32 = 4;
 
 const LEG: f32 = 0.0;
 const CORNER: f32 = 1.0;
@@ -27,7 +32,11 @@ const TURNING: f32 = 2.0;
 
 /// Metres from where a road ends to the edge of its tar.
 pub fn bulb(class: Class) -> f32 {
-    class.tar() + if class == Class::Street { BULB } else { 0.0 }
+    if class.has_sidewalk() {
+        class.tar().max(BULB)
+    } else {
+        class.tar()
+    }
 }
 
 /// One shape of the road surface. Matches `Shape` in `boxes.wgsl`.
@@ -38,13 +47,16 @@ pub struct Shape {
     /// there to the foot on one road.
     pub ends: [f32; 4],
     /// A leg: metres along the road, metres from the crossing of the nearest
-    /// junction, how that changes along the leg, and half the tar. A corner:
-    /// the way to the foot on the other road, its radius and the metres inside
-    /// the kerb that it covers.
+    /// junction and how that changes along the leg. A corner: the way to the
+    /// foot on the other road, its radius and the metres inside the kerb that it
+    /// covers.
     pub more: [f32; 4],
     /// The kind of shape, the class of road, whether there is room for a
     /// crossing, and whether traffic keeps to the left.
     pub look: [f32; 4],
+    /// Half of the tar where a leg begins and where it ends, and the width of
+    /// what lies beside it at both.
+    pub bed: [f32; 4],
 }
 
 /// The part of the surface in one cell.
@@ -96,9 +108,26 @@ fn crosses(a: V2, b: V2, middle: V2, half: f32) -> bool {
     near <= far
 }
 
-/// Metres from the middle of a road to the edge of its tar and of all of it.
-fn widths(class: Class) -> [f32; 2] {
-    [class.tar(), class.tar() + class.border()]
+/// The width of a strand along its way, one for each leg. The road that goes on
+/// through a junction may be wider than the others that end there.
+fn beds(net: &Net, strand: &Strand) -> Vec<Bed> {
+    let mut classes: Vec<Class> = Vec::with_capacity(strand.line.len());
+    for leg in strand.line.windows(2) {
+        let node = &net.nodes[leg[1].node as usize];
+        let mut class = node.class;
+        for (end, arm) in strand.ends {
+            if !strand.ring && end == leg[1].node && node.degree() > 2 {
+                class.kind = class.kind.min(
+                    net.nodes[node.next[usize::from(arm)].expect("an arm") as usize]
+                        .class
+                        .kind,
+                );
+            }
+        }
+        classes.push(class);
+    }
+    let marks: Vec<f32> = strand.line.iter().map(|s| s.along).collect();
+    Bed::along(&classes, &marks)
 }
 
 /// One road out of a junction.
@@ -181,9 +210,11 @@ fn corner(a: &Arm, b: &Arm, hub: V2, open: f32) -> Option<Kerb> {
     })
 }
 
-/// Paint all roads. `left` tells where traffic keeps to the left.
-pub fn paint(net: &Net, left: impl Fn(Cell) -> bool, posts: &mut Posts) -> Surface {
+/// Paint all roads, and find those over water. `left` tells where traffic keeps
+/// to the left.
+pub fn paint(net: &Net, left: impl Fn(Cell) -> bool, posts: &mut Posts) -> (Surface, Vec<Bridge>) {
     let mut out = Surface::new();
+    let mut bridges = Vec::new();
     let mut sheet = Sheet { out: &mut out };
     // Metres from each end of a strand to the edge of its junction.
     let mut mouths = vec![[None::<f32>; 2]; net.strands.len()];
@@ -226,7 +257,8 @@ pub fn paint(net: &Net, left: impl Fn(Cell) -> bool, posts: &mut Posts) -> Surfa
             } else {
                 (ub, ua)
             };
-            let class = if a.class.border() > b.class.border() {
+            let rank = |c: Class| (c.is_plan(), c.border());
+            let class = if rank(a.class) > rank(b.class) {
                 a.class
             } else {
                 b.class
@@ -234,7 +266,8 @@ pub fn paint(net: &Net, left: impl Fn(Cell) -> bool, posts: &mut Posts) -> Surfa
             let shape = Shape {
                 ends: [c[0], c[1], ua[0], ua[1]],
                 more: [ub[0], ub[1], radius, a.class.tar().min(b.class.tar())],
-                look: [CORNER, f32::from(class as u8), 0.0, 0.0],
+                look: [CORNER, class.number(), 0.0, 0.0],
+                bed: [0.0, 0.0, class.border(), class.border()],
             };
             // The corner lies between its middle and both feet.
             let [fa, fb] = feet.map(|(f, _)| f);
@@ -258,9 +291,25 @@ pub fn paint(net: &Net, left: impl Fn(Cell) -> bool, posts: &mut Posts) -> Surfa
                 (end, -1.0)
             }
         };
-        for leg in strand.line.windows(2) {
+        let beds = beds(net, strand);
+        // The bridge that the road is on, and whether it began on a shore.
+        let mut over: Vec<Leg> = Vec::new();
+        let mut shore = false;
+        let mut land = |sheet: &mut Sheet, over: &mut Vec<Leg>, shores| {
+            if let Some(first) = over.first() {
+                let class = net.nodes[first.to.node as usize].class;
+                let bridge = Bridge::over(class, over, shores);
+                for shape in bridge.banks() {
+                    let [a, b, c, d] = shape.ends;
+                    sheet.lay([a, b], [c, d], bridge.half() + SOFT, shape);
+                }
+                bridges.push(bridge);
+                over.clear();
+            }
+        };
+        for (leg, bed) in strand.line.windows(2).zip(&beds) {
             let node = &net.nodes[leg[1].node as usize];
-            let [_, half] = widths(node.class);
+            let half = (bed.tar[0] + bed.border[0]).max(bed.tar[1] + bed.border[1]);
             let (_, slope) = gap((leg[0].along + leg[1].along) * 0.5);
             let start = if slope > 0.0 {
                 mouths[0].map_or(NOWHERE, |m| leg[0].along - m)
@@ -271,29 +320,42 @@ pub fn paint(net: &Net, left: impl Fn(Cell) -> bool, posts: &mut Posts) -> Surfa
             let (a, b) = (leg[0].at, leg[1].at);
             let shape = Shape {
                 ends: [a[0], a[1], b[0], b[1]],
-                more: [leg[0].along, start, slope, node.class.tar()],
+                more: [leg[0].along, start, slope, 0.0],
                 look: [
                     LEG,
-                    f32::from(node.class as u8),
+                    bed.class.number(),
                     f32::from(u8::from(room)),
                     f32::from(u8::from(left(node.cell))),
                 ],
+                bed: [bed.tar[0], bed.tar[1], bed.border[0], bed.border[1]],
             };
             sheet.lay(a, b, half + SOFT, shape);
+            if bed.class.bridge {
+                over.push(Leg {
+                    from: leg[0],
+                    to: leg[1],
+                    shape,
+                });
+            } else {
+                land(&mut sheet, &mut over, [shore, true]);
+                shore = true;
+            }
         }
-        posts.stand(net, strand, |along| gap(along).0);
+        land(&mut sheet, &mut over, [shore, false]);
+        posts.stand(net, strand, &beds, |along| gap(along).0);
     }
     for node in net.nodes.iter().filter(|n| n.degree() < 2) {
         let radius = bulb(node.class);
         let at = node.hub;
         let shape = Shape {
             ends: [at[0], at[1], at[0], at[1]],
-            more: [0.0, NOWHERE, 0.0, radius],
-            look: [TURNING, f32::from(node.class as u8), 0.0, 0.0],
+            more: [0.0, NOWHERE, 0.0, 0.0],
+            look: [TURNING, node.class.number(), 0.0, 0.0],
+            bed: [radius, radius, node.class.border(), node.class.border()],
         };
         sheet.lay(at, at, radius + node.class.border() + SOFT, shape);
     }
-    out
+    (out, bridges)
 }
 
 fn arm(net: &Net, strand: &Strand, index: usize, back: bool) -> Arm {
@@ -319,21 +381,69 @@ fn arm(net: &Net, strand: &Strand, index: usize, back: bool) -> Arm {
         .copied()
         .find(|&p| distance(p, hub) > 8.0)
         .unwrap_or(line[line.len() - 1]);
-    let first = net.nodes[node as usize].class;
+    let mut class = net.nodes[node as usize].class;
+    let arm = strand.ends[usize::from(back)].1;
+    let next = net.nodes[node as usize].next[usize::from(arm)].expect("an arm");
+    class.kind = class.kind.min(net.nodes[next as usize].class.kind);
     let shared = net.nodes[far as usize].degree() > 2;
+    let room = if shared { long * 0.5 } else { long };
+    // Corners stay on the shore.
+    let wet = |s: &&[super::net::Step]| net.nodes[s[1].node as usize].class.bridge;
+    let shore = if back {
+        let last = strand.line.windows(2).rev().find(wet);
+        last.map(|s| long - s[1].along)
+    } else {
+        strand.line.windows(2).find(wet).map(|s| s[0].along)
+    };
     Arm {
         strand: index,
         back,
-        class: first,
+        class,
         line,
         angle: (ahead[1] - hub[1]).atan2(ahead[0] - hub[0]),
-        room: if shared { long * 0.5 } else { long },
+        room: shore.map_or(room, |s| room.min(s)),
     }
 }
 
 impl Shape {
-    /// Metres from the edge of the tar at a point, negative on it, and the
-    /// width of what lies beside the tar. The shader finds the same.
+    /// The same road of a bridge, painted on the ground.
+    pub(super) fn ashore(&self, class: Class) -> Self {
+        let class = Class {
+            bridge: false,
+            ..class
+        };
+        let mut look = self.look;
+        look[1] = class.number();
+        Self { look, ..*self }
+    }
+
+    /// A part of a leg, from one share of its way to another.
+    pub(super) fn part(&self, [from, to]: [f32; 2]) -> Self {
+        let [a, b, c, d] = self.ends;
+        let long = distance([a, b], [c, d]);
+        let at = |t: f32| super::lerp([a, b], [c, d], t);
+        let ([a, b], [c, d]) = (at(from), at(to));
+        let [along, out, slope, rest] = self.more;
+        let past = long * from;
+        Self {
+            ends: [a, b, c, d],
+            more: [along + past, out + slope * past, slope, rest],
+            ..*self
+        }
+    }
+
+    /// It belongs to a road that is only planned.
+    pub fn is_plan(&self) -> bool {
+        self.look[1] as u32 % 8 >= FIRST_PLAN
+    }
+
+    /// The width of what lies beside the tar.
+    pub fn border(&self) -> f32 {
+        self.bed[2].max(self.bed[3])
+    }
+
+    /// Metres from the edge of the tar at a point, negative on it. The shader
+    /// finds the same.
     pub fn edge(&self, p: V2) -> f32 {
         let [a, b, c, d] = self.ends;
         if self.look[0] == CORNER {
@@ -347,6 +457,7 @@ impl Shape {
                 f32::INFINITY
             };
         }
-        distance(p, nearest(p, [a, b], [c, d]).0) - self.more[3]
+        let (at, t) = nearest(p, [a, b], [c, d]);
+        distance(p, at) - (self.bed[0] + (self.bed[1] - self.bed[0]) * t)
     }
 }

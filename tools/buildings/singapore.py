@@ -25,7 +25,7 @@ def shutters(m, f, u, v, w, h, paint, arch=0.0):
 
 def singapore_house(m):
     """A black-and-white bungalow: deep tiled eaves around cool verandas."""
-    m.box(0, 0, 0, 15.6, 15.2, 0.06, Finish("leaves", 0x6C9A40))
+    m.box(0, 0, 0, 15.6, 15.2, 0.06, Finish("grass", 0x6C9A40))
     m.yard(1.0, -5.6, 3.2, 4.0, Finish("gravel", 0xC9A98A), 0.09)
     x, y, w, d, base, one, two = 0, 1.2, 11.6, 9.4, 0.6, 3.9, 7.0
     m.box(x, y, 0, w, d, base, LIME)
@@ -204,7 +204,7 @@ def singapore_hall(m):
     m.cladding = "panel"
     y, base, floor, floors = 0.8, 5.0, 3.6, 7
     white, mesh = Finish("smooth", 0xEFEDE6), Finish("smooth", 0xC4613A)
-    m.box(0, 0, 0, 15.8, 15.6, 0.06, Finish("leaves", 0x6C9A40))
+    m.box(0, 0, 0, 15.8, 15.6, 0.06, Finish("grass", 0x6C9A40))
     m.yard(0, 0.2, 15.2, 13.6, Finish("paving", 0xC2BAAC), 0.1)
     plan = lambda out=0.0: rounded(0, y, 12.6 + 2 * out, 11.2 + 2 * out, 2.5 + out, 6)
     lobby = rounded(0, y, 10.4, 8.6, 1.6, 4)
@@ -225,7 +225,7 @@ def singapore_hall(m):
             m.core(0, y, 6.0, 5.0, v, v + tall, 0.8)
             for f in edges(rounded(0, y, 7.6, 6.6, 1.2, 3)):
                 m.glazing(f, -f.half, f.half, v + 0.15, v + tall - 0.3, 0, max(1, round(f.half * 2 / 1.4)), 1, INOX, 0.06, 0.06)
-            m.face([(a, b, v + 0.16) for a, b in plan(0.6)], Finish("leaves", 0x76A03F))
+            m.face([(a, b, v + 0.16) for a, b in plan(0.6)], Finish("grass", 0x76A03F))
             for a, b in ((-4.9, y - 4.2), (4.9, y - 4.2), (-4.9, y + 4.0), (4.9, y + 4.0)):
                 m.cylinder(a, b, v, v + tall, 0.26, white, 10)
             for n, (a, b) in enumerate(((-3.2, y - 4.8), (0.4, y - 4.9), (3.4, y - 4.7), (5.4, y - 1.4), (5.4, y + 1.8), (-5.4, y - 1.0), (-5.4, y + 2.0))):
@@ -242,8 +242,11 @@ def singapore_hall(m):
                 if m.random.random() < (0.9 if (i + k) % 3 else 0.55):
                     u = -f.half + 2 * f.half * (n + 0.5) / count
                     p = f.at(u, 0, 0.1)
-                    r = m.random.uniform(0.3, 0.46)
-                    m.blob(p.x, p.y, v + 0.22, r, vines[m.random.randrange(3)], m.random.uniform(0.8, 1.25), 1)
+                    r, tone, tall = m.random.uniform(0.3, 0.46), vines[m.random.randrange(3)], m.random.uniform(0.8, 1.25)
+                    if (n + i + k) % 3 == 0:
+                        m.trail(f, u, v + 0.3, 0.1, r * 1.3)
+                    else:
+                        m.blob(p.x, p.y, v + 0.22, r, tone, tall, 1)
         if not open_:
             # Vertical fins shade the glass.
             for f in edges(plan(0.5)):
@@ -253,7 +256,7 @@ def singapore_hall(m):
                         u = -f.half + 2 * f.half * n / count
                         m.bar(f, u - 0.035, u + 0.035, v + 0.15, v + tall - 0.3, -0.3, 0.05, mesh if (n // 3 + k) % 2 else white, back=True)
         v += tall
-    m.slab(plan(0.7), v - 0.3, v + 0.15, white, Finish("leaves", 0x76A03F), white)
+    m.slab(plan(0.7), v - 0.3, v + 0.15, white, Finish("grass", 0x76A03F), white)
     m.core(0, y, 6.6, 5.0, v, v + 3.0, 0.2)
     for f in edges(rect(0, y, 7.4, 5.8)):
         m.glazing(f, -f.half, f.half, v + 0.15, v + 2.9, 0, round(f.half * 2 / 1.2), 1, INOX, 0.06, 0.06)
@@ -272,7 +275,7 @@ def singapore_hall(m):
 
 def singapore_semi(m):
     """A pair of family houses under one ridge, each with a car porch."""
-    m.box(0, 0, 0, 15.6, 15.0, 0.06, Finish("leaves", 0x6C9A40))
+    m.box(0, 0, 0, 15.6, 15.0, 0.06, Finish("grass", 0x6C9A40))
     y, w, d, one, two = 2.2, 14.0, 8.4, 3.2, 6.3
     white, screen = Finish("plaster.wall", 0xFFFFFF), Finish("wood", 0x9A6238)
     m.core(0, y, w - 0.9, d - 0.9, 0, two)
@@ -324,7 +327,7 @@ def singapore_spire(m):
     y, base, floor, floors = 1.4, 4.4, 3.2, 12
     top = base + floors * floor
     white, vine = Finish("smooth", 0xF0EEE7), [Finish("leaves", c) for c in (0x5C7F33, 0x76A03F, 0x4A6E36)]
-    m.box(0, 0, 0, 15.8, 15.4, 0.06, Finish("leaves", 0x6C9A40))
+    m.box(0, 0, 0, 15.8, 15.4, 0.06, Finish("grass", 0x6C9A40))
     m.yard(0, 0.2, 15.4, 13.8, Finish("paving", 0xC2BAAC), 0.1)
     for x in (-5.2, 0.0, 5.2):
         m.core(x, y + 0.6, 2.9, 5.0, 0, top, 0.45)
@@ -344,7 +347,11 @@ def singapore_spire(m):
             for u in (-1.5, -0.75, 0.0, 0.75, 1.5):
                 if m.random.random() < 0.75:
                     p = rim.at(u, 0, 0)
-                    m.blob(p.x, p.y, v + 0.22, m.random.uniform(0.26, 0.38), vine[m.random.randrange(3)], m.random.uniform(0.8, 1.2), 1)
+                    r, tone, tall = m.random.uniform(0.26, 0.38), vine[m.random.randrange(3)], m.random.uniform(0.8, 1.2)
+                    if m.garden.random() < 0.5:
+                        m.trail(rim, u, v + 0.3, 0, r * 1.3)
+                    else:
+                        m.blob(p.x, p.y, v + 0.22, r, tone, tall, 1)
         m.slab(offset(body, 0.14), top - 0.3, top + 0.03, white, white)
         for a in (x - 1.7, x + 1.7):
             for b in (y - 5.6, y + 3.3):
@@ -378,7 +385,7 @@ def singapore_spire(m):
 def singapore_modern(m):
     """A new tropical bungalow: stacked flat roofs with deep eaves, timber
     screens, stone walls and a pool."""
-    m.box(0, 0, 0, 15.6, 15.2, 0.06, Finish("leaves", 0x6C9A40))
+    m.box(0, 0, 0, 15.6, 15.2, 0.06, Finish("grass", 0x6C9A40))
     white, stone, teak = Finish("plaster.wall"), Finish("rubble", 0x8E877C), Finish("wood", 0x9A6238)
     m.yard(4.4, -4.8, 5.4, 5.6, Finish("stone", 0xC9C2B4), 0.1)
     x, y, w, d, one = 0.4, 2.2, 13.4, 8.0, 3.4
@@ -452,7 +459,7 @@ def singapore_walkup(s):
 
     m = s.base()
     inside(m, base)
-    m.box(0, 0, 0, 15.8, 15.0, 0.06, Finish("leaves", 0x6C9A40))
+    m.box(0, 0, 0, 15.8, 15.0, 0.06, Finish("grass", 0x6C9A40))
     m.yard(0, -4.9, 15.6, 3.0, Finish("paving", 0xB8AFA0), 0.09)
     for f in edges(body):
         if f.half > 1.2:
@@ -535,7 +542,7 @@ def singapore_condo(s):
     inside = lambda m, high: m.core(0, y, w - 1.0, d - 1.0, 0, high, 0.5)
     m = s.base()
     inside(m, base)
-    m.box(0, 0, 0, 15.8, 15.2, 0.06, Finish("leaves", 0x6C9A40))
+    m.box(0, 0, 0, 15.8, 15.2, 0.06, Finish("grass", 0x6C9A40))
     m.yard(0, -0.4, 15.0, 6.6, Finish("stone", 0xC9C2B4), 0.1)
     for i, f in enumerate(edges(body)):
         if i == 0:
@@ -582,7 +589,10 @@ def singapore_condo(s):
                 m.bar(f, a, b, 0.0, 0.5, out - 0.42, out, white, back=True)
                 for t in range(4):
                     p = f.at(a + (b - a) * (t + 0.5) / 4, 0.62, out - 0.2)
-                    m.blob(p.x, p.y, p.z, 0.36, HEDGE if (t + k) % 2 else SHRUB, 0.85, 1)
+                    if t % 2:
+                        m.trail(f, a + (b - a) * (t + 0.5) / 4, 0.6, out - 0.05, 0.42)
+                    else:
+                        m.blob(p.x, p.y, p.z, 0.36, HEDGE if (t + k) % 2 else SHRUB, 0.85, 1)
                 m.bar(f, a, b, 1.02, 1.07, out - 0.06, out - 0.02, INOX, back=True)
                 if (q * 2 + k + i) % 3 == 0:
                     lattice(m, f, a + 0.05, a + half * 0.9, 0.05, floor - 0.25, teak, out - 0.5, 0.16, 2, 0.06)
@@ -619,7 +629,7 @@ def singapore_hdb(s):
     homes = [-5.55, -1.85, 1.85, 5.55]
     inside = lambda m, high: m.core(0, y + 0.2, w - 0.9, d - 1.2, 0, high, 0.35)
     m = s.base()
-    m.box(0, 0, 0, 15.8, 15.2, 0.06, Finish("leaves", 0x6C9A40))
+    m.box(0, 0, 0, 15.8, 15.2, 0.06, Finish("grass", 0x6C9A40))
     m.yard(0, 0.6, 15.6, 11.0, Finish("paving", 0xB5ADA0), 0.1)
     # The void deck is open: columns, tables and letter boxes.
     m.far.append(("wall", 0, y + 0.6, w - 3.0, d - 2.0, 0, base))
@@ -659,7 +669,7 @@ def singapore_hdb(s):
                     side = Frame(front.at(x, 0, 0.8), front.degrees + 90)
                     for c in range(2):
                         a = -0.45 + c * 0.52
-                        m.bar(side, a, a + 0.42, 0.2, 0.86, -0.012, 0.012, m.random.choice(CLOTHES), back=True)
+                        m.cloth(side, a, a + 0.42, 0.2, 0.86, m.random.choice(CLOTHES))
         for u in [homes[0] - 1.85] + [h + 1.85 for h in homes]:
             u = max(-w / 2 + 0.14, min(w / 2 - 0.14, u))
             m.bar(front, u - 0.14, u + 0.14, 0, floor, 0, 0.8, white, under=False)
@@ -706,7 +716,7 @@ def singapore_highrise(s):
 
     m = s.base()
     inside(m, base)
-    m.box(0, 0, 0, 15.8, 15.6, 0.06, Finish("leaves", 0x6C9A40))
+    m.box(0, 0, 0, 15.8, 15.6, 0.06, Finish("grass", 0x6C9A40))
     m.yard(0, -5.4, 6.0, 4.6, Finish("stone", 0xC9C2B4), 0.1)
     for f in edges(body):
         m.glazing(f, -f.half, f.half, 0.1, base - 0.4, 0, max(1, round(f.half * 2 / 1.4)), 2, BLACK, 0.08, 0.08)

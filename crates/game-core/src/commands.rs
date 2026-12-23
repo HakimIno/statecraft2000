@@ -1,5 +1,9 @@
 //! Local command and fact contracts. The host supplies the authenticated actor.
-use crate::{NationId, Tick, grid::Cell};
+use crate::{
+    NationId, Tick,
+    grid::Cell,
+    road::{RoadKind, RoadPath},
+};
 
 /// Tax rates a governor sets. Rates are yearly parts per million.
 #[derive(
@@ -22,10 +26,11 @@ pub enum Service {
 /// Public works a treasury pays for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Work {
-    /// Inclusive corners.
     Road {
-        min: Cell,
-        max: Cell,
+        path: RoadPath,
+        kind: RoadKind,
+        /// Cells that get a new or a wider road.
+        cells: u32,
     },
     Service {
         service: Service,
@@ -92,12 +97,18 @@ pub enum Command {
         cell: Cell,
         sector: Sector,
     },
-    /// Inclusive corners, `min` at or before `max` on both axes.
+    /// Lay a road along the path. Narrower roads on its way are made wider.
     BuildRoad {
         nation: NationId,
-        min: Cell,
-        max: Cell,
+        path: RoadPath,
+        kind: RoadKind,
     },
+    /// Take up the roads along the path. Its other cells do not matter.
+    RemoveRoad {
+        nation: NationId,
+        path: RoadPath,
+    },
+    /// Inclusive corners, `min` at or before `max` on both axes.
     SetZone {
         nation: NationId,
         min: Cell,
@@ -164,6 +175,17 @@ pub enum Rejection {
     TermEnded,
     /// The nation has not reached the milestone that unlocks this.
     Locked,
+    /// The public crew has as many orders as it takes.
+    QueueFull,
+    /// A building or another road would be left without a road to the town.
+    CutsOff,
+    /// A new road would run right beside another one, or join a bridge.
+    TooClose,
+    /// A bridge goes from shore to shore, and is built, widened and taken up as
+    /// a whole.
+    NoLanding,
+    /// The water is wider than a bridge can cross.
+    BridgeTooLong,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -229,8 +251,11 @@ pub enum Fact {
     },
     /// Follows the `AdministrationPaid` that covered it.
     RoadBuilt {
-        min: Cell,
-        max: Cell,
+        path: RoadPath,
+        cells: u32,
+    },
+    /// Follows the `AdministrationPaid` that covered it.
+    RoadRemoved {
         cells: u32,
     },
     ZoneChanged {

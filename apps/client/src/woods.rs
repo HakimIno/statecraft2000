@@ -1,8 +1,12 @@
 //! Cosmetic groves. No gameplay RNG, tree entities or occupancy changes.
 use crate::{
+    buildings::Placed,
+    flora::{self, Site},
     land::chunk_origin,
+    models::Country,
+    plants::{PLANTS, Plant},
     roads::{Plot, Roads},
-    scene::{Instance, Layer, VisualKey},
+    scene::Instance,
     terrain,
 };
 use game_core::grid::{CELL_METRES, CELLS_PER_CHUNK, CHUNK_SIDE, Cell, CellUse};
@@ -15,7 +19,7 @@ fn hash(x: u32, z: u32) -> u32 {
 }
 
 /// Smooth noise from 0 to 1 that changes over `step` cells.
-fn waves(x: u32, z: u32, step: u32) -> f32 {
+pub fn waves(x: u32, z: u32, step: u32) -> f32 {
     let (i, j) = (x / step, z / step);
     let ease = |n: u32| {
         let t = (n % step) as f32 / step as f32;
@@ -64,6 +68,8 @@ pub struct Ground<'a> {
     /// Built lots of other chunks that may reach into this one.
     pub beside: &'a [Cell],
     pub roads: &'a Roads,
+    /// Large buildings, which cover more than their lots.
+    pub sites: &'a [Placed],
 }
 
 /// `lots` tells for each cell of the chunk what already uses it. `all` draws
@@ -76,6 +82,7 @@ pub fn populate(
         lots,
         beside,
         roads,
+        sites,
     }: Ground<'_>,
     selected: Option<Cell>,
     out: &mut Vec<Instance>,
@@ -129,12 +136,13 @@ pub fn populate(
         } else {
             Cover::Meadow
         };
+        let country = Country::of(snapshot.map().land(cell).owner);
         if cover != Cover::Bank {
-            grow(out, [x, z], cover, seed, all);
+            grow(out, [x, z], (country, cover), seed, all);
             continue;
         }
-        // Beaches stay open but for a few palms in the warm south, and
-        // thicket elsewhere.
+        // Beaches stay open but for a few palms in the warm south. Elsewhere
+        // grass grows in the wind, with a willow or a pine here and there.
         if seed % 100 >= 34 {
             continue;
         }
@@ -144,31 +152,38 @@ pub fn populate(
             continue;
         }
         let warm = z > WARM;
-        let h =
-            if warm { 8.5 } else { 1.0 } + (seed >> 24) as f32 / if warm { 40.0 } else { 160.0 };
-        let r = if warm { (h * 0.38).min(4.0) } else { h * 0.95 };
-        out.push(Instance {
-            center: terrain::point(cx, cz),
-            half: [r, h, r],
-            turn: 0.0,
-            key: if warm {
-                VisualKey::Palm
-            } else {
-                VisualKey::Tree
-            },
-            layer: Layer::Opaque,
-        });
+        let grown = (seed >> 24) as f32 / 255.0;
+        let (plant, h) = if warm {
+            (Plant::Coconut, 7.5 + 4.0 * grown)
+        } else if seed % 100 < 7 && dry > 1.4 {
+            let own = [Plant::Willow, Plant::Pine][(waves(x + 80, z, 30) > 0.5) as usize];
+            (own, 5.5 + 3.0 * grown)
+        } else {
+            (Plant::SilverGrass, 1.2 + 0.8 * grown)
+        };
+        let r = flora::radius(plant, h);
+        out.push(flora::stand(plant, terrain::point(cx, cz), h, r, grown));
     }
-    thin(out, first, roads, &built);
+    thin(out, first, roads, &built, sites);
 }
 
 /// Take out what would grow on a road or on a built lot.
-fn thin(out: &mut Vec<Instance>, first: usize, roads: &Roads, built: &[Plot]) {
+fn thin(out: &mut Vec<Instance>, first: usize, roads: &Roads, built: &[Plot], sites: &[Placed]) {
+    // Few lots lie near a tree, so they are looked up from west to east.
+    let mut built = built.to_vec();
+    built.sort_unstable_by(|a, b| a.at[0].total_cmp(&b.at[0]));
     let mut at = first;
     while at < out.len() {
         let ([x, _, z], [r, ..]) = (out[at].center, out[at].half);
-        let on_lot = |p: &Plot| p.covers([x, z], 7.6 + 0.3 * r);
-        if roads.free(x, z, 0.5 * r) && !built.iter().any(on_lot) {
+        let half = 7.6 + 0.3 * r;
+        // The corner of a turned lot reaches farthest.
+        let reach = half * 1.5;
+        let start = built.partition_point(|p| p.at[0] < x - reach);
+        let mut near = built[start..].iter().take_while(|p| p.at[0] <= x + reach);
+        let on_lot = |p: &Plot| p.covers([x, z], half);
+        let on_site = |s: &Placed| s.ground.covers([x, z], 0.4 + 0.3 * r);
+        let open = !near.any(on_lot) && !sites.iter().any(on_site);
+        if open && roads.free(x, z, 0.5 * r) {
             at += 1;
         } else {
             out.swap_remove(at);
@@ -177,7 +192,13 @@ fn thin(out: &mut Vec<Instance>, first: usize, roads: &Roads, built: &[Plot]) {
 }
 
 /// The trees and bushes of one lot away from the water.
-fn grow(out: &mut Vec<Instance>, [x, z]: [u32; 2], cover: Cover, seed: u32, all: bool) {
+fn grow(
+    out: &mut Vec<Instance>,
+    [x, z]: [u32; 2],
+    (country, cover): (Country, Cover),
+    seed: u32,
+    all: bool,
+) {
     let chance = seed % 100;
     let (trees, bushes) = match cover {
         Cover::Forest => (3, u32::from(chance < 30)),
@@ -185,6 +206,12 @@ fn grow(out: &mut Vec<Instance>, [x, z]: [u32; 2], cover: Cover, seed: u32, all:
         Cover::Green => (u32::from(chance < 46) + u32::from(chance < 14), chance % 4),
         _ => (u32::from(chance < 3), u32::from(chance % 25 == 7)),
     };
+    let site = match cover {
+        Cover::Forest => Site::Forest,
+        Cover::Green => Site::Town,
+        _ => Site::Open,
+    };
+    let grove = waves(x + 500, z + 900, 17);
     let unit = CELL_METRES as f32;
     let mut stand = |k: u32, bush: bool| {
         let own = hash(x.wrapping_mul(31) + k, z.wrapping_mul(17) + 7 * k);
@@ -199,26 +226,27 @@ fn grow(out: &mut Vec<Instance>, [x, z]: [u32; 2], cover: Cover, seed: u32, all:
             (a as f32 + 0.5) * unit + way * middle + (part(n) - 0.5) * loose
         };
         let (cx, cz) = (at(x, out_by, c, 0), at(z, out_by, s, 8));
-        let (h, r) = if bush {
-            let r = 0.8 + 0.9 * part(16);
-            (r * 1.15, r)
+        let plant = if bush {
+            flora::shrub(country, site, own)
         } else {
-            let tall = match cover {
-                Cover::Forest => 7.0 + 5.5 * part(16),
-                Cover::Green => 4.6 + 3.0 * part(16),
-                _ => 6.0 + 5.0 * part(16),
-            };
-            (tall, (tall * (0.33 + 0.08 * part(4))).min(4.4))
+            flora::tree(country, site, grove, own)
+        };
+        // As a share of its full size.
+        let grown = match cover {
+            _ if bush => 0.9 + 0.6 * part(16),
+            Cover::Forest => 0.8 + 0.4 * part(16),
+            Cover::Green => 0.55 + 0.25 * part(16),
+            _ => 0.7 + 0.4 * part(16),
+        };
+        let h = PLANTS.shape(plant).height * grown;
+        // Slim ones of a forest stand in small groups.
+        let wide = match cover {
+            Cover::Forest if !bush => (0.28 * h).max(flora::radius(plant, h)).min(5.6),
+            _ => flora::radius(plant, h).min(5.0),
         };
         // One for all covers the ground of three.
-        let wide = if all || bush || trees < 2 { 1.0 } else { 1.7 };
-        out.push(Instance {
-            center: terrain::point(cx, cz),
-            half: [r * wide, h, r * wide],
-            turn: 0.0,
-            key: VisualKey::Tree,
-            layer: Layer::Opaque,
-        });
+        let r = wide * if all || bush || trees < 2 { 1.0 } else { 1.7 };
+        out.push(flora::stand(plant, terrain::point(cx, cz), h, r, grove));
     };
     for k in 0..if all { trees } else { trees.min(1) } {
         stand(k, false);

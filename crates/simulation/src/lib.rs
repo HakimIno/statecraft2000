@@ -21,6 +21,7 @@ mod policy;
 mod population;
 mod public_works;
 mod relief;
+mod roads;
 mod scenario;
 mod score;
 mod town;
@@ -41,8 +42,12 @@ pub use migration::MigrationRules;
 pub use milestones::{Goal, Milestone, Unlock, milestones_needed};
 pub use policy::{PendingFee, PermitFee, PermitRules};
 pub use population::{Carries, Demography, Employment, POPULATION_INTERVAL, Vital};
-pub use public_works::{Clinic, ClinicRules, PublicProject, PublicWorksRules, ServiceTerms};
+pub use public_works::{
+    Bill, Clinic, ClinicRules, LONGEST_QUEUE, PublicProject, PublicWorksRules, RoadTerms,
+    ServiceTerms,
+};
 pub use relief::{FOUR_SEAS, Ground, Relief};
+pub use roads::{LONGEST_BRIDGE, PerKind, RoadPlan, RoadStep};
 use scenario::Scenario;
 pub use scenario::{Material, Nation, Stock};
 pub use score::{ComponentResult, NationResult, TermReport, points};
@@ -84,8 +89,9 @@ pub struct Simulation {
     // Each home candidate's current rank, so a revalued lot can move.
     // Derived like the candidates.
     home_ranks: [std::collections::BTreeMap<(u32, u32), u64>; 4],
-    // Road cells per nation, for upkeep. Derived from land use.
-    road_cells: [u32; 4],
+    // Open road cells per nation and width, for upkeep. Derived from land use.
+    /// Finished road cells of each nation and width, on land and on bridges.
+    road_cells: [[[u32; 3]; 2]; 4],
 }
 
 impl Simulation {
@@ -117,7 +123,7 @@ impl Simulation {
             land_use,
             candidates: Default::default(),
             home_ranks: Default::default(),
-            road_cells: [0; 4],
+            road_cells: [[[0; 3]; 2]; 4],
         };
         sim.index_candidates();
         sim.count_roads();
@@ -216,10 +222,10 @@ impl Snapshot {
 
     /// The nation's posted material price, or the scenario price.
     pub fn material_price(&self, id: NationId) -> u64 {
-        self.nation(id)
-            .and_then(|n| n.budget)
-            .and_then(|b| b.posted_price_minor)
-            .unwrap_or(self.scenario.material.price_minor)
+        match self.nations().iter().position(|&n| n == id) {
+            Some(i) => trade::material_price(&self.scenario, &self.nations, i),
+            None => self.scenario.material.price_minor,
+        }
     }
 
     pub fn business_rules(&self) -> Option<&BusinessRules> {

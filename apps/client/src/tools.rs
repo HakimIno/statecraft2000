@@ -1,15 +1,19 @@
-//! Map tools. A drag picks a rectangle and becomes one governor command.
-//! The simulation validates it; the panel shows the receipt.
+//! Map tools. A drag picks a rectangle and becomes one governor command; roads
+//! follow the points of a [`crate::drafting::Draft`] instead. The simulation
+//! validates every command; the panel shows the receipt.
 pub use game_core::grid::Area;
 use game_core::{
     NationId,
     commands::{Command, Service, Zone},
     grid::Cell,
+    road::RoadKind,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Tool {
-    Road,
+    /// A road of this width, or a wider one where a narrow one is.
+    Road(RoadKind),
+    RemoveRoad,
     Zone,
     Unzone,
     ZoneShops,
@@ -22,8 +26,11 @@ pub enum Tool {
 
 impl Tool {
     #[cfg(test)]
-    pub const ALL: [Tool; 7] = [
-        Tool::Road,
+    pub const ALL: [Tool; 10] = [
+        Tool::Road(RoadKind::Lane),
+        Tool::Road(RoadKind::Street),
+        Tool::Road(RoadKind::Avenue),
+        Tool::RemoveRoad,
         Tool::Zone,
         Tool::ZoneShops,
         Tool::ZoneIndustry,
@@ -34,64 +41,47 @@ impl Tool {
 
     /// It takes a rectangle of the map.
     pub fn is_zone(self) -> bool {
-        matches!(
-            self,
-            Tool::Zone | Tool::ZoneShops | Tool::ZoneIndustry | Tool::Unzone
-        )
+        self.zone().is_some()
     }
 
-    /// Roads follow the longer side of the drag, one cell wide. Zones take
-    /// the whole rectangle.
-    pub fn area(self, start: Cell, end: Cell) -> Area {
-        let (sx, sz) = start.coordinates();
-        let (ex, ez) = end.coordinates();
-        let end = match self {
-            Tool::Road if sx.abs_diff(ex) >= sz.abs_diff(ez) => Cell::new(ex, sz),
-            Tool::Road => Cell::new(sx, ez),
-            Tool::Zone | Tool::ZoneShops | Tool::ZoneIndustry | Tool::Unzone => Some(end),
-            Tool::Clinic | Tool::Hospital => Some(start),
-        };
-        Area::spanning(start, end.expect("coordinates come from map cells"))
+    /// It follows points that the player gives.
+    pub fn is_road(self) -> bool {
+        matches!(self, Tool::Road(_) | Tool::RemoveRoad)
     }
 
-    pub fn command(self, nation: NationId, area: Area) -> Command {
-        let (min, max) = (area.min(), area.max());
+    fn zone(self) -> Option<Zone> {
         match self {
-            Tool::Road => Command::BuildRoad { nation, min, max },
-            Tool::Zone => Command::SetZone {
+            Tool::Zone => Some(Zone::Residential),
+            Tool::ZoneShops => Some(Zone::Commercial),
+            Tool::ZoneIndustry => Some(Zone::Industrial),
+            Tool::Unzone => Some(Zone::Unzoned),
+            _ => None,
+        }
+    }
+
+    /// Zones take the whole rectangle, and buildings the cell where a drag
+    /// starts.
+    pub fn area(self, start: Cell, end: Cell) -> Area {
+        Area::spanning(start, if self.is_zone() { end } else { start })
+    }
+
+    /// `None` for roads, which take a path.
+    pub fn command(self, nation: NationId, area: Area) -> Option<Command> {
+        let (min, max) = (area.min(), area.max());
+        let service = |service| Command::BuildService {
+            nation,
+            service,
+            cell: min,
+        };
+        match self {
+            Tool::Clinic => Some(service(Service::Clinic)),
+            Tool::Hospital => Some(service(Service::Hospital)),
+            _ => self.zone().map(|zone| Command::SetZone {
                 nation,
                 min,
                 max,
-                zone: Zone::Residential,
-            },
-            Tool::ZoneShops => Command::SetZone {
-                nation,
-                min,
-                max,
-                zone: Zone::Commercial,
-            },
-            Tool::ZoneIndustry => Command::SetZone {
-                nation,
-                min,
-                max,
-                zone: Zone::Industrial,
-            },
-            Tool::Unzone => Command::SetZone {
-                nation,
-                min,
-                max,
-                zone: Zone::Unzoned,
-            },
-            Tool::Clinic => Command::BuildService {
-                nation,
-                service: Service::Clinic,
-                cell: min,
-            },
-            Tool::Hospital => Command::BuildService {
-                nation,
-                service: Service::Hospital,
-                cell: min,
-            },
+                zone,
+            }),
         }
     }
 }
@@ -105,22 +95,23 @@ mod tests {
     }
 
     #[test]
-    fn roads_straighten_along_the_longer_side_and_zones_keep_the_rectangle() {
-        let road = Tool::Road.area(c(10, 10), c(20, 13));
-        assert_eq!((road.min(), road.max()), (c(10, 10), c(20, 10)));
-        let road = Tool::Road.area(c(10, 10), c(8, 30));
-        assert_eq!((road.min(), road.max()), (c(10, 10), c(10, 30)));
+    fn zones_keep_the_rectangle_and_buildings_the_first_cell() {
+        let nation = NationId::new(1).unwrap();
         let zone = Tool::Zone.area(c(10, 10), c(8, 30));
         assert_eq!((zone.min(), zone.max()), (c(8, 10), c(10, 30)));
-        let nation = NationId::new(1).unwrap();
         assert_eq!(
             Tool::Unzone.command(nation, zone),
-            Command::SetZone {
+            Some(Command::SetZone {
                 nation,
                 min: c(8, 10),
                 max: c(10, 30),
                 zone: Zone::Unzoned
-            }
+            })
         );
+        let clinic = Tool::Clinic.area(c(10, 10), c(8, 30));
+        assert_eq!((clinic.min(), clinic.max()), (c(10, 10), c(10, 10)));
+        for tool in Tool::ALL {
+            assert_eq!(tool.command(nation, zone).is_none(), tool.is_road());
+        }
     }
 }

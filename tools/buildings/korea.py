@@ -272,7 +272,7 @@ def korea_hall(m):
 def korea_brick(m):
     """A brick house of the 1980s: a flat green roof, a terrace, stone steps."""
     m.yard(0, 0, 15.2, 15.0, Finish("concrete", 0xB3AEA3), 0.06)
-    m.box(-3.4, -4.2, 0, 7.4, 4.8, 0.14, Finish("leaves", 0x6C9440))
+    m.box(-3.4, -4.2, 0, 7.4, 4.8, 0.14, Finish("grass", 0x6C9440))
     x, y, base, floor = 0.4, 2.2, 0.8, 3.0
     low, up = rect(x, y, 11.2, 8.4), rect(x + 1.7, y + 0.8, 7.8, 6.8)
     m.core(x, y, 10.3, 7.5, 0, base + floor)
@@ -412,7 +412,7 @@ def korea_spire(m):
 def korea_modern(m):
     """A new detached house: a white gabled volume resting on a long base of
     dark brick, with a deep window and a pine by the gate."""
-    m.yard(0, 0, 15.4, 15.2, Finish("leaves", 0x7E9E4C), 0.06)
+    m.yard(0, 0, 15.4, 15.2, Finish("grass", 0x7E9E4C), 0.06)
     m.yard(3.9, -4.6, 6.6, 5.6, Finish("paving", 0xB5B1A6), 0.1)
     white, brick, seam = Finish("plaster.wall", 0xFFFFFF), Finish("brick", 0x554B47), Finish("seam.roof")
     x, y, w, d, low = 0.2, 2.0, 13.0, 8.4, 3.2
@@ -636,7 +636,7 @@ def korea_estate(s):
     m = s.base()
     inside(m, base)
     m.yard(0, 0, 15.9, 15.0, Finish("paving", 0xB5B1A6), 0.06)
-    m.box(0, -5.8, 0, 15.8, 3.2, 0.1, Finish("leaves", 0x7E9E4C))
+    m.box(0, -5.8, 0, 15.8, 3.2, 0.1, Finish("grass", 0x7E9E4C))
     m.box(0, -5.0, 0, 2.6, 4.8, 0.14, Finish("paving", 0xC9BFAE))
     for i, f in enumerate(edges(body)):
         with m.facade(f, 0, base, GRANITE) as g:
