@@ -18,15 +18,51 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
-/// The layout the interface is designed for, in points. Smaller windows
-/// shrink it and larger ones enlarge it a little.
-const DESIGN: [f32; 2] = [1280.0, 720.0];
+/// The window, in points, that the interface is designed for. In smaller ones
+/// it shrinks a little and in larger ones it grows a little.
+const DESIGN: [f32; 2] = [1600.0, 900.0];
+/// The room that the layout needs, in points. Smaller windows shrink it further.
+const LEAST: [f32; 2] = [1280.0, 720.0];
 /// Points scrolled per wheel line.
 const WHEEL: f32 = 40.0;
 /// Corners of buttons and tiles.
-pub const CORNER: f32 = 7.0;
+pub const CORNER: f32 = 6.0;
 /// Seconds of rest before a hint shows.
 const HINT_DELAY: f32 = 0.3;
+
+/// How large the player wants the interface.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum Size {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl Size {
+    pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    /// As it is stored.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.code() == code)
+    }
+
+    fn factor(self) -> f32 {
+        match self {
+            Self::Small => 0.86,
+            Self::Medium => 1.0,
+            Self::Large => 1.2,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -164,6 +200,7 @@ pub struct Ui {
     pub text: Text,
     shapes: Vec<Shape>,
     pixels: [f32; 2],
+    size: Size,
     window_scale: f32,
     scale: f32,
     seconds: f32,
@@ -203,6 +240,7 @@ impl Default for Ui {
             text: Text::new(),
             shapes: Vec::new(),
             pixels: DESIGN,
+            size: Size::default(),
             window_scale: 1.0,
             scale: 1.0,
             seconds: 0.0,
@@ -232,16 +270,18 @@ impl Default for Ui {
     }
 }
 
-/// Pixels per point for a window: its own scale, adjusted so the design fits
-/// a small window and does not look lost in a large one.
-pub fn fitted(pixels: [f32; 2], window_scale: f32) -> f32 {
-    let fit = (pixels[0] / DESIGN[0]).min(pixels[1] / DESIGN[1]) / window_scale;
+/// Pixels per point for a window: its own scale, adjusted so the design leaves
+/// the map free in a small window and does not look lost in a large one. The
+/// player's size counts as far as the layout still fits.
+pub fn fitted(pixels: [f32; 2], window_scale: f32, size: Size) -> f32 {
+    let within = |[w, h]: [f32; 2]| (pixels[0] / w).min(pixels[1] / h) / window_scale;
+    let fit = within(DESIGN);
     let fit = if fit < 1.0 {
-        fit.max(0.5)
+        fit.max(0.9)
     } else {
-        (1.0 + (fit - 1.0) * 0.4).min(1.6)
+        (1.0 + (fit - 1.0) * 0.5).min(2.0)
     };
-    window_scale * fit
+    window_scale * (fit * size.factor()).min(within(LEAST)).max(0.5)
 }
 
 /// Frames and input.
@@ -251,7 +291,7 @@ impl Ui {
         self.text.trim();
         self.pixels = size.map(|v| v.max(1) as f32);
         self.window_scale = window_scale;
-        self.scale = fitted(self.pixels, window_scale);
+        self.scale = fitted(self.pixels, window_scale, self.size);
         // An idle interface starts easing from now, not from its last frame.
         self.seconds = if self.moving { seconds.min(0.1) } else { 0.0 };
         let pointer = self.next.pointer;
@@ -332,6 +372,15 @@ impl Ui {
 
     pub fn shapes(&self) -> &[Shape] {
         &self.shapes
+    }
+
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
+    /// Takes effect with the next frame.
+    pub fn set_size(&mut self, size: Size) {
+        self.size = size;
     }
 
     pub fn pixels(&self) -> [f32; 2] {
@@ -508,13 +557,13 @@ impl Ui {
 
     /// A band of cloth with folded ends, for how something stands.
     pub fn ribbon(&mut self, r: Rect, paint: [Color; 2]) {
-        const END: f32 = 20.0;
-        const FOLD: f32 = 9.0;
-        const DROP: f32 = 4.0;
+        const END: f32 = 15.0;
+        const FOLD: f32 = 6.0;
+        const DROP: f32 = 3.0;
         let shade = |k: f32| paint.map(|c| c.mix(Color::rgb(0x000000), k));
         for (x, side) in [(r.x, 1.0), (r.right() - END, -1.0)] {
             let tail = Rect::new(x, r.y + DROP, END, r.h);
-            let a = [7.0 * self.scale, side, 0.0, 0.0];
+            let a = [5.0 * self.scale, side, 0.0, 0.0];
             self.push(Kind::Ribbon, tail, a, [0.0; 4], shade(0.38));
         }
         let front = Rect::new(r.x + END - FOLD, r.y, r.w - 2.0 * (END - FOLD), r.h);
@@ -776,13 +825,13 @@ impl Ui {
         let window = self.window();
         self.clip = window;
         let style = theme::BODY;
-        let lines = self.wrap(style, 250.0, &text);
+        let lines = self.wrap(style, 230.0, &text);
         let w = lines
             .iter()
             .map(|l| self.width(style, l))
             .fold(0.0, f32::max)
-            + 24.0;
-        let h = lines.len() as f32 * style.size * style.leading + 16.0;
+            + 20.0;
+        let h = lines.len() as f32 * style.size * style.leading + 12.0;
         let x = (r.cx() - w / 2.0).clamp(8.0, (window.w - w - 8.0).max(8.0));
         let below = r.bottom() + 8.0;
         let y = if below + h < window.h {
@@ -794,7 +843,7 @@ impl Ui {
         let low = Rect::new(x, y + 3.0, w, h);
         self.glow(low, 5.0, 9.0, theme::SHADOW);
         self.pill(sheet, 5.0, theme::PAPER);
-        self.paragraph(Align::Left, x + 12.0, y + 8.0, w, style, theme::INK, &text);
+        self.paragraph(Align::Left, x + 10.0, y + 6.0, w, style, theme::INK, &text);
     }
 
     /// The face of a button, green for the main one and for what is switched
@@ -869,7 +918,7 @@ impl Ui {
                 sign,
             );
         }
-        let track = Rect::new(r.x + r.h + 12.0, r.y, r.w - 2.0 * r.h - 24.0, r.h);
+        let track = Rect::new(r.x + r.h + 10.0, r.y, r.w - 2.0 * r.h - 20.0, r.h);
         let hit = self.hit(id, track.grow(4.0), hi > lo);
         if hit.held
             && let Some([x, _]) = self.input.pointer
@@ -888,12 +937,12 @@ impl Ui {
             0.0
         };
         self.bar(
-            Rect::new(track.x, r.cy() - 3.0, track.w, 6.0),
+            Rect::new(track.x, r.cy() - 2.0, track.w, 4.0),
             t,
             theme::LEVEL,
         );
         let x = track.x + track.w * t;
-        self.disc(x, r.cy(), 7.5 + hit.warm, theme::WHITE);
+        self.disc(x, r.cy(), 6.0 + hit.warm, theme::WHITE);
     }
 
     /// A level in a trough, from the left.
@@ -995,7 +1044,7 @@ impl Ui {
         }
         self.scrolls.insert(id, (next, height));
         if most > 0.5 {
-            let edge = 26.0;
+            let edge = 20.0;
             if next < most - 0.5 {
                 let r = Rect::new(view.x, view.bottom() - edge, view.w, edge);
                 // The panel itself comes in over the text, so no edge shows.
@@ -1004,8 +1053,8 @@ impl Ui {
             }
             let tall = (view.h * view.h / height).max(24.0);
             let y = view.y + (view.h - tall) * next / most;
-            let thumb = Rect::new(view.right() - 4.0, y, 4.0, tall);
-            self.pill(thumb, 2.0, theme::WHITE.fade(0.25));
+            let thumb = Rect::new(view.right() - 3.0, y, 3.0, tall);
+            self.pill(thumb, 1.5, theme::WHITE.fade(0.3));
         }
         self.clip = outer;
     }
@@ -1180,7 +1229,7 @@ mod tests {
             frame(ui, |ui| ui.slider("s", r, value, (1_000, 20_000), 100));
         };
         show(&mut ui, &mut value);
-        // The track runs from 32 to 268.
+        // The track runs from 30 to 270.
         ui.aim([150.0, 10.0]);
         ui.press();
         show(&mut ui, &mut value);
@@ -1294,11 +1343,25 @@ mod tests {
 
     #[test]
     fn the_design_fits_small_windows_and_grows_in_large_ones() {
-        let points = |size: [f32; 2], scale: f32| size.map(|v| v / fitted(size, scale));
-        assert_eq!(points([2560.0, 1440.0], 2.0), [1280.0, 720.0]);
+        let sized =
+            |size: [f32; 2], scale: f32, own| size.map(|v| (v / fitted(size, scale, own)).round());
+        let points = |size, scale| sized(size, scale, Size::Medium);
+        assert_eq!(points([1600.0, 900.0], 1.0), [1600.0, 900.0]);
+        assert_eq!(points([3200.0, 1800.0], 2.0), [1600.0, 900.0]);
+        let [w, h] = points([1280.0, 720.0], 1.0);
+        assert!(w > 1280.0 && w < 1600.0 && h > 720.0, "{w} {h}");
         assert_eq!(points([1024.0, 576.0], 1.0), [1280.0, 720.0]);
         let [w, h] = points([2560.0, 1440.0], 1.0);
-        assert!(w > 1280.0 && w < 2560.0 && h > 720.0, "{w} {h}");
+        assert!(w > 1600.0 && w < 2560.0 && h > 900.0, "{w} {h}");
+        // The player's size changes the room, but never below what it needs.
+        for size in [[1280.0, 720.0], [1920.0, 1080.0], [3840.0, 2160.0]] {
+            let widths = Size::ALL.map(|own| sized(size, 1.0, own)[0]);
+            assert!(widths[0] > widths[1] && widths[1] > widths[2], "{widths:?}");
+            assert!(widths[2] >= LEAST[0], "{widths:?}");
+        }
+        for size in Size::ALL {
+            assert_eq!(Size::from_code(size.code()), Some(size));
+        }
     }
 
     #[test]

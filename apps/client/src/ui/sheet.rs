@@ -17,13 +17,15 @@ pub struct Column<'a> {
     pub y: f32,
 }
 
-const ROW: f32 = 22.0;
+const ROW: f32 = 19.0;
+/// Bars with their label and figure on them.
+const BAR: f32 = 20.0;
 /// Space between a panel's edge and its content.
-pub const MARGIN: f32 = 16.0;
+pub const MARGIN: f32 = 12.0;
 /// Corners of every panel.
-pub const CORNER: f32 = 9.0;
+pub const CORNER: f32 = 10.0;
 /// Pictures in the head of a panel.
-const PICTURE: f32 = 76.0;
+const PICTURE: f32 = 58.0;
 
 /// The top of a panel.
 #[derive(Default)]
@@ -41,7 +43,7 @@ pub struct Head<'a> {
 
 impl Head<'_> {
     pub fn height(&self) -> f32 {
-        if self.picture.is_some() { 90.0 } else { 64.0 }
+        if self.picture.is_some() { 70.0 } else { 53.0 }
     }
 
     /// Draw the panel and its head. Returns whether it was closed.
@@ -50,30 +52,30 @@ impl Head<'_> {
         let mut right = r.right() - MARGIN;
         let mut closed = false;
         if let Some((name, hint)) = self.close {
-            let b = Rect::new(r.right() - 32.0, r.y + 10.0, 22.0, 22.0);
+            let b = Rect::new(r.right() - 26.0, r.y + 8.0, 18.0, 18.0);
             closed = icon_button(ui, name, b, Icon::Close, true, hint);
-            right = b.x - 6.0;
+            right = b.x - 4.0;
         }
         if let Some(p) = self.picture {
-            let r = Rect::new(right - PICTURE, r.y + 9.0, PICTURE, PICTURE);
+            let r = Rect::new(right - PICTURE, r.y + 6.0, PICTURE, PICTURE);
             ui.picture(p, r, false);
-            right = r.x - 6.0;
+            right = r.x - 4.0;
         }
-        let (left, mut x, cy) = (r.x + MARGIN, r.x + MARGIN, r.y + 27.0);
+        let (left, mut x, cy) = (r.x + MARGIN, r.x + MARGIN, r.y + 19.0);
         if let Some(n) = self.nation {
             let number = n.get().to_string();
-            ui.badge(x + 10.0, cy, 11.0, theme::nation(n), &number);
-            x += 28.0;
+            ui.badge(x + 8.0, cy, 8.5, theme::nation(n), &number);
+            x += 22.0;
         } else if let Some(icon) = self.icon {
-            ui.icon(icon, x + 9.0, cy, 19.0, theme::WHITE);
-            x += 26.0;
+            ui.icon(icon, x + 8.0, cy, 16.0, theme::MAIN);
+            x += 22.0;
         }
         ui.line(Align::Left, x, cy, theme::TITLE, theme::WHITE, self.title);
         let (style, w) = (theme::LABEL, right - left);
         ui.paragraph(
             Align::Left,
             left,
-            r.y + 42.0,
+            r.y + 32.5,
             w,
             style,
             theme::MUTED,
@@ -85,12 +87,12 @@ impl Head<'_> {
 
 /// The scrolling column of a framed panel, below `head`.
 pub fn body(ui: &mut Ui, name: &str, r: Rect, head: f32, draw: impl FnOnce(&mut Column)) {
-    let side = MARGIN - 12.0;
+    let side = MARGIN - 9.0;
     let view = Rect::new(
         r.x + side,
         r.y + head,
         r.w - 2.0 * side,
-        (r.h - head - 10.0).max(0.0),
+        (r.h - head - 8.0).max(0.0),
     );
     ui.scroll(name, view, |ui, top| {
         let mut column = Column {
@@ -106,7 +108,7 @@ pub fn body(ui: &mut Ui, name: &str, r: Rect, head: f32, draw: impl FnOnce(&mut 
 
 /// How tall a panel is around its content.
 pub fn height(ui: &Ui, name: &str, head: f32) -> f32 {
-    head + ui.content(name) + 14.0
+    head + ui.content(name) + 10.0
 }
 
 /// A small square button with a pictogram.
@@ -125,6 +127,10 @@ pub fn icon_button(
     hit.clicked
 }
 
+/// A field for a figure, and how tall it and the button beside it are.
+pub const FIELD: f32 = 84.0;
+pub const CONTROL: f32 = 22.0;
+
 /// What a [`Column::setting`] edits.
 pub struct Setting<'a> {
     pub range: (u64, u64),
@@ -136,7 +142,17 @@ pub struct Setting<'a> {
     pub blocked: Option<String>,
 }
 
-impl Column<'_> {
+impl<'a> Column<'a> {
+    /// The whole inside of a panel without a head, from `top` below its edge.
+    pub fn inside(ui: &'a mut Ui, r: Rect, top: f32) -> Self {
+        Self {
+            ui,
+            x: r.x + MARGIN,
+            w: r.w - 2.0 * MARGIN,
+            y: r.y + top,
+        }
+    }
+
     pub fn right(&self) -> f32 {
         self.x + self.w
     }
@@ -147,7 +163,7 @@ impl Column<'_> {
 
     /// A title in the middle of a thin line.
     pub fn heading(&mut self, text: &str) {
-        self.y += 14.0;
+        self.y += 9.0;
         let (cx, cy) = (self.x + self.w / 2.0, self.y + 7.0);
         let text = text.to_uppercase();
         let half = self.ui.width(theme::HEADING, &text) / 2.0 + 9.0;
@@ -157,38 +173,38 @@ impl Column<'_> {
         }
         self.ui
             .line(Align::Centre, cx, cy, theme::HEADING, theme::WHITE, &text);
-        self.y += 20.0;
+        self.y += 18.0;
     }
 
     /// How things stand, on a ribbon across the panel.
     pub fn ribbon(&mut self, paint: [Color; 2], text: &str) {
         let style = theme::LABEL;
         let r = Rect::new(self.x - 7.0, self.y + 1.0, self.w + 14.0, 0.0);
-        let wide = r.w - 44.0;
+        let wide = r.w - 34.0;
         let lines = self.ui.wrap(style, wide, text).len() as f32;
-        let h = lines * style.size * style.leading + 11.0;
+        let h = lines * style.size * style.leading + 8.0;
         self.ui.ribbon(Rect { h, ..r }, paint);
-        let (cx, y) = (r.cx(), r.y + 5.5);
+        let (cx, y) = (r.cx(), r.y + 4.0);
         self.ui
             .paragraph(Align::Centre, cx, y, wide, style, theme::WHITE, text);
-        self.y += h + 15.0;
+        self.y += h + 11.0;
     }
 
     pub fn note(&mut self, color: Color, text: &str) {
         self.wrapped(theme::BODY, color, text);
-        self.y += 4.0;
+        self.y += 3.0;
     }
 
     /// A quiet remark.
     pub fn remark(&mut self, text: &str) {
         self.wrapped(theme::BODY, theme::MUTED, text);
-        self.y += 6.0;
+        self.y += 4.0;
     }
 
     /// A dated line: when, then what.
     pub fn entry(&mut self, when: &str, color: Color, text: &str) {
         let style = theme::BODY;
-        let side = 80.0;
+        let side = 74.0;
         let cy = self.y + style.size * style.leading / 2.0;
         self.ui
             .line(Align::Left, self.x, cy, theme::SMALL, theme::MUTED, when);
@@ -196,13 +212,13 @@ impl Column<'_> {
         self.y = self
             .ui
             .paragraph(Align::Left, x, self.y, w, style, color, text);
-        self.y += 6.0;
+        self.y += 4.0;
     }
 
     /// A sentence of its own in a list.
     pub fn fact(&mut self, text: &str) {
         self.wrapped(theme::BODY, theme::WHITE, text);
-        self.y += 6.0;
+        self.y += 3.0;
     }
 
     fn wrapped(&mut self, style: Style, color: Color, text: &str) {
@@ -232,7 +248,8 @@ impl Column<'_> {
         }
     }
 
-    /// A labelled bar. `mark` is a reference point along it.
+    /// A bar with its label and figure on it. `mark` is a reference point
+    /// along it.
     pub fn meter(
         &mut self,
         label: &str,
@@ -241,19 +258,29 @@ impl Column<'_> {
         mark: Option<f32>,
         color: Color,
     ) {
-        let (cy, right) = (self.y + ROW / 2.0, self.right());
-        self.ui
-            .line(Align::Left, self.x, cy, theme::BODY, theme::MUTED, label);
-        self.ui
-            .line(Align::Right, right, cy, theme::FIGURE, theme::WHITE, value);
-        let r = Rect::new(self.x, self.y + ROW, self.w, 5.0);
-        self.ui.bar(r, fraction, color);
-        if let Some(m) = mark {
-            let x = self.x + self.w * m;
-            self.ui
-                .pill(Rect::new(x - 1.0, r.y - 2.0, 2.0, 9.0), 1.0, theme::WHITE);
+        const PAD: f32 = 7.0;
+        const ROUND: f32 = 5.0;
+        let r = Rect::new(self.x, self.y + 1.0, self.w, BAR);
+        self.ui.pill(r, ROUND, theme::WELL);
+        self.ui.pill(r, ROUND, theme::HOVER.fade(0.6));
+        let w = r.w * fraction.clamp(0.0, 1.0);
+        if w > 0.5 {
+            let level = Rect {
+                w: w.max(2.0 * ROUND),
+                ..r
+            };
+            self.ui.pill(level, ROUND, theme::deep(color));
         }
-        self.y += ROW + 11.0;
+        if let Some(m) = mark {
+            let x = r.x + r.w * m - 0.5;
+            let at = Rect::new(x, r.y, 1.0, r.h);
+            self.ui.fill(at, theme::WHITE.fade(0.55));
+        }
+        let (body, figure, ink) = (theme::BODY, theme::FIGURE, theme::WHITE);
+        let (left, right, cy) = (r.x + PAD, r.right() - PAD, r.cy());
+        self.ui.line(Align::Left, left, cy, body, ink, label);
+        self.ui.line(Align::Right, right, cy, figure, ink, value);
+        self.y += BAR + 5.0;
     }
 
     /// One line of a table. The first cell aligns left, the others right, at
@@ -282,9 +309,9 @@ impl Column<'_> {
 
     /// A button across the column.
     pub fn button(&mut self, name: impl Hash, label: &str, enabled: bool, strong: bool) -> bool {
-        self.y += 6.0;
-        let r = Rect::new(self.x, self.y, self.w, 30.0);
-        self.y += 38.0;
+        self.y += 4.0;
+        let r = Rect::new(self.x, self.y, self.w, 24.0);
+        self.y += 29.0;
         self.ui.button(name, r, label, enabled, strong)
     }
 
@@ -297,8 +324,8 @@ impl Column<'_> {
         chosen: T,
         across: usize,
     ) -> Option<T> {
-        const GAP: f32 = 5.0;
-        const HIGH: f32 = 48.0;
+        const GAP: f32 = 4.0;
+        const HIGH: f32 = 40.0;
         let w = (self.w - GAP * (across - 1) as f32) / across as f32;
         let mut picked = None;
         for (i, &(icon, label, value)) in tiles.iter().enumerate() {
@@ -307,10 +334,10 @@ impl Column<'_> {
             let r = Rect::new(x, y, w, HIGH);
             let hit = self.ui.hit(id((name, value)), r, true);
             let on = value == chosen;
-            self.ui.face(r, CORNER - 4.0, hit, on);
+            self.ui.face(r, CORNER - 5.0, hit, on);
             let ink = theme::on_face(on);
-            self.ui.icon(icon, r.cx(), r.y + 18.0, 20.0, ink);
-            let y = r.bottom() - 11.0;
+            self.ui.icon(icon, r.cx(), r.y + 14.0, 16.0, ink);
+            let y = r.bottom() - 10.0;
             self.ui
                 .line(Align::Centre, r.cx(), y, theme::SMALL, ink, label);
             if hit.clicked {
@@ -323,22 +350,23 @@ impl Column<'_> {
 
     /// A slider, the figure it sets and the button that submits it.
     pub fn setting(&mut self, name: impl Hash + Copy, value: &mut u64, s: Setting) -> bool {
-        self.y += 7.0;
-        let track = Rect::new(self.x, self.y, self.w, 20.0);
+        self.y += 3.0;
+        let track = Rect::new(self.x, self.y, self.w, 16.0);
         self.ui
             .slider((name, "slider"), track, value, s.range, s.step);
-        self.y += 28.0;
-        let field = Rect::new(self.x, self.y, 104.0, 28.0);
+        self.y += 21.0;
+        let field = Rect::new(self.x, self.y, FIELD, CONTROL);
         self.ui
             .field((name, "field"), field, value, s.range, s.tenths);
-        let r = Rect::new(field.right() + 10.0, self.y, self.w - 114.0, 28.0);
+        let w = self.w - FIELD - 6.0;
+        let r = Rect::new(field.right() + 6.0, self.y, w, CONTROL);
         let clicked = self
             .ui
             .button((name, "submit"), r, s.submit, s.blocked.is_none(), true);
         if let Some(why) = s.blocked {
             self.ui.hint(r, why);
         }
-        self.y += 38.0;
+        self.y += CONTROL + 7.0;
         clicked
     }
 }

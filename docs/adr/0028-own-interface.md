@@ -43,6 +43,10 @@ the same style would each have needed a way around it.
    - **Pictures** of buildings, a road and a building site are
      [rendered once at startup](../../apps/client/src/portraits.rs) by the scene's
      own renderer. They always match the map and add no image files.
+   - **The layout** follows it too since 23 December 2026, when the owner found
+     ours too large and untidy: windows at the top of both sides, things to
+     build in a tray over a row of small buttons, and bars that carry their
+     label. The player chooses among three sizes.
 7. **The interface floats over the map** instead of taking a column on the left,
    so the camera is centred in the window during play. Only the start screen
    covers a side and shifts the camera.

@@ -29,6 +29,12 @@ save_heading = "Save"
 save = "Save"
 main = "Main menu"
 
+[size]
+heading = "Interface size"
+small = "Small"
+medium = "Medium"
+large = "Large"
+
 [slot]
 empty = "Slot {number}: empty"
 saved = "Slot {number}: nation {nation}, {date}"
@@ -170,7 +176,13 @@ status = "{zone}: {status}"
 
 [tool]
 select = "Select"
-road = "Road"
+build = "Build (B)"
+roads = "Roads"
+zones = "Zones"
+services = "Services"
+lane_tile = "Lane"
+street_tile = "Street"
+avenue_tile = "Avenue"
 remove_road = "Remove road"
 remove_road_tile = "Remove"
 homes = "Zone homes"
@@ -181,7 +193,6 @@ unzone_tile = "Clear"
 clinic = "Clinic"
 hospital = "Hospital"
 value = "Land value map"
-value_tile = "Value"
 select_note = "Click a lot to inspect it."
 road_note = "Drag for a straight road, click points for a bend. Over water it is a bridge."
 drawing_note = "Click the last point again to build. Right-click takes it back."
@@ -255,6 +266,7 @@ no_landing = "a bridge has to go from shore to shore"
 bridge_long = "the water is too wide: a bridge crosses at most 192 m"
 
 [warning]
+heading = "Needs attention"
 crisis = { one = "Fiscal crisis, month {month}. Pay what is due within {n} month or the term ends.", other = "Fiscal crisis, month {month}. Pay what is due within {n} months or the term ends." }
 cover = { one = "The treasury covers {n} month of interest, upkeep and staff. Raise taxes or borrow.", other = "The treasury covers {n} months of interest, upkeep and staff. Raise taxes or borrow." }
 unmet = { one = "{n} household lacks a home.", other = "{n} households lack homes." }

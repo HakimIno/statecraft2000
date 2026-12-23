@@ -100,7 +100,7 @@ impl Game {
 }
 
 #[test]
-fn tabs_open_pages_and_close_them_again() {
+fn the_dock_opens_pages_and_closes_them_again() {
     let mut g = Game::new();
     for page in Page::ALL {
         assert_eq!(g.click(id(page)), []);
@@ -151,35 +151,35 @@ fn a_tax_rate_is_set_with_the_stepper_and_its_button() {
 }
 
 #[test]
-fn the_toolbar_offers_every_unlocked_tool() {
+fn the_tray_offers_every_unlocked_tool_and_can_be_put_away() {
     let mut g = Game::new();
+    let tile = |tool: Tool| id(("tool", Some(tool)));
     for tool in Tool::ALL {
-        let control = id(("tool", icons::Icon::from(tool)));
-        if matches!(tool, Tool::Road(kind) if kind != RoadKind::Street) {
-            // The other widths are on the card of the road tool.
-        } else if tool == Tool::Hospital {
-            assert_eq!(g.ui.find(control), None, "locked until a milestone");
+        if tool == Tool::Hospital {
+            assert_eq!(g.ui.find(tile(tool)), None, "locked until a milestone");
         } else {
-            assert_eq!(g.click(control), [Action::SetTool(Some(tool))]);
+            assert_eq!(g.click(tile(tool)), [Action::SetTool(Some(tool))]);
         }
     }
-    g.tool = Some(Tool::Road(RoadKind::Street));
-    g.ui.aim([640.0, 300.0]);
-    g.settle();
-    for kind in RoadKind::ALL {
-        let road = Some(Tool::Road(kind));
-        assert_eq!(g.click(id(("width", kind))), [Action::SetTool(road)]);
-    }
-    // The tile keeps the width that was chosen last.
-    g.tool = Some(Tool::Road(RoadKind::Avenue));
-    g.settle();
-    g.tool = None;
-    let tile = id(("tool", icons::Icon::Road));
-    let avenue = Some(Tool::Road(RoadKind::Avenue));
-    assert_eq!(g.click(tile), [Action::SetTool(avenue)]);
-    let select = id(("tool", icons::Icon::Select));
-    assert_eq!(g.click(select), [Action::SetTool(None)]);
+    let put_away = [Action::SetTool(None)];
+    let avenue = Tool::Road(RoadKind::Avenue);
+    g.tool = Some(avenue);
+    assert_eq!(g.click(tile(avenue)), put_away, "a second click");
+    assert_eq!(g.click(id(("tool", None::<Tool>))), put_away);
     assert_eq!(g.click(id("land value")), [Action::ToggleLandValue]);
+    // The tray closes with the tool in it, and opens for one in hand.
+    assert_eq!(g.click(id("build")), put_away);
+    g.tool = None;
+    g.settle();
+    assert_eq!(g.ui.find(tile(avenue)), None);
+    g.tool = Some(avenue);
+    g.settle();
+    assert!(g.ui.find(tile(avenue)).is_some());
+    g.tool = None;
+    g.settle();
+    assert_eq!(g.click(id("build")), []);
+    g.settle();
+    assert!(g.ui.find(tile(avenue)).is_some());
 }
 
 #[test]
@@ -253,10 +253,12 @@ fn sheets_stay_apart_at_every_window_size() {
         g.settle();
         let window = g.ui.window();
         let sheets = g.ui.sheets();
+        // Goals make room for the page in a low window.
+        let goals = usize::from(window.h >= 880.0);
         assert_eq!(
             sheets.len(),
-            10,
-            "page, tabs, nation, figures, sky, menu, clock, lot, warning, tools"
+            10 + goals,
+            "page, dock, nation, figures, sky, menu, clock, lot, warnings, tray"
         );
         for (i, a) in sheets.iter().enumerate() {
             let inside = a.meet(window);
@@ -279,11 +281,16 @@ fn a_tools_card_keeps_off_an_open_page() {
     g.panel.page = Some(Page::Treasury);
     g.review.select(g.menu.cards().first().map(|c| c.town));
     // A hospital is still locked and has no card.
-    for tool in Tool::ALL.into_iter().filter(|t| *t != Tool::Hospital) {
+    let tools = Tool::ALL.into_iter().filter(|t| *t != Tool::Hospital);
+    // Over its tile in the first window, and beside the tray in the others.
+    let sizes = [[1280, 720], [1600, 900], [2560, 1440]];
+    for (tool, size) in tools.flat_map(|t| sizes.map(|s| (t, s))) {
         g.tool = Some(tool);
+        g.size = size;
         g.settle();
         let sheets = g.ui.sheets();
-        assert_eq!(sheets.len(), 11, "the card joins the rest");
+        let goals = usize::from(g.ui.window().h >= 880.0);
+        assert_eq!(sheets.len(), 11 + goals, "the card joins the rest");
         for (i, a) in sheets.iter().enumerate() {
             for b in &sheets[..i] {
                 let shared = a.meet(*b);
@@ -379,8 +386,9 @@ fn a_road_being_drawn_says_what_it_takes_beside_the_pointer() {
                 assert_eq!(says, i == 1, "{label:?}");
                 assert!(label.len() >= 2 + i, "and why it cannot be: {label:?}");
                 for (k, (r, text)) in label.iter().enumerate() {
-                    assert!(r.x >= 0.0 && r.right() <= 1280.0, "{text:?} at {r:?}");
-                    assert!(r.y >= 0.0 && r.bottom() <= 720.0, "{text:?} at {r:?}");
+                    let window = g.ui.window();
+                    assert!(r.x >= 0.0 && r.right() <= window.w, "{text:?} at {r:?}");
+                    assert!(r.y >= 0.0 && r.bottom() <= window.h, "{text:?} at {r:?}");
                     for (other, _) in &label[..k] {
                         let shared = r.meet(*other);
                         assert!(shared.w <= 0.0 || shared.h <= 2.0, "{label:?}");
@@ -405,7 +413,7 @@ fn text_keeps_apart_in_every_language() {
     // The tall window shows each page whole.
     for (lang, size) in Lang::ALL
         .into_iter()
-        .flat_map(|l| [(l, [1280, 720]), (l, [1280, 2600])])
+        .flat_map(|l| [(l, [1280, 720]), (l, [1600, 900]), (l, [1280, 2600])])
     {
         lang::set(lang);
         g.size = size;
@@ -479,6 +487,17 @@ fn the_start_screen_picks_a_nation_and_starts() {
         assert_eq!(chosen, Vec::from_iter(new));
         menu.speak(lang).unwrap();
         assert_eq!(lang::stored(dir.path()), Some(lang), "it holds next time");
+    }
+    for size in [Size::Small, Size::Large, Size::Medium] {
+        let chosen = click(&mut ui, &menu, id(("size", size)));
+        assert_eq!(chosen, [Action::Resize(size)]);
+        let before = ui.window().w;
+        ui.set_size(size);
+        show(&mut ui, &menu);
+        assert_ne!(ui.window().w, before);
+        assert_eq!(ui.crowded(), [""; 0], "{size:?}");
+        menu.resize(size).unwrap();
+        assert_eq!(menu.size(), size, "it holds next time");
     }
     let third = menu.cards()[2].id;
     let pick = click(&mut ui, &menu, id(("nation", third.get())));

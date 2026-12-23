@@ -1,6 +1,7 @@
-//! What stays on screen during play: the nation, its figures and the menu along
-//! the top, the pages on the left, goals and the clock at the bottom left, the
-//! building tools at the bottom, and warnings and the selected lot on the right.
+//! What stays on screen during play. Windows open at the top of both sides: a
+//! page on the left, the selected lot on the right. Goals and the clock lie at
+//! the bottom left, what needs attention at the bottom right, and in the middle
+//! the things to build over a row of small buttons for everything else.
 use super::{
     Action, DebugStats, LiveState, MapFlow, MapLabel, MapOverlay, Notice, Panel, PanelInput,
     Sketch,
@@ -9,10 +10,10 @@ use super::{
     pages::Page,
     sheet::{self, Column, Head, MARGIN, icon_button},
     theme::{self, Color, Style},
-    words::{goal_name, locked_text, place, request_text, road_name, tool_name, unlock_name},
+    words::{goal_name, locked_text, place, request_text, tool_name, unlock_name},
 };
 use crate::{
-    format::{days, grouped, long_date, signed},
+    format::{date, days, grouped, long_date, signed},
     governor::{Access, Kind, NationSummary, Tone, ZoneDemand, rejection_text},
     host::Status,
     lang::t,
@@ -25,27 +26,28 @@ use crate::{
 use game_core::{calendar::TERM_END, commands::Service, road::RoadKind};
 use simulation::points;
 
-/// Space around every part.
+/// Space around the edge of the window, and between parts.
 const EDGE: f32 = 8.0;
-/// The parts along the top, and the clock.
-const BAR: f32 = 46.0;
-/// Everything at the sides starts below them.
-const TOP: f32 = 2.0 * EDGE + BAR;
-/// The tabs down the left side.
-const SIDE: f32 = 64.0;
-const ITEM: f32 = 45.0;
-/// Pages open beside their tabs.
-const PAGE_LEFT: f32 = EDGE + SIDE + 6.0;
-const PAGE: f32 = 326.0;
-const LOT: f32 = 288.0;
-/// The goals and the clock below them.
-const CORNERED: f32 = 296.0;
-const TILE: [f32; 2] = [59.0, 84.0];
-const PITCH: f32 = 61.0;
-const GROUP_GAP: f32 = 9.0;
-const TOOLBAR: f32 = 100.0;
-/// The buttons for the widths of a road.
-const WIDTHS: f32 = 46.0;
+const GAP: f32 = 6.0;
+/// The parts along the top, the clock and the dock.
+const BAR: f32 = 36.0;
+/// Windows start below the bar.
+const TOP: f32 = EDGE + BAR + 8.0;
+/// Everything at the left and at the right is this wide.
+const SIDE: f32 = 272.0;
+/// Goals stay beside an open page in windows at least this tall.
+const TALL: f32 = 880.0;
+/// Buttons of the dock, from one to the next.
+const BUTTON: f32 = 30.0;
+/// Tiles of the tray.
+const TILE: [f32; 2] = [54.0, 56.0];
+const PITCH: f32 = 56.0;
+const GROUP_GAP: f32 = 12.0;
+const TRAY: f32 = 86.0;
+/// What a tool brings and costs, beside the tray.
+const CARD: f32 = 216.0;
+/// A line of the goals.
+const GOAL: f32 = 18.0;
 /// A demand level is full at this many buildings' worth.
 const FULL_DEMAND: f32 = 5.0;
 /// Seconds a message stays.
@@ -77,14 +79,14 @@ fn stat(icon: Icon, value: String, hint: impl Into<String>) -> Stat {
 
 impl Stat {
     fn width(&self, ui: &mut Ui) -> f32 {
-        ui.width(theme::FIGURE, &self.value) + self.icon.map_or(0.0, |_| 21.0)
+        ui.width(theme::FIGURE, &self.value) + self.icon.map_or(0.0, |_| 17.0)
     }
 
     fn show(&self, ui: &mut Ui, mut x: f32, cy: f32) {
-        let r = Rect::new(x - 5.0, cy - 11.0, self.width(ui) + 10.0, 22.0);
+        let r = Rect::new(x - 5.0, cy - 9.0, self.width(ui) + 10.0, 18.0);
         if let Some(icon) = self.icon {
-            ui.icon(icon, x + 8.0, cy, 16.0, theme::WHITE);
-            x += 21.0;
+            ui.icon(icon, x + 6.0, cy, 13.0, theme::MUTED);
+            x += 17.0;
         }
         ui.line(Align::Left, x, cy, theme::FIGURE, self.color, &self.value);
         ui.hint(r, self.hint.as_str());
@@ -92,36 +94,36 @@ impl Stat {
 }
 
 impl Group {
-    const GAP: f32 = 13.0;
+    const GAP: f32 = 11.0;
 
     fn width(&self, ui: &mut Ui) -> f32 {
         let gaps = Self::GAP * (self.stats.len() - 1) as f32;
         let row: f32 = self.stats.iter().map(|s| s.width(ui)).sum();
         let title = ui.width(theme::HEADING, &self.title.to_uppercase());
-        (row + gaps).max(title) + 26.0
+        (row + gaps).max(title) + 22.0
     }
 
-    /// Returns whether it was clicked.
-    fn show(&self, ui: &mut Ui, r: Rect) -> bool {
+    /// Returns whether it was clicked. `open` tells that its page shows.
+    fn show(&self, ui: &mut Ui, r: Rect, open: bool) -> bool {
         let hit = ui.hit(id(("figures", self.page)), r, true);
         ui.panel(r, CORNER);
         ui.pill(r, CORNER, theme::HOVER.fade(0.6 * hit.warm));
         let title = self.title.to_uppercase();
-        ui.line(
-            Align::Centre,
-            r.cx(),
-            r.y + 12.0,
-            theme::HEADING,
-            theme::MUTED,
-            &title,
-        );
+        let (cx, style) = (r.cx(), theme::HEADING);
+        ui.line(Align::Centre, cx, r.y + 10.0, style, theme::MUTED, &title);
         let gaps = Self::GAP * (self.stats.len() - 1) as f32;
         let row: f32 = self.stats.iter().map(|s| s.width(ui)).sum::<f32>() + gaps;
-        let mut x = r.cx() - row / 2.0;
+        let mut x = cx - row / 2.0;
         for s in &self.stats {
-            s.show(ui, x, r.y + 31.0);
+            s.show(ui, x, r.y + 24.0);
             x += s.width(ui) + Self::GAP;
         }
+        // A tab on the lower edge says that there is more behind it.
+        let lit = ui.ease(id((self.page, "tab")), 0.0, f32::from(u8::from(open)), 16.0);
+        let lit = lit.max(hit.warm);
+        let tab = Rect::around(cx, r.bottom(), 16.0 + 6.0 * lit, 6.0);
+        ui.pill(tab, 3.0, theme::MAIN);
+        ui.icon(Icon::Down, cx, tab.cy() + 0.5, 6.0, theme::INK);
         hit.clicked
     }
 }
@@ -132,44 +134,32 @@ impl Panel {
         map_overlay(ui, input.overlay);
         if let (Some(s), false) = (input.summary, self.hidden) {
             let playing = input.live.as_ref().filter(|_| input.report.is_none());
-            if let Some(Tool::Road(kind)) = playing.and_then(|l| l.tool) {
-                self.road = kind;
-            }
             if let Some(sketch) = playing.and_then(|l| l.sketch.as_ref()) {
                 sketch_label(ui, sketch);
             }
-            let tools = playing.and_then(|live| Tools::new(ui, s, live, self.road));
-            let taken = tools.as_ref().map(|t| t.area);
-            self.open_page(ui, input, s, taken, &mut out);
-            self.tabs(ui, input);
+            let goals = self.goals_place(ui, input, s);
+            let clock_top = ui.window().h - EDGE - BAR;
+            let floor = goals.map_or(clock_top, |r| r.y) - GAP;
+            self.open_page(ui, input, s, floor, &mut out);
             nation_card(ui, s);
             self.figures(ui, s);
-            if input.slots.is_some() {
-                let r = Rect::new(ui.window().w - EDGE - 36.0, EDGE, 36.0, 36.0);
-                ui.layer("menu", r, |ui| {
-                    if icon_button(ui, "menu", r, Icon::Menu, true, t!("menu.open")) {
-                        out.push(Action::OpenMenu);
-                    }
-                });
+            if input.slots.is_some() && menu_button(ui) {
+                out.push(Action::OpenMenu);
             }
             let top = match (input.sky, &input.report) {
                 (Some(sky), None) => self.sky(ui, sky, input.slots.is_some(), &mut out),
                 _ => TOP,
             };
             clock(ui, input, s, &mut out);
-            if self.shown.is_none() && input.report.is_none() {
-                self.goals(ui, s);
+            if let Some(r) = goals {
+                self.goals(ui, r, s);
             }
-            let floor = self.lot(ui, input, &mut out);
-            if input.report.is_none() {
-                self.warnings(ui, s, top, floor);
-            }
-            if let (Some(tools), Some(live)) = (tools, &input.live) {
-                // Clear of an open page.
-                let page = PAGE_LEFT + PAGE;
-                let left = self.shown.map_or(EDGE + CORNERED, |_| page) + 6.0;
-                tools.show(ui, s, live, left, &mut out);
-            }
+            let floor = match input.report {
+                None => self.warnings(ui, s),
+                Some(_) => ui.window().h - EDGE,
+            };
+            self.lot(ui, input, top, floor, &mut out);
+            self.dock(ui, input, s, playing, &mut out);
             self.announce(ui, input, s);
         }
         let message = input.message.as_deref();
@@ -186,32 +176,93 @@ impl Panel {
         out
     }
 
-    /// The pages down the left side.
-    fn tabs(&mut self, ui: &mut Ui, input: &PanelInput) {
+    /// The row of small buttons at the bottom: ways to use the pointer, then
+    /// the pages. What can be built lies in a tray above it.
+    fn dock(
+        &mut self,
+        ui: &mut Ui,
+        input: &PanelInput,
+        s: &NationSummary,
+        live: Option<&LiveState>,
+        out: &mut Vec<Action>,
+    ) {
+        const PAD: f32 = 3.0;
+        const BREAK: f32 = 11.0;
+        let tray = live.and_then(|l| Some((l, Tray::new(ui, s, l)?)));
+        let value = live.and_then(|l| l.land_value);
         let pages = Page::available(input);
-        let area = Rect::new(EDGE, TOP, SIDE, pages.len() as f32 * ITEM + 6.0);
-        ui.layer("tabs", area, |ui| {
+        let first = tray.as_ref().map_or(0, |_| 2) + usize::from(value.is_some());
+        let split = if first > 0 { BREAK } else { 0.0 };
+        let w = (first + pages.len()) as f32 * BUTTON + split + 2.0 * PAD;
+        let window = ui.window();
+        let area = Rect::new(window.cx() - w / 2.0, window.h - EDGE - BAR, w, BAR);
+        // A tool in hand shows where it lies.
+        let held = live.and_then(|l| l.tool);
+        let open = !self.folded || held.is_some();
+        ui.layer("dock", area, |ui| {
             ui.panel(area, sheet::CORNER);
+            let place = |i: usize| {
+                let gap = if i < first { 0.0 } else { split };
+                let x = area.x + PAD + gap + (i as f32 + 0.5) * BUTTON;
+                Rect::around(x, area.cy(), BUTTON - 2.0, BUTTON - 2.0)
+            };
+            let lit = |on: bool| if on { Look::Chosen } else { Look::Plain };
+            if tray.is_some() {
+                let select = id(("tool", None::<Tool>));
+                let hint = format!("{}\n{}", t!("tool.select"), t!("tool.select_note"));
+                let look = lit(held.is_none());
+                if dock_button(ui, select, place(0), Icon::Select, look, &hint) {
+                    out.push(Action::SetTool(None));
+                }
+                let look = match (held, open) {
+                    (Some(_), _) => Look::Chosen,
+                    (None, true) => Look::Open,
+                    (None, false) => Look::Plain,
+                };
+                let hint = t!("tool.build");
+                if dock_button(ui, id("build"), place(1), Icon::Build, look, hint) {
+                    self.folded = open;
+                    if held.is_some() {
+                        out.push(Action::SetTool(None));
+                    }
+                }
+            }
+            if let Some((_, on)) = value {
+                let (r, icon) = (place(first - 1), Icon::LandValue);
+                let hint = format!("{}\n{}", t!("tool.value"), t!("tool.value_note"));
+                if dock_button(ui, id("land value"), r, icon, lit(on), &hint) {
+                    out.push(Action::ToggleLandValue);
+                }
+            }
+            if first > 0 {
+                let x = place(first - 1).right() + 1.0 + BREAK / 2.0;
+                ui.fill(Rect::around(x, area.cy(), 1.0, BAR - 16.0), theme::LINE);
+            }
             for (i, page) in pages.into_iter().enumerate() {
-                let y = area.y + 3.0 + i as f32 * ITEM;
-                let r = Rect::new(area.x + 3.0, y + 1.0, SIDE - 6.0, ITEM - 2.0);
-                let hit = ui.hit(id(page), r, true);
-                let open = self.page == Some(page);
-                let lit = ui.ease(id((page, "open")), 0.0, f32::from(u8::from(open)), 16.0);
-                ui.pill(r, CORNER, theme::HOVER.fade(hit.warm));
-                ui.pill(r, CORNER, theme::MAIN.map(|p| p.fade(lit)));
-                let color = theme::MUTED.mix(theme::WHITE, hit.warm);
-                let color = color.mix(theme::INK, lit);
-                let mark = theme::WHITE.mix(theme::INK, lit);
-                ui.icon(page.into(), r.cx(), r.y + 16.0, 19.0, mark);
-                let y = r.bottom() - 9.5;
-                ui.line(Align::Centre, r.cx(), y, theme::SMALL, color, page.name());
-                if hit.clicked {
-                    self.page = (!open).then_some(page);
-                    ui.rewind("page");
+                let r = place(first + i);
+                let on = self.page == Some(page);
+                let hint = format!("{}\n{}", page.name(), page.note());
+                if dock_button(ui, id(page), r, page.into(), lit(on), &hint) {
+                    self.turn_to(ui, page);
+                }
+                if !on && s.warnings.iter().any(|w| warning_page(w) == page) {
+                    ui.disc(r.right() - 6.0, r.y + 6.0, 3.0, theme::CAUTION);
                 }
             }
         });
+        let mut top = area.y - GAP;
+        if let (Some((live, tray)), true) = (tray, open) {
+            top = tray.show(ui, s, live, out);
+        }
+        if let Some((rules, true)) = value {
+            value_legend(ui, rules, window.cx(), top);
+        }
+    }
+
+    /// Open a page, or close it when it is open.
+    fn turn_to(&mut self, ui: &mut Ui, page: Page) {
+        self.page = (self.page != Some(page)).then_some(page);
+        ui.rewind("page");
     }
 
     /// Money, people, stock and health at the top centre.
@@ -270,84 +321,70 @@ impl Panel {
                 stats: vec![stat(Icon::Clinic, covered, t!("bar.health_hint"))],
             });
         }
-        const GAP: f32 = 4.0;
         let widths: Vec<f32> = groups.iter().map(|g| g.width(ui)).collect();
         let w = widths.iter().sum::<f32>() + GAP * (groups.len() - 1) as f32;
         let area = Rect::new(ui.window().cx() - w / 2.0, EDGE, w, BAR);
         ui.layer("figures", area, |ui| {
             let mut x = area.x;
             for (g, w) in groups.iter().zip(widths) {
-                if g.show(ui, Rect::new(x, area.y, w, BAR)) {
-                    self.page = Some(g.page);
-                    ui.rewind("page");
+                let open = self.page == Some(g.page);
+                if g.show(ui, Rect::new(x, area.y, w, BAR), open) {
+                    self.turn_to(ui, g.page);
                 }
                 x += w + GAP;
             }
         });
     }
 
-    /// The milestones, above the clock while no page is open. A click opens
-    /// the page with more about them.
-    fn goals(&mut self, ui: &mut Ui, s: &NationSummary) {
-        if s.goals.is_empty() {
-            return;
+    /// Where the milestones lie: above the clock, unless an open page needs
+    /// the room.
+    fn goals_place(&self, ui: &Ui, input: &PanelInput, s: &NationSummary) -> Option<Rect> {
+        let window = ui.window();
+        let covered = (self.page.is_some() || self.shown.is_some()) && window.h < TALL;
+        if s.goals.is_empty() || input.report.is_some() || covered {
+            return None;
         }
-        const ROW: f32 = 20.0;
+        let left = s.goals.iter().any(|g| g.reached_at.is_none());
+        let bar = if left { 7.0 } else { 0.0 };
+        let h = 34.0 + s.goals.len() as f32 * GOAL + bar;
+        let y = window.h - EDGE - BAR - GAP - h;
+        Some(Rect::new(EDGE, y, SIDE, h))
+    }
+
+    /// The milestones. The next one is a bar that fills up. A click opens the
+    /// page with more about them.
+    fn goals(&mut self, ui: &mut Ui, r: Rect, s: &NationSummary) {
         let next = s.goals.iter().position(|g| g.reached_at.is_none());
-        let bar = next.map_or(0.0, |_| 9.0);
-        let h = 38.0 + s.goals.len() as f32 * ROW + bar;
-        let r = Rect::new(
-            EDGE,
-            ui.window().h - 2.0 * EDGE - BAR - h + 2.0,
-            CORNERED,
-            h,
-        );
         ui.layer("goals", r, |ui| {
             let hit = ui.hit(id("goals"), r, true);
             ui.panel(r, sheet::CORNER);
             ui.pill(r, sheet::CORNER, theme::HOVER.fade(0.4 * hit.warm));
-            let mut c = Column {
-                ui,
-                x: r.x + 14.0,
-                w: r.w - 28.0,
-                y: r.y - 4.0,
-            };
+            let mut c = Column::inside(ui, r, -2.0);
             c.heading(t!("goal.heading"));
             for (i, g) in s.goals.iter().enumerate() {
-                let (cy, right) = (c.y + ROW / 2.0, c.right());
                 let from = c.y;
-                let current = next == Some(i);
-                let (mark, name) = match (g.reached_at.is_some(), current) {
-                    (true, _) => (theme::GOOD, theme::MUTED),
-                    (_, true) => (theme::FIGURES, theme::WHITE),
-                    _ => (theme::DIM, theme::MUTED),
-                };
-                if g.reached_at.is_some() {
-                    c.ui.icon(Icon::Check, c.x + 7.0, cy, 14.0, mark);
-                } else {
-                    c.ui.disc(c.x + 7.0, cy, 3.5, mark);
-                }
-                let text = match g.reached_at {
-                    Some(at) => crate::format::date(at),
-                    None if current => {
-                        t!("goal.progress", have = s.residents, residents = g.residents)
-                    }
-                    None => grouped(g.residents),
-                };
-                let at = c.x + 22.0;
-                c.ui.line(Align::Left, at, cy, theme::LABEL, name, goal_name(&g.name));
-                c.ui.line(Align::Right, right, cy, theme::LABEL, name, &text);
-                c.gap(ROW);
-                if current {
+                let name = goal_name(&g.name);
+                if next == Some(i) {
                     let share = s.residents as f32 / g.residents.max(1) as f32;
-                    let r = Rect::new(at, c.y + 1.0, right - at, 4.0);
-                    c.ui.bar(r, share, theme::LEVEL);
-                    c.gap(bar);
+                    let text = t!("goal.progress", have = s.residents, residents = g.residents);
+                    c.meter(name, &text, share, None, theme::LEVEL);
+                } else {
+                    let (cy, right) = (c.y + GOAL / 2.0, c.right() - 7.0);
+                    let text = g.reached_at.map_or_else(|| grouped(g.residents), date);
+                    let (x, ink) = (c.x + 7.0, theme::MUTED);
+                    let mut at = x;
+                    if g.reached_at.is_some() {
+                        c.ui.icon(Icon::Check, x + 5.0, cy, 12.0, theme::GOOD);
+                        at += 16.0;
+                    }
+                    c.ui.line(Align::Left, at, cy, theme::BODY, ink, name);
+                    c.ui.line(Align::Right, right, cy, theme::FIGURE, ink, &text);
+                    c.gap(GOAL);
                 }
                 if let Some(u) = g.unlocks {
                     let r = Rect::new(c.x, from, c.w, c.y - from);
-                    let (goal, what) = (goal_name(&g.name), unlock_name(u));
-                    c.ui.hint(r, t!("goal.unlocks", goal = goal, what = what));
+                    let what = unlock_name(u);
+                    c.ui.hint(r, t!("goal.unlocks", goal = name, what = what));
                 }
             }
             if hit.clicked {
@@ -357,13 +394,13 @@ impl Panel {
         });
     }
 
-    /// The open page slides out from behind the tabs.
+    /// The open page slides in from the left, down to `floor` at most.
     fn open_page(
         &mut self,
         ui: &mut Ui,
         input: &PanelInput,
         s: &NationSummary,
-        taken: Option<Rect>,
+        floor: f32,
         out: &mut Vec<Action>,
     ) {
         let open = ui.ease(
@@ -378,12 +415,6 @@ impl Panel {
             self.shown = None;
         }
         let Some(page) = self.shown else { return };
-        let left = PAGE_LEFT;
-        // Down to the clock, or to the tools where they reach this far.
-        let floor = match taken {
-            Some(t) if t.x < left + PAGE + EDGE => t.y - EDGE,
-            _ => ui.window().h - 2.0 * EDGE - BAR,
-        };
         let head = Head {
             icon: Some(page.into()),
             title: page.name(),
@@ -394,7 +425,8 @@ impl Panel {
         };
         let goal = sheet::height(ui, "page", head.height()).min(floor - TOP);
         let h = ui.ease(id("page height"), goal, goal, 16.0);
-        let r = Rect::new(left - (PAGE + left) * (1.0 - open), TOP, PAGE, h);
+        let x = EDGE - (SIDE + EDGE) * (1.0 - open);
+        let r = Rect::new(x, TOP, SIDE, h);
         ui.layer("page", r, |ui| {
             if head.show(ui, r) {
                 self.page = None;
@@ -405,8 +437,15 @@ impl Panel {
         });
     }
 
-    /// The selected lot, at the bottom right. Returns its top edge.
-    fn lot(&mut self, ui: &mut Ui, input: &PanelInput, out: &mut Vec<Action>) -> f32 {
+    /// The selected lot, on the right between `top` and `floor`.
+    fn lot(
+        &mut self,
+        ui: &mut Ui,
+        input: &PanelInput,
+        top: f32,
+        floor: f32,
+        out: &mut Vec<Action>,
+    ) {
         let window = ui.window();
         let wanted = input.lot.is_some();
         let open = ui.ease(id("lot"), 0.0, f32::from(u8::from(wanted)), 14.0);
@@ -416,7 +455,7 @@ impl Panel {
             self.shown_lot = None;
         }
         let Some((lot, picture)) = self.shown_lot.clone() else {
-            return window.h - EDGE;
+            return;
         };
         let (x, z) = lot.cell.coordinates();
         let place = t!("lot.place", nation = lot.owner.get(), x = x, z = z);
@@ -428,10 +467,11 @@ impl Panel {
             close: Some(("close lot", t!("page.close"))),
             ..Head::default()
         };
-        let goal = sheet::height(ui, "lot", head.height()).min(window.h * 0.6);
+        let room = (floor - GAP - top).max(0.0);
+        let goal = sheet::height(ui, "lot", head.height()).min(room);
         let h = ui.ease(id("lot height"), goal, goal, 16.0);
-        let x = window.w - (LOT + EDGE) * open;
-        let r = Rect::new(x, window.h - EDGE - h, LOT, h);
+        let x = window.w - (SIDE + EDGE) * open;
+        let r = Rect::new(x, top, SIDE, h);
         ui.layer("lot", r, |ui| {
             if head.show(ui, r) {
                 out.push(Action::Deselect);
@@ -456,7 +496,6 @@ impl Panel {
                 }
             });
         });
-        r.y
     }
 
     /// The hour and the weather, beside the menu button. A click opens the
@@ -465,14 +504,14 @@ impl Panel {
         let hour = format!("{:02}:{:02}", sky.hour, sky.minute);
         let says = format!("{} {}°", weather_name(sky.weather), sky.degrees);
         let time = Style {
-            size: 15.0,
+            size: 13.5,
             ..theme::FIGURE
         };
         // As wide as the longest name, or it would jump with the weather.
         let names = Weather::ALL.map(|w| ui.width(theme::SMALL, weather_name(w)));
         let text = names.into_iter().fold(0.0, f32::max) + ui.width(theme::SMALL, " −88°");
-        let w = 42.0 + text.max(ui.width(time, "00:00")) + 12.0;
-        let right = ui.window().w - EDGE - if menu { 36.0 + 6.0 } else { 0.0 };
+        let w = 34.0 + text.max(ui.width(time, "00:00")) + 10.0;
+        let right = ui.window().w - EDGE - if menu { BAR + GAP } else { 0.0 };
         let area = Rect::new(right - w, EDGE, w, BAR);
         ui.layer("sky", area, |ui| {
             let hit = ui.hit(id("sky"), area, true);
@@ -490,10 +529,10 @@ impl Panel {
             } else {
                 color
             };
-            ui.icon(icon, area.x + 23.0, area.cy(), 24.0, color);
-            let (x, cy) = (area.x + 42.0, area.cy());
-            ui.line(Align::Left, x, cy - 8.0, time, theme::WHITE, &hour);
-            ui.line(Align::Left, x, cy + 9.0, theme::SMALL, theme::MUTED, &says);
+            ui.icon(icon, area.x + 18.0, area.cy(), 19.0, color);
+            let (x, cy) = (area.x + 34.0, area.cy());
+            ui.line(Align::Left, x, cy - 6.5, time, theme::WHITE, &hour);
+            ui.line(Align::Left, x, cy + 8.0, theme::SMALL, theme::MUTED, &says);
             if !self.sky {
                 ui.hint(area, t!("sky.hint"));
             }
@@ -513,8 +552,8 @@ impl Panel {
         };
         let goal = sheet::height(ui, "sky choice", head.height()).min(ui.window().h * 0.6);
         let h = ui.ease(id("sky height"), goal, goal, 16.0);
-        let x = ui.window().w - (LOT + EDGE) * open;
-        let r = Rect::new(x, TOP, LOT, h);
+        let x = ui.window().w - (SIDE + EDGE) * open;
+        let r = Rect::new(x, TOP, SIDE, h);
         ui.layer("sky choice", r, |ui| {
             if head.show(ui, r) {
                 self.sky = false;
@@ -537,46 +576,63 @@ impl Panel {
                 c.remark(t!("sky.note"));
             });
         });
-        r.bottom() + 6.0
+        r.bottom() + GAP
     }
 
-    /// What needs the player's attention, below the menu. A click opens the
-    /// page where it can be dealt with, which also names the warning.
-    fn warnings(&mut self, ui: &mut Ui, s: &NationSummary, top: f32, floor: f32) {
-        const TEXT: f32 = LOT - 60.0;
+    /// What needs the player's attention, at the bottom right. A click opens
+    /// the page where it can be dealt with. Returns the top edge.
+    fn warnings(&mut self, ui: &mut Ui, s: &NationSummary) -> f32 {
+        const INDENT: f32 = 21.0;
+        const SPACE: f32 = 8.0;
+        let window = ui.window();
+        let floor = window.h - EDGE;
         let style = theme::BODY;
-        let left = ui.window().w - EDGE - LOT;
-        let mut y = top;
-        for (i, w) in s.warnings.iter().enumerate() {
-            let color = if w.urgent() {
-                theme::BAD
-            } else {
-                theme::CAUTION
-            };
+        let wide = SIDE - 2.0 * MARGIN - INDENT;
+        let mut h = 38.0;
+        let mut rows = Vec::new();
+        for w in &s.warnings {
             let text = w.text();
-            let lines = ui.wrap(style, TEXT, &text).len() as f32;
-            let h = lines * style.size * style.leading + 42.0;
-            if y + h > floor - 8.0 {
+            let lines = ui.wrap(style, wide, &text).len() as f32;
+            let row = lines * style.size * style.leading + SPACE;
+            // The lot above needs room too.
+            if h + row > window.h * 0.4 {
                 break;
             }
-            let r = Rect::new(left, y, LOT, h);
-            ui.layer(("warning", i), r, |ui| {
-                let hit = ui.hit(id(("warning", i)), r, true);
-                ui.panel(r, sheet::CORNER);
-                ui.pill(r, sheet::CORNER, theme::HOVER.fade(0.6 * hit.warm));
+            h += row;
+            rows.push((w, text, row));
+        }
+        if rows.is_empty() {
+            return floor;
+        }
+        let r = Rect::new(window.w - EDGE - SIDE, floor - h, SIDE, h);
+        ui.layer("warnings", r, |ui| {
+            ui.panel(r, sheet::CORNER);
+            let mut c = Column::inside(ui, r, -2.0);
+            c.heading(t!("warning.heading"));
+            for (i, (w, text, h)) in rows.into_iter().enumerate() {
+                let row = Rect::new(c.x - 5.0, c.y, c.w + 10.0, h);
+                let hit = c.ui.hit(id(("warning", i)), row, true);
+                c.ui.pill(row, CORNER, theme::HOVER.fade(hit.warm));
+                let color = if w.urgent() {
+                    theme::BAD
+                } else {
+                    theme::CAUTION
+                };
+                let y = c.y + SPACE / 2.0;
+                let middle = y + style.size * style.leading / 2.0;
+                c.ui.icon(Icon::Warning, c.x + 7.0, middle, 14.0, color);
+                let x = c.x + INDENT;
+                c.ui.paragraph(Align::Left, x, y, wide, style, theme::WHITE, &text);
                 let page = warning_page(w);
-                ui.icon(Icon::Warning, r.x + 24.0, y + 21.0, 20.0, color);
-                let x = r.x + 42.0;
-                ui.line(Align::Left, x, y + 19.0, theme::NAME, color, page.name());
-                ui.paragraph(Align::Left, x, y + 29.0, TEXT, style, theme::WHITE, &text);
-                ui.hint(r, t!("page.open", page = page.name()));
+                c.ui.hint(row, t!("page.open", page = page.name()));
                 if hit.clicked {
                     self.page = Some(page);
-                    ui.rewind("page");
+                    c.ui.rewind("page");
                 }
-            });
-            y += h + 6.0;
-        }
+                c.gap(h);
+            }
+        });
+        r.y
     }
 
     /// Say what became of requests and which milestones were reached.
@@ -615,15 +671,15 @@ impl Panel {
             });
         }
         self.reached = Some(reached);
-        let (cx, mut y) = (ui.window().cx(), TOP + 8.0);
+        let (cx, mut y) = (ui.window().cx(), TOP + 12.0);
         let live = input.live.as_ref().filter(|_| input.report.is_none());
         if live.is_some_and(|l| l.paused) && !self.menu {
             let text = t!("clock.paused");
-            let w = ui.width(theme::LABEL, text) + 36.0;
-            let r = Rect::around(cx, y, w, 28.0);
+            let w = ui.width(theme::LABEL, text) + 28.0;
+            let r = Rect::around(cx, y, w, 24.0);
             ui.panel(r, CORNER);
             ui.line(Align::Centre, cx, y, theme::LABEL, theme::CAUTION, text);
-            y += 36.0;
+            y += 30.0;
         }
         for n in &mut self.notices {
             n.age += ui.seconds();
@@ -637,13 +693,13 @@ impl Panel {
         ui.keep_moving();
         for n in &self.notices {
             let alpha = (n.age * 6.0).min(1.0) * ((NOTICE - n.age) * 2.0).min(1.0);
-            let w = ui.width(theme::BODY, &n.text) + 52.0;
-            let r = Rect::around(cx, y, w, 32.0);
+            let w = ui.width(theme::BODY, &n.text) + 40.0;
+            let r = Rect::around(cx, y, w, 26.0);
             ui.faint_panel(r, CORNER, alpha);
-            ui.disc(r.x + 19.0, y, 4.5, n.color.fade(alpha));
+            ui.disc(r.x + 15.0, y, 3.5, n.color.fade(alpha));
             let ink = theme::WHITE.fade(alpha);
-            ui.line(Align::Left, r.x + 34.0, y, theme::BODY, ink, &n.text);
-            y += 38.0;
+            ui.line(Align::Left, r.x + 27.0, y, theme::BODY, ink, &n.text);
+            y += 31.0;
         }
     }
 }
@@ -698,24 +754,21 @@ fn nation_card(ui: &mut Ui, s: &NationSummary) {
             total = s.rivals.len()
         )
     });
-    let title = Style {
-        size: 15.0,
-        ..theme::NAME
-    };
+    let title = theme::NAME;
     let text = ui
         .width(title, &name)
         .max(ui.width(theme::SMALL, &standing));
-    let area = Rect::new(EDGE, EDGE, 48.0 + text + 14.0, BAR);
+    let area = Rect::new(EDGE, EDGE, 38.0 + text + 12.0, BAR);
     ui.layer("nation", area, |ui| {
         ui.panel(area, CORNER);
-        let (x, cy) = (area.x + 48.0, area.cy());
-        ui.badge(area.x + 25.0, cy, 15.0, theme::nation(s.nation), &number);
-        let y = if own.is_some() { cy - 8.0 } else { cy };
+        let (x, cy) = (area.x + 38.0, area.cy());
+        ui.badge(area.x + 20.0, cy, 12.0, theme::nation(s.nation), &number);
+        let y = if own.is_some() { cy - 6.5 } else { cy };
         ui.line(Align::Left, x, y, title, theme::WHITE, &name);
         ui.line(
             Align::Left,
             x,
-            cy + 9.0,
+            cy + 8.0,
             theme::SMALL,
             theme::MUTED,
             &standing,
@@ -724,17 +777,51 @@ fn nation_card(ui: &mut Ui, s: &NationSummary) {
     });
 }
 
+/// The game menu, in the corner. Returns whether it was clicked.
+fn menu_button(ui: &mut Ui) -> bool {
+    let r = Rect::new(ui.window().w - EDGE - BAR, EDGE, BAR, BAR);
+    ui.layer("menu", r, |ui| {
+        ui.panel(r, CORNER);
+        dock_button(ui, id("menu"), r, Icon::Menu, Look::Plain, t!("menu.open"))
+    })
+}
+
+/// How a button of the dock stands out.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Plain,
+    /// What it opens is on screen.
+    Open,
+    Chosen,
+}
+
+/// A pictogram that lights under the pointer.
+fn dock_button(ui: &mut Ui, id: u64, r: Rect, icon: Icon, look: Look, hint: &str) -> bool {
+    let hit = ui.hit(id, r, true);
+    let chosen = f32::from(u8::from(look == Look::Chosen));
+    let lit = ui.ease(id ^ 1, 0.0, chosen, 18.0);
+    if look == Look::Open {
+        ui.pill(r, CORNER, theme::HOVER);
+    }
+    ui.pill(r, CORNER, theme::HOVER.fade(hit.warm));
+    ui.pill(r, CORNER, theme::MAIN.map(|p| p.fade(lit)));
+    let ink = theme::WHITE.mix(theme::INK, lit);
+    ui.icon(icon, r.cx(), r.cy(), 17.0, ink);
+    ui.hint(r, hint);
+    hit.clicked
+}
+
 /// The pace, and the date over how much of the term has passed.
 fn clock(ui: &mut Ui, input: &PanelInput, s: &NationSummary, out: &mut Vec<Action>) {
-    const PART: f32 = 32.0;
+    const PART: f32 = 24.0;
     let live = input.live.as_ref();
-    let area = Rect::new(EDGE, ui.window().h - EDGE - BAR, CORNERED, BAR);
+    let area = Rect::new(EDGE, ui.window().h - EDGE - BAR, SIDE, BAR);
     ui.layer("clock", area, |ui| {
         ui.panel(area, sheet::CORNER);
         let cy = area.cy();
         let mut x = area.x + 8.0;
         if let Some(live) = live {
-            let part = |i: usize| Rect::new(x + i as f32 * (PART + 3.0), cy - 15.0, PART, 30.0);
+            let part = |i: usize| Rect::new(x + i as f32 * (PART + 3.0), cy - 12.0, PART, 24.0);
             let (icon, hint) = if live.paused {
                 (Icon::Play, t!("clock.resume"))
             } else {
@@ -749,21 +836,21 @@ fn clock(ui: &mut Ui, input: &PanelInput, s: &NationSummary, out: &mut Vec<Actio
                 let on = !live.paused && live.speed == speed;
                 ui.face(r, 5.0, hit, on);
                 let text = format!("{speed}×");
-                let (x, style) = (r.cx(), theme::FIGURE);
+                let (x, style) = (r.cx(), theme::LABEL);
                 ui.line(Align::Centre, x, cy, style, theme::on_face(on), &text);
                 ui.hint(r, t!("clock.key", key = i + 1));
                 if hit.clicked {
                     out.push(Action::SetSpeed(speed));
                 }
             }
-            x = part(3).right() + 6.0;
+            x = part(3).right() + 4.0;
         }
         x += 6.0;
-        let w = area.right() - 12.0 - x;
+        let w = area.right() - MARGIN - x;
         let date = long_date(s.tick);
-        ui.line(Align::Left, x, cy - 6.0, theme::FIGURE, theme::WHITE, &date);
+        ui.line(Align::Left, x, cy - 5.0, theme::LABEL, theme::WHITE, &date);
         let share = s.tick.get() as f32 / TERM_END.get() as f32;
-        ui.bar(Rect::new(x, cy + 8.0, w, 4.0), share, theme::LEVEL);
+        ui.bar(Rect::new(x, cy + 7.0, w, 3.0), share, theme::LEVEL);
         ui.hint(Rect::new(x, area.y, w, BAR), t!("clock.term"));
     });
 }
@@ -822,8 +909,8 @@ pub fn tool_cost(tool: Tool, live: &LiveState) -> Option<String> {
 }
 
 /// The zone a tool lays out.
-fn zone(tool: Option<Tool>) -> Option<Kind> {
-    match tool? {
+fn zone(tool: Tool) -> Option<Kind> {
+    match tool {
         Tool::Zone => Some(Kind::Homes),
         Tool::ZoneShops => Some(Kind::Shops),
         Tool::ZoneIndustry => Some(Kind::Industry),
@@ -831,155 +918,139 @@ fn zone(tool: Option<Tool>) -> Option<Kind> {
     }
 }
 
-/// What the card above the tools says.
+/// What the card beside the tray says.
 struct Card {
     picture: Option<Picture>,
-    name: String,
+    name: &'static str,
     cost: String,
-    note: String,
+    note: &'static str,
     /// What developers want of a zone, and what they are doing.
     demand: Option<(Color, String, Color, &'static str)>,
-    /// The width of the road, to choose from.
-    width: Option<RoadKind>,
 }
 
-/// The building tools: groups of tiles, each named. Zones show their demand.
-struct Tools {
-    /// None selects lots.
-    groups: Vec<Vec<Option<Tool>>>,
+/// What can be built: tiles in groups, each group named. Zones show their
+/// demand.
+struct Tray {
+    groups: Vec<(&'static str, Vec<Tool>)>,
     area: Rect,
 }
 
-fn access(tool: Option<Tool>, s: &NationSummary, live: &LiveState) -> Access {
+fn access(tool: Tool, s: &NationSummary, live: &LiveState) -> Access {
     match tool {
-        Some(Tool::Hospital) => s.hospital.clone(),
-        Some(Tool::Clinic) if live.works.is_none() => Access::Absent,
+        Tool::Hospital => s.hospital.clone(),
+        Tool::Clinic if live.works.is_none() => Access::Absent,
         _ => Access::Open,
     }
 }
 
-impl Tools {
-    /// `road` is the width that the road tool starts with.
-    fn new(ui: &Ui, s: &NationSummary, live: &LiveState, road: RoadKind) -> Option<Self> {
+impl Tray {
+    fn new(ui: &Ui, s: &NationSummary, live: &LiveState) -> Option<Self> {
         live.zoning_costs?;
-        let all: [&[Option<Tool>]; 4] = [
-            &[None],
-            &[Some(Tool::Road(road)), Some(Tool::RemoveRoad)],
-            &[
-                Some(Tool::Zone),
-                Some(Tool::ZoneShops),
-                Some(Tool::ZoneIndustry),
-                Some(Tool::Unzone),
-            ],
-            &[Some(Tool::Clinic), Some(Tool::Hospital)],
+        let roads = RoadKind::ALL.map(Tool::Road).into_iter();
+        let all = [
+            (
+                t!("tool.roads"),
+                roads.chain([Tool::RemoveRoad]).collect::<Vec<_>>(),
+            ),
+            (
+                t!("tool.zones"),
+                vec![
+                    Tool::Zone,
+                    Tool::ZoneShops,
+                    Tool::ZoneIndustry,
+                    Tool::Unzone,
+                ],
+            ),
+            (t!("tool.services"), vec![Tool::Clinic, Tool::Hospital]),
         ];
-        let groups: Vec<Vec<_>> = all
-            .iter()
-            .map(|g| {
-                let open = |t: &Option<Tool>| access(*t, s, live) != Access::Absent;
-                g.iter().copied().filter(open).collect()
+        let groups: Vec<_> = all
+            .into_iter()
+            .map(|(name, mut tools)| {
+                tools.retain(|t| access(*t, s, live) != Access::Absent);
+                (name, tools)
             })
-            .filter(|g: &Vec<_>| !g.is_empty())
+            .filter(|(_, tools)| !tools.is_empty())
             .collect();
-        let tiles = groups.iter().map(Vec::len).sum::<usize>();
-        let extra = live.land_value.map_or(0.0, |_| GROUP_GAP + PITCH);
-        let w = tiles as f32 * PITCH + (groups.len() - 1) as f32 * GROUP_GAP + extra + 14.0;
+        let tiles = groups.iter().map(|g| g.1.len()).sum::<usize>();
+        let w = tiles as f32 * PITCH + (groups.len() - 1) as f32 * GROUP_GAP + 12.0;
         let window = ui.window();
-        // In the middle, but clear of the clock.
-        let x = (window.cx() - w / 2.0).max(2.0 * EDGE + CORNERED);
-        let area = Rect::new(x, window.h - EDGE - TOOLBAR, w, TOOLBAR);
+        let y = window.h - EDGE - BAR - GAP - TRAY;
+        let area = Rect::new(window.cx() - w / 2.0, y, w, TRAY);
         Some(Self { groups, area })
     }
 
-    fn show(
-        self,
-        ui: &mut Ui,
-        s: &NationSummary,
-        live: &LiveState,
-        left: f32,
-        out: &mut Vec<Action>,
-    ) {
+    /// Returns where the next thing above may end.
+    fn show(self, ui: &mut Ui, s: &NationSummary, live: &LiveState, out: &mut Vec<Action>) -> f32 {
         let area = self.area;
         let country = Country::of(s.nation);
         let mut card = None;
-        ui.layer("tools", area, |ui| {
+        ui.layer("tray", area, |ui| {
             ui.panel(area, sheet::CORNER);
-            let cy = area.cy();
-            let mut x = area.x + 7.0 + PITCH / 2.0;
-            for (g, group) in self.groups.iter().enumerate() {
+            let cy = area.bottom() - 6.0 - TILE[1] / 2.0;
+            let mut x = area.x + 6.0;
+            for (g, (name, tools)) in self.groups.iter().enumerate() {
                 if g > 0 {
                     x += GROUP_GAP;
+                    let line = Rect::around(x - GROUP_GAP / 2.0, area.cy(), 1.0, TRAY - 26.0);
+                    ui.fill(line, theme::LINE.fade(0.7));
                 }
-                for &tool in group {
+                let middle = x + tools.len() as f32 * PITCH / 2.0;
+                let (style, ink) = (theme::HEADING, theme::MUTED);
+                let name = name.to_uppercase();
+                ui.line(Align::Centre, middle, area.y + 12.0, style, ink, &name);
+                for &tool in tools {
                     let access = access(tool, s, live);
                     let demand = zone(tool).and_then(|k| s.demand.iter().find(|z| z.kind == k));
-                    let icon = tool.map_or(Icon::Select, Icon::from);
-                    let on = live.tool == tool;
+                    let on = live.tool == Some(tool);
                     let look = Tile {
-                        icon,
-                        picture: tool.and_then(|t| tile_picture(t, country)),
+                        icon: tool.into(),
+                        picture: tile_picture(tool, country),
                         name: tile_name(tool),
                         on,
                         locked: access != Access::Open,
                         demand,
                     };
-                    let (clicked, over) = look.show(ui, id(("tool", icon)), x, cy);
+                    let cx = x + PITCH / 2.0;
+                    let (clicked, over) = look.show(ui, id(("tool", Some(tool))), cx, cy);
                     if clicked {
-                        out.push(Action::SetTool(tool));
+                        // A second click puts it away.
+                        out.push(Action::SetTool((!on).then_some(tool)));
                     }
                     if let Access::Locked(name, residents) = &access {
-                        let r = Rect::around(x, cy, TILE[0], TILE[1]);
+                        let r = Rect::around(cx, cy, TILE[0], TILE[1]);
                         ui.hint(r, locked_text(name, *residents));
-                    } else if over || (on && tool.is_some() && card.is_none()) {
-                        card = Some(tool_card(tool, country, demand, live));
+                    } else if over || (on && card.is_none()) {
+                        card = Some((cx, tool_card(tool, country, demand, live)));
                     }
                     x += PITCH;
                 }
             }
-            if let Some((_, on)) = live.land_value {
-                x += GROUP_GAP;
-                let look = Tile {
-                    icon: Icon::LandValue,
-                    picture: None,
-                    name: t!("tool.value_tile"),
-                    on,
-                    locked: false,
-                    demand: None,
-                };
-                let (clicked, over) = look.show(ui, id("land value"), x, cy);
-                if clicked {
-                    out.push(Action::ToggleLandValue);
-                }
-                if over {
-                    card = Some(Card {
-                        picture: None,
-                        name: t!("tool.value").into(),
-                        cost: t!("clock.key", key = "V"),
-                        note: t!("tool.value_note").into(),
-                        demand: None,
-                        width: None,
-                    });
-                }
-            }
         });
-        let mut top = area.y - 6.0;
-        if let Some(card) = card {
-            top = card.show(ui, area.cx(), top, left, out) - 6.0;
-        }
-        if let Some((rules, true)) = live.land_value {
-            value_legend(ui, rules, area.cx(), top);
+        let above = area.y - GAP;
+        let Some((cx, card)) = card else { return above };
+        // Beside the tray where the window is wide enough, or else over its
+        // tile. Either way clear of what lies at both sides.
+        let window = ui.window();
+        let (from, to) = (EDGE + SIDE + GAP, window.w - EDGE - SIDE - GAP);
+        if area.right() + GAP + CARD <= to {
+            card.show(ui, area.right() + GAP, window.h - EDGE);
+            above
+        } else {
+            let x = (cx - CARD / 2.0).min(to - CARD).max(from);
+            card.show(ui, x, above) - GAP
         }
     }
 }
 
 /// Shorter than the name on the card.
-fn tile_name(tool: Option<Tool>) -> &'static str {
+fn tile_name(tool: Tool) -> &'static str {
     match tool {
-        None => t!("tool.select"),
-        Some(Tool::Unzone) => t!("tool.unzone_tile"),
-        Some(Tool::Road(_)) => t!("tool.road"),
-        Some(Tool::RemoveRoad) => t!("tool.remove_road_tile"),
-        Some(tool) => zone(Some(tool)).map_or_else(|| tool_name(tool), Kind::label),
+        Tool::Road(RoadKind::Lane) => t!("tool.lane_tile"),
+        Tool::Road(RoadKind::Street) => t!("tool.street_tile"),
+        Tool::Road(RoadKind::Avenue) => t!("tool.avenue_tile"),
+        Tool::Unzone => t!("tool.unzone_tile"),
+        Tool::RemoveRoad => t!("tool.remove_road_tile"),
+        tool => zone(tool).map_or_else(|| tool_name(tool), Kind::label),
     }
 }
 
@@ -997,34 +1068,19 @@ fn tile_picture(tool: Tool, country: Country) -> Option<Picture> {
     }
 }
 
-fn tool_card(
-    tool: Option<Tool>,
-    country: Country,
-    demand: Option<&ZoneDemand>,
-    live: &LiveState,
-) -> Card {
-    let Some(tool) = tool else {
-        return Card {
-            picture: None,
-            name: t!("tool.select").into(),
-            cost: String::new(),
-            note: t!("tool.select_note").into(),
-            demand: None,
-            width: None,
-        };
-    };
+fn tool_card(tool: Tool, country: Country, demand: Option<&ZoneDemand>, live: &LiveState) -> Card {
     // The label beside the pointer has the figures while a road is drawn.
     let drawing = live.sketch.is_some();
     Card {
-        picture: tile_picture(tool, country).filter(|_| !drawing),
-        name: tool_name(tool).into(),
+        picture: tile_picture(tool, country),
+        name: tool_name(tool),
         cost: tool_cost(tool, live)
             .filter(|_| !drawing)
             .unwrap_or_default(),
         note: if drawing {
-            t!("tool.drawing_note").into()
+            t!("tool.drawing_note")
         } else {
-            tool_note(tool).into()
+            tool_note(tool)
         },
         demand: demand.map(|z| {
             let mut text = match z.kind {
@@ -1036,137 +1092,60 @@ fn tool_card(
             }
             (theme::zone(z.kind), text, theme::tone(z.tone), z.status)
         }),
-        width: match tool {
-            Tool::Road(kind) => Some(kind),
-            _ => None,
-        },
     }
 }
 
 impl Card {
-    /// Draws upward from `bottom`, right of `left`. Returns the top edge.
-    fn show(&self, ui: &mut Ui, cx: f32, bottom: f32, left: f32, out: &mut Vec<Action>) -> f32 {
-        const PAD: f32 = 14.0;
-        // Longer sentences go on a second line.
-        const TEXT: f32 = 340.0;
-        const NEXT: f32 = 18.0;
-        let (title, body, figure) = (theme::TITLE, theme::BODY, theme::FIGURE);
-        let side = self.picture.map_or(0.0, |_| 104.0);
-        let note = ui.wrap(body, TEXT, &self.note);
-        let cost = match self.cost.as_str() {
-            "" => Vec::new(),
-            cost => ui.wrap(figure, TEXT, cost),
+    /// Draws upward from `bottom`. Returns the top edge.
+    fn show(&self, ui: &mut Ui, x: f32, bottom: f32) -> f32 {
+        const INDENT: f32 = 18.0;
+        const HEAD: f32 = 50.0;
+        const SPACE: f32 = 6.0;
+        let (body, figure) = (theme::BODY, theme::FIGURE);
+        let wide = CARD - 2.0 * MARGIN;
+        let tall = |ui: &mut Ui, style: Style, w: f32, text: &str| match text {
+            "" => 0.0,
+            _ => ui.wrap(style, w, text).len() as f32 * style.size * style.leading + SPACE,
         };
-        let status = self.demand.as_ref();
-        let status = status.map_or(Vec::new(), |d| ui.wrap(body, TEXT, d.3));
-        let widest = |ui: &mut Ui, style: Style, lines: &[String]| {
-            let widths = lines.iter().map(|l| ui.width(style, l));
-            widths.fold(0.0, f32::max)
-        };
-        let mut w = ui.width(title, &self.name);
-        w = w.max(widest(ui, body, &note));
-        w = w.max(widest(ui, figure, &cost) + 21.0);
-        w = w.max(widest(ui, body, &status));
-        let mut lines = note.len() - 1;
-        let mut h = 54.0;
-        if !cost.is_empty() {
-            h += 21.0;
-            lines += cost.len() - 1;
+        let mut h = HEAD + tall(ui, body, wide, self.note);
+        h += tall(ui, figure, wide - INDENT, &self.cost);
+        if let Some((_, wanted, _, status)) = &self.demand {
+            h += tall(ui, figure, wide - INDENT, wanted) + tall(ui, body, wide, status);
         }
-        if let Some((_, wanted, ..)) = &self.demand {
-            w = w.max(ui.width(figure, wanted) + 14.0);
-            h += 42.0;
-            lines += status.len() - 1;
-        }
-        if self.width.is_some() {
-            w = w.max(TEXT);
-            h += WIDTHS + 15.0;
-        }
-        let (w, h) = (w + side + 2.0 * PAD, h + NEXT * lines as f32);
-        let x = (cx - w / 2.0).max(left);
-        let r = Rect::new(x, bottom - h, w, h);
+        let r = Rect::new(x, bottom - h - 4.0, CARD, h + 4.0);
         ui.layer("tool card", r, |ui| {
             ui.panel(r, sheet::CORNER);
+            let x = r.x + MARGIN;
+            let mut title = x;
             if let Some(p) = self.picture {
-                let size = 100.0_f32.min(h - 8.0);
-                let x = r.x + PAD - 4.0 + 50.0;
-                ui.picture(p, Rect::around(x, r.cy(), size, size), false);
+                ui.picture(p, Rect::new(x - 4.0, r.y + 3.0, 44.0, 44.0), false);
+                title += 46.0;
             }
-            let x = r.x + PAD + side;
-            let mut y = r.y + 19.0;
-            ui.line(Align::Left, x, y, title, theme::WHITE, &self.name);
-            y += 21.0 - NEXT;
-            for line in &note {
-                y += NEXT;
-                ui.line(Align::Left, x, y, body, theme::MUTED, line);
+            // Long names go on a second line.
+            let style = theme::NAME;
+            let room = r.right() - MARGIN - title;
+            let lines = ui.wrap(style, room, self.name).len() as f32;
+            let y = r.y + HEAD / 2.0 - lines * style.size * style.leading / 2.0;
+            ui.paragraph(Align::Left, title, y, room, style, theme::WHITE, self.name);
+            let mut y = r.y + HEAD;
+            let left = Align::Left;
+            let half = |s: Style| s.size * s.leading / 2.0;
+            y = ui.paragraph(left, x, y, wide, body, theme::MUTED, self.note) + SPACE;
+            let (at, room) = (x + INDENT, wide - INDENT);
+            if !self.cost.is_empty() {
+                let ink = theme::FIGURES;
+                ui.icon(Icon::Coins, x + 6.0, y + half(figure), 13.0, theme::MUTED);
+                y = ui.paragraph(left, at, y, room, figure, ink, &self.cost) + SPACE;
             }
-            if !cost.is_empty() {
-                y += 21.0;
-                ui.icon(Icon::Coins, x + 7.0, y, 15.0, theme::WHITE);
-                y -= NEXT;
-                for line in &cost {
-                    y += NEXT;
-                    ui.line(Align::Left, x + 21.0, y, figure, theme::FIGURES, line);
-                }
-            }
-            if let Some((color, wanted, tone, _)) = &self.demand {
-                y += 23.0;
-                ui.disc(x + 4.0, y, 4.0, *color);
-                ui.line(Align::Left, x + 14.0, y, figure, theme::WHITE, wanted);
-                y += 19.0 - NEXT;
-                for line in &status {
-                    y += NEXT;
-                    ui.line(Align::Left, x, y, body, *tone, line);
-                }
-            }
-            if let Some(chosen) = self.width {
-                let row = Rect::new(x, r.bottom() - PAD - WIDTHS, r.right() - PAD - x, WIDTHS);
-                if let Some(kind) = widths(ui, row, chosen) {
-                    out.push(Action::SetTool(Some(Tool::Road(kind))));
-                }
+            if let Some((color, wanted, tone, status)) = &self.demand {
+                ui.disc(x + 6.0, y + half(figure), 4.0, *color);
+                let ink = theme::WHITE;
+                y = ui.paragraph(left, at, y, room, figure, ink, wanted) + SPACE;
+                ui.paragraph(left, x, y, wide, body, *tone, status);
             }
         });
         r.y
     }
-}
-
-/// The three widths of road side by side, each as it looks from above.
-/// Returns the one that was clicked.
-fn widths(ui: &mut Ui, row: Rect, chosen: RoadKind) -> Option<RoadKind> {
-    const GAP: f32 = 6.0;
-    let w = (row.w - 2.0 * GAP) / 3.0;
-    let mut clicked = None;
-    for (i, kind) in RoadKind::ALL.into_iter().enumerate() {
-        let r = Rect::new(row.x + i as f32 * (w + GAP), row.y, w, row.h);
-        let hit = ui.hit(id(("width", kind)), r, true);
-        ui.face(r, CORNER, hit, kind == chosen);
-        let (thick, lines) = match kind {
-            RoadKind::Lane => (6.0, 0),
-            RoadKind::Street => (10.0, 1),
-            RoadKind::Avenue => (17.0, 3),
-        };
-        let road = Rect::around(r.cx(), r.y + 17.0, w - 24.0, thick);
-        ui.pill(road, 2.0, theme::TAR);
-        for line in 1..=lines {
-            let y = road.y + thick * line as f32 / (lines + 1) as f32;
-            // The line in the middle of an avenue is whole.
-            if lines == 3 && line == 2 {
-                ui.fill(Rect::around(r.cx(), y, road.w - 6.0, 1.2), theme::WHITE);
-                continue;
-            }
-            for k in 0..5 {
-                let x = road.x + road.w * (k as f32 + 0.5) / 5.0;
-                ui.fill(Rect::around(x, y, road.w / 11.0, 1.2), theme::WHITE);
-            }
-        }
-        let ink = theme::on_face(kind == chosen);
-        let y = r.bottom() - 10.0;
-        ui.line(Align::Centre, r.cx(), y, theme::SMALL, ink, road_name(kind));
-        if hit.clicked {
-            clicked = Some(kind);
-        }
-    }
-    clicked
 }
 
 /// Length, price and time of the road being drawn, or why it cannot be.
@@ -1241,29 +1220,29 @@ impl Tile<'_> {
         let lit = ui.ease(id ^ 1, 0.0, f32::from(u8::from(self.on)), 18.0);
         ui.pill(r, CORNER, theme::HOVER.fade(hit.warm));
         ui.pill(r, CORNER, theme::MAIN.map(|p| p.fade(lit)));
-        let middle = r.y + 33.0;
+        let middle = r.y + 20.0;
         if let Some(p) = self.picture {
             // It rises to the pointer.
-            let size = 57.0 + 5.0 * hit.warm;
+            let size = 42.0 + 4.0 * hit.warm;
             ui.picture(p, Rect::around(x, middle, size, size), self.locked);
         } else {
             let mark = theme::WHITE.mix(theme::INK, lit);
-            ui.icon(self.icon, x, middle, 27.0, mark);
+            ui.icon(self.icon, x, middle, 20.0, mark);
         }
         if let Some(z) = self.demand {
             let full = z.per_building.max(1) as f32 * FULL_DEMAND;
-            let bar = Rect::new(x - 22.0, r.bottom() - 22.0, 44.0, 4.0);
+            let bar = Rect::new(x - 17.0, r.bottom() - 16.5, 34.0, 3.0);
             // A dark trough keeps the zone's colour apart from the main one.
-            ui.pill(bar.grow(1.5), 3.5, theme::INK.fade(lit));
+            ui.pill(bar.grow(1.0), 2.5, theme::INK.fade(lit));
             ui.bar(bar, z.wanted as f32 / full, theme::zone(z.kind));
             if z.tone == Tone::Blocked {
-                let (x, y) = (r.right() - 10.0, r.y + 10.0);
-                ui.disc(x, y, 7.5, theme::CAUTION);
-                ui.line(Align::Centre, x, y, theme::FIGURE, theme::INK, "!");
+                let (x, y) = (r.right() - 8.0, r.y + 8.0);
+                ui.disc(x, y, 6.0, theme::CAUTION);
+                ui.line(Align::Centre, x, y, theme::SMALL, theme::INK, "!");
             }
         }
         if self.locked {
-            ui.icon(Icon::Lock, x, middle, 19.0, theme::WHITE);
+            ui.icon(Icon::Lock, x, middle, 15.0, theme::WHITE);
         }
         let name = if self.locked {
             theme::DIM
@@ -1272,7 +1251,7 @@ impl Tile<'_> {
                 .mix(theme::WHITE, hit.warm)
                 .mix(theme::INK, lit)
         };
-        let below = r.bottom() - 9.0;
+        let below = r.bottom() - 7.5;
         ui.line(Align::Centre, x, below, theme::SMALL, name, self.name);
         (hit.clicked, hit.warm > 0.5)
     }
@@ -1281,14 +1260,14 @@ impl Tile<'_> {
 /// The land value map's colour steps, with the values at both ends.
 fn value_legend(ui: &mut Ui, rules: &simulation::LandValueRules, cx: f32, bottom: f32) {
     let (lo, hi) = crate::land::value_range(rules);
-    let step = 22.0;
+    let step = 18.0;
     let w = step * crate::palette::VALUE_RAMP.len() as f32;
-    let r = Rect::new(cx - w / 2.0 - 58.0, bottom - 28.0, w + 116.0, 28.0);
+    let r = Rect::new(cx - w / 2.0 - 50.0, bottom - 24.0, w + 100.0, 24.0);
     ui.panel(r, CORNER);
     let (left, cy) = (cx - w / 2.0, r.cy());
     let ramp = crate::palette::VALUE_RAMP.map(crate::palette::muted);
     for (i, hex) in ramp.into_iter().enumerate() {
-        let r = Rect::new(left + i as f32 * step, cy - 5.0, step, 10.0);
+        let r = Rect::new(left + i as f32 * step, cy - 4.0, step, 8.0);
         ui.fill(r, Color::rgb(hex));
     }
     let end = |ppm: u64| format!("{}%", ppm / 10_000);
@@ -1354,8 +1333,8 @@ fn map_label(ui: &mut Ui, l: &MapLabel) {
         )
     });
     let second = score.as_ref().map_or(0.0, |t| ui.width(theme::SMALL, t));
-    let w = ui.width(theme::NAME, &name).max(second) + 58.0;
-    let r = Rect::around(x, y, w, 36.0);
+    let w = ui.width(theme::NAME, &name).max(second) + 46.0;
+    let r = Rect::around(x, y, w, 32.0);
     ui.panel(r, CORNER);
     let color = if l.player {
         theme::FIGURES
@@ -1363,12 +1342,12 @@ fn map_label(ui: &mut Ui, l: &MapLabel) {
         theme::WHITE
     };
     let number = l.nation.get().to_string();
-    ui.badge(r.x + 18.0, y, 14.0, theme::nation(l.nation), &number);
-    let at = r.x + 40.0;
-    let cy = if score.is_some() { y - 7.0 } else { y };
+    ui.badge(r.x + 16.0, y, 11.0, theme::nation(l.nation), &number);
+    let at = r.x + 34.0;
+    let cy = if score.is_some() { y - 6.0 } else { y };
     ui.line(Align::Left, at, cy, theme::NAME, color, &name);
     if let Some(text) = score {
-        ui.line(Align::Left, at, y + 9.0, theme::SMALL, theme::MUTED, &text);
+        ui.line(Align::Left, at, y + 8.0, theme::SMALL, theme::MUTED, &text);
     }
 }
 

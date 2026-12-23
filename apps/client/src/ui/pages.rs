@@ -3,7 +3,7 @@
 use super::{
     Action, Panel, PanelInput,
     kit::Align,
-    sheet::{Column, Setting},
+    sheet::{CONTROL, Column, FIELD, Setting},
     theme,
     words::{
         fact_text, goal_name, locked_text, paid, part_of, percent, place, request_text, score_name,
@@ -179,10 +179,10 @@ impl Panel {
             };
             c.ribbon(paint, text);
         }
-        let (x, y) = (c.x, c.y + 14.0);
+        let (x, y) = (c.x + c.w / 2.0, c.y + 9.0);
         let balance = grouped(s.treasury_minor);
-        c.ui.line(Align::Left, x, y, theme::LARGE, theme::WHITE, &balance);
-        c.gap(32.0);
+        c.ui.line(Align::Centre, x, y, theme::LARGE, theme::WHITE, &balance);
+        c.gap(24.0);
         c.toned(t!("treasury.result"), signed(result), theme::trend(result));
         c.heading(t!("treasury.income"));
         c.row(t!("tax.income"), grouped(m.income_tax));
@@ -249,13 +249,13 @@ impl Panel {
             return;
         }
         let range = (0, b.ceiling_minor.max(b.debt_minor));
-        c.gap(6.0);
-        let row = super::kit::Rect::new(c.x, c.y, c.w, 20.0);
+        c.gap(3.0);
+        let row = super::kit::Rect::new(c.x, c.y, c.w, 16.0);
         c.ui.slider("loan", row, &mut self.draft_loan, range, 10_000);
-        c.gap(28.0);
-        let field = super::kit::Rect::new(c.x, c.y, 104.0, 28.0);
+        c.gap(21.0);
+        let field = super::kit::Rect::new(c.x, c.y, FIELD, CONTROL);
         c.ui.field("loan field", field, &mut self.draft_loan, range, false);
-        let w = (c.w - 128.0) / 2.0;
+        let w = (c.w - FIELD - 12.0) / 2.0;
         for (i, (label, action)) in [
             (t!("treasury.borrow"), Action::Borrow(self.draft_loan)),
             (t!("treasury.repay"), Action::Repay(self.draft_loan)),
@@ -263,15 +263,15 @@ impl Panel {
         .into_iter()
         .enumerate()
         {
-            let x = field.right() + 12.0 + i as f32 * (w + 12.0);
-            let r = super::kit::Rect::new(x, c.y, w, 28.0);
+            let x = field.right() + 6.0 + i as f32 * (w + 6.0);
+            let r = super::kit::Rect::new(x, c.y, w, CONTROL);
             if c.ui
                 .button(("loan", i), r, label, self.draft_loan > 0, false)
             {
                 out.push(action);
             }
         }
-        c.gap(36.0);
+        c.gap(CONTROL + 7.0);
     }
 
     fn housing(
@@ -630,7 +630,7 @@ fn rivals(c: &mut Column, s: &NationSummary) {
     c.heading(t!("rivals.standings"));
     let compared = s.rivals.iter().any(|r| r.living_standard_minor.is_some());
     let edges = if compared {
-        &[0.42, 0.62, 0.84, 1.0][..]
+        &[0.39, 0.585, 0.83, 1.0][..]
     } else {
         &[0.6, 1.0]
     };

@@ -1,12 +1,8 @@
 //! The player's words, by language. Every sentence a player reads has a key
 //! and an entry in each file under `apps/client/lang`. [`t!`] looks it up and
 //! fills it in. Logs, captures and measurements stay in English.
-use std::{
-    cell::Cell,
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::OnceLock,
-};
+use crate::settings;
+use std::{cell::Cell, collections::HashMap, path::Path, sync::OnceLock};
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum Lang {
@@ -123,21 +119,13 @@ pub fn with<R>(lang: Lang, f: impl FnOnce() -> R) -> R {
     out
 }
 
-/// `settings.toml` beside the save slots, so the choice holds for every game.
-fn settings(dir: &Path) -> PathBuf {
-    dir.join("settings.toml")
-}
-
-/// The language chosen before. A missing or damaged file means none was.
+/// The language chosen before, for every game.
 pub fn stored(dir: &Path) -> Option<Lang> {
-    let table: toml::Table = std::fs::read_to_string(settings(dir)).ok()?.parse().ok()?;
-    Lang::from_code(table.get("language")?.as_str()?)
+    Lang::from_code(&settings::get(dir, "language")?)
 }
 
 pub fn store(dir: &Path, lang: Lang) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let text = format!("language = \"{}\"\n", lang.code());
-    std::fs::write(settings(dir), text)
+    settings::set(dir, "language", lang.code())
 }
 
 /// Words of the current language that never break across two lines.
@@ -371,8 +359,6 @@ mod tests {
         assert_eq!(stored(&saves), None);
         store(&saves, Lang::Thai).unwrap();
         assert_eq!(stored(&saves), Some(Lang::Thai));
-        std::fs::write(settings(&saves), "language = [").unwrap();
-        assert_eq!(stored(&saves), None, "a damaged file is no choice");
     }
 
     #[test]

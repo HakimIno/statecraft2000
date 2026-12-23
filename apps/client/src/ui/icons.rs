@@ -31,6 +31,8 @@ pub enum Icon {
     Works,
     Rivals,
     Records,
+    Build,
+    Down,
     Work,
     Material,
     Check,
@@ -48,7 +50,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 35] = [
+    pub const ALL: [Icon; 37] = [
         Icon::Select,
         Icon::Road,
         Icon::RemoveRoad,
@@ -71,6 +73,8 @@ impl Icon {
         Icon::Works,
         Icon::Rivals,
         Icon::Records,
+        Icon::Build,
+        Icon::Down,
         Icon::Work,
         Icon::Material,
         Icon::Check,
@@ -156,9 +160,15 @@ impl Icon {
                 "M3 20 H21 V22 H3 Z M4.5 12.5 H8 V18.5 H4.5 Z M10.2 8 H13.8 V18.5 H10.2 Z \
                  M16 3 H19.5 V18.5 H16 Z"
             }
-            Icon::Works => {
+            Icon::Build => {
                 "M12.6 2.6 L21.4 8.4 L19 11.8 L16.4 10.2 L7 21.6 L3 18.4 L12.4 7 L10.4 5.4 Z"
             }
+            Icon::Works => {
+                "M12 2 L21.5 7.4 V9.6 H2.5 V7.4 Z M4.6 11 H7.8 V17.4 H4.6 Z \
+                 M10.4 11 H13.6 V17.4 H10.4 Z M16.2 11 H19.4 V17.4 H16.2 Z \
+                 M2.5 18.8 H21.5 V21.6 H2.5 Z"
+            }
+            Icon::Down => "M3.5 7.5 H20.5 L12 17 Z",
             Icon::Rivals => {
                 "M9 9 H15 V21 H9 Z M2.5 13 H8 V21 H2.5 Z M16 15.5 H21.5 V21 H16 Z \
                  M12 1.6 L13.5 4.1 L16.3 4.7 L14.4 6.9 L14.6 7.8 H9.4 L9.6 6.9 L7.7 4.7 L10.5 4.1 Z"

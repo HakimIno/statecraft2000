@@ -9,7 +9,7 @@ use game_core::{
     road::RoadKind,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Tool {
     /// A road of this width, or a wider one where a narrow one is.
     Road(RoadKind),

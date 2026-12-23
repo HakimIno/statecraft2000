@@ -3,7 +3,8 @@
 use crate::{
     host::{AiSeats, Live},
     lang::{self, Lang, t},
-    saves,
+    saves, settings,
+    ui::Size,
 };
 use game_core::{NationId, grid::Cell};
 use simulation::{Simulation, Snapshot};
@@ -134,6 +135,17 @@ impl Menu {
     pub fn speak(&self, lang: Lang) -> std::io::Result<()> {
         lang::set(lang);
         lang::store(&self.saves, lang)
+    }
+
+    /// How large the player wants the interface.
+    pub fn size(&self) -> Size {
+        let stored = settings::get(&self.saves, "size");
+        stored.and_then(|s| Size::from_code(&s)).unwrap_or_default()
+    }
+
+    /// Keep how large the interface is for the next start.
+    pub fn resize(&self, size: Size) -> std::io::Result<()> {
+        settings::set(&self.saves, "size", size.code())
     }
 
     /// Read the slot files again.

@@ -34,6 +34,7 @@ mod review;
 mod roads;
 mod saves;
 mod scene;
+mod settings;
 mod shadows;
 mod sky;
 mod terrain;
@@ -546,7 +547,11 @@ fn capture_start(
     );
     std::fs::create_dir_all(dir)?;
     let (w, h) = camera.viewport();
-    camera.set_left_inset(ui::start_cover([w, h], CAPTURE_PIXELS_PER_POINT));
+    camera.set_left_inset(ui::start_cover(
+        [w, h],
+        CAPTURE_PIXELS_PER_POINT,
+        ui::Size::default(),
+    ));
     review.set_view(ViewParams::from_camera(&camera));
     let place = Place::at(review.snapshot(), focus_cell(&camera));
     renderer.set_look(Sky::evening(place).look(0.0));
@@ -1429,7 +1434,7 @@ impl App {
         debug.draw_calls = gfx.renderer.draw_calls(camera) + draws;
         // The start screen covers the left of the map. The town stays centred
         // in the rest.
-        let cover = start.map_or(0.0, |_| ui::start_cover(size, scale));
+        let cover = start.map_or(0.0, |_| ui::start_cover(size, scale, gfx.ui.size()));
         let shifted = (cover - camera.left_inset()).abs() > 0.5;
         if shifted {
             camera.set_left_inset(cover);
@@ -1510,6 +1515,16 @@ impl App {
                     let Some(menu) = &self.menu else { continue };
                     if let Err(e) = menu.speak(lang) {
                         eprintln!("client: the language was not stored: {e}");
+                    }
+                    self.changed(false);
+                }
+                ui::Action::Resize(size) => {
+                    if let Some(gfx) = &mut self.gfx {
+                        gfx.ui.set_size(size);
+                    }
+                    let Some(menu) = &self.menu else { continue };
+                    if let Err(e) = menu.resize(size) {
+                        eprintln!("client: the size was not stored: {e}");
                     }
                     self.changed(false);
                 }
@@ -1796,6 +1811,12 @@ impl App {
             KeyCode::Space => self.toggle_pause(),
             KeyCode::KeyF => self.toggle_follow(),
             KeyCode::KeyV => self.toggle_land_value(),
+            KeyCode::KeyB => {
+                // A tool in hand keeps the tray open, so it goes too.
+                self.panel.folded = !self.panel.folded || self.tool.is_some();
+                self.take(None);
+                self.changed(false);
+            }
             KeyCode::KeyM => {
                 self.follow = false;
                 self.camera.overview();
@@ -1841,7 +1862,9 @@ impl ApplicationHandler for App {
             return;
         }
         match Gfx::new(event_loop, self.camera.viewport()) {
-            Ok(gfx) => {
+            Ok(mut gfx) => {
+                let own = self.menu.as_ref().map(Menu::size);
+                gfx.ui.set_size(own.unwrap_or_default());
                 let size = gfx.window.inner_size();
                 self.camera.resize(size.width, size.height);
                 self.gfx = Some(gfx);
@@ -2082,6 +2105,20 @@ mod tests {
         app.right_up();
         assert_eq!(app.tool, None);
         assert!(app.review.scene().plan.is_empty());
+    }
+
+    #[test]
+    fn b_closes_the_tray_with_the_tool_in_it_and_opens_it_again() {
+        let mut app = app();
+        app.take(Some(Tool::Zone));
+        app.key(KeyCode::KeyB);
+        assert!(app.panel.folded && app.tool.is_none());
+        // A tool in hand shows the tray, so the key closes it again.
+        app.take(Some(Tool::Zone));
+        app.key(KeyCode::KeyB);
+        assert!(app.panel.folded && app.tool.is_none());
+        app.key(KeyCode::KeyB);
+        assert!(!app.panel.folded);
     }
 
     #[test]

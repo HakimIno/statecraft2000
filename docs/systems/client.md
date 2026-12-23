@@ -61,7 +61,7 @@ captures and logs keep the technical record. A vacant or home-zoned lot also
 shows its [land value](land-value.md), jobs within reach, and any clinic or
 industry nearby.
 
-**Land value map.** V, or the layers button beside the map tools, tints buildable land by
+**Land value map.** V, or the layers button in the dock, tints buildable land by
 home value in eight steps from red to green, with a legend at the rules'
 lowest and highest values. It replaces zone tints; roads, buildings and trees
 stay. The colours are opaque and softened toward the ground, and neighbouring
@@ -114,21 +114,25 @@ is damaged or from another version, and its hint adds the technical reason.
 does not check policy rules itself. The simulation decides and the receipt
 says why.
 
+Windows open at the top of both sides, equally wide: a page on the left and the selected lot on the
+right. What stays on screen lies along the edges.
+
 | Place | Shows |
 | --- | --- |
-| Top left | The nation, its points and rank |
-| Top centre | Figures in groups: treasury with last month's result; residents, households without a home and workers without a job; material in stock; health coverage. A click on a group opens its page. |
-| Top right | Menu button, and beside it the hour, the weather and the degrees in town. A click opens the choice of both. Below are warnings. A click on one opens the page that deals with it. |
-| Left | Tabs for the pages Treasury, Housing, Economy, People, Works, Rivals and Records, and the open page beside them. Works and Rivals need their scenario tables and Records a live session. |
-| Bottom left | Pause, speed, and the date over the progress through the term. The milestones lie above while no page is open. |
-| Bottom centre | Map tools and the land value map. A level in each zone tile shows demand. A card above gives the cost, terms and demand of the tool in hand or under the pointer, and the three widths of a road. While a road is drawn it shrinks to the widths, and a label beside the pointer gives length, bridge, time and price, or why the road cannot be. |
-| Bottom right | The selected lot. It and a page can be open together. |
+| Top left | The nation, its points and rank. Below it the open page |
+| Top centre | Figures in groups: treasury with last month's result; residents, households without a home and workers without a job; material in stock; health coverage. A click on a group opens its page, another closes it |
+| Top right | The hour, the weather and the degrees in town, and the menu button. A click on the weather opens the choice of both. Below it the selected lot |
+| Bottom left | Pause, speed, and the date over the progress through the term. Above it the goals, which make room for an open page in a low window |
+| Bottom centre | The dock, a row of small buttons: Select, Build, the land value map, and the pages Treasury, Housing, Economy, People, Works, Rivals and Records. Works and Rivals need their scenario tables and Records a live session. An amber dot marks a page that a warning is about |
+| Above the dock | The tray that Build or B opens and closes: roads of three widths, zones and services. A level in each zone tile shows demand. A second click on the tool in hand puts it away |
+| Beside the tray | A card with the cost, terms and demand of the tool in hand or under the pointer. In a narrow window it lies over the tile instead. While a road is drawn, a label beside the pointer gives length, bridge, time and price, or why the road cannot be |
+| Bottom right | What needs attention. A click on a line opens the page that deals with it |
 
 Answers to orders appear for a few seconds below the bar. Every figure and
 pictogram explains itself under a resting pointer.
 
 Esc closes one thing at a time: the menu, a road being drawn, the choice of weather, the open page, the tool and selection.
-With nothing open it opens the game menu. H hides the interface and F3 shows
+With nothing open it opens the game menu. B opens and closes the tray, H hides the interface and F3 shows
 measurements. Tab moves between controls and Enter presses them. A figure
 beside a slider can be typed.
 
@@ -159,9 +163,11 @@ otherwise. Logs are always in English.
 
 ### Size
 
-The layout is drawn for 1280 × 720 points. It shrinks to fit smaller windows
-and grows slightly in larger ones. The interface asks for another frame only
-while something moves.
+The layout is drawn for 1600 × 900 points and needs 1280 × 720. Text shrinks by up to a tenth in
+smaller windows, and by more only when the layout would not fit. In larger ones it grows half as fast as
+the window. The player picks small, medium or large on the start screen or in the game menu, which is
+[stored](../../apps/client/src/settings.rs) beside the language. Captures are always medium. The
+interface asks for another frame only while something moves.
 
 ## Scene
 
@@ -416,8 +422,8 @@ in view. The People page sets the relocation grant once it is unlocked.
 
 ## Map tools
 
-In a live session with a `[zoning]` scenario, the bar at the bottom
-offers Select, Road, Remove road, Zone homes, Zone shops, Zone industry, Unzone and,
+In a live session with a `[zoning]` scenario, the dock offers Select, and the tray above it
+a lane, a street, an avenue, Remove road, Zone homes, Zone shops, Zone industry, Unzone and,
 with public works, Clinic and Hospital. With a zone tool active, a left drag
 previews a rectangle and its release submits one governor command; arrows
 still pan and Esc returns to Select. Select, Road, Clinic and Hospital take the road or lot drawn under the

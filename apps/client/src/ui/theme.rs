@@ -66,8 +66,6 @@ pub const FIGURES: Color = Color::rgb(0xb8f0c7);
 pub const WHITE: Color = Color::rgb(0xffffff);
 /// Labels and secondary text.
 pub const MUTED: Color = Color::rgb(0xc6c6cc);
-/// Roads on buttons, darker than any of their faces.
-pub const TAR: Color = Color::rgb(0x17171c);
 /// What cannot be used now.
 pub const DIM: Color = Color(0xc6c6_cc80);
 /// Over a map out of reach, and what panels cast on it.
@@ -84,6 +82,8 @@ pub const CAUTION: Color = Color::rgb(0xffc45c);
 pub const RIBBON: [Color; 2] = [Color::rgb(0x237c49), Color::rgb(0x1a673b)];
 pub const RIBBON_BAD: [Color; 2] = [Color::rgb(0xb93a35), Color::rgb(0x982a28)];
 pub const RIBBON_CAUTION: [Color; 2] = [Color::rgb(0x9a5b0c), Color::rgb(0x7f4906)];
+/// How far a bar that carries white text is darkened.
+const DEEP: f32 = 0.52;
 /// The zone tints of the map, brighter on a card.
 pub const HOMES: Color = Color::rgb(0xffd057);
 pub const SHOPS: Color = Color::rgb(0x86c2ff);
@@ -100,6 +100,11 @@ const NATIONS: [Color; 4] = [
 /// What a button, tab or row says, by whether its face is the main colour.
 pub fn on_face(main: bool) -> Color {
     if main { INK } else { WHITE }
+}
+
+/// A colour as the fill of a bar with white text on it.
+pub fn deep(color: Color) -> Color {
+    color.mix(Color::rgb(0x0a0a0c), DEEP)
 }
 
 /// Nations count from 1.
@@ -128,17 +133,17 @@ const fn style(face: Face, size: f32, tracking: f32, leading: f32) -> Style {
 }
 
 /// The game's name on the start screen.
-pub const DISPLAY: Style = style(Face::Title, 27.0, -0.01, 1.1);
-pub const TITLE: Style = style(Face::Title, 19.0, 0.0, 1.2);
+pub const DISPLAY: Style = style(Face::Title, 24.0, -0.01, 1.1);
+pub const TITLE: Style = style(Face::Title, 16.0, 0.0, 1.2);
 /// Names on the map, and buttons.
-pub const NAME: Style = style(Face::Title, 13.5, 0.0, 1.2);
+pub const NAME: Style = style(Face::Title, 12.5, 0.0, 1.2);
 /// Set in capitals.
 pub const HEADING: Style = style(Face::Title, 10.5, 0.05, 1.3);
-pub const LABEL: Style = style(Face::Strong, 12.5, 0.0, 1.3);
+pub const LABEL: Style = style(Face::Strong, 12.0, 0.0, 1.3);
 pub const SMALL: Style = style(Face::Strong, 10.5, 0.0, 1.35);
-pub const FIGURE: Style = style(Face::Title, 13.0, 0.0, 1.2);
-pub const LARGE: Style = style(Face::Title, 27.0, -0.01, 1.1);
-pub const BODY: Style = style(Face::Label, 13.0, 0.0, 1.38);
+pub const FIGURE: Style = style(Face::Title, 12.5, 0.0, 1.2);
+pub const LARGE: Style = style(Face::Title, 21.0, -0.01, 1.1);
+pub const BODY: Style = style(Face::Label, 12.5, 0.0, 1.38);
 
 pub fn zone(kind: crate::governor::Kind) -> Color {
     use crate::governor::Kind;
@@ -208,7 +213,8 @@ mod tests {
         let grounds = [BUTTON, BUTTON_LIT]
             .into_iter()
             .chain(NATIONS)
-            .chain([RIBBON, RIBBON_BAD, RIBBON_CAUTION].concat());
+            .chain([RIBBON, RIBBON_BAD, RIBBON_CAUTION].concat())
+            .chain([LEVEL, BAD, CAUTION, HOMES, SHOPS, INDUSTRY, MUTED].map(deep));
         for ground in grounds {
             let ratio = contrast(WHITE, ground);
             assert!(ratio >= 4.5, "{ground:?} {ratio}");

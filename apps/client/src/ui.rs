@@ -17,7 +17,7 @@ mod words;
 mod tests;
 
 pub use gpu::{Painter, view_format};
-pub use kit::Ui;
+pub use kit::{Size, Ui};
 pub use pages::Page;
 pub use screens::{start_cover, start_screen};
 pub use words::{road_name, work_name};
@@ -36,7 +36,6 @@ use crate::{
 use game_core::{
     NationId,
     commands::{Command, Event, Rejection, Tax},
-    road::RoadKind,
 };
 use simulation::PermitRules;
 
@@ -70,6 +69,8 @@ pub enum Action {
     MainMenu,
     /// Change the language of the interface.
     Speak(Lang),
+    /// Change how large the interface is.
+    Resize(Size),
     Quit,
 }
 
@@ -210,8 +211,8 @@ pub struct Panel {
     /// Drafts in tenths of a percent for income and property tax.
     draft_tax: [Option<u64>; 2],
     draft_loan: u64,
-    /// The width of road chosen last.
-    road: RoadKind,
+    /// The player put the tray of things to build away.
+    pub folded: bool,
 }
 
 impl Panel {
