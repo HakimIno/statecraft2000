@@ -7,6 +7,7 @@ mod screens;
 pub mod timing;
 mod traffic;
 use crate::{
+    buildings::{self, skin::Skin},
     camera::Camera,
     models::{CATALOG, Model, ModelMesh, ModelVertex, PART_SIZES},
     palette::{FALLBACK, Palette, Rgba, srgb},
@@ -22,6 +23,7 @@ use cull::{Draw, Shown, Solids};
 pub use frame::Quality;
 use frame::{Frame, LIGHT, SAMPLES};
 use screens::Screens;
+use std::collections::HashMap;
 use timing::Timing;
 use traffic::Traffic;
 use wgpu::util::DeviceExt;
@@ -81,12 +83,20 @@ struct Globals {
     cascades: [Cascade; CASCADES],
 }
 
+/// Which mesh a building is drawn with.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum BuildingMesh {
+    /// A design from a file, and the place of the mesh in it.
+    Design(Model, u8),
+    /// A shape that the client [made](crate::buildings).
+    Made(u16),
+}
+
 // Boundaries between the fixed batches. Material numbers are shared with WGSL.
 #[derive(Debug, Default, PartialEq)]
 pub struct Batches {
-    /// The end of one batch per building mesh, before the boxes. Each is a
-    /// design and the place of the mesh in it.
-    models: Vec<(Model, u8, u32)>,
+    /// The end of one batch per building mesh, before the boxes.
+    models: Vec<(BuildingMesh, u32)>,
     solid: u32,
     trees: u32,
     palms: u32,
@@ -96,18 +106,18 @@ pub struct Batches {
 }
 
 impl Batches {
-    fn model_ranges(&self) -> impl Iterator<Item = (Model, u8, std::ops::Range<u32>)> {
+    fn model_ranges(&self) -> impl Iterator<Item = (BuildingMesh, std::ops::Range<u32>)> {
         let mut start = 0;
-        self.models.iter().map(move |&(model, piece, end)| {
+        self.models.iter().map(move |&(mesh, end)| {
             let range = start..end;
             start = end;
-            (model, piece, range)
+            (mesh, range)
         })
     }
 
     /// Where the boxes begin.
     fn boxes(&self) -> u32 {
-        self.models.last().map_or(0, |m| m.2)
+        self.models.last().map_or(0, |m| m.1)
     }
 }
 
@@ -154,6 +164,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         contact: match i.key {
             // Buildings carry the number of floors below the mesh.
             VisualKey::Building { floor, .. } => f32::from(floor),
+            VisualKey::Made { .. } => 0.0,
             VisualKey::Foundation
             | VisualKey::Frame
             | VisualKey::Scaffold
@@ -167,7 +178,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         color: match (resolve(i.key), i.key) {
             (FALLBACK, _) => FALLBACK,
             // Three colours of 24 bits, which a float holds exactly.
-            (_, VisualKey::Building { paint, .. }) => [
+            (_, VisualKey::Building { paint, .. } | VisualKey::Made { paint, .. }) => [
                 paint.wall as f32,
                 paint.roof as f32,
                 paint.accent as f32,
@@ -216,7 +227,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         },
     };
     let group = |i: &crate::scene::Instance| match i.key {
-        VisualKey::Building { .. } => MODELS,
+        VisualKey::Building { .. } | VisualKey::Made { .. } => MODELS,
         VisualKey::Tree => 1,
         VisualKey::Palm => 5,
         VisualKey::Walker | VisualKey::Person { .. } => 7,
@@ -229,11 +240,14 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
     };
     const MODELS: u8 = 20;
     // Every mesh is a batch of its own.
-    let mut meshes = std::collections::BTreeMap::<(Model, u8), Vec<GpuBox>>::new();
+    let mut meshes = std::collections::BTreeMap::<BuildingMesh, Vec<GpuBox>>::new();
     let mut groups: [Vec<GpuBox>; 10] = Default::default();
     for i in &scene.instances {
         let own = match i.key {
-            VisualKey::Building { model, piece, .. } => meshes.entry((model, piece)).or_default(),
+            VisualKey::Building { model, piece, .. } => meshes
+                .entry(BuildingMesh::Design(model, piece))
+                .or_default(),
+            VisualKey::Made { shape, .. } => meshes.entry(BuildingMesh::Made(shape)).or_default(),
             _ => &mut groups[usize::from(group(i))],
         };
         own.push(convert(i));
@@ -273,9 +287,9 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
     let mut out = Vec::with_capacity(scene.instances.len());
     let models = meshes
         .into_iter()
-        .map(|((model, piece), own)| {
+        .map(|(mesh, own)| {
             out.extend(own);
-            (model, piece, out.len() as u32)
+            (mesh, out.len() as u32)
         })
         .collect();
     let mut batch = |id: usize| {
@@ -425,16 +439,128 @@ struct Models {
     parts: Vec<Vec<Part>>,
 }
 
+/// Corners and indices that one page of made buildings holds. Every mesh fits.
+const PAGE: [usize; 2] = [1 << 17, 1 << 18];
+/// Pages beyond which shapes that the scene no longer shows are let go.
+const PAGES: usize = 40;
+
+struct Page {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    /// Corners and indices in use.
+    used: [usize; 2],
+}
+
+/// The meshes of the made buildings that the scene shows, and of those it
+/// showed before while there is room.
+#[derive(Default)]
+struct Made {
+    pages: Vec<Page>,
+    /// By number of the shape: its page and its place there.
+    parts: HashMap<u16, (usize, Part)>,
+}
+
+impl Made {
+    /// Hold these shapes, and send the ones that are new.
+    fn hold(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, shown: &[u16]) {
+        let first = self.pages.len().saturating_sub(1);
+        self.add(device, queue, shown, first);
+        if self.pages.len() > PAGES && self.parts.len() > shown.len() {
+            *self = Self::default();
+            self.add(device, queue, shown, 0);
+        }
+    }
+
+    /// Add what is missing, from this page on.
+    fn add(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, shown: &[u16], first: usize) {
+        let missing = shown.iter().filter(|s| !self.parts.contains_key(s));
+        let missing: Vec<u16> = missing.copied().collect();
+        let mut missing = missing.into_iter().peekable();
+        let mut page = first;
+        while missing.peek().is_some() {
+            if page == self.pages.len() {
+                self.pages.push(Page::new(device));
+            }
+            let held = &mut self.pages[page];
+            let start = held.used;
+            let (mut vertices, mut indices) = (Vec::<ModelVertex>::new(), Vec::<u16>::new());
+            while let Some(&number) = missing.peek() {
+                let mesh = &buildings::shape(number).mesh;
+                let used = [start[0] + vertices.len(), start[1] + indices.len()];
+                // The end is rounded up to an even number below.
+                if used[0] + mesh.vertices.len() > PAGE[0] || used[1] + mesh.indices.len() > PAGE[1]
+                {
+                    break;
+                }
+                let part = Part {
+                    first: used[1] as u32,
+                    base: used[0] as i32,
+                    counts: counts(mesh),
+                };
+                self.parts.insert(number, (page, part));
+                vertices.extend_from_slice(&mesh.vertices);
+                indices.extend_from_slice(&mesh.indices);
+                missing.next();
+            }
+            // A copy needs a multiple of four bytes.
+            indices.resize(indices.len().next_multiple_of(2), 0);
+            held.used = [start[0] + vertices.len(), start[1] + indices.len()];
+            let at = [
+                start[0] * size_of::<ModelVertex>(),
+                start[1] * size_of::<u16>(),
+            ];
+            queue.write_buffer(
+                &held.vertices,
+                at[0] as u64,
+                bytemuck::cast_slice(&vertices),
+            );
+            queue.write_buffer(&held.indices, at[1] as u64, bytemuck::cast_slice(&indices));
+            page += 1;
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        let page = |p: &Page| p.vertices.size() + p.indices.size();
+        self.pages.iter().map(page).sum()
+    }
+}
+
+impl Page {
+    fn new(device: &wgpu::Device) -> Self {
+        let buffer = |size: usize, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("made buildings"),
+                size: size as u64,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        Self {
+            vertices: buffer(
+                PAGE[0] * size_of::<ModelVertex>(),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: buffer(PAGE[1] * size_of::<u16>(), wgpu::BufferUsages::INDEX),
+            used: [0; 2],
+        }
+    }
+}
+
+/// How many indices each level of detail draws.
+fn counts(mesh: &ModelMesh) -> [u32; PART_SIZES.len() + 1] {
+    let mut counts = [mesh.indices.len() as u32; PART_SIZES.len() + 1];
+    counts[1..].copy_from_slice(&mesh.parts);
+    counts
+}
+
 impl Models {
     fn new(device: &wgpu::Device) -> Self {
         let (mut vertices, mut indices) = (Vec::<ModelVertex>::new(), Vec::<u16>::new());
         let mut add = |mesh: &ModelMesh| {
-            let mut counts = [mesh.indices.len() as u32; PART_SIZES.len() + 1];
-            counts[1..].copy_from_slice(&mesh.parts);
             let part = Part {
                 first: indices.len() as u32,
                 base: vertices.len() as i32,
-                counts,
+                counts: counts(mesh),
             };
             vertices.extend_from_slice(&mesh.vertices);
             indices.extend_from_slice(&mesh.indices);
@@ -504,6 +630,9 @@ pub struct Renderer {
     shadow_vehicle: wgpu::RenderPipeline,
     traffic: Traffic,
     models: Models,
+    made: Made,
+    /// The pictures of the interface, and the large building among them.
+    portraits: Option<(wgpu::Texture, Option<Picture>)>,
     cube: Mesh,
     grid: Mesh,
     /// By how much there is to see of them, and by species.
@@ -541,11 +670,13 @@ impl Renderer {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("boxes"),
             source: wgpu::ShaderSource::Wgsl(
-                concat!(
+                [
                     include_str!("render/globals.wgsl"),
                     include_str!("render/light.wgsl"),
-                    include_str!("boxes.wgsl")
-                )
+                    &Skin::table(),
+                    include_str!("boxes.wgsl"),
+                ]
+                .concat()
                 .into(),
             ),
         });
@@ -766,6 +897,8 @@ impl Renderer {
             shadow_vehicle: pipeline("vs_vehicle_caster", None, false),
             traffic: Traffic::new(device),
             models: Models::new(device),
+            made: Made::default(),
+            portraits: None,
             shadows,
             materials,
             screens,
@@ -824,6 +957,7 @@ impl Renderer {
             + self.person.bytes()
             + self.trees.iter().flatten().map(Mesh::bytes).sum::<u64>()
             + self.models.bytes()
+            + self.made.bytes()
             + self.traffic.bytes()
             + self.shapes.size()
             + (size_of::<Globals>() + terrain::GRID.len() * size_of::<f32>()) as u64;
@@ -879,6 +1013,11 @@ impl Renderer {
         palette: &Palette,
     ) {
         let (boxes, batches) = gpu_instances(scene, palette);
+        let shown = batches.model_ranges().filter_map(|(mesh, _)| match mesh {
+            BuildingMesh::Made(shape) => Some(shape),
+            BuildingMesh::Design(..) => None,
+        });
+        self.made.hold(device, queue, &shown.collect::<Vec<_>>());
         if boxes.len() > self.capacity {
             self.capacity = boxes.len().next_power_of_two();
             self.instances = Self::instance_buffer(device, self.capacity);
@@ -901,6 +1040,7 @@ impl Renderer {
     /// A picture of each subject, in the layers of one texture. What a picture
     /// does not cover stays transparent. Call it before the first upload: it
     /// uses the same buffers. Without building models the pictures stay empty.
+    /// The last layer waits for [`Self::portray`].
     pub fn portraits(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("portraits"),
@@ -916,25 +1056,50 @@ impl Renderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
-        let Some(catalog) = CATALOG.as_ref() else {
-            return texture;
-        };
+        self.portraits = Some((texture.clone(), None));
         for picture in Picture::all() {
-            let (scene, camera) = picture.compose(catalog);
-            self.upload(device, queue, &scene, &Palette::placeholder());
-            let view = texture.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2),
-                base_array_layer: picture.layer(),
-                array_layer_count: Some(1),
-                ..Default::default()
-            });
-            self.draw(device, queue, &view, &camera, false);
+            self.take(device, queue, &texture, picture);
         }
         self.batches = Batches::default();
         self.solids = Solids::default();
         self.total = 0;
         self.traffic.upload(&[], &[], true);
         texture
+    }
+
+    /// Take the picture of a large building, if it is another one than before.
+    /// Upload the scene after it.
+    pub fn portray(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, picture: Picture) {
+        let Some((texture, held)) = &mut self.portraits else {
+            return;
+        };
+        if !matches!(picture, Picture::Made(..)) || *held == Some(picture) {
+            return;
+        }
+        *held = Some(picture);
+        let texture = texture.clone();
+        self.take(device, queue, &texture, picture);
+    }
+
+    fn take(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        texture: &wgpu::Texture,
+        picture: Picture,
+    ) {
+        let Some(catalog) = CATALOG.as_ref() else {
+            return;
+        };
+        let (scene, camera) = picture.compose(catalog);
+        self.upload(device, queue, &scene, &Palette::placeholder());
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            base_array_layer: picture.layer(),
+            array_layer_count: Some(1),
+            ..Default::default()
+        });
+        self.draw(device, queue, &view, &camera, false);
     }
 
     pub fn render(
@@ -954,17 +1119,26 @@ impl Renderer {
         let mut last = None;
         for Draw { kind, level, range } in &self.shown.views[view] {
             let (mesh, pipeline) = match *kind {
-                Kind::Model(model, piece) => {
-                    if last != Some(by.model) {
+                Kind::Model(mesh) => {
+                    // Designs from files have a page of their own.
+                    let (page, part, vertices, indices) = match mesh {
+                        BuildingMesh::Design(model, piece) => {
+                            let m = &self.models;
+                            let part = &m.parts[model as usize][usize::from(piece)];
+                            (usize::MAX, part, &m.vertices, &m.indices)
+                        }
+                        BuildingMesh::Made(shape) => {
+                            let (page, part) = &self.made.parts[&shape];
+                            let p = &self.made.pages[*page];
+                            (*page, part, &p.vertices, &p.indices)
+                        }
+                    };
+                    if last != Some(page) {
                         pass.set_pipeline(by.model);
-                        pass.set_vertex_buffer(0, self.models.vertices.slice(..));
-                        pass.set_index_buffer(
-                            self.models.indices.slice(..),
-                            wgpu::IndexFormat::Uint16,
-                        );
-                        last = Some(by.model);
+                        pass.set_vertex_buffer(0, vertices.slice(..));
+                        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
+                        last = Some(page);
                     }
-                    let part = &self.models.parts[model as usize][usize::from(piece)];
                     let end = part.first + part.counts[*level];
                     pass.draw_indexed(part.first..end, part.base, range.clone());
                     continue;

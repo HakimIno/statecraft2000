@@ -1,5 +1,6 @@
 //! Cosmetic groves. No gameplay RNG, tree entities or occupancy changes.
 use crate::{
+    buildings::Placed,
     land::chunk_origin,
     roads::{Plot, Roads},
     scene::{Instance, Layer, VisualKey},
@@ -64,6 +65,8 @@ pub struct Ground<'a> {
     /// Built lots of other chunks that may reach into this one.
     pub beside: &'a [Cell],
     pub roads: &'a Roads,
+    /// Large buildings, which cover more than their lots.
+    pub sites: &'a [Placed],
 }
 
 /// `lots` tells for each cell of the chunk what already uses it. `all` draws
@@ -76,6 +79,7 @@ pub fn populate(
         lots,
         beside,
         roads,
+        sites,
     }: Ground<'_>,
     selected: Option<Cell>,
     out: &mut Vec<Instance>,
@@ -159,16 +163,18 @@ pub fn populate(
             layer: Layer::Opaque,
         });
     }
-    thin(out, first, roads, &built);
+    thin(out, first, roads, &built, sites);
 }
 
 /// Take out what would grow on a road or on a built lot.
-fn thin(out: &mut Vec<Instance>, first: usize, roads: &Roads, built: &[Plot]) {
+fn thin(out: &mut Vec<Instance>, first: usize, roads: &Roads, built: &[Plot], sites: &[Placed]) {
     let mut at = first;
     while at < out.len() {
         let ([x, _, z], [r, ..]) = (out[at].center, out[at].half);
         let on_lot = |p: &Plot| p.covers([x, z], 7.6 + 0.3 * r);
-        if roads.free(x, z, 0.5 * r) && !built.iter().any(on_lot) {
+        let on_site = |s: &Placed| s.ground.covers([x, z], 0.4 + 0.3 * r);
+        let open = !built.iter().any(on_lot) && !sites.iter().any(on_site);
+        if open && roads.free(x, z, 0.5 * r) {
             at += 1;
         } else {
             out.swap_remove(at);

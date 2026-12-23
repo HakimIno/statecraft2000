@@ -228,6 +228,7 @@ pub fn streets(out: &mut Piece, roads: &Roads, activity: usize, country: impl Fn
     let spacing = spacing(activity);
     let busy = traffic::busy(activity);
     let local = roads.local(out.view().index);
+    let sites = out.sites().clone();
     for &(cell, passage) in &local.passages {
         for outer in [false, true] {
             if !outer || passage.hop.is_wide() {
@@ -255,6 +256,10 @@ pub fn streets(out: &mut Piece, roads: &Roads, activity: usize, country: impl Fn
             }
             Furniture::Tree => {
                 let h = 4.6 + (post.own % 7) as f32 * 0.25;
+                // Large buildings may reach to the edge of the sidewalk.
+                if sites.iter().any(|s| s.ground.covers(post.at, h * 0.2)) {
+                    continue;
+                }
                 out.instances.push(Instance {
                     center: terrain::point(post.at[0], post.at[1]),
                     half: [h * 0.29, h, h * 0.29],

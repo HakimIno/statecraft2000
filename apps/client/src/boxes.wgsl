@@ -329,7 +329,7 @@ struct ModelIn {
     @location(1) normal: vec4<f32>,
     @location(7) shade: vec4<f32>, // gamma-encoded rgb, openness
     @location(8) uv: vec2<f32>,
-    @location(9) finish: vec4<u32>, // layer, class: 0 plain, 1 wall, 2 roof, 3 accent, 4 glass, 5 screen
+    @location(9) finish: vec4<u32>, // layer, class: 0 plain, 1 wall, 2 roof, 3 accent, 4 glass, 5 screen, 6 facade, 7 lamp; a facade's skin and 40ths of a metre in its texture
     @location(2) center: vec3<f32>,
     @location(3) contact: f32,
     @location(4) half_size: vec3<f32>,
@@ -346,8 +346,16 @@ struct ModelOut {
     @location(4) @interpolate(flat) seed: f32,
     @location(5) height: f32,
     @location(6) uv: vec2<f32>,
-    @location(7) @interpolate(flat) finish: vec2<u32>,
+    @location(7) @interpolate(flat) finish: vec4<u32>,
+    @location(8) @interpolate(flat) pane: vec3<f32>, // the tone of a facade's glass
 };
+
+// One of the three colours that a builder paints a model in.
+fn painted(c: f32) -> vec3<f32> {
+    let bits = u32(c);
+    let bytes = vec3(f32(bits >> 16u), f32((bits >> 8u) & 255u), f32(bits & 255u));
+    return pow(bytes/255., vec3(2.2));
+}
 
 @vertex
 fn vs_model_caster(v: ModelIn) -> @builtin(position) vec4<f32> {
@@ -359,31 +367,34 @@ fn vs_model(v: ModelIn) -> ModelOut {
     let by = angle(v.kind);
     let world = v.center + turned(v.position, by);
     // Glass and screens hold numbers in place of a colour.
-    let shade = select(pow(v.shade.rgb, vec3(2.2)), v.shade.rgb, v.finish.y >= 4u);
+    let shade = select(pow(v.shade.rgb, vec3(2.2)), v.shade.rgb, v.finish.y == 4u || v.finish.y == 5u);
     var tint = vec4(1.);
+    var pane = vec3(1.);
     if missing(v.color) {
         tint = v.color;
     } else if v.finish.y >= 1u && v.finish.y <= 3u {
-        let c = u32(v.color[v.finish.y - 1u]);
-        let bytes = vec3(f32(c >> 16u), f32((c >> 8u) & 255u), f32(c & 255u));
-        tint = vec4(pow(bytes/255., vec3(2.2)), 1.);
+        tint = vec4(painted(v.color[v.finish.y - 1u]), 1.);
     } else if v.finish.y == 5u {
         tint.a = v.color.w;
+    } else if v.finish.y == FACADE {
+        // The wall or the second colour. The tone of the glass takes the place
+        // of a roof's.
+        tint = vec4(painted(v.color[select(0u, 2u, v.finish.z >= 16u)]), 1.);
+        pane = painted(v.color[1]);
     }
     // Two floors of the same make have other rooms behind their windows.
     let seed = fract(hash(v.center.xz) + v.contact*0.618);
     let height = v.contact*3. + v.position.y + v.half_size.y;
     return ModelOut(g.view_proj * vec4(world, 1.), turned(v.normal.xyz, by), tint, world,
-                    vec4(shade, v.shade.a), seed, height, v.uv, v.finish.xy);
+                    vec4(shade, v.shade.a), seed, height, v.uv, v.finish, pane);
 }
 
 // The room behind a pane, found by following the view ray into a box as wide
 // as the window. Curtains and blinds hang just behind the glass.
-fn room(i: ModelOut, n: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
-    let pick = fract(f32(u32(i.shade.r*255. + 0.5) >> 4u)/16. + i.seed*31.);
+// `at` is the place on it in metres from its lower left corner.
+fn room(pick: f32, size: vec2<f32>, at: vec2<f32>, n: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
     let other = fract(pick*57.31);
-    let size = i.shade.gb*16.;
-    let at = vec2(i.uv.x, 1.-i.uv.y)*size;
+    let share = at/size;
     let right = normalize(cross(vec3(0.,1.,0.), n));
     let ray = vec3(-dot(view,right), -view.y, max(dot(view,n),0.02));
     let low = vec3(-0.6, -0.9, 0.);
@@ -410,9 +421,9 @@ fn room(i: ModelOut, n: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
     let cloth = mix(vec3(0.66,0.61,0.52), vec3(0.42,0.47,0.50), other)*0.50;
     if size.x < 3.4 {
         let side = select(0., 0.13+0.16*other, pick < 0.42);
-        if min(i.uv.x, 1.-i.uv.x) < side { c = cloth*(0.82+0.18*sin(at.x*42.)); }
+        if min(share.x, 1.-share.x) < side { c = cloth*(0.82+0.18*sin(at.x*42.)); }
     }
-    if pick > 0.60 && pick < 0.88 && i.uv.y < 0.12+0.55*other {
+    if pick > 0.60 && pick < 0.88 && 1.-share.y < 0.12+0.55*other {
         c = cloth*(0.86+0.14*step(0.35,fract(at.y*9.)));
     }
     return c;
@@ -423,7 +434,11 @@ fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
     var inside = vec3(0.03,0.045,0.05);
     // From afar rooms and panes run together into one calm dark sheet.
     let far = smoothstep(0.05, 0.22, scale_at(i.world));
-    if abs(n.y) < 0.7 && far < 1. { inside = mix(room(i, n, view)*0.55, inside, far); }
+    if abs(n.y) < 0.7 && far < 1. {
+        let pick = fract(f32(u32(i.shade.r*255. + 0.5) >> 4u)/16. + i.seed*31.);
+        let size = i.shade.gb*16.;
+        inside = mix(room(pick, size, vec2(i.uv.x, 1.-i.uv.y)*size, n, view)*0.55, inside, far);
+    }
     // Panes never hang quite true and are never quite the same glass, so each
     // one has its own tone. A building keeps to one family, green or blue.
     let code = u32(i.shade.r*255. + 0.5);
@@ -439,6 +454,150 @@ fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
     let glare = SUNLIGHT*g.sun.w*vis*3.*pow(max(dot(ray,g.sun.xyz),0.),420.);
     return inside*(1.-fresnel)*mix(vec3(1.),coat,0.4) + env*(fresnel+0.24) + glare;
 }
+
+// Facades of buildings made by the client. A plain wall holds bays and storeys,
+// each with an opening, its reveal, a frame and panes. `SKINS` comes from
+// `buildings/skin.rs`. Places on the wall are in metres.
+const FACADE: u32 = 6u;
+const LAMP: u32 = 7u;
+const SIGNS: u32 = 12u;
+const SHOPS: u32 = 7u;
+
+// How much of a pixel as wide as `w` lies between two lines that come back
+// every `step` metres. Where a pixel spans whole steps it is their mean share.
+fn between(x: f32, low: f32, high: f32, w: f32, step: f32) -> f32 {
+    let near = clamp((min(x + w*0.5, high) - max(x - w*0.5, low))/w, 0., 1.);
+    return mix(near, (high - low)/step, smoothstep(0.35, 1.1, w/step));
+}
+
+fn within(p: vec2<f32>, low: vec2<f32>, high: vec2<f32>, w: vec2<f32>, step: vec2<f32>) -> f32 {
+    return between(p.x, low.x, high.x, w.x, step.x)*between(p.y, low.y, high.y, w.y, step.y);
+}
+
+// What stands across the street in the glass of a tower: a dark, uneven line of
+// roofs with light windows, and the sky above. The view looks down on the city,
+// where a true mirror would show little but the street, so the ray is lifted.
+fn city_glass(ray: vec3<f32>, height: f32, seed: f32) -> vec3<f32> {
+    let turn = atan2(ray.x, ray.z);
+    let up = ray.y*0.5 + 0.46 + height*0.0045;
+    let tall = 0.22 + 0.30*noise(vec2(turn*3.1, seed*17.)) + 0.12*step(0.62, noise(vec2(turn*7.3, seed*5.)));
+    let dir = normalize(vec3(ray.x, clamp(up, 0.06, 0.95), ray.z));
+    var heaven = mix(clear_sky(dir), vec3(0.42,0.52,0.62), 0.35);
+    let puffs = clouds(dir);
+    heaven = mix(heaven, puffs.rgb*0.72, puffs.w*puffs.w*0.55);
+    let block = vec3(0.15,0.17,0.19)*(0.75 + 0.6*noise(vec2(turn*13., up*9.)));
+    return mix(block, heaven, smoothstep(tall - 0.05, tall + 0.05, up));
+}
+
+// Blocks that read as writing from a street away.
+fn writing(p: vec2<f32>, seed: f32) -> f32 {
+    let cell = floor(p*vec2(5., 5.));
+    let word = step(0.25, hash(floor(p) + seed*7.));
+    let edge = min(fract(p.x), 1. - fract(p.x));
+    return step(0.42, hash(cell + floor(seed*91.)))*step(0.14, edge)*word;
+}
+
+fn sign_colour(pick: f32) -> vec3<f32> {
+    var tones = array(vec3(0.62,0.04,0.03), vec3(0.03,0.11,0.32), vec3(0.80,0.78,0.72), vec3(0.02,0.20,0.13),
+                      vec3(0.85,0.42,0.04), vec3(0.05,0.05,0.06), vec3(0.80,0.78,0.72), vec3(0.35,0.03,0.10));
+    return tones[u32(pick*7.99)];
+}
+
+struct Wall {
+    albedo: vec3<f32>,
+    openness: f32,  // what the reveal leaves of sky and sun
+    glass: f32,     // share of the pixel that is glass
+    behind: vec3<f32>, // light that comes from the glass
+};
+
+fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) -> Wall {
+    let which = i.finish.z & 15u;
+    let s = SKINS[which];
+    let step = vec2(s.bay, s.storey);
+    let cell = floor(i.uv/step);
+    let at = i.uv - cell*step;
+    // A curtain wall is glass before its floors too.
+    let low = vec2(s.pier, select(s.sill, 0., s.glassy > 0.5));
+    let high = step - vec2(s.pier, s.head);
+    let view = eye_direction(i.world);
+    let right = normalize(cross(vec3(0.,1.,0.), n) + vec3(1e-5,0.,0.));
+    let facing = max(dot(view, n), 0.08);
+    // Through the opening the eye meets the glass farther along.
+    let slip = clamp(-vec2(dot(view,right), view.y)/facing*s.deep, -step*0.45, step*0.45);
+    let seen = at + slip;
+    let opening = within(at, low, high, w, step);
+    // Seen from far away the reveal is a share of the opening as well.
+    let hidden = 1. - clamp(abs(slip)/(high - low), vec2(0.), vec2(0.9));
+    let clear = mix(within(seen, low, high, w, vec2(1e4)), hidden.x*hidden.y,
+                    smoothstep(0.35, 1.1, max(w.x/step.x, w.y/step.y)));
+    // The sun gets past the reveal onto part of the glass only.
+    let toward = dot(g.sun.xyz, n);
+    var lit = 0.;
+    if toward > 0.02 {
+        let sunward = clamp(vec2(dot(g.sun.xyz,right), g.sun.y)/toward*s.deep, -step, step);
+        lit = vis*mix(within(seen + sunward, low, high, w, vec2(1e4)), 0.5, smoothstep(0.35, 1.1, w.y/step.y));
+    }
+
+    let part = (high - low)/vec2(s.panes, s.rows);
+    let inner = clamp(seen - low, vec2(0.), high - low - 1e-3);
+    let pane = floor(inner/part);
+    let spot = inner - pane*part;
+    let rim = vec2(s.bar*0.5);
+    let bare = within(spot, rim, part - rim, w, part);
+
+    let id = cell*vec2(s.panes, s.rows) + pane;
+    let far = smoothstep(0.10, 0.45, max(w.x, w.y));
+    let tone = mix(hash(id + i.seed*53.), 0.5, far*0.75);
+    let pick = hash(cell*1.37 + i.seed*31.);
+
+    // Every pane leans a little its own way, less where panes merge.
+    let lean = (vec2(hash(id + 3.7), hash(id + 9.1)) - 0.5)*0.035*(1. - 0.8*far);
+    let true_n = normalize(n + right*lean.x + vec3(0., lean.y, 0.));
+    let ray = reflect(-view, true_n);
+    let edge = pow(1. - clamp(dot(n, view), 0., 1.), 5.);
+    let mirror = select(0.20, 0.42, s.glassy > 0.5);
+    let fresnel = mirror + (1. - mirror)*edge;
+    let coat = i.pane*(0.86 + 0.28*tone);
+    let around = city_glass(ray, i.height, i.seed)*mix(0.45, 1., open_sky);
+
+    var inside = vec3(0.022,0.028,0.032);
+    if far < 1. && which != SIGNS {
+        let size = vec2(high.x - low.x, high.y - low.y);
+        let deep = room(pick, size, inner, n, view);
+        inside = mix(deep*(0.30 + 0.30*lit), inside*(0.7 + 0.6*tone), max(far, s.glassy*0.65));
+    }
+    // Back-painted glass covers the floors of a curtain wall.
+    let floors = s.glassy*(1. - between(at.y, s.sill, s.storey, w.y, s.storey));
+    inside = mix(inside, i.pane*0.16, floors*0.9);
+    inside += s.glow*vec3(1.05,0.80,0.52)*(0.45 + 0.75*hash(cell + 17.3 + i.seed*3.));
+
+    let glare = SUNLIGHT*g.sun.w*lit*1.6*pow(max(dot(ray,g.sun.xyz),0.),500.);
+    var out: Wall;
+    out.behind = inside*(1. - fresnel) + around*coat*(fresnel*1.35 + 0.05) + glare;
+    out.glass = opening*clear*bare;
+    // Frames take a darker tone of the wall.
+    let frame = opening*clear*(1. - bare);
+    let reveal = opening*(1. - clear);
+    let metal = mix(vec3(0.035), i.shade.rgb*i.tint.rgb, select(0.25, 0.55, s.glassy > 0.5));
+    out.albedo = mix(mix(wall, wall*0.8, reveal), metal, frame/max(1. - out.glass, 1e-3)*step2(1. - out.glass));
+    out.openness = mix(1., 0.42, clamp(reveal + frame*0.6, 0., 1.));
+    // Shops carry boards above their windows, each in its own colours.
+    if which == SHOPS || which == SIGNS {
+        let top = vec4(0.25, select(high.y + 0.18, 0.10, which == SIGNS), step.x - 0.25, step.y - 0.18);
+        let board = within(at, top.xy, top.zw, w, step)*step2(hash(cell + i.seed*77.) - select(0.16, 0., which == SIGNS));
+        let who = hash(cell*2.3 + i.seed*19.);
+        let back = sign_colour(who);
+        let ink = select(vec3(0.95,0.93,0.86), vec3(0.09,0.05,0.04), dot(back, vec3(0.33)) > 0.45);
+        let p = (at - top.xy)/max(top.w - top.y, 0.1);
+        let text = select(writing(p*vec2(1.25,1.) - vec2(0.3,0.), who), writing(p.yx*vec2(3.,1.), who), which == SIGNS);
+        let mark = mix(text*step2(p.y - 0.18)*step2(0.84 - p.y), 0.35, smoothstep(0.06, 0.3, w.x));
+        out.behind = mix(out.behind, mix(back, ink, mark)*(ambient(n)*0.6 + sunshine(n, vis)*0.7 + 0.45), board);
+        out.glass = max(out.glass, board);
+    }
+    return out;
+}
+
+fn step2(x: f32) -> f32 { return select(0., 1., x > 0.); }
 
 // A normal from a texture, without stored tangents. Screen derivatives give
 // the directions in which the texture's two axes grow.
@@ -469,12 +628,15 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
     var shift = select(vec2(0.), vec2(0.5,rows), coursed);
     // One panel of painted render is as wide as the picture.
     if layer == PAINTED { shift = vec2(0., 0.5); }
-    let uv = i.uv + shift*floor(i.seed*23.);
+    // Facades measure in metres, not in repeats of a texture.
+    let made = i.finish.y == FACADE;
+    let place = select(i.uv, i.uv/(f32(i.finish.w)*0.025), made);
+    let uv = place + shift*floor(i.seed*23.);
     // Half a mip sharper than the default. Anisotropy and MSAA hold it still.
     let base = textureSampleBias(albedo_ao,material_filter,uv,layer,-0.5);
     let detail = textureSampleBias(normal_rm,material_filter,uv,layer,-0.5);
     let geometric = normalize(i.normal)*select(-1.,1.,front);
-    let relief = bumped(geometric,i.world,i.uv,detail.rg*2.-1.);
+    let relief = bumped(geometric,i.world,place,detail.rg*2.-1.);
     let step_u = dpdx(i.uv);
     let step_v = dpdy(i.uv);
     if missing(i.tint) { return i.tint; }
@@ -488,6 +650,7 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
         else { c += clip_at(i.uv, show, what == 1u, step_u, step_v); }
         return vec4(air(c,i.world),1.);
     }
+    if i.finish.y == LAMP { return vec4(air(i.shade.rgb*2.6,i.world),1.); }
     let vis = visibility(i.world,geometric);
     let open = i.shade.a*mix(0.72,1.,smoothstep(0.,1.8,i.height));
     if i.finish.y == 4u {
@@ -510,13 +673,23 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
     let view = eye_direction(i.world);
     // What the model itself shades counts against the sky, not against the sun.
     open_sky *= open;
-    let hollow = base.a;
+    var hollow = base.a;
+    var front_glass = 0.;
+    var behind = vec3(0.);
+    if made {
+        let width = vec2(length(vec2(step_u.x, step_v.x)), length(vec2(step_u.y, step_v.y)));
+        let own = facade(i, geometric, c, vis, max(width, vec2(1e-3)));
+        c = own.albedo;
+        hollow *= own.openness;
+        front_glass = own.glass;
+        behind = own.behind*mix(0.7, 1., open);
+    }
     let facing = max(dot(relief,view),0.);
     let mirror = mix(mirrored(reflect(-view,relief),i.height,rough,i.seed), ambient(relief), rough);
     let shine = SUNLIGHT*g.sun.w*vis*min(glint(relief,view,rough,0.04),6.)
         + mirror*sheen(0.04,rough,facing)*open_sky*hollow;
     let lit = c*(ambient(relief)*hollow + sunshine(relief,vis)*mix(1.,hollow,0.45));
-    return vec4(air(lit + shine,i.world),1.);
+    return vec4(air(mix(lit + shine, behind, front_glass),i.world),1.);
 }
 
 // Vehicles. Corners carry a colour, how open they are to the sky and a class:

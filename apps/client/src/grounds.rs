@@ -2,6 +2,7 @@
 //! parks and plots that wait for a builder. Presentation only. The lots stay
 //! free, and a filling goes as soon as one is built on, zoned or selected.
 use crate::{
+    buildings::site::Ground,
     companies::{Look, Paint},
     land::chunk_origin,
     models::{Catalog, Country, Item, Model},
@@ -128,6 +129,7 @@ pub fn fill(
     let Some(catalog) = catalog else {
         return lots;
     };
+    let sites = piece.sites().clone();
     let (ox, oz) = chunk_origin(view.index);
     let (plan, map) = (snapshot.land_use(), snapshot.map());
     let world = snapshot.world_view();
@@ -154,7 +156,9 @@ pub fn fill(
         let taken = scene::neighbours(cell, 2)
             .filter(|&c| c != cell && (!street || world.parcel(c).occupant.is_some()))
             .any(|c| roads.plot(c).is_some_and(|p| p.meets(&plot)));
-        if taken {
+        // A large building covers more than its own lots.
+        let ground = Ground::of(plot);
+        if taken || sites.iter().any(|s| s.ground.meets(&ground, 0.5)) {
             continue;
         }
         let (low, high) = scene::relief(plot);

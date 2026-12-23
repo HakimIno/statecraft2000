@@ -46,7 +46,7 @@ pub struct Look {
 
 /// Sizes and uses of building that companies compete for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Job {
+pub enum Job {
     /// One or two households.
     House,
     /// 3 to 7 households.
@@ -414,7 +414,7 @@ fn choose<T>(from: &[T], hash: u32) -> &T {
 }
 
 /// What the company of this neighbourhood builds here.
-fn build(country: Country, job: Job, cell: Cell) -> Look {
+pub fn build(country: Country, job: Job, cell: Cell) -> Look {
     let (x, z) = cell.coordinates();
     let (ax, az) = (x / NEIGHBOURHOOD, z / NEIGHBOURHOOD);
     let does = |c: &&Company| {

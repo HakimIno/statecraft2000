@@ -2,10 +2,11 @@
 //! Visual keys and dimensions are presentation choices. They never feed back
 //! into a footprint, tick or save.
 use crate::{
+    buildings,
     camera::{Camera, Ray, Vec3},
     companies::{self, Look, Paint},
     land::{self, LandCache, Neighbourhood},
-    models::{CATALOG, Catalog, Country, Model, Part, Pose, Use},
+    models::{CATALOG, Catalog, Country, Item, Model, Part, Pose, Use},
     roads::{Hop, Local, Patch, Plot, Shape, Span},
     terrain,
     traffic::{Driven, Slot},
@@ -50,6 +51,12 @@ pub enum VisualKey {
         piece: u8,
         /// Floors below it.
         floor: u8,
+        paint: Paint,
+    },
+    /// A large [building](crate::buildings) that the client makes itself, by the
+    /// number of its shape. The roof's colour is that of its glass.
+    Made {
+        shape: u16,
         paint: Paint,
     },
     /// A plain block of a distant building, in the building's colour.
@@ -117,7 +124,7 @@ impl VisualKey {
     pub fn material(self) -> Self {
         match self {
             Self::Person { .. } => Self::Walker,
-            Self::Building { .. } => Self::Building {
+            Self::Building { .. } | Self::Made { .. } => Self::Building {
                 model: Model::ALL[0],
                 piece: 0,
                 floor: 0,
@@ -220,6 +227,9 @@ impl Aabb {
 pub struct Pickable {
     pub bounds: Aabb,
     pub cell: Cell,
+    /// All lots under a building that covers several. The one nearest to where
+    /// a ray meets it is picked.
+    pub lots: Vec<(Cell, [f32; 2])>,
     /// Its instances in the scene. Domes, masts and setbacks leave much of the
     /// box empty, so a ray must meet a building model itself.
     pub parts: Range<usize>,
@@ -233,22 +243,29 @@ impl Pickable {
         };
         let mut models = instances[self.parts.clone()]
             .iter()
-            .filter(|i| matches!(i.key, VisualKey::Building { .. }))
+            .filter(|i| {
+                let key = i.key;
+                matches!(key, VisualKey::Building { .. } | VisualKey::Made { .. })
+            })
             .peekable();
         if models.peek().is_none() {
             return Some(outer);
         }
         models
             .filter_map(|i| {
-                let VisualKey::Building { model, piece, .. } = i.key else {
-                    return None;
-                };
                 Aabb::of(i).hit(ray)?;
                 let from = [0, 1, 2].map(|a| ray.origin[a] - i.center[a]);
-                catalog.mesh(model, piece).hit(&Ray {
+                let own = Ray {
                     origin: turned(from, -i.turn),
                     dir: turned(ray.dir, -i.turn),
-                })
+                };
+                match i.key {
+                    VisualKey::Building { model, piece, .. } => {
+                        catalog.mesh(model, piece).hit(&own)
+                    }
+                    VisualKey::Made { shape, .. } => buildings::shape(shape).mesh.hit(&own),
+                    _ => None,
+                }
             })
             .min_by(f32::total_cmp)
     }
@@ -270,7 +287,7 @@ const WOODS_METRES_PER_PIXEL: f32 = 0.9;
 /// Beyond this scale terrain shading alone represents the forest.
 const TREE_METRES_PER_PIXEL: f32 = 2.5;
 /// Structures can rise above the ground of their chunk and still be visible.
-const CULL_MARGIN: f32 = 135.0;
+pub const CULL_MARGIN: f32 = 135.0;
 const OUTLINE_PIXELS: f32 = 3.0;
 /// Outline widths step by this ratio so zooming rebuilds the scene rarely.
 const OUTLINE_STEP: f32 = 1.25;
@@ -688,15 +705,113 @@ pub fn relief(plot: Plot) -> (f32, f32) {
 /// Returns the height of the pad.
 pub fn settle(parts: &mut [Instance], plot: Plot) -> f32 {
     let (low, high) = relief(plot);
+    lift(parts, low, high);
+    high
+}
+
+fn lift(parts: &mut [Instance], low: f32, high: f32) {
     for part in parts {
         part.center[1] += high;
-        let model = matches!(part.key, VisualKey::Building { .. });
+        let model = matches!(
+            part.key,
+            VisualKey::Building { .. } | VisualKey::Made { .. }
+        );
         if !model && (part.center[1] - part.half[1] - high).abs() < 0.001 {
             part.center[1] -= (high - low) * 0.5;
             part.half[1] += (high - low) * 0.5;
         }
     }
-    high
+}
+
+/// A large building on its site, with its lots, trees and what a click finds.
+pub fn large(
+    site: &buildings::Placed,
+    ChunkView { detail, trees, .. }: ChunkView,
+    instances: &mut Vec<Instance>,
+    pickables: &mut Vec<Pickable>,
+) {
+    let plot = site.ground.plot();
+    let [x, z] = plot.at;
+    let [w, d] = site.ground.size.map(|s| s * 0.5);
+    if trees != Trees::None {
+        let start = instances.len();
+        instances.push(boxed(
+            [x - w - site.plaza, 0.0, z - d - site.plaza],
+            [x + w + site.plaza, 0.024, z + d + 7.5_f32.max(site.plaza)],
+            VisualKey::Paving,
+            Layer::Overlay,
+        ));
+        turn(&mut instances[start..], plot);
+    }
+    let shape = buildings::shape(site.shape);
+    let start = instances.len();
+    let (low, high) = site.relief;
+    let foot = Instance {
+        center: [x, 0.01, z],
+        half: [w - 0.4, 0.01, d - 0.4],
+        turn: 0.0,
+        key: VisualKey::Foundation,
+        layer: Layer::Opaque,
+    };
+    if trees == Trees::None {
+        // Towers are a few pixels wide. Plain blocks need no mesh of their own.
+        let face = if site.blueprint.form.homes() {
+            Face::Homes
+        } else {
+            Face::Work
+        };
+        let colour = site.paint.wall;
+        instances.extend(shape.mesh.far.iter().map(|b| Instance {
+            center: [x + b.center[0], b.center[1], z + b.center[2]],
+            half: b.half,
+            key: VisualKey::Distant { face, colour },
+            ..foot
+        }));
+    } else {
+        instances.push(foot);
+        instances.push(Instance {
+            center: [x, shape.mesh.rise, z],
+            half: shape.mesh.half,
+            key: VisualKey::Made {
+                shape: site.shape,
+                paint: site.paint,
+            },
+            ..foot
+        });
+    }
+    lift(&mut instances[start..], low, high);
+    turn(&mut instances[start..], plot);
+    let bounds = instances[start..].iter().map(Aabb::of).reduce(Aabb::union);
+    pickables.push(Pickable {
+        bounds: bounds.expect("a building has parts"),
+        cell: site.lots[0].0,
+        lots: site.lots.clone(),
+        parts: start..instances.len(),
+    });
+    if detail == Detail::Far {
+        return;
+    }
+    for mark in &shape.marks {
+        if let Item::Tree { height, radius } = mark.item {
+            let [tx, ty, tz] = mark.at;
+            let [tx, tz] = plot.place([tx, tz]);
+            instances.push(Instance {
+                center: [tx, high + ty, tz],
+                half: [radius, height, radius],
+                turn: 0.0,
+                key: VisualKey::Tree,
+                layer: Layer::Opaque,
+            });
+        }
+    }
+    let start = instances.len();
+    instances.push(boxed(
+        [x - w - 1.5, 0.01, z - d - 1.5],
+        [x + w + 1.5, 0.03, z + d + 1.5],
+        VisualKey::ContactShadow,
+        Layer::Overlay,
+    ));
+    turn(&mut instances[start..], plot);
 }
 
 fn structures(
@@ -704,11 +819,18 @@ fn structures(
     standing: impl Iterator<Item = Structure>,
     roads: &crate::roads::Roads,
     catalog: Option<&Catalog>,
-    ChunkView { detail, trees, .. }: ChunkView,
+    view: ChunkView,
     scene: &mut Piece,
 ) {
+    let ChunkView { detail, trees, .. } = view;
+    // Empty without the catalog.
+    let sites = scene.made_from.sites.clone();
+    for site in sites.iter() {
+        large(site, view, &mut scene.instances, &mut scene.pickables);
+    }
     let instances = &mut scene.instances;
-    for s in standing {
+    let held = |cell| sites.iter().any(|s| s.lots.iter().any(|l| l.0 == cell));
+    for s in standing.filter(|s| !held(s.cell)) {
         let plot = plot(roads, s.cell);
         let [cx, cz] = plot.at;
         // Too small to see from where the woods merge into the land.
@@ -780,6 +902,7 @@ fn structures(
         scene.pickables.push(Pickable {
             bounds,
             cell: s.cell,
+            lots: Vec::new(),
             parts: start..instances.len(),
         });
         if detail == Detail::Near {
@@ -819,6 +942,11 @@ impl Piece {
         self.made_from.view
     }
 
+    /// The large buildings of the chunk, which may cover more than their lots.
+    pub fn sites(&self) -> &Arc<[buildings::Placed]> {
+        &self.made_from.sites
+    }
+
     pub fn standing(&self) -> impl Iterator<Item = &Structure> {
         self.made_from.standing.iter().map(|(s, _)| s)
     }
@@ -840,6 +968,8 @@ struct Inputs {
     standing: Vec<(Structure, u64)>,
     /// Built lots of other chunks that may reach into this one.
     beside: Vec<Cell>,
+    /// The large buildings.
+    sites: Arc<[buildings::Placed]>,
 }
 
 impl Inputs {
@@ -850,6 +980,7 @@ impl Inputs {
             && self.selected == other.selected
             && self.standing == other.standing
             && self.beside == other.beside
+            && (Arc::ptr_eq(&self.sites, &other.sites) || self.sites == other.sites)
             && self.value == other.value
             && land::same(&self.plan, &other.plan)
             && land::same(&self.roads, &other.roads)
@@ -916,6 +1047,7 @@ fn piece(
     );
     if trees != Trees::None {
         let filled = crate::grounds::fill(snapshot, catalog, &land.roads, selected, &mut out);
+        let sites = out.sites().clone();
         crate::woods::populate(
             snapshot,
             chunk,
@@ -924,6 +1056,7 @@ fn piece(
                 lots: &filled,
                 beside: &out.made_from.beside,
                 roads: &land.roads,
+                sites: &sites,
             },
             selected,
             &mut out.instances,
@@ -947,8 +1080,14 @@ pub fn gather(
     let mut changed = false;
     for &view in &params.chunks {
         let chunk = view.index;
+        let roads = land::neighbourhood(chunk, |i| Some(land.roads.local(i).clone()));
+        let sites = match catalog {
+            Some(_) => land.sites.of(snapshot, &land.roads, &roads, chunk),
+            None => Default::default(),
+        };
         let inputs = Inputs {
             view,
+            sites,
             models: catalog.is_some(),
             // The value map replaces zone tints; roads stay.
             zones: land.zones && !land.land_value,
@@ -956,7 +1095,7 @@ pub fn gather(
                 .land_value
                 .then(|| land.value(snapshot, chunk).to_vec()),
             plan: land::neighbourhood(chunk, |i| snapshot.land_use().chunk(i).cloned()),
-            roads: land::neighbourhood(chunk, |i| Some(land.roads.local(i).clone())),
+            roads,
             selected: selected.filter(|c| c.chunk_address().0 == chunk),
             beside: {
                 let near = land.roads.beside(chunk).iter().copied();
@@ -1176,10 +1315,16 @@ pub fn pick(
     scene
         .pickables
         .iter()
-        .filter_map(|p| p.hit(ray, &scene.instances).map(|t| (t, p.cell)))
+        .filter_map(|p| p.hit(ray, &scene.instances).map(|t| (t, p)))
         .filter(|&(t, _)| t <= limit)
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, cell)| cell)
+        .map(|(t, p)| {
+            let [x, z] = [0, 2].map(|a| ray.origin[a] + ray.dir[a] * t);
+            let away = |at: &[f32; 2]| (at[0] - x).hypot(at[1] - z);
+            let lots = p.lots.iter();
+            let nearest = lots.min_by(|a, b| away(&a.1).total_cmp(&away(&b.1)));
+            nearest.map_or(p.cell, |l| l.0)
+        })
         .or_else(|| ground.and_then(|g| roads.cell_at(g[0], g[2])))
 }
 
@@ -1242,6 +1387,7 @@ mod tests {
         let own = Pickable {
             bounds: Aabb::of(&tall),
             cell: Cell::new(101, 101).unwrap(),
+            lots: Vec::new(),
             parts: 0..1,
         };
         let scene = Scene::of(vec![tall], vec![own]);
@@ -1264,6 +1410,7 @@ mod tests {
         scene.pickables.push(Pickable {
             bounds: Aabb::of(&front),
             cell: Cell::new(102, 102).unwrap(),
+            lots: Vec::new(),
             parts: 0..1,
         });
         let (px, py) = cam.project([1634.0, h + 5.0, 1634.0]);
@@ -1287,6 +1434,7 @@ mod tests {
                 max: [1800.0, h + 120.0, 1800.0],
             },
             cell: Cell::new(101, 101).unwrap(),
+            lots: Vec::new(),
             parts: 0..0,
         };
         let tower = [tower];
@@ -1327,6 +1475,29 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_wide_building_finds_the_lot_below_it() {
+        let snapshot = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None)
+            .unwrap()
+            .snapshot();
+        let camera = Camera::new(terrain::point(1296.0, 1584.0), 60.0, 1600, 900);
+        let mut cache = LandCache::default();
+        let params = ViewParams::from_camera(&camera);
+        let scene = build(&snapshot, &mut cache, &params, None);
+        let shared = scene.pickables.iter().filter(|p| p.lots.len() > 1);
+        let mut found = 0;
+        for &(cell, [x, z]) in shared.flat_map(|p| &p.lots) {
+            let down = Ray {
+                origin: [x, 900.0, z],
+                dir: [0.0, -1.0, 0.0],
+            };
+            let hit = pick(&scene, &cache.roads, &down, Some(terrain::point(x, z)));
+            assert_eq!(hit, Some(cell));
+            found += 1;
+        }
+        assert!(found >= 10, "only {found} lots share a building");
+    }
+
+    #[test]
     fn trees_keep_clear_of_plans_buildings_and_selection() {
         let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
         let snapshot = sim.snapshot();
@@ -1344,6 +1515,12 @@ mod tests {
                 turn: i.turn,
             })
             .collect();
+        let made: Vec<(buildings::site::Ground, Vec<Cell>)> = params
+            .chunks
+            .iter()
+            .flat_map(|v| cache.pieces[&v.index].sites().iter())
+            .map(|s| (s.ground, s.lots.iter().map(|l| l.0).collect()))
+            .collect();
         let mut trees = [0; 3];
         for tree in original
             .instances
@@ -1352,13 +1529,19 @@ mod tests {
         {
             let [x, y, z] = tree.center;
             let cell = cell_at(x, z).unwrap();
+            // Large buildings carry their own trees, on terraces only.
             let near = neighbours(cell, 2).filter(|&c| {
-                snapshot.world_view().parcel(c).occupant.is_some()
+                !made.iter().any(|m| m.1.contains(&c))
+                    && snapshot.world_view().parcel(c).occupant.is_some()
                     && plot(&cache.roads, c).covers([x, z], 6.5)
             });
             assert_eq!(near.count(), 0, "in a building near {cell:?}");
             // Off the carriageway, though it may stand on the sidewalk.
             assert!(cache.roads.free(x, z, -0.9), "on a road at {cell:?}");
+            if made.iter().any(|m| m.0.covers([x, z], 0.0)) {
+                assert!(y > terrain::height(x, z), "below a roof garden");
+                continue;
+            }
             if filled.iter().any(|p| p.covers([x, z], 8.0)) {
                 // On level ground or in a raised bed.
                 assert!((-0.01..2.4).contains(&(y - terrain::height(x, z))));
@@ -1493,8 +1676,16 @@ mod tests {
             }
             // Roads on all four sides may leave less room than a house needs.
             assert!(squeezed.len() <= 1, "{squeezed:?}");
-            // A town mixes many designs, its own or those found everywhere.
-            assert!(seen.len() >= 10, "{seen:?}");
+            // A town mixes many designs, small ones from files and large ones
+            // of many forms and skins.
+            assert!(seen.len() >= 4, "{seen:?}");
+            let made = near
+                .chunks
+                .iter()
+                .flat_map(|v| cache.pieces[&v.index].sites().iter());
+            let made: std::collections::BTreeSet<_> =
+                made.map(|s| (s.blueprint.form, s.blueprint.skin)).collect();
+            assert!(made.len() >= 12, "{made:?}");
             let own = Country::of(nation);
             let foreign = |m: &Model| {
                 let name = format!("{m:?}");
@@ -1510,7 +1701,10 @@ mod tests {
                     .iter()
                     .any(|i| matches!(i.key, VisualKey::Building { .. }))
             );
-            assert_eq!(boxes.pickables.len(), scene.pickables.len());
+            // Lots that share a large building share what a click finds.
+            let lots = |p: &Pickable| p.lots.len().max(1);
+            let found: usize = scene.pickables.iter().map(lots).sum();
+            assert_eq!(boxes.pickables.len(), found);
             // From afar plain blocks stand for each model, which keeps most of its height.
             let far = from_afar(&near);
             let blocks = build_with(&snapshot, &mut cache, &far, None, Some(&catalog));
@@ -1556,6 +1750,7 @@ mod tests {
                 let p = Pickable {
                     bounds: Aabb::of(&i),
                     cell: Cell::new(100, 100).unwrap(),
+                    lots: Vec::new(),
                     parts: 0..1,
                 };
                 // Straight down onto the middle of faces that look up.

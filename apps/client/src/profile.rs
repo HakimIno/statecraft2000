@@ -1,5 +1,7 @@
 //! Offscreen client profile, separate from the headless simulation benchmark.
 //! Each view runs a fresh live session for the same number of 60 Hz frames.
+pub mod buildings;
+
 use crate::{
     PanelData,
     camera::Camera,

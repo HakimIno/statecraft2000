@@ -62,8 +62,9 @@ camera](adr/0023-perspective-camera.md) with sky, haze and ambient traffic is
 awaiting review. All 60 building designs and their textures are now
 [our own](adr/0031-own-building-models.md), made with Blender scripts. Taller ones
 are [piled up in storeys](adr/0033-stacked-buildings-and-companies.md) by
-companies with their own styles, also awaiting review. Some towers have unusual
-shapes, and [video plays](adr/0041-video-walls-and-unusual-towers.md) on screens in
+companies with their own styles, also awaiting review. Offices and blocks of flats
+are now [made by the client](adr/0042-buildings-made-by-the-client.md) in 17 forms, also
+awaiting review, and [video plays](adr/0041-video-walls-and-unusual-towers.md) on screens in
 the centre, also awaiting review. Streets carry 36 kinds of
 [our own vehicles](adr/0032-traffic-of-own-vehicles.md), different in each country,
 also awaiting review. The client draws its own

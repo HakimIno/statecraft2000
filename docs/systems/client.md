@@ -381,16 +381,42 @@ pane, and no two panes have quite the same tone.
 | --- | --- | --- | --- | --- |
 | 1 or 2 households | Courtyard house, white Huizhou house, village villa | Tiled house, maker's house | Hanok, brick house, white modern house | Black-and-white bungalow, pair of houses, modern house with a pool |
 | 3 to 7 | Lane row | Town houses | Brick villas | Shophouses |
-| 8 to 14 | Work-unit flats, tiled slab | Public housing slab, mansion, bare concrete flats | Flats on columns, flats over shops | Public housing, 1930s walk-up, condominium |
-| 15 to 29 | Estate tower | Brown tiled tower, mansion, tower with decks | Estate slab, flats over shops | Public housing, condominium, garden tower |
-| 30 or more | Stepped highrise | Tower with a helipad, tiled towers | Glass highrise | Garden tower |
 
-Every country also gets the round, twin and tall flats of Horizon Residences,
-its flats like piled boxes, five kinds of office, a twisting landmark tower, the
-works, the clinic and the hospital. Shops, halls and the other landmarks are each
-country's own. China also has a shopping centre, a slab with a round opening and a
-lantern tower. A test keeps any one design below 40% of the large workplaces of
-its opening town.
+Shops, works, clinics and hospitals are designs as well. Homes for more households and
+workplaces of more than 20 jobs are [made by the client](#large-buildings).
+
+### Large buildings
+
+[Buildings](../../apps/client/src/buildings/mod.rs) makes offices, malls and blocks of
+flats from a short description ([ADR 0042](../adr/0042-buildings-made-by-the-client.md)).
+It is presentation only.
+
+| Step | What it decides | Follows from |
+| --- | --- | --- |
+| [Site](../../apps/client/src/buildings/site.rs) | Which lots stand together, and how wide and deep the ground is | Opening town, roads, ground, open land in the chunk |
+| [Choice](../../apps/client/src/buildings/choice.rs) | Form, walls, colours, storeys | Country's [list](../../apps/client/src/buildings/style.rs), jobs and homes around, neighbours |
+| [Form](../../apps/client/src/buildings/form.rs) | The mesh, and plain blocks for afar | The blueprint alone |
+| [Skin](../../apps/client/src/buildings/skin.rs) | Bays, storeys, frames and depth of windows | The wall. The shader reads the same table |
+
+| Work | Homes |
+| --- | --- |
+| Slab, tower on a base, stepped, L-shaped, around a court, twin towers, folded crystal, sky gardens on columns, tapering, twisting, stacked boxes, lattice, slim house of shops, mall with a round corner | Long house with several stairs, tower with four wings, flats with terraces all around |
+
+China builds the widest mix, Japan slim houses and stepped offices, South Korea towers on a
+base and malls, and Singapore sky gardens and planted terraces. Tapering, twin and crystal
+towers need many jobs around them, and so do twisting ones.
+
+- **Reads:** the snapshot, roads and terrain. **Writes:** nothing but its own cache.
+- **When:** once for each chunk that comes into view. Again only if a road near it changes,
+  or someone zones or builds in it. Then a building on claimed open land shrinks to its own lots.
+- **Always:** the same town gives the same buildings. Ground of two sites never overlaps by more
+  than their lots already do. A click finds the lot nearest to where it hit.
+- **If it fails:** without the catalog of designs there are no sites, and detailed boxes stand
+  on the lots.
+
+To add a form, extend `Form` with its `least` size and a function that builds it, then name it
+in a country's list. The tests build every form in every wall that a list names and check that
+it stays on its ground. A new wall needs only a row in `Skin::layout`.
 
 ### Video walls
 
@@ -466,6 +492,9 @@ with the fallback colour and runs the same scenario.
 cargo run --release -p client -- --permit-fee 1 2000 --profile [--no-assets] [--size WxH]
 ```
 
+`--profile --buildings` draws made-up cities of 1,000, 10,000 and 100,000 large buildings
+instead, with designs from files and with made ones ([source](../../apps/client/src/profile/buildings.rs)).
+
 The profile renders offscreen with the interface and its longest page at 60 frames per second, so it
 covers 200 ticks in seven views. Two show the drawn town of `term_2000.toml`. It times the host step (played and baseline
 sessions), scene rebuild and render with the interface, waiting for the GPU each
@@ -516,6 +545,51 @@ machine and settings below but with 270 frames. The runs of each kind agree with
 | Term centre, 256 vehicles | 79 / 129 | 44.48 / 51.31 | 44.66 / 51.23 |
 
 Vehicles cost about 0.2 ms, which is within the noise. Their models take about 4 MiB of GPU memory.
+
+### Large buildings, measured
+
+On 23 December 2026 three runs each of `main` at `4ad5e45` and of the same with
+[large buildings made by the client](../adr/0042-buildings-made-by-the-client.md), at
+1600 × 900 and `High` on an AMD Radeon Pro 5300M with Metal. Each figure is the p50 frame in ms
+with the interface. The runs after came some 15 minutes later than those before, all while the
+virus scanner was quiet. While it works, even the border view, which has no large buildings, takes
+26 ms instead of 14, so such runs are left out.
+
+| View | Draws before / after | Before | After |
+| --- | ---: | ---: | ---: |
+| Close-up | 209 / 460 | 23.3, 23.2, 23.4 | 18.2, 17.1, 18.1 |
+| District | 134 / 561 | 26.4, 25.6, 28.6 | 21.3, 21.1, 25.3 |
+| Border | 30 / 30 | 14.3, 14.8, 15.2 | 15.5, 14.5, 15.5 |
+| Whole map | 12 / 12 | 15.6, 15.4, 15.2 | 15.3, 15.2, 15.7 |
+| Town | 321 / 767 | 32.5, 32.1, 31.3 | 24.5, 24.0, 24.5 |
+| Term centre | 572 / 758 | 37.9, 31.4, 30.5 | 29.2, 28.8, 27.9 |
+| Term town | 73 / 673 | 32.5, 24.9, 28.5 | 27.5, 27.4, 27.0 |
+
+At the median the close-up, the district and the town are faster by 5 to 8 ms, and the term centre by
+3. The term town is within the noise, though it draws nine times the calls. GPU memory rose by up to
+18 MiB. No near view reaches 60 frames per second on this card.
+
+`--profile --buildings` compares cities of large buildings alone, one run, without the
+interface. A city of 1,000 stands in 9 chunks, and one of 100,000 in 437.
+
+| | 1,000 | 10,000 | 100,000 |
+| --- | ---: | ---: | ---: |
+| Choosing all buildings, one thread (ms) | 9 | 78 | 854 |
+| Making and placing their meshes, up to 8 threads (ms) | 132 | 276 | 576 |
+| The slowest chunk, choosing / meshes (ms) | 2.7 / 37 | 3.0 / 9.9 | 3.5 / 5.9 |
+| Different meshes, and their memory (MiB) | 831, 60 | 3,668, 266 | 6,533, 443 |
+| Buildings that share a mesh | 17% | 63% | 93% |
+| Likeness to the most similar workplace in sight, p50 / p95 / most | 0.32 / 0.41 / 0.50 | 0.32 / 0.41 / 0.53 | 0.33 / 0.41 / 0.54 |
+| Street, p50 from files / made (ms) | 20.8 / 16.5 | 21.2 / 18.8 | 21.8 / 18.0 |
+| District, p50 from files / made (ms) | 27.7 / 23.0 | 30.1 / 28.6 | 28.8 / 27.9 |
+| Whole city, p50 from files / made (ms) | 14.0 / 15.0 | 20.9 / 16.6 | 54.8 / 47.6 |
+| District, draws from files / made | 488 / 1,938 | 506 / 3,212 | 483 / 3,184 |
+| District, GPU memory from files / made (MiB) | 302 / 360 | 303 / 428 | 303 / 424 |
+| District, first upload from files / made (ms) | 1 / 131 | 3 / 307 | 3 / 261 |
+
+Two costs remain. A whole district of new meshes takes 0.1 to 0.3 s to send at once. Panning
+adds a few chunks at a time, but the frame does wait for them. A city of 100,000 seen whole
+takes 48 ms, as every building in it is still a few plain blocks.
 
 ### Screens and towers
 

@@ -17,6 +17,10 @@ The client embeds them. Do not edit them by hand: the next build overwrites them
 | [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
 | [homes.py](../tools/buildings/homes.py) | Spare designs that the game does not use |
 
+In towns the client now [makes](../docs/systems/client.md#large-buildings) homes for more
+than 7 households, and workplaces of more than 20 jobs. The designs here of that size show
+only in the tool bar and on pages.
+
 Run from the repository root with [uv](https://docs.astral.sh/uv/). The
 environment takes about 800 MB and is only needed to change a building.
 

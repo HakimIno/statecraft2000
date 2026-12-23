@@ -1,10 +1,10 @@
 //! What each view of a frame draws: the eye and every square of the sun. Only
 //! instances that the view can show are sent, each with as many of its parts as
 //! are large enough to see there.
-use super::{Batches, GpuBox, foliage::SPECIES};
+use super::{Batches, BuildingMesh, GpuBox, foliage::SPECIES};
 use crate::{
     camera::{Camera, Frustum, Vec3},
-    models::{Model, PART_SIZES},
+    models::PART_SIZES,
     scene::{SUN, extents},
     shadows::{CASCADES, Cascade},
     terrain,
@@ -32,7 +32,7 @@ const _: () = assert!(LEVELS > PART_SIZES.len() && LEVELS >= 3 * SPECIES);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     /// A mesh of a design, by its place in it.
-    Model(Model, u8),
+    Model(BuildingMesh),
     Cube,
     Tree,
     Palm,
@@ -70,7 +70,7 @@ impl Solids {
     pub fn new(boxes: &[GpuBox], batches: &Batches) -> Self {
         let models = batches
             .model_ranges()
-            .map(|(m, p, r)| (Kind::Model(m, p), r));
+            .map(|(mesh, r)| (Kind::Model(mesh), r));
         let rest = [
             (Kind::Cube, batches.boxes()..batches.solid),
             (Kind::Tree, batches.solid..batches.trees),
@@ -377,7 +377,7 @@ mod tests {
 
     #[test]
     fn far_models_leave_out_small_parts() {
-        let model = Kind::Model(Model::ALL[0], 0);
+        let model = Kind::Model(BuildingMesh::Made(0));
         let any = cube([0.0; 3], 1.0);
         assert_eq!(level(model, 0.0, &any), 0);
         let last = PART_SIZES[PART_SIZES.len() - 1];

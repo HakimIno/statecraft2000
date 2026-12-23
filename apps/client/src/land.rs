@@ -3,6 +3,7 @@
 //! Roads and zones change with commands. Their meshes are reused while the
 //! snapshot shares the same land-use chunk.
 use crate::{
+    buildings::Sites,
     roads::Roads,
     scene::{Instance, Layer, Piece, VisualKey, boxed},
     terrain,
@@ -333,6 +334,8 @@ pub struct LandCache {
     /// Tint zoned land, while the player plans.
     pub zones: bool,
     pub roads: Roads,
+    /// The large buildings of each chunk.
+    pub sites: Sites,
     /// What stands and lies in each chunk seen so far.
     pub pieces: HashMap<usize, Piece>,
 }
@@ -346,6 +349,7 @@ impl Default for LandCache {
             land_value: false,
             zones: false,
             roads: Roads::default(),
+            sites: Sites::default(),
             pieces: HashMap::new(),
         }
     }

@@ -150,7 +150,7 @@ designs! {
 }
 
 /// Whose architecture a nation builds in. Presentation only.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Country {
     China,
     Japan,
@@ -366,6 +366,34 @@ impl ModelMesh {
                 (u >= 0. && v >= 0. && u + v <= 1. && distance >= 0.).then_some(distance)
             })
             .min_by(f32::total_cmp)
+    }
+}
+
+impl ModelMesh {
+    /// A mesh made by the client, which stands on the ground around the origin.
+    pub fn stood(vertices: Vec<ModelVertex>, indices: Vec<u16>) -> Self {
+        let mut mesh = Self {
+            vertices,
+            indices,
+            parts: [0; PART_SIZES.len()],
+            half: [0.0; 3],
+            rise: 0.0,
+            far: Vec::new(),
+        };
+        order_parts(&mut mesh);
+        let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+        for v in &mesh.vertices {
+            let [x, y, z] = v.position;
+            (low, high) = (low.min(y), high.max(y));
+            mesh.half[0] = mesh.half[0].max(x.abs());
+            mesh.half[2] = mesh.half[2].max(z.abs());
+        }
+        mesh.half[1] = (high - low) * 0.5;
+        mesh.rise = (low + high) * 0.5;
+        for v in &mut mesh.vertices {
+            v.position[1] -= mesh.rise;
+        }
+        mesh
     }
 }
 

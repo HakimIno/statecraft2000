@@ -1,8 +1,10 @@
 //! Pictures of buildings and works for the interface. The scene renderer
 //! draws each one once, from the models and light the map uses.
 use crate::{
+    buildings,
     camera::{Camera, Vec3, add, normalize, scale},
-    city, companies,
+    city,
+    companies::{self, Paint},
     models::{Catalog, Country, Model},
     roads::{Class, Passage, Patch, Roads},
     scene::{self, Aabb, Scene, VisualKey},
@@ -19,6 +21,9 @@ pub enum Picture {
     Road(RoadKind),
     /// A building under construction.
     Site,
+    /// The large building of the chosen lot, by the number of its shape. Only
+    /// one such picture is held at a time.
+    Made(u16, Paint),
 }
 
 /// Pixels along each side of a picture.
@@ -29,8 +34,9 @@ const PLACE: [f32; 2] = [1112.0, 1400.0];
 const TILT_DEGREES: f32 = 9.0;
 
 impl Picture {
-    pub const COUNT: u32 = Model::BUILT.len() as u32 + 4;
+    pub const COUNT: u32 = Model::BUILT.len() as u32 + 5;
 
+    /// Every picture that never changes.
     pub fn all() -> impl Iterator<Item = Picture> {
         let buildings = Model::BUILT.iter().copied().map(Picture::Building);
         let roads = RoadKind::ALL.map(Picture::Road);
@@ -41,8 +47,9 @@ impl Picture {
     pub fn layer(self) -> u32 {
         match self {
             Self::Building(m) => m as u32,
-            Self::Road(kind) => Self::COUNT - 4 + kind as u32,
-            Self::Site => Self::COUNT - 1,
+            Self::Road(kind) => Self::COUNT - 5 + kind as u32,
+            Self::Site => Self::COUNT - 2,
+            Self::Made(..) => Self::COUNT - 1,
         }
     }
 
@@ -62,6 +69,16 @@ impl Picture {
                 for i in &mut instances {
                     i.center[1] += ground;
                 }
+            }
+            Self::Made(shape, paint) => {
+                let mesh = &buildings::shape(shape).mesh;
+                instances.push(scene::Instance {
+                    center: [x, ground + mesh.rise, z],
+                    half: mesh.half,
+                    turn: 0.0,
+                    key: VisualKey::Made { shape, paint },
+                    layer: scene::Layer::Opaque,
+                });
             }
             Self::Road(kind) => {
                 let class = Class::town(kind);
@@ -199,6 +216,6 @@ mod tests {
             }
             assert!(reach > SIDE as f32 * 0.4, "{p:?} is not a speck");
         }
-        assert_eq!(Picture::all().count() as u32, Picture::COUNT);
+        assert_eq!(Picture::all().count() as u32 + 1, Picture::COUNT);
     }
 }

@@ -203,7 +203,10 @@ impl Review {
 
     /// What stands on the selected lot, for its picture.
     pub fn picture(&self) -> Option<Picture> {
-        inspect::picture(self.snapshot(), self.selected?)
+        let cell = self.selected?;
+        let made = self.land.sites.at(cell);
+        let made = made.map(|site| Picture::Made(site.shape, site.paint));
+        made.or_else(|| inspect::picture(self.snapshot(), cell))
     }
 
     /// The selection in a player's words.
@@ -341,7 +344,7 @@ mod tests {
             190
         );
         let k = keys(review.scene());
-        let model = k.iter().any(|k| matches!(k, VisualKey::Building { .. }));
+        let model = k.iter().any(|k| matches!(k, VisualKey::Made { .. }));
         assert!(model && !k.contains(&VisualKey::Scaffold));
         assert_eq!(
             review.selected(),

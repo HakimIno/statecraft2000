@@ -1,0 +1,666 @@
+//! Puts a building together from walls, belts, roofs, fins, balconies, screens
+//! and plants. Positions are in metres from the middle of the site, with the
+//! street toward positive Z.
+use super::{
+    outline::{self, Outline, Point},
+    skin::Skin,
+};
+use crate::{
+    camera::{Vec3, cross, normalize, sub},
+    models::{self, Block, Coat, Item, Mark, ModelMesh, ModelVertex, Part},
+};
+
+/// Classes of surface that only buildings made here have.
+/// The facade shader draws bays and storeys on it.
+pub const FACADE: u8 = 6;
+/// Shines in its own colour.
+pub const LAMP: u8 = 7;
+/// Marks a facade in the accent colour, beside its skin.
+pub const SECOND: u8 = 16;
+
+/// A material: its texture, how many metres one repeat covers, and its colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cover {
+    layer: u8,
+    metres: f32,
+    class: u8,
+    /// Multiplies what the owner paints, or is the colour of a plain surface.
+    shade: [u8; 3],
+    /// How open it is to the sky.
+    open: u8,
+    skin: u8,
+}
+
+impl Cover {
+    const fn of(layer: u8, metres: f32) -> Self {
+        Self {
+            layer,
+            metres,
+            class: models::PLAIN,
+            shade: [255; 3],
+            open: 255,
+            skin: 0,
+        }
+    }
+    pub const SMOOTH: Self = Self::of(0, 2.0);
+    pub const BRICK: Self = Self::of(2, 2.0);
+    pub const STONE: Self = Self::of(3, 3.2);
+    pub const GRAVEL: Self = Self::of(10, 2.4);
+    pub const PAVING: Self = Self::of(11, 2.4);
+    pub const LEAVES: Self = Self::of(12, 1.6);
+    pub const SOLAR: Self = Self::of(13, 1.0);
+    pub const CERAMIC: Self = Self::of(15, 1.6);
+    pub const CAST: Self = Self::of(16, 3.0);
+    pub const GRASS: Self = Self::of(17, 5.0);
+    pub const PAINTED: Self = Self::of(20, 3.0);
+    pub const PANEL: Self = Self::of(21, 3.0);
+
+    pub const fn colour(self, rgb: u32) -> Self {
+        let shade = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
+        Self { shade, ..self }
+    }
+    /// In the colour of the walls.
+    pub const fn wall(self) -> Self {
+        Self {
+            class: models::WALL,
+            ..self
+        }
+    }
+    /// In the building's second colour.
+    pub const fn accent(self) -> Self {
+        Self {
+            class: models::ACCENT,
+            ..self
+        }
+    }
+    /// A wall with the bays and storeys of a skin.
+    pub const fn skin(self, skin: Skin) -> Self {
+        let second = if self.class == models::ACCENT {
+            SECOND
+        } else {
+            0
+        };
+        Self {
+            class: FACADE,
+            skin: skin as u8 | second,
+            ..self
+        }
+    }
+    pub const fn lamp(self, rgb: u32) -> Self {
+        Self {
+            class: LAMP,
+            ..self.colour(rgb)
+        }
+    }
+    /// Shaded by what stands around it, from 0 to 255.
+    pub const fn open(self, open: u8) -> Self {
+        Self { open, ..self }
+    }
+}
+
+impl Cover {
+    /// Metres for each unit of a texture's place. Facades count in metres.
+    fn unit(self) -> f32 {
+        if self.class == FACADE {
+            1.0
+        } else {
+            self.metres
+        }
+    }
+}
+
+/// A closed line around a building at any height.
+pub type Ring = Vec<Vec3>;
+
+pub fn level(o: &[Point], y: f32) -> Ring {
+    o.iter().map(|&[x, z]| [x, y, z]).collect()
+}
+
+#[derive(Default)]
+pub struct Mason {
+    vertices: Vec<ModelVertex>,
+    indices: Vec<u32>,
+    marks: Vec<Mark>,
+    /// Plain blocks that stand for the building from far away.
+    far: Vec<Block>,
+}
+
+/// A stretch of an outline without a sharp corner.
+struct Run {
+    /// Its corners, by their place in the outline.
+    corners: Vec<usize>,
+    /// How far along it each corner lies.
+    along: Vec<f32>,
+}
+
+impl Run {
+    fn length(&self) -> f32 {
+        *self.along.last().expect("a run has corners")
+    }
+}
+
+/// Whether the outline turns so little at a corner that light runs across it.
+fn soft(o: &[Point], i: usize) -> bool {
+    let (a, b) = (
+        outline::outward(o, (i + o.len() - 1) % o.len()),
+        outline::outward(o, i),
+    );
+    a[0] * b[0] + a[1] * b[1] > 0.86
+}
+
+fn runs(o: &[Point]) -> Vec<Run> {
+    let n = o.len();
+    let hard: Vec<usize> = (0..n).filter(|&i| !soft(o, i)).collect();
+    let starts = if hard.is_empty() { vec![0] } else { hard };
+    let ends = starts.iter().skip(1).copied().chain([starts[0] + n]);
+    let run = |(&from, to): (&usize, usize)| {
+        let corners: Vec<usize> = (from..=to).map(|i| i % n).collect();
+        let mut at = 0.0;
+        let mut along = vec![0.0];
+        for pair in corners.windows(2) {
+            at += outline::length(o[pair[0]], o[pair[1]]);
+            along.push(at);
+        }
+        Run { corners, along }
+    };
+    starts.iter().zip(ends).map(run).collect()
+}
+
+/// Fit whole parts of about the wanted size into a length.
+fn fitted(length: f32, part: f32) -> f32 {
+    (length / part).round().max(1.0)
+}
+
+impl Mason {
+    fn vertex(&mut self, position: Vec3, normal: Vec3, uv: [f32; 2], c: Cover) -> u32 {
+        let [x, y, z] = normal.map(|v| (v.clamp(-1.0, 1.0) * 127.0).round() as i8);
+        let [r, g, b] = c.shade;
+        self.vertices.push(ModelVertex {
+            position,
+            normal: [x, y, z, 0],
+            color: [r, g, b, c.open],
+            uv,
+            finish: [c.layer, c.class, c.skin, (c.metres * 40.0).round() as u8],
+        });
+        self.vertices.len() as u32 - 1
+    }
+
+    /// Four corners, counterclockwise from the lower left as seen from outside.
+    /// The texture lies on it at its true size.
+    pub fn quad(&mut self, corners: [Vec3; 4], c: Cover) {
+        let [a, b, _, d] = corners;
+        let (across, up) = (sub(b, a), sub(d, a));
+        let normal = normalize(cross(across, up));
+        let long = |v: Vec3| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let (w, h) = (long(across) / c.unit(), long(up) / c.unit());
+        let uv = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]];
+        self.pane(corners, normal, uv, c);
+    }
+
+    fn pane(&mut self, corners: [Vec3; 4], normal: Vec3, uv: [[f32; 2]; 4], c: Cover) {
+        let mut at = [0; 4];
+        for i in 0..4 {
+            at[i] = self.vertex(corners[i], normal, uv[i], c);
+        }
+        let [a, b, c, d] = at;
+        self.indices.extend([a, b, c, a, c, d]);
+    }
+
+    /// Walls between two rings that belong to the same outline. Bays and storeys
+    /// of a skin fit whole into every stretch between two corners.
+    pub fn loft(&mut self, o: &[Point], low: &[Vec3], high: &[Vec3], c: Cover) {
+        let skin = (c.class == FACADE).then(|| Skin::ALL[usize::from(c.skin & 15)].layout());
+        let rise = high.iter().zip(low).map(|(h, l)| h[1] - l[1]);
+        let rise = rise.fold(0.0_f32, f32::max).max(0.01);
+        // Storeys follow the tallest side. A sloping top cuts through them.
+        let tall = match &skin {
+            Some(s) => fitted(rise, s.storey) * s.storey / rise,
+            None => 1.0 / c.unit(),
+        };
+        for run in runs(o) {
+            let wide = match &skin {
+                Some(s) => fitted(run.length(), s.bay) * s.bay / run.length().max(0.01),
+                None => 1.0 / c.unit(),
+            };
+            let mut last: Option<(u32, u32)> = None;
+            let count = run.corners.len();
+            for (k, &i) in run.corners.iter().enumerate() {
+                let side = |k: usize| {
+                    let (a, b) = (run.corners[k], run.corners[k + 1]);
+                    normalize(cross(sub(low[b], low[a]), sub(high[a], low[a])))
+                };
+                let normal = match k {
+                    0 => side(0),
+                    _ if k + 1 == count => side(k - 1),
+                    _ => normalize(crate::camera::add(side(k - 1), side(k))),
+                };
+                let u = run.along[k] * wide;
+                let v = (high[i][1] - low[i][1]) * tall;
+                let now = (
+                    self.vertex(low[i], normal, [u, 0.0], c),
+                    self.vertex(high[i], normal, [u, v], c),
+                );
+                if let Some((a, d)) = last {
+                    self.indices.extend([a, now.0, now.1, a, now.1, d]);
+                }
+                last = Some(now);
+            }
+        }
+    }
+
+    /// One flat wall between two corners of an outline.
+    pub fn side(&mut self, ends: [Point; 2], corners: [Vec3; 4], c: Cover) {
+        let (wide, tall) = (
+            outline::length(ends[0], ends[1]),
+            corners[3][1] - corners[0][1],
+        );
+        let [u, v] = if c.class == FACADE {
+            let s = Skin::ALL[usize::from(c.skin & 15)].layout();
+            [
+                fitted(wide, s.bay) * s.bay,
+                fitted(tall, s.storey) * s.storey,
+            ]
+        } else {
+            [wide / c.metres, tall / c.metres]
+        };
+        let [x, z] = outline::outward(&ends, 0);
+        self.pane(
+            corners,
+            [x, 0.0, z],
+            [[0.0, 0.0], [u, 0.0], [u, v], [0.0, v]],
+            c,
+        );
+    }
+
+    pub fn wall(&mut self, o: &[Point], y0: f32, y1: f32, c: Cover) {
+        self.loft(o, &level(o, y0), &level(o, y1), c);
+    }
+
+    /// A flat ring between two outlines of the same corners.
+    fn ledge(&mut self, inner: &[Point], outer: &[Point], y: f32, up: bool, c: Cover) {
+        let normal = [0.0, if up { 1.0 } else { -1.0 }, 0.0];
+        let n = inner.len();
+        let first = self.vertices.len() as u32;
+        for i in 0..n {
+            for [x, z] in [inner[i], outer[i]] {
+                self.vertex([x, y, z], normal, [x / c.unit(), z / c.unit()], c);
+            }
+        }
+        for i in 0..n as u32 {
+            let (a, b) = (first + 2 * i, first + 2 * ((i + 1) % n as u32));
+            self.indices.extend([a + 1, b + 1, b, a + 1, b, a]);
+        }
+    }
+
+    /// A band that stands out of the wall by some metres.
+    pub fn belt(&mut self, o: &[Point], out: f32, y0: f32, y1: f32, c: Cover) {
+        let outer = outline::grown(o, out);
+        self.wall(&outer, y0, y1, c);
+        self.ledge(o, &outer, y1, true, c);
+        self.ledge(o, &outer, y0, false, c.open(c.open / 2));
+    }
+
+    /// A flat roof or terrace, or the underside of a floor.
+    pub fn sheet(&mut self, o: &[Point], y: f32, up: bool, c: Cover) {
+        self.lid(o, &level(o, y), up, c);
+    }
+
+    /// A roof over a ring, which may slope.
+    pub fn lid(&mut self, o: &[Point], ring: &[Vec3], up: bool, c: Cover) {
+        let first = self.vertices.len() as u32;
+        let normal = {
+            // Three corners far apart tell how it slopes.
+            let n = ring.len();
+            let [a, b, d] = [ring[0], ring[n / 3], ring[2 * n / 3]];
+            let n = normalize(cross(sub(b, a), sub(d, a)));
+            let flip = if (n[1] > 0.0) == up { 1.0 } else { -1.0 };
+            n.map(|v| v * flip)
+        };
+        for &[x, y, z] in ring {
+            self.vertex([x, y, z], normal, [x / c.unit(), z / c.unit()], c);
+        }
+        for t in outline::triangles(o) {
+            self.indices.extend(t.map(|i| first + i as u32));
+        }
+    }
+
+    /// A roof with a low wall around it. Returns the height of its coping.
+    pub fn roof(&mut self, o: &[Point], y: f32, rail: f32, floor: Cover, edge: Cover) -> f32 {
+        let inner = outline::grown(o, -0.35);
+        self.sheet(&inner, y + 0.05, true, floor);
+        self.wall(o, y, y + rail, edge);
+        let back: Outline = inner.iter().rev().copied().collect();
+        self.wall(&back, y, y + rail, edge.open(200));
+        self.ledge(&inner, o, y + rail, true, edge);
+        y + rail
+    }
+
+    /// A box, turned about its middle. Nobody sees its underside unless asked.
+    pub fn block(&mut self, middle: Vec3, half: Vec3, turn: f32, below: bool, c: Cover) {
+        let [x, y, z] = middle;
+        let o = outline::turned(&outline::rect(2.0 * half[0], 2.0 * half[2]), turn);
+        let o = outline::moved(&o, x, z);
+        self.wall(&o, y - half[1], y + half[1], c);
+        self.sheet(&o, y + half[1], true, c);
+        if below {
+            self.sheet(&o, y - half[1], false, c.open(c.open / 2));
+        }
+    }
+
+    /// A post with eight sides.
+    pub fn column(&mut self, [x, z]: Point, y0: f32, y1: f32, wide: f32, c: Cover) {
+        let o = outline::moved(&outline::oval(wide, wide, 1.0, 8), x, z);
+        self.wall(&o, y0, y1, c);
+    }
+
+    /// A straight beam between two places.
+    pub fn beam(&mut self, a: Vec3, b: Vec3, wide: f32, out: Vec3, c: Cover) {
+        let along = normalize(sub(b, a));
+        let side = normalize(cross(along, out)).map(|v| v * wide * 0.5);
+        let deep = out.map(|v| v * wide);
+        let at = |p: Vec3, s: f32, d: f32| [0, 1, 2].map(|i| p[i] + side[i] * s + deep[i] * d);
+        self.quad(
+            [
+                at(a, 1.0, 1.0),
+                at(a, -1.0, 1.0),
+                at(b, -1.0, 1.0),
+                at(b, 1.0, 1.0),
+            ],
+            c,
+        );
+        for s in [-1.0, 1.0] {
+            self.quad(
+                [at(a, s, 1.0), at(a, s, 0.0), at(b, s, 0.0), at(b, s, 1.0)],
+                c,
+            );
+        }
+    }
+
+    /// The place `s` metres along an outline from its first corner, and the way
+    /// out of the wall there.
+    pub fn spot(o: &[Point], s: f32) -> (Point, Point) {
+        let mut left = s;
+        for i in 0..o.len() {
+            let (a, b) = (o[i], o[(i + 1) % o.len()]);
+            let long = outline::length(a, b);
+            if left <= long || i + 1 == o.len() {
+                let t = (left / long.max(1e-6)).min(1.0);
+                let at = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+                return (at, outline::outward(o, i));
+            }
+            left -= long;
+        }
+        unreachable!("an outline has sides")
+    }
+
+    /// Upright blades along the walls, one at every bay of about `each` metres.
+    pub fn fins(&mut self, o: &[Point], [y0, y1]: [f32; 2], each: f32, deep: f32, c: Cover) {
+        let half = 0.09;
+        for run in runs(o) {
+            let bays = fitted(run.length(), each) as usize;
+            for k in 0..=bays {
+                let s = run.length() * k as f32 / bays as f32;
+                let i = run
+                    .along
+                    .partition_point(|&a| a <= s)
+                    .clamp(1, run.along.len() - 1);
+                let (a, b) = (o[run.corners[i - 1]], o[run.corners[i]]);
+                let long = outline::length(a, b).max(1e-6);
+                let along = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];
+                let out = [-along[1], along[0]];
+                let t = s - run.along[i - 1];
+                let at = |u: f32, d: f32, y: f32| {
+                    let u = t + u;
+                    let x = a[0] + along[0] * u + out[0] * d;
+                    [x, y, a[1] + along[1] * u + out[1] * d]
+                };
+                let shape = [(-half, 0.0), (-half, deep), (half, deep), (half, 0.0)];
+                for pair in shape.windows(2) {
+                    let [(u, d), (v, e)] = [pair[0], pair[1]];
+                    self.quad([at(u, d, y0), at(v, e, y0), at(v, e, y1), at(u, d, y1)], c);
+                }
+                self.quad(
+                    [
+                        at(-half, deep, y1),
+                        at(half, deep, y1),
+                        at(half, 0.0, y1),
+                        at(-half, 0.0, y1),
+                    ],
+                    c,
+                );
+            }
+        }
+    }
+
+    /// A balcony before the wall from `a` to `b`: its floor and three rails.
+    pub fn balcony(&mut self, a: Point, b: Point, y: f32, deep: f32, slab: Cover, rail: Cover) {
+        let out = outline::outward(&[a, b], 0);
+        let far = |p: Point| [p[0] + out[0] * deep, p[1] + out[1] * deep];
+        let (c, d) = (far(a), far(b));
+        let o = [c, d, b, a];
+        self.sheet(&o, y, true, slab);
+        self.sheet(&o, y - 0.18, false, slab.open(140));
+        let corners = [a, c, d, b];
+        for (cover, low, high) in [(slab, -0.18, 0.02), (rail, 0.08, 1.08)] {
+            for pair in corners.windows(2) {
+                let [p, q] = [pair[0], pair[1]];
+                self.quad(
+                    [
+                        [p[0], y + low, p[1]],
+                        [q[0], y + low, q[1]],
+                        [q[0], y + high, q[1]],
+                        [p[0], y + high, p[1]],
+                    ],
+                    cover,
+                );
+            }
+        }
+    }
+
+    /// A video wall that follows the outline from `from` to `to` metres along
+    /// it, on a dark frame some metres before the wall.
+    pub fn screen(&mut self, o: &[Point], [from, to]: [f32; 2], [y0, y1]: [f32; 2], out: f32) {
+        let outer = outline::grown(o, out);
+        // Lengths differ a little on the outer line, so go by the inner one.
+        let place = |s: f32, out: f32| {
+            let (mut left, n) = (s, o.len());
+            for i in 0..n {
+                let j = (i + 1) % n;
+                let long = outline::length(o[i], o[j]);
+                if left <= long || i + 1 == n {
+                    let t = (left / long.max(1e-6)).min(1.0);
+                    let mix = |a: Point, b: Point| [0, 1].map(|k| a[k] + (b[k] - a[k]) * t);
+                    let (p, q) = (mix(o[i], o[j]), mix(outer[i], outer[j]));
+                    return [0, 1].map(|k| p[k] + (q[k] - p[k]) * out);
+                }
+                left -= long;
+            }
+            o[0]
+        };
+        let mut stops = vec![from];
+        let mut at = 0.0;
+        for i in 0..o.len() {
+            if at > from + 0.05 && at < to - 0.05 {
+                stops.push(at);
+            }
+            at += outline::length(o[i], o[(i + 1) % o.len()]);
+        }
+        stops.push(to);
+        let long = to - from;
+        let tall = long < y1 - y0;
+        // Show the middle of the clip where the wall has another shape.
+        let shape = long / (y1 - y0) * if tall { 16.0 / 9.0 } else { 9.0 / 16.0 };
+        let (u, v) = (shape.min(1.0), (1.0 / shape).min(1.0));
+        let dark = Cover::SMOOTH.colour(0x15171A);
+        let show = Cover {
+            class: models::SCREEN,
+            shade: [if tall { 128 } else { 0 }, 0, 0],
+            ..Cover::SMOOTH
+        };
+        for pair in stops.windows(2) {
+            let share = |s: f32| (s - from) / long;
+            let upright = |s: [f32; 2], out: f32, y: [f32; 2]| {
+                let [a, b] = s.map(|s| place(s, out));
+                [
+                    [a[0], y[0], a[1]],
+                    [b[0], y[0], b[1]],
+                    [b[0], y[1], b[1]],
+                    [a[0], y[1], a[1]],
+                ]
+            };
+            let [a, b, c, d] = upright([pair[0], pair[1]], 1.0, [y0, y1]);
+            let normal = normalize(cross(sub(b, a), sub(d, a)));
+            let [l, r] = [pair[0], pair[1]].map(|s| 0.5 + (share(s) - 0.5) * u);
+            let [top, foot] = [0.5 - v * 0.5, 0.5 + v * 0.5];
+            self.pane(
+                [a, b, c, d],
+                normal,
+                [[l, foot], [r, foot], [r, top], [l, top]],
+                show,
+            );
+            // The frame, a little behind it and larger.
+            let behind = upright([pair[0], pair[1]], 0.75, [y0 - 0.35, y1 + 0.35]);
+            self.quad(behind, dark);
+            for (y, e) in [(y0 - 0.35, 0.0), (y1 + 0.35, 1.0)] {
+                let [a, b] = [pair[0], pair[1]].map(|s| place(s, 0.0));
+                let [c, d] = [pair[1], pair[0]].map(|s| place(s, 0.75));
+                let q = [d, c, b, a].map(|p| [p[0], y, p[1]]);
+                self.quad(if e > 0.0 { q } else { [q[3], q[2], q[1], q[0]] }, dark);
+            }
+        }
+    }
+
+    /// A clipped hedge or a bed of plants on a level.
+    pub fn hedge(&mut self, middle: Vec3, half: Vec3, turn: f32, tone: u32) {
+        let c = Cover::LEAVES.colour([0x48663A, 0x3D5A36, 0x557043][tone as usize % 3]);
+        let [x, y, z] = middle;
+        self.block([x, y + half[1], z], half, turn, false, c);
+    }
+
+    pub fn tree(&mut self, [x, y, z]: Vec3, height: f32, radius: f32) {
+        self.marks.push(Mark {
+            item: Item::Tree { height, radius },
+            at: [x, y, z],
+            turn: 0.0,
+        });
+    }
+
+    /// Plants along the edge of a terrace, with a tree here and there. They
+    /// keep clear of what stands on it.
+    pub fn garden(&mut self, o: &[Point], y: f32, seed: u32, above: &[Outline]) {
+        let above: Vec<Outline> = above.iter().map(|a| outline::grown(a, 1.9)).collect();
+        let edge = outline::grown(o, -1.3);
+        let whole: f32 = (0..edge.len())
+            .map(|i| outline::length(edge[i], edge[(i + 1) % edge.len()]))
+            .sum();
+        let count = (whole / 4.6) as u32;
+        for k in 0..count {
+            let mixed = (k + 1).wrapping_mul(0x9e37_79b9) ^ seed.wrapping_mul(0x85eb_ca6b);
+            let mixed = (mixed ^ mixed >> 15).wrapping_mul(0x2c1b_3c6d) >> 8;
+            if mixed.is_multiple_of(5) {
+                continue;
+            }
+            let ([x, z], out) = Self::spot(&edge, (k as f32 + 0.5) * whole / count as f32);
+            if above.iter().any(|a| outline::holds(a, [x, z])) {
+                continue;
+            }
+            let turn = out[0].atan2(out[1]);
+            let tall = 0.35 + (mixed >> 4 & 7) as f32 * 0.07;
+            self.hedge(
+                [x, y, z],
+                [1.7 + (mixed >> 8 & 3) as f32 * 0.15, tall, 0.75],
+                turn,
+                mixed,
+            );
+            if mixed % 5 < 3 {
+                let height = 3.2 + (mixed >> 12 & 7) as f32 * 0.3;
+                self.tree([x, y + 0.3, z], height, height * 0.36);
+            }
+        }
+    }
+
+    /// A main volume, as it looks from far away.
+    pub fn volume(&mut self, o: &[Point], y0: f32, y1: f32) {
+        let (mut low, mut high) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+        for p in o {
+            for a in 0..2 {
+                low[a] = low[a].min(p[a]);
+                high[a] = high[a].max(p[a]);
+            }
+        }
+        let middle = [0, 1].map(|a| (low[a] + high[a]) * 0.5);
+        let half = [0, 1].map(|a| (high[a] - low[a]) * 0.5);
+        self.far.push(Block {
+            center: [middle[0], (y0 + y1) * 0.5, middle[1]],
+            half: [half[0], (y1 - y0) * 0.5, half[1]],
+            part: Part::Wall,
+            coat: Coat::Wall,
+        });
+    }
+
+    pub fn finish(self) -> (ModelMesh, Vec<Mark>) {
+        let index = |i: u32| u16::try_from(i).expect("a building has few corners");
+        let indices = self.indices.into_iter().map(index).collect();
+        let mesh = ModelMesh {
+            far: self.far,
+            ..ModelMesh::stood(self.vertices, indices)
+        };
+        (mesh, self.marks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::material_maps::MATERIALS;
+
+    #[test]
+    fn covers_name_the_textures_they_mean() {
+        for (cover, name) in [
+            (Cover::SMOOTH, "smooth"),
+            (Cover::BRICK, "brick"),
+            (Cover::STONE, "stone"),
+            (Cover::GRAVEL, "gravel"),
+            (Cover::PAVING, "paving"),
+            (Cover::LEAVES, "leaves"),
+            (Cover::SOLAR, "solar"),
+            (Cover::CERAMIC, "ceramic"),
+            (Cover::CAST, "cast"),
+            (Cover::GRASS, "grass"),
+            (Cover::PAINTED, "painted"),
+            (Cover::PANEL, "panel"),
+        ] {
+            assert_eq!(MATERIALS[usize::from(cover.layer)], name);
+            // The shader reads the size of a repeat from one byte.
+            assert!(cover.metres * 40.0 < 256.0, "{name}");
+        }
+    }
+
+    #[test]
+    fn walls_face_outward_and_hold_whole_bays() {
+        let mut m = Mason::default();
+        let plan = outline::round(30.0, 20.0, 4.0);
+        m.wall(&plan, 0.0, 40.0, Cover::PANEL.wall().skin(Skin::Curtain));
+        for t in m.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| m.vertices[i as usize]);
+            let n = cross(sub(b.position, a.position), sub(c.position, a.position));
+            let middle = [0, 2].map(|k| (a.position[k] + b.position[k] + c.position[k]) / 3.0);
+            assert!(
+                n[0] * middle[0] + n[2] * middle[1] > 0.0,
+                "a wall faces inward"
+            );
+        }
+        let layout = Skin::Curtain.layout();
+        let last = m.vertices.last().unwrap().uv;
+        assert!(
+            (last[0] / layout.bay)
+                .fract()
+                .min(1.0 - (last[0] / layout.bay).fract())
+                < 0.01
+        );
+        assert_eq!((last[1] / layout.storey).round(), 10.0);
+        let (mesh, _) = m.finish();
+        assert_eq!(mesh.half[1], 20.0);
+        assert!((mesh.half[0] - 15.0).abs() < 0.01);
+    }
+}

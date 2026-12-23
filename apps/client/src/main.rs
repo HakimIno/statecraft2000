@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod acceptance;
 mod bridgework;
+mod buildings;
 mod camera;
 mod city;
 mod companies;
@@ -68,7 +69,7 @@ use winit::{
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock SECONDS] [--panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile]\n\
+[--order ROAD POINTS].. [--draw ROAD POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock SECONDS] [--panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings]]\n\
 ROAD is lane, street, avenue or remove, and POINTS are cells such as 70.5,119:75,126. \
 --order gives the order at the start of a live capture, --draw shows it being drawn.\n\
 Without a development flag the client opens the start screen.";
@@ -168,6 +169,8 @@ struct Options {
     draw: Option<Course>,
     no_assets: bool,
     profile: bool,
+    /// Profile cities of large buildings instead.
+    buildings: bool,
     size: (u32, u32),
     /// Open the start screen for the term scenario instead of a review or live session.
     menu: bool,
@@ -196,6 +199,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         draw: None,
         no_assets: false,
         profile: false,
+        buildings: false,
         size: (1600, 900),
         menu: false,
         saves: PathBuf::from("saves"),
@@ -284,6 +288,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
             "--no-assets" => options.no_assets = true,
             "--clock" => options.clock = next("seconds of motion")?.parse()?,
             "--profile" => options.profile = true,
+            "--buildings" => options.buildings = true,
             "--capture" => options.capture = Some(next("capture directory")?.into()),
             "--size" => {
                 let text = next("size")?;
@@ -341,6 +346,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     let recorded = options.capture.is_some() || options.profile;
     let stored = || lang::stored(&options.saves).filter(|_| !recorded);
     lang::set(options.lang.or_else(stored).unwrap_or_default());
+    if options.profile && options.buildings {
+        return profile::buildings::run(options.size);
+    }
     if options.profile {
         return profile::run(options.change, options.size, options.no_assets);
     }
@@ -549,6 +557,9 @@ fn capture_all(
             review.set_plan(drawn(&review, nation, course).map(Plan::Road));
             let &[x, z] = course.1.last().expect("a course has a point");
             pointer = camera.project(terrain::point(x, z));
+        }
+        if let Some(picture) = review.picture() {
+            renderer.portray(&device, &queue, picture);
         }
         renderer.upload(&device, &queue, review.scene(), &palette);
         let data = PanelData::new(review.snapshot(), live.as_ref());
@@ -1027,6 +1038,9 @@ impl App {
         if scene || rebuilt {
             if gfx.sent != Some(self.review.revision()) {
                 gfx.sent = Some(self.review.revision());
+                if let Some(picture) = self.review.picture() {
+                    gfx.renderer.portray(&gfx.device, &gfx.queue, picture);
+                }
                 gfx.renderer
                     .upload(&gfx.device, &gfx.queue, self.review.scene(), &self.palette);
             }

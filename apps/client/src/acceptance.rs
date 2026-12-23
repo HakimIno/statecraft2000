@@ -79,12 +79,11 @@ fn first_playable_scenario_through_the_client() {
         assert_eq!(town.slots(), u64::from(nation.housing_slots));
         assert_eq!(town.jobs(), u64::from(nation.jobs));
     }
-    // Some buildings are several blocks from afar, all on one lot.
+    // Every lot has its own building or shares one with its neighbours.
     let drawn: BTreeSet<_> = map
-        .instances
+        .pickables
         .iter()
-        .filter(|i| matches!(i.key, VisualKey::Distant { .. }))
-        .filter_map(|i| scene::cell_at(i.center[0], i.center[2]))
+        .flat_map(|p| p.lots.iter().map(|l| l.0).chain([p.cell]))
         .map(Cell::coordinates)
         .collect();
     let towns: usize = start
@@ -293,7 +292,10 @@ fn every_mesh_in_view_is_drawn_once_and_the_whole_map_casts_no_shadows() {
             .instances
             .iter()
             .filter_map(|i| match i.key {
-                VisualKey::Building { model, piece, .. } => Some((model, piece)),
+                VisualKey::Building { model, piece, .. } => {
+                    Some(render::BuildingMesh::Design(model, piece))
+                }
+                VisualKey::Made { shape, .. } => Some(render::BuildingMesh::Made(shape)),
                 _ => None,
             })
             .collect();
@@ -314,8 +316,8 @@ fn every_mesh_in_view_is_drawn_once_and_the_whole_map_casts_no_shadows() {
             assert!(!met.contains(&(d.kind, d.level)), "{d:?} twice");
             met.push((d.kind, d.level));
             assert!(!d.range.is_empty() && d.range.end as usize <= street.boxes.len());
-            if let render::Kind::Model(model, piece) = d.kind {
-                assert!(meshes.contains(&(model, piece)), "{d:?}");
+            if let render::Kind::Model(mesh) = d.kind {
+                assert!(meshes.contains(&mesh), "{d:?}");
             }
         }
         assert!(!draws.is_empty(), "the eye and every square of the sun");
