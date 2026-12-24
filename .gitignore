@@ -14,3 +14,5 @@ __pycache__/
 /assets/source/heightmaps/chiang-mai/
 /assets/source/MAP_SOURCES.md
 /assets/source/map-sources.sha256
+
+node_modules/

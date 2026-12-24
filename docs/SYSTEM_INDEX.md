@@ -50,6 +50,7 @@ and source link when a system acquires implementation details worth documenting.
 | Renderer: passes, light, shadows, culling | [Graphics](agents/GRAPHICS.md) | [Drawing a frame](systems/client.md#drawing-a-frame), decisions on [passes](adr/0034-frame-and-culling.md) and [a still picture](adr/0048-a-picture-that-stays-still.md) |
 | Interface toolkit, screens, fonts and pictograms | [Graphics](agents/GRAPHICS.md) | [Interface](systems/client.md#interface), [decision](adr/0028-own-interface.md) |
 | Player-facing wording, translations, a new language | [Graphics](agents/GRAPHICS.md) | [Languages](systems/client.md#languages), [decision and word list](adr/0030-languages.md) |
+| Website for players, points to improve, its pictures | [Graphics](agents/GRAPHICS.md) | [How to use it](../site/README.md), [decision](adr/0057-a-website-beside-the-game.md) |
 | Server, replication, session identity | [Network](agents/NETWORK.md) | [Network proof](systems/network.md), [commands](contracts/COMMANDS.md), [data](contracts/DATA_SCHEMA.md) |
 | Benchmarks and profiling | [Performance](agents/PERFORMANCE.md) | [Measurements](TESTING.md), [Phase 6.5 audit](PHASE_6_5.md) |
 | Invariants, regression and acceptance | [QA](agents/QA.md) | [Tests](TESTING.md), [roadmap](ROADMAP.md) |
@@ -116,3 +117,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0054 • What the land holds, and whose it is](adr/0054-what-the-land-holds.md)
 - [0055 • Maps made for a new game, and who plays on them](adr/0055-maps-made-for-a-new-game.md)
 - [0056 • Ships that sail](adr/0056-ships-that-sail.md)
+- [0057 • A website beside the game](adr/0057-a-website-beside-the-game.md)
