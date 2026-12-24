@@ -1,6 +1,6 @@
 //! Posted material prices and cross-border purchases. Runs only when the
 //! scenario has a `[trade]` table.
-use crate::{Nation, Simulation, scenario::Scenario};
+use crate::{MAX_NATIONS, Nation, Simulation, scenario::Scenario};
 use game_core::{
     NationId, Tick,
     commands::{Fact, Rejection, RequestId},
@@ -41,11 +41,11 @@ impl TradeRules {
 pub(crate) struct MaterialQuote {
     pub total: u64,
     home: (u32, u64),
-    imports: [(u32, u64); 4],
+    imports: [(u32, u64); MAX_NATIONS],
 }
 
 /// The nation's posted price, or the scenario price without trade.
-pub(crate) fn material_price(scenario: &Scenario, nations: &[Nation; 4], i: usize) -> u64 {
+pub(crate) fn material_price(scenario: &Scenario, nations: &[Nation], i: usize) -> u64 {
     nations[i]
         .budget
         .and_then(|b| b.posted_price_minor)
@@ -64,7 +64,7 @@ fn reserve(n: &Nation, months: u64) -> u64 {
 /// Home stock at the home price, then the cheapest sellers' surplus.
 pub(crate) fn quote(
     scenario: &Scenario,
-    nations: &[Nation; 4],
+    nations: &[Nation],
     i: usize,
     units: u32,
 ) -> Result<MaterialQuote, Rejection> {

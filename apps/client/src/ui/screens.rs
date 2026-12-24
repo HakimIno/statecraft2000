@@ -2,8 +2,8 @@
 //! at the end of the term.
 use super::{
     Action, MenuInput, Panel,
-    icons::Icon,
-    kit::{Align, CORNER, Rect, Size, Ui, id},
+    kit::{Align, Rect, Size, Ui, id},
+    setup,
     sheet::{self, Column, Head, MARGIN},
     theme,
     words::{goal_name, place, score_name, slot_text},
@@ -33,6 +33,9 @@ pub fn start_cover(window: [u32; 2], window_scale: f32, size: Size) -> f32 {
 
 /// New game, load and quit, beside the chosen nation's town.
 pub fn start_screen(ui: &mut Ui, input: &MenuInput) -> Vec<Action> {
+    if let Some(setup) = &input.setup {
+        return setup::page(ui, setup);
+    }
     let mut out = Vec::new();
     let window = ui.window();
     let (edge, head) = (12.0, 84.0);
@@ -62,16 +65,8 @@ pub fn start_screen(ui: &mut Ui, input: &MenuInput) -> Vec<Action> {
         let own = Country::of(input.chosen).style();
         ui.picture(Picture::Building(own.hall), place, false);
         sheet::body(ui, "start", r, head, |c| {
-            c.ribbon(theme::RIBBON, t!("start.rivals"));
-            c.heading(t!("start.new_game"));
-            for card in input.cards {
-                // A single nation is no choice, so nothing marks it.
-                let chosen = card.id == input.chosen && input.cards.len() > 1;
-                nation_row(c, card, chosen, &mut out);
-            }
-            let label = t!("start.start", nation = input.chosen.get());
-            if c.button("start", &label, true, true) {
-                out.push(Action::NewGame);
+            if c.button("new game", t!("start.new_game"), true, true) {
+                out.push(Action::Plan);
             }
             c.heading(t!("start.load_heading"));
             for (i, slot) in input.slots.iter().enumerate() {
@@ -93,45 +88,6 @@ pub fn start_screen(ui: &mut Ui, input: &MenuInput) -> Vec<Action> {
         });
     });
     out
-}
-
-fn nation_row(c: &mut Column, card: &crate::menu::NationCard, chosen: bool, out: &mut Vec<Action>) {
-    let r = Rect::new(c.x, c.y, c.w, 28.0);
-    let hit = c.ui.hit(id(("nation", card.id.get())), r, true);
-    let lit = c.ui.ease(
-        id(("chosen", card.id.get())),
-        0.0,
-        f32::from(u8::from(chosen)),
-        18.0,
-    );
-    let color = theme::nation(card.id);
-    c.ui.pill(r, CORNER, theme::WELL);
-    c.ui.pill(r, CORNER, theme::HOVER.fade(hit.warm));
-    c.ui.pill(r, CORNER, theme::MAIN.map(|p| p.fade(lit)));
-    let ink = theme::WHITE.mix(theme::INK, lit);
-    let cy = r.cy();
-    let number = card.id.get().to_string();
-    c.ui.badge(r.x + 17.0, cy, 9.5, color, &number);
-    let title = t!("nation.name", nation = card.id.get());
-    c.ui.line(Align::Left, r.x + 34.0, cy, theme::NAME, ink, &title);
-    for (value, icon, at) in [
-        (grouped(u64::from(card.residents)), Icon::People, 0.67),
-        (grouped(card.treasury_minor), Icon::Coins, 0.965),
-    ] {
-        let x = r.x + r.w * at;
-        let w = c.ui.line(Align::Right, x, cy, theme::FIGURE, ink, &value);
-        c.ui.icon(
-            icon,
-            x - w - 11.0,
-            cy,
-            12.0,
-            theme::MUTED.mix(theme::INK, lit),
-        );
-    }
-    if hit.clicked {
-        out.push(Action::Choose(card.id));
-    }
-    c.gap(31.0);
 }
 
 /// Each language by its own name, side by side.

@@ -11,12 +11,13 @@ submits a gameplay command or emits a gameplay event.
   payload and up to 64 MiB of UTF-8 JSON. The checksum detects accidental damage.
   Local files have no authentication.
 - [Simulation](../../crates/simulation/src/checkpoint.rs) exports the exact
-  scenario text, ruleset, tick rate, seed, completed tick, four mutable nation
-  records, developer evaluations and admitted requests with admission ticks
+  scenario text, ruleset, tick rate, seed, completed tick, one to four mutable nation
+  records, the map if it was [made for the game](worldgen.md), developer evaluations and admitted requests with admission ticks
   and optional receipts. The scenario supplies fixed population, land, actor
   grants, sites, prices and other immutable inputs. No generator state exists yet.
 - The host supplies the original scenario. Even a whitespace change fails the
-  content comparison. The simulation rejects unknown rules, incompatible timing
+  content comparison. The client takes the one in the save instead if
+  [`worldgen::is_own`](worldgen.md#how-a-map-is-made) knows it as its own to the letter. The simulation rejects unknown rules, incompatible timing
   and ticks above 1,728,000 (24 simulated hours at 20 Hz) to bound replay work.
   The limit applies to v1 checkpoints. No migration or cross-platform guarantee.
   Ruleset 2 stores lists of housing and workplace projects
@@ -28,7 +29,11 @@ submits a gameplay command or emits a gameplay event.
   ([ADR 0039](../adr/0039-roads-of-any-course.md)), and ruleset 6 zones by density, laid out lot by
   lot ([ADR 0049](../adr/0049-zones-beside-roads-and-a-city-from-nothing.md)). Ruleset 7 has free roads
   ([ADR 0050](../adr/0050-free-roads.md)), and ruleset 8 zones on squares of 8 m and lots of many sizes
-  ([ADR 0052](../adr/0052-fine-zoning-squares.md)). Older saves are refused.
+  ([ADR 0052](../adr/0052-fine-zoning-squares.md)). Ruleset 9 has harbours
+  ([ADR 0053](../adr/0053-a-town-begins-at-its-harbour.md)), and ruleset 10 one to four nations and maps of their own
+  ([ADR 0055](../adr/0055-maps-made-for-a-new-game.md)). Older saves are refused.
+- A made map is text of 1.4 to 1.6 MB: differences between neighbours, packed. One that is damaged or of the wrong size is
+  refused.
 
 ## Restoring
 

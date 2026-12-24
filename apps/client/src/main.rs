@@ -22,6 +22,7 @@ mod lang;
 mod material_maps;
 mod menu;
 mod models;
+mod newgame;
 mod overlaps;
 mod pacer;
 mod palette;
@@ -62,6 +63,7 @@ use game_core::{
 use host::{AiSeats, FeeChange, Live};
 use lang::Lang;
 use menu::Menu;
+use newgame::NewGame;
 use palette::Palette;
 use render::{Quality, Renderer};
 use review::{Plan, Review};
@@ -88,13 +90,17 @@ use winit::{
 };
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
-[--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
+[--scenario FILE | --riverside | --game GAME] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
 [--found X Z | --site X Z] [--order TOOL POINTS].. [--draw TOOL POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--sky HOUR:WEATHER,..] [--forms | --panel [--page NAME]]] [--layer NAME] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
 TOOL is a kind of road such as street, oneway or parkavenue, or remove, with POINTS along the road such as 70.5,119:75,126. \
 /SHAPE after it draws in another way: straight, curve, chain, grid, round or replace. @LEVEL raises the road by so many metres. \
 It is also a zone, low, medium, high, mixed, shops, offices, industry, park or clear, with one square to fill from, two corners of a frame or more points of a stroke. \
 --order gives the order at the start of a live capture, --draw shows it being drawn. \
 --found founds the town there before that, --site points there while the player looks for a place.\n\
+--game sets up a new game and makes its map, such as islands:plenty:you-fishing,ai,off,ai-mines:42: \
+the map is continent, islands, inland, peninsulas or drawn, what it holds is balanced, uneven, scarce or plenty, \
+then who sits in each country, you, ai or off, with mines, farms, fishing or woods after a dash, and the number of the map. \
+With --menu a capture shows the page of the new game, or else use it with --live.\n\
 --sky takes a picture for each hour from 0 to 24 and weather: clear, cloudy, rain, storm, fog or snow. \
 A profile keeps the first one. Without it the light is that of a late morning.\n\
 Without a development flag the client opens the start screen.";
@@ -279,6 +285,8 @@ struct Options {
     saves: PathBuf,
     /// Overrides the stored choice.
     lang: Option<Lang>,
+    /// A new game instead of a scenario.
+    game: Option<NewGame>,
 }
 
 fn parse() -> Result<Options, Box<dyn Error>> {
@@ -313,6 +321,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         menu: false,
         saves: PathBuf::from("saves"),
         lang: None,
+        game: None,
     };
     // Flags that choose a development mode instead of the start screen.
     let mut development = false;
@@ -339,6 +348,11 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         );
         match arg.as_str() {
             "--menu" => force_menu = true,
+            "--game" => {
+                let text = next("game")?;
+                let game = NewGame::parse(&text).ok_or_else(|| format!("no game {text}"))?;
+                options.game = Some(game);
+            }
             "--saves" => options.saves = next("save directory")?.into(),
             "--lang" => {
                 let code = next("language")?;
@@ -508,7 +522,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     // Validate once so the live factory below cannot fail.
     Simulation::from_toml(&options.scenario, None)?;
-    let live = if options.live {
+    let live = if let Some(game) = &options.game {
+        let made = game.make()?;
+        Some(Live::open(&made.world, game.player(), options.seats))
+    } else if options.live {
         let text = options.scenario.clone();
         Some(Live::with_ai(
             move || Simulation::from_toml(&text, None).expect("validated scenario"),
@@ -526,6 +543,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             &options.holds,
         )?,
     };
+    terrain::play_on(snapshots[0].relief());
     let (w, h) = options.size;
     let half_height = options.half_height.unwrap_or(HOME_HALF_HEIGHT);
     // What a town is founded for shows by itself, without a selection.
@@ -608,7 +626,10 @@ fn run() -> Result<(), Box<dyn Error>> {
 
 /// The game frame: the start screen over the chosen town, then a played term.
 fn start_screen(options: Options) -> Result<(), Box<dyn Error>> {
-    let menu = Menu::new(simulation::NEW_CITY_SCENARIO, options.saves)?;
+    let mut menu = Menu::new(simulation::NEW_CITY_SCENARIO, options.saves)?;
+    if let Some(game) = options.game {
+        menu.plan_as(game)?;
+    }
     let (town, half_height) = menu_view(&menu);
     let (w, h) = options.size;
     let half_height = options.half_height.unwrap_or(half_height);
@@ -641,9 +662,23 @@ fn menu_view(menu: &Menu) -> (camera::Vec3, f32) {
     (focus_point(menu.town(nation)), half_height)
 }
 
+/// A number for a map. Only the player's choice depends on the hour: the game
+/// keeps the number.
+fn any_seed() -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let nanos = now.map_or(0, |d| d.as_nanos() as u64);
+    (nanos / 1000).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 40
+}
+
 fn menu_input(menu: &Menu) -> ui::MenuInput<'_> {
     ui::MenuInput {
-        cards: menu.cards(),
+        setup: menu.game().map(|game| ui::SetupInput {
+            game,
+            progress: menu.progress(),
+            eager: menu.eager(),
+            facts: menu.made().map(|m| &m.facts[..]),
+            failed: menu.no_map().is_some(),
+        }),
         chosen: menu.chosen(),
         slots: menu.slots(),
         message: menu.message(),
@@ -666,6 +701,9 @@ fn capture_start(
         Quality::of(&adapter),
     );
     let portraits = renderer.portraits(&device, &queue);
+    if let Some(made) = menu.made() {
+        renderer.show_map(&queue, &made.picture);
+    }
     let (mut ui, mut painter) = (
         Ui::default(),
         Painter::new(&device, render::CAPTURE_FORMAT, &portraits),
@@ -888,7 +926,7 @@ fn map_overlay(review: &Review, camera: &Camera, player: Option<NationId>) -> ui
         overlay.labels.push(ui::MapLabel {
             at,
             nation: id,
-            score: scores.map(|s| (simulation::points(s[i].index_ppm), s[i].rank)),
+            score: (scores.as_ref()).map(|s| (simulation::points(s[i].index_ppm), s[i].rank)),
             player,
         });
         for (origin, residents) in snapshot.moved_in(id).into_iter().enumerate() {
@@ -1585,10 +1623,38 @@ impl App {
         self.changed(true);
     }
 
+    fn set_up(&mut self, change: impl FnOnce(&mut Menu)) {
+        if let Some(menu) = &mut self.menu {
+            change(menu);
+        }
+        self.changed(false);
+    }
+
+    /// Show the map of a new game once it is made, and start if the player waits
+    /// for it.
+    fn follow_setup(&mut self) {
+        let Some(menu) = self.menu.as_mut().filter(|m| m.game().is_some()) else {
+            return;
+        };
+        if self.live.is_some() {
+            return;
+        }
+        if menu.poll() {
+            if let (Some(gfx), Some(made)) = (&self.gfx, menu.made()) {
+                gfx.renderer.show_map(&gfx.queue, &made.picture);
+            }
+            if menu.eager()
+                && let Some(live) = menu.start()
+            {
+                self.begin(live);
+            }
+        }
+    }
+
     /// Leave the played term for the start screen. Unsaved progress is dropped.
     fn main_menu(&mut self) {
         let Some(menu) = &mut self.menu else { return };
-        menu.refresh();
+        menu.leave();
         let (town, half_height) = menu_view(menu);
         self.review.replace_current(menu.opening().clone());
         self.camera.go_home(town, half_height);
@@ -1781,17 +1847,17 @@ impl App {
                 ui::Action::SetLayer(layer) => self.set_layer(layer),
                 ui::Action::SetSpeed(speed) => self.set_speed(speed),
                 ui::Action::Save(slot) => self.save(slot),
-                ui::Action::Choose(nation) => {
-                    let Some(menu) = &mut self.menu else { continue };
-                    menu.choose(nation);
-                    let (town, half_height) = menu_view(menu);
-                    self.camera.go_home(town, half_height);
-                    self.changed(false);
+                ui::Action::Plan => self.set_up(|menu| menu.plan(any_seed())),
+                ui::Action::Leave => self.set_up(Menu::leave),
+                ui::Action::Change(change) => self.set_up(|menu| menu.change(change)),
+                ui::Action::AnotherMap => {
+                    self.set_up(|menu| menu.change(newgame::Change::Seed(any_seed())));
                 }
                 ui::Action::NewGame => {
-                    let Some(menu) = &mut self.menu else { continue };
-                    let live = menu.new_game();
-                    self.begin(live);
+                    if let Some(live) = self.menu.as_mut().and_then(Menu::start) {
+                        self.begin(live);
+                    }
+                    self.changed(false);
                 }
                 ui::Action::Load(slot) => {
                     let Some(menu) = &mut self.menu else { continue };
@@ -2246,6 +2312,12 @@ impl App {
                 self.draft.undo();
                 self.show_plan();
             }
+            KeyCode::Escape
+                if self.live.is_none()
+                    && self.menu.as_ref().is_some_and(|m| m.game().is_some()) =>
+            {
+                self.set_up(Menu::leave);
+            }
             KeyCode::Escape if self.panel.menu => self.toggle_pause(),
             KeyCode::Escape if !self.draft.is_empty() => {
                 self.draft.clear();
@@ -2370,6 +2442,7 @@ impl ApplicationHandler for App {
                 self.show_plan();
             }
             WindowEvent::RedrawRequested => {
+                self.follow_setup();
                 self.move_camera();
                 self.advance_clock();
                 if let Err(e) = self.step_live() {
@@ -2464,6 +2537,88 @@ mod tests {
         let params = ViewParams::from_camera(&camera);
         let review = Review::new(vec![live.snapshot()], params, None);
         App::new(review, camera, Palette::empty(), Some(live), None)
+    }
+
+    /// The map is one for the whole program, so this needs a program of its own.
+    #[test]
+    fn a_game_on_another_map_leaves_nothing_of_the_old_one() {
+        let own = std::env::current_exe().unwrap();
+        let name = "tests::another_map_and_back";
+        let mut run = std::process::Command::new(own);
+        let out = run.args(["--exact", name, "--ignored"]).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+    }
+
+    #[test]
+    #[ignore = "it changes the map under all other tests; the one above runs it"]
+    fn another_map_and_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let scenario = simulation::NEW_CITY_SCENARIO;
+        let mut menu = Menu::new(scenario, dir.path().to_path_buf()).unwrap();
+        let (town, half_height) = menu_view(&menu);
+        let camera = Camera::new(town, half_height, 800, 500);
+        let params = ViewParams::from_camera(&camera);
+        let mut review = Review::new(vec![menu.opening().clone()], params, None);
+        review.set_layer(Some(MapLayer::Wealth(simulation::Wealth::Forest)));
+        let home = terrain::turn();
+        // Seen by a card that goes on, as in the window, and by a fresh one.
+        let card = render::headless_device().ok();
+        let renderer = |(adapter, device, queue): &(wgpu::Adapter, _, _)| {
+            Renderer::new(device, queue, render::CAPTURE_FORMAT, Quality::of(adapter))
+        };
+        let mut held = card.as_ref().map(renderer);
+        let picture = |renderer: &mut Renderer, app: &App| {
+            let (_, device, queue) = card.as_ref().unwrap();
+            renderer.upload(device, queue, app.review.scene(), &app.palette);
+            render::capture(device, queue, renderer, &app.camera, |_| {}).unwrap()
+        };
+        let mut same = |app: &App| {
+            let shown = vec![app.review.snapshot().clone()];
+            let params = ViewParams::from_camera(&app.camera);
+            let mut fresh = Review::new(shown, params, None);
+            fresh.set_layer(app.review.layer());
+            assert!(fresh.scene() == app.review.scene(), "something old is left");
+            if let (Some(held), Some(card)) = (&mut held, &card) {
+                let [old, new] = [held, &mut renderer(card)].map(|r| picture(r, app));
+                assert!(old == new, "the card draws something old");
+            }
+        };
+        let game = NewGame::parse("islands:uneven:off,you-fishing,ai,off:42").unwrap();
+        menu.plan_as(game).unwrap();
+        assert_eq!(terrain::turn(), home, "the map waits for the game");
+        let mut app = App::new(review, camera, palette(false), None, Some(menu));
+        same(&app);
+        let before = app.review.scene().clone();
+        app.apply(vec![ui::Action::NewGame]);
+        let live = app.live.as_ref().unwrap();
+        assert_eq!(
+            (live.player().get(), live.snapshot().nations().len()),
+            (2, 2)
+        );
+        assert_ne!(terrain::turn(), home);
+        app.camera.settle();
+        app.changed(true);
+        same(&app);
+        // The same number and map with other goods is another land too.
+        app.apply(vec![ui::Action::MainMenu]);
+        app.camera.settle();
+        app.changed(true);
+        assert!(app.live.is_none() && app.menu.as_ref().unwrap().game().is_none());
+        same(&app);
+        assert!(*app.review.scene() == before, "back at the start screen");
+        let drawn = NewGame::parse("drawn:scarce:you,ai,ai,ai:42").unwrap();
+        app.menu.as_mut().unwrap().plan_as(drawn).unwrap();
+        let turn = terrain::turn();
+        app.apply(vec![ui::Action::NewGame]);
+        app.camera.settle();
+        app.changed(true);
+        assert_eq!(terrain::turn(), turn, "the ground is the same");
+        assert!(
+            app.review.scene().chart != before.chart,
+            "the woods are not"
+        );
+        same(&app);
     }
 
     impl App {

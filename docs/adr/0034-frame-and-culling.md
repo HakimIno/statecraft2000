@@ -29,9 +29,9 @@ machine with two.
    shapes, with two plainer versions for the distance. Woods follow
    broad waves over the land, and trees line straight streets. **People are
    walking figures** in the same vertex format.
-7. **The start screen offers one city**, nation 1. It is the constant `OFFERED` in
-   [menu.rs](../../apps/client/src/menu.rs). The simulation keeps its four nations,
-   the rivals still play, and saved games in the other cities still load.
+7. **The start screen offers one city**, nation 1. The simulation keeps its four nations,
+   the rivals still play, and saved games in the other cities still load. Replaced by
+   [0055](0055-maps-made-for-a-new-game.md): the player sets up who plays and where.
 
 All of it is presentation. The simulation, its rules and saves are unchanged.
 

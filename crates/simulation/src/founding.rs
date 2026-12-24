@@ -377,8 +377,39 @@ impl Snapshot {
         near.find(|&at| self.harbour(nation, at).is_some())
     }
 
+    /// Open cells around a harbour that a town reaches without a bridge.
+    fn room(&self, nation: NationId, at: Cell, facing: Facing) -> u32 {
+        let near = around(at, SURVEY);
+        let [low, high] = [near.min(), near.max()].map(Cell::coordinates);
+        let wide = (high.0 - low.0 + 1) as usize;
+        let mut seen = vec![false; wide * (high.1 - low.1 + 1) as usize];
+        // Its road leads straight into the land from the gate.
+        let mut next: Vec<Cell> = (0..SHORE + 4)
+            .filter_map(|k| {
+                let inland = QUAY - i64::from(k * CELL_METRES) * 100;
+                cell_of(facing.place(middle(at), (0, inland)))
+            })
+            .collect();
+        let mut room = 0;
+        while let Some(cell) = next.pop() {
+            let (x, z) = cell.coordinates();
+            if !(low.0..=high.0).contains(&x) || !(low.1..=high.1).contains(&z) {
+                continue;
+            }
+            let i = (z - low.1) as usize * wide + (x - low.0) as usize;
+            if seen[i] || !self.is_open(nation, cell) {
+                continue;
+            }
+            seen[i] = true;
+            room += 1;
+            let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+            next.extend(beside.iter().filter_map(|&s| moved(cell, s)));
+        }
+        room
+    }
+
     /// A good place for the nation's town: a harbour with much open land around
-    /// it. The same for the same map.
+    /// it, most of it on its own side of any river. The same for the same map.
     pub fn promising_site(&self, nation: NationId) -> Option<Cell> {
         /// Cells along a side of the squares that are compared, and squares
         /// from the middle one to the edge of what counts as around it.
@@ -416,12 +447,23 @@ impl Snapshot {
         }
         places.sort_by_key(|p| (std::cmp::Reverse(p.0), p.1, p.2));
         // Of the first square that takes a harbour, the place with the shortest.
-        places.iter().find_map(|&(_, z, x)| {
+        let mut sites = places.iter().filter_map(|&(near, z, x)| {
             let from = cell(x * BLOCK, z * BLOCK);
             let own = Area::spanning(from, cell(x * BLOCK + BLOCK - 1, z * BLOCK + BLOCK - 1));
-            let ways = (own.cells()).filter_map(|at| Some((self.harbour(nation, at)?.depth, at)));
-            ways.min_by_key(|&(depth, _)| depth).map(|(_, at)| at)
-        })
+            let ways = (own.cells()).filter_map(|at| Some((self.harbour(nation, at)?, at)));
+            let (harbour, at) = ways.min_by_key(|&(harbour, _)| harbour.depth)?;
+            Some((near, self.room(nation, at, harbour.facing), at))
+        });
+        // Rivers may cut off what lies around it. Failing all, the most room.
+        let mut best: Option<(u32, Cell)> = None;
+        sites
+            .find_map(|(near, room, at)| {
+                if best.is_none_or(|b| b.0 < room) {
+                    best = Some((room, at));
+                }
+                (room * 5 >= near * 3).then_some(at)
+            })
+            .or(best.map(|b| b.1))
     }
 }
 

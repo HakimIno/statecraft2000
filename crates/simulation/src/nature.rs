@@ -60,7 +60,114 @@ pub struct Nature {
     under: Box<[(u16, u8)]>,
     deposits: Vec<Deposit>,
     /// What each nation has of everything, by its slot.
-    totals: Vec<(Wealth, [u64; 4])>,
+    totals: Vec<(Wealth, Vec<u64>)>,
+    nations: usize,
+}
+
+/// What a country is good at. Every choice but the first gains one thing and
+/// loses another.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Strength {
+    #[default]
+    Mixed,
+    Mines,
+    Farms,
+    Fishing,
+    Woods,
+}
+
+/// How much the land holds, and how evenly countries have it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Riches {
+    /// As the ground has it. Whole provinces have a mineral or lack it.
+    #[default]
+    Natural,
+    /// Countries of one strength have about the same.
+    Balanced,
+    /// Each has plenty of a few things and hardly any of the others.
+    Uneven,
+    Scarce,
+    Plenty,
+}
+
+/// What a session says about its land's goods.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Terms {
+    pub riches: Riches,
+    /// By nation slot.
+    pub strengths: Vec<Strength>,
+}
+
+/// What strengths make better or worse.
+#[derive(Clone, Copy)]
+enum Good {
+    Forest,
+    Soil,
+    Fresh,
+    Fish,
+    Stone,
+    Ore,
+}
+
+impl Strength {
+    pub const ALL: [Self; 5] = [
+        Self::Mixed,
+        Self::Mines,
+        Self::Farms,
+        Self::Fishing,
+        Self::Woods,
+    ];
+
+    /// Percent of what a country without a strength has.
+    fn percent(self, good: Good) -> i64 {
+        let [forest, soil, fresh, fish, stone, ore] = match self {
+            Self::Mixed => [100; 6],
+            Self::Mines => [85, 55, 90, 85, 190, 190],
+            Self::Farms => [80, 135, 130, 100, 40, 25],
+            Self::Fishing => [55, 80, 100, 210, 75, 60],
+            Self::Woods => [155, 75, 100, 90, 85, 35],
+        };
+        match good {
+            Good::Forest => forest,
+            Good::Soil => soil,
+            Good::Fresh => fresh,
+            Good::Fish => fish,
+            Good::Stone => stone,
+            Good::Ore => ore,
+        }
+    }
+}
+
+impl Riches {
+    /// What a new game can choose.
+    pub const CHOICES: [Self; 4] = [Self::Balanced, Self::Uneven, Self::Scarce, Self::Plenty];
+
+    /// Percent of what grows, of the number of deposits and of what each holds.
+    fn percent(self) -> [i64; 3] {
+        match self {
+            Self::Natural | Self::Balanced | Self::Uneven => [100; 3],
+            Self::Scarce => [68, 50, 70],
+            Self::Plenty => [125, 170, 130],
+        }
+    }
+}
+
+impl Terms {
+    /// Percent that the nation in a slot has of a good. Chance decides what an
+    /// uneven land gives to whom.
+    fn percent(&self, slot: usize, good: Good, salt: u32) -> i64 {
+        let own = self.strengths.get(slot).copied().unwrap_or_default();
+        let own = own.percent(good);
+        if self.riches != Riches::Uneven {
+            return own;
+        }
+        let luck = [35, 60, 150, 175][hash(slot as u32, good as u32, salt) as usize % 4];
+        // A chosen strength counts for more than luck.
+        let luck = if own == 100 { luck } else { 100 };
+        own * own / 100 * luck / 100
+    }
 }
 
 /// What the relief says about a square.
@@ -78,12 +185,54 @@ struct Site {
     depth: i64,
 }
 
+/// What deposits need to know of the squares.
+struct Land<'a> {
+    sites: &'a [Site],
+    to_sea: &'a dyn Fn(usize) -> i64,
+    owners: &'a [usize],
+}
+
+impl Terms {
+    /// How many deposits each nation may have. None where only the ground decides.
+    fn quotas(&self, count: usize, wanted: &[i64]) -> Option<Vec<usize>> {
+        if self.riches == Riches::Natural && wanted.iter().all(|&w| w == 100) {
+            return None;
+        }
+        let [_, number, _] = self.riches.percent();
+        // One alone has half of what a map holds.
+        let each = count as i64 * number / (100 * wanted.len().max(2) as i64);
+        Some(
+            (wanted.iter())
+                .map(|w| ((2 * each * w + 100) / 200) as usize)
+                .collect(),
+        )
+    }
+}
+
+/// Even out steps between neighbours, within some 600 m.
+fn blend(mut own: Vec<i64>, side: usize) -> Vec<i64> {
+    const REACH: usize = 5;
+    if own.windows(2).all(|w| w[0] == w[1]) {
+        return own;
+    }
+    for (step, along) in [(1, true), (side, false)].repeat(2) {
+        let from = own.clone();
+        for (i, own) in own.iter_mut().enumerate() {
+            let k = if along { i % side } else { i / side };
+            let (a, b) = (k.min(REACH), (side - 1 - k).min(REACH));
+            let near = (0..=a + b).map(|n| from[i + n * step - a * step]);
+            *own = near.sum::<i64>() / (a + b + 1) as i64;
+        }
+    }
+    own
+}
+
 impl Nature {
-    pub(crate) fn of(relief: &Relief, map: &WorldMap, seed: u64) -> Self {
-        Self::by(&RESOURCES, relief, map, seed)
+    pub(crate) fn of(relief: &Relief, map: &WorldMap, seed: u64, terms: &Terms) -> Self {
+        Self::by(&RESOURCES, relief, map, seed, terms)
     }
 
-    fn by(registry: &Registry, relief: &Relief, map: &WorldMap, seed: u64) -> Self {
+    fn by(registry: &Registry, relief: &Relief, map: &WorldMap, seed: u64, terms: &Terms) -> Self {
         let rules = &registry.survey;
         let cells = rules.cell_metres / CELL_METRES;
         let side = (CELLS_PER_SIDE / cells) as usize;
@@ -101,6 +250,22 @@ impl Nature {
             move |i: usize| i64::from(near[i]) * i64::from(rules.cell_metres) / 3
         };
         let (to_fresh, to_sea) = (far(|s| s.fresh), far(|s| s.sea));
+        let owners: Vec<usize> = (0..side * side)
+            .map(|i| {
+                let [x, z] = [i % side, i / side].map(|v| v as u32 * cells + cells / 2);
+                map.slot(map.land(Cell::new(x, z).expect("inside the map")).owner)
+            })
+            .collect();
+        let [grown, ..] = terms.riches.percent();
+        // What a country's strength does, with no edge at its border.
+        let gain = |good: Good| {
+            let own: Vec<i64> = (0..map.nations())
+                .map(|slot| terms.percent(slot, good, salt) * grown / 100)
+                .collect();
+            blend(owners.iter().map(|&slot| own[slot]).collect(), side)
+        };
+        let (more_forest, more_soil) = (gain(Good::Forest), gain(Good::Soil));
+        let (more_fresh, more_fish) = (gain(Good::Fresh), gain(Good::Fish));
         let layer = |of: &dyn Fn(usize, &Site) -> i64| -> Box<[u8]> {
             let all = sites.iter().enumerate();
             all.map(|(i, s)| (of(i, s).clamp(0, ONE) * 255 / ONE) as u8)
@@ -113,9 +278,10 @@ impl Nature {
             // Salt and sand by the sea.
             let sweet = 400 + part(624, ramp(to_sea(i), 60, 320));
             let kind = 560 + part(700, (grain(i, 900, 11) + grain(i, 350, 12)) / 2);
-            [level, low, moist, sweet, kind]
+            let own = [level, low, moist, sweet, kind]
                 .into_iter()
-                .fold(s.dry, part)
+                .fold(s.dry, part);
+            own * more_soil[i] / 100
         });
         let forest = layer(&|i, s| {
             let grows =
@@ -124,19 +290,21 @@ impl Nature {
             let hills = part(170, ramp(s.relief, 200, 1300));
             let open = part(130, i64::from(soil[i]) * ONE / 255);
             let warm = ramp(s.height, 3200, 2500);
-            let dense = ramp(grows + hills - open, 440, 780);
+            let more = 2 * (more_forest[i] - 100);
+            let dense = ramp(grows + hills - open + more, 440, 780);
             part(part(dense, warm), s.dry)
         });
         let fresh = layer(&|i, s| {
             let bank = ramp(to_fresh(i), 750, 60);
             let ground = part(420, part(ramp(s.height, 1200, 200), grain(i, 1100, 31)));
             let sweet = ramp(to_sea(i), 0, 260);
-            s.fresh
-                .max(part(part(bank * 9 / 10 + ground, sweet), s.dry))
+            let own = part(part(bank * 9 / 10 + ground, sweet), s.dry);
+            s.fresh.max(own * more_fresh[i] / 100)
         });
         let fish = layer(&|i, s| {
             let shelf = part(ramp(s.depth, 5, 60), ramp(s.depth, 620, 170));
-            let shoal = ramp((2 * grain(i, 1400, 41) + grain(i, 420, 42)) / 3, 330, 690);
+            let swarm = (2 * grain(i, 1400, 41) + grain(i, 420, 42)) / 3;
+            let shoal = ramp(swarm + 2 * (more_fish[i] - 100), 330, 690);
             // Rivers feed them.
             let mouth = part(420, ramp(to_fresh(i), 1200, 200));
             part(part(shelf, (shoal + mouth).min(ONE)), s.sea).max(s.fresh / 3)
@@ -151,23 +319,47 @@ impl Nature {
             under: vec![(0, 0); side * side].into(),
             deposits: Vec::new(),
             totals: Vec::new(),
+            nations: map.nations(),
         };
         for (k, mineral) in rules.minerals.iter().enumerate() {
             let id = registry.named(&mineral.resource).expect("checked").id;
             let own_salt = salt.wrapping_add(100 + 10 * k as u32);
-            own.lay(mineral, id, &sites, &to_sea, (rules.cell_metres, own_salt));
+            let good = if mineral.resource == "stone" {
+                Good::Stone
+            } else {
+                Good::Ore
+            };
+            let wanted: Vec<i64> = (0..map.nations())
+                .map(|slot| terms.percent(slot, good, own_salt))
+                .collect();
+            let quotas = terms.quotas(mineral.count, &wanted);
+            let land = Land {
+                sites: &sites,
+                to_sea: &to_sea,
+                owners: &owners,
+            };
+            own.lay(mineral, id, &land, quotas, (rules.cell_metres, own_salt));
         }
-        own.count(map);
+        let [.., units] = terms.riches.percent();
+        for d in &mut own.deposits {
+            d.units = d.units * units as u64 / 100;
+        }
+        own.count(&owners);
         own
     }
 
-    /// Find places for the deposits of one mineral, the best first.
+    /// Find places for the deposits of one mineral, the best first. With quotas a
+    /// nation gets no more than its own.
     fn lay(
         &mut self,
         rules: &Mineral,
         resource: ResourceId,
-        sites: &[Site],
-        to_sea: &dyn Fn(usize) -> i64,
+        &Land {
+            sites,
+            to_sea,
+            owners,
+        }: &Land,
+        mut quotas: Option<Vec<usize>>,
         (metres, salt): (u32, u32),
     ) {
         let side = self.side;
@@ -180,11 +372,18 @@ impl Nature {
             }
             part(ramp(s.relief, none, best), ramp(s.relief, end, still))
         };
+        let by_quota = quotas.is_some();
         // Whole provinces have a mineral or lack it, as the noise has it.
         let mut good: Vec<(i64, usize)> = (sites.iter().enumerate())
             .filter_map(|(i, s)| {
                 let [x, z] = place(i).map(|v| v as u32);
                 let province = ramp(noise(x, z, steps(3000), salt), 400, 700);
+                // A country that is to have some must not lie in a poor one.
+                let province = if by_quota {
+                    ONE / 2 + province / 2
+                } else {
+                    province
+                };
                 let own = 400 + part(624, noise(x, z, steps(330), salt + 1));
                 let score = part(part(suits(s), province), own);
                 (score > ONE / 8).then_some((score, i))
@@ -194,8 +393,11 @@ impl Nature {
         let apart = i64::from(steps(rules.apart_m));
         let mut laid: Vec<[i64; 2]> = Vec::new();
         for (score, i) in good {
-            if laid.len() == rules.count {
+            if quotas.is_none() && laid.len() == rules.count {
                 break;
+            }
+            if quotas.as_ref().is_some_and(|q| q[owners[i]] == 0) {
+                continue;
             }
             let at = place(i);
             let near = |b: &[i64; 2]| {
@@ -206,6 +408,9 @@ impl Nature {
                 continue;
             }
             laid.push(at);
+            if let Some(quotas) = &mut quotas {
+                quotas[owners[i]] -= 1;
+            }
             self.dig(
                 (rules, resource),
                 i,
@@ -277,10 +482,7 @@ impl Nature {
     }
 
     /// Add up what every nation has.
-    fn count(&mut self, map: &WorldMap) {
-        let owners: Vec<usize> = (0..self.side * self.side)
-            .map(|i| map.slot(map.land(self.middle(i)).owner))
-            .collect();
+    fn count(&mut self, owners: &[usize]) {
         let minerals: Vec<_> = self.minerals().map(Wealth::Deposit).collect();
         let all = [
             Wealth::Forest,
@@ -289,7 +491,7 @@ impl Nature {
             Wealth::Fish,
         ];
         for wealth in all.into_iter().chain(minerals) {
-            let mut own = [0; 4];
+            let mut own = vec![0; self.nations];
             for (i, &owner) in owners.iter().enumerate() {
                 own[owner] += u64::from(self.level(wealth, i));
             }
@@ -371,11 +573,12 @@ impl Nature {
 
     /// What part of all that the map holds lies in each nation, in millionths and
     /// in the order of their slots.
-    pub fn shares(&self, wealth: Wealth) -> [u32; 4] {
+    pub fn shares(&self, wealth: Wealth) -> Vec<u32> {
         let own = self.totals.iter().find(|(w, _)| *w == wealth);
-        let own = own.map_or([0; 4], |(_, own)| *own);
+        // Without a deposit on the map, nobody has a share.
+        let own = own.map_or(vec![0; self.nations], |(_, own)| own.clone());
         let all = own.iter().sum::<u64>().max(1);
-        own.map(|v| (v * 1_000_000 / all) as u32)
+        own.iter().map(|v| (v * 1_000_000 / all) as u32).collect()
     }
 
     /// The nation that has the most of it.
@@ -495,7 +698,7 @@ mod tests {
 
     fn nature(seed: u64) -> Nature {
         let sim = Simulation::from_toml(NEW_CITY_SCENARIO, None).unwrap();
-        Nature::of(&FOUR_SEAS, sim.snapshot().map(), seed)
+        Nature::of(&FOUR_SEAS, sim.snapshot().map(), seed, &Terms::default())
     }
 
     /// The cells in the middle of the survey's squares.

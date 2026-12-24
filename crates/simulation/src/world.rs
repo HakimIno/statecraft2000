@@ -78,9 +78,9 @@ struct Chunk {
 
 #[derive(Eq, PartialEq)]
 pub struct WorldMap {
-    pub(crate) ids: [NationId; 4],
+    pub(crate) ids: Vec<NationId>,
     chunks: Box<[Chunk]>,
-    counts: [LandCounts; 4],
+    counts: Vec<LandCounts>,
     /// Thirds of a cell from every cell to the nearest water, row by row.
     /// Empty without real ground.
     shore: Box<[u8]>,
@@ -115,9 +115,9 @@ impl WorldMap {
     }
 
     /// Real ground, with the borders and the water that its map gives.
-    pub(crate) fn of(ids: [NationId; 4], relief: &Relief) -> Result<Self, String> {
+    pub(crate) fn of(ids: Vec<NationId>, relief: &Relief) -> Result<Self, String> {
         let mut chunks = Self::unclaimed();
-        let mut counts = [LandCounts::default(); 4];
+        let mut counts = vec![LandCounts::default(); ids.len()];
         // Few nations and many cells, so look each number up once.
         let mut slots = [None; 256];
         for (i, id) in ids.iter().enumerate() {
@@ -155,9 +155,9 @@ impl WorldMap {
     }
 
     /// Rectangles, for fixtures that test rules by cell.
-    pub(crate) fn load(ids: [NationId; 4], regions: &[Region]) -> Result<Self, String> {
+    pub(crate) fn load(ids: Vec<NationId>, regions: &[Region]) -> Result<Self, String> {
         let mut chunks = Self::unclaimed();
-        let mut counts = [LandCounts::default(); 4];
+        let mut counts = vec![LandCounts::default(); ids.len()];
 
         for (i, region) in regions.iter().enumerate() {
             let slot = ids
@@ -247,6 +247,11 @@ impl WorldMap {
             .iter()
             .position(|&id| id == owner)
             .expect("validated territory")
+    }
+
+    /// How many nations share the map.
+    pub(crate) fn nations(&self) -> usize {
+        self.ids.len()
     }
 
     pub fn counts(&self, owner: NationId) -> Option<LandCounts> {

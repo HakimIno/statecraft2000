@@ -5,6 +5,7 @@ members = [
     "crates/persistence",
     "crates/network",
     "crates/ai",
+    "crates/worldgen",
     "apps/sandbox",
     "apps/client",
     "apps/server",
@@ -22,6 +23,7 @@ simulation = { path = "crates/simulation" }
 persistence = { path = "crates/persistence" }
 network = { path = "crates/network" }
 ai = { path = "crates/ai" }
+worldgen = { path = "crates/worldgen" }
 serde = { version = "1", features = ["derive"] }
 tempfile = { version = "3", default-features = false }
 
@@ -31,3 +33,6 @@ tempfile = { version = "3", default-features = false }
 opt-level = 1
 [profile.dev.package.simulation]
 opt-level = 1
+# A map is millions of sums, and tests wait for several.
+[profile.dev.package.worldgen]
+opt-level = 3

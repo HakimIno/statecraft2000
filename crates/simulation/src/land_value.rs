@@ -290,7 +290,8 @@ impl crate::Snapshot {
     pub fn land_value_field(&self, area: Area) -> Option<Vec<LandValue>> {
         let r = self.scenario.land_value.as_ref()?;
         let map = &self.scenario.map;
-        let mut sources: [Option<Sources>; 4] = Default::default();
+        let mut sources: Vec<Option<Sources>> = Vec::new();
+        sources.resize_with(self.nations.len(), || None);
         Some(
             area.cells()
                 .map(|cell| {

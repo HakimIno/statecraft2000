@@ -33,18 +33,26 @@ pub enum Picture {
     /// The large building of the chosen lot, by the number of its shape. Only
     /// one such picture is held at a time.
     Made(u16, Paint),
+    /// A quarter of the map of a new game: the western two of the north, then of
+    /// the south.
+    Map(u8),
 }
 
 /// Pixels along each side of a picture.
 pub const SIDE: u32 = 256;
-/// Where pictures are taken. Roads lie on the ground there.
+/// Points along each side of the map of a new game.
+pub const MAP_SIDE: usize = 2 * SIDE as usize;
+/// Pictures show this much brighter than they are held, as `ui.wgsl` says.
+const EXPOSURE: f32 = 1.7;
+/// Where pictures are taken, or near it if the ground is not level there. Roads
+/// lie on it.
 const PLACE: [f32; 2] = [1112.0, 1400.0];
 /// The camera looks down a little steeper than it does near a street.
 const TILT_DEGREES: f32 = 9.0;
 
 impl Picture {
-    /// The garden, the site and the large building come after the roads.
-    pub const COUNT: u32 = (Model::BUILT.len() + RoadKind::ALL.len()) as u32 + 3;
+    /// The garden, the site, the large building and the map come after the roads.
+    pub const COUNT: u32 = (Model::BUILT.len() + RoadKind::ALL.len()) as u32 + 7;
 
     /// Every picture that never changes.
     pub fn all() -> impl Iterator<Item = Picture> {
@@ -60,15 +68,16 @@ impl Picture {
         match self {
             Self::Building(m) => m as u32,
             Self::Road(kind) => Model::BUILT.len() as u32 + kind as u32,
-            Self::Garden => Self::COUNT - 3,
-            Self::Site => Self::COUNT - 2,
-            Self::Made(..) => Self::COUNT - 1,
+            Self::Garden => Self::COUNT - 7,
+            Self::Site => Self::COUNT - 6,
+            Self::Made(..) => Self::COUNT - 5,
+            Self::Map(part) => Self::COUNT - 4 + u32::from(part.min(3)),
         }
     }
 
     /// The things to draw and the camera that frames them.
     pub fn compose(self, catalog: &Catalog) -> (Scene, Camera) {
-        let [x, z] = PLACE;
+        let [x, z] = terrain::level_near(PLACE);
         let ground = terrain::height(x, z);
         let mut instances = Vec::new();
         let mut traffic = Vec::new();
@@ -150,6 +159,8 @@ impl Picture {
                     i.center[1] += ground;
                 }
             }
+            // It is no photograph.
+            Self::Map(_) => {}
         }
         bounds.extend(instances.iter().map(Aabb::of));
         let bounds = bounds.into_iter().reduce(Aabb::union);
@@ -179,6 +190,7 @@ fn passing(mut passage: Passage) -> Slot {
     } else {
         Vehicle::KoreaTaxi
     };
+    let [x, _] = terrain::level_near(PLACE);
     let slot = |passage| Slot {
         passage,
         country: Country::Korea,
@@ -190,10 +202,45 @@ fn passing(mut passage: Passage) -> Slot {
         .find(|&start| {
             passage.hop.start = start;
             let there = slot(passage).at(0.0, |_| 2.0);
-            there.is_some_and(|d| d.vehicle == wanted && (d.position[0] - PLACE[0]).abs() < 4.0)
+            there.is_some_and(|d| d.vehicle == wanted && (d.position[0] - x).abs() < 4.0)
         })
         .unwrap_or_default();
     slot(passage)
+}
+
+/// One quarter of a map of [`MAP_SIDE`] points a side, as the texture holds it.
+pub fn map_part(pixels: &[[u8; 3]], part: u8, blue_first: bool) -> Vec<u8> {
+    let side = SIDE as usize;
+    // What shows is brighter than what is held.
+    let held: Vec<u8> = (0..=255_u8)
+        .map(|v| {
+            let v = f32::from(v) / 255.0;
+            let light = if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            } / EXPOSURE;
+            let v = if light <= 0.003_130_8 {
+                light * 12.92
+            } else {
+                1.055 * light.powf(1.0 / 2.4) - 0.055
+            };
+            (v * 255.0).round() as u8
+        })
+        .collect();
+    let (x, z) = (usize::from(part % 2) * side, usize::from(part / 2) * side);
+    let mut out = Vec::with_capacity(side * side * 4);
+    for row in pixels.as_chunks::<MAP_SIDE>().0.iter().skip(z).take(side) {
+        for ink in &row[x..x + side] {
+            let [r, g, b] = ink.map(|v| held[usize::from(v)]);
+            out.extend(if blue_first {
+                [b, g, r, 255]
+            } else {
+                [r, g, b, 255]
+            });
+        }
+    }
+    out
 }
 
 /// A camera that fits the bounds into a square picture, with a thin margin.
@@ -253,6 +300,30 @@ mod tests {
             let bare = scene.instances.is_empty();
             assert!(bare || reach > SIDE as f32 * 0.4, "{p:?} is a speck");
         }
-        assert_eq!(Picture::all().count() as u32 + 1, Picture::COUNT);
+        // The large building of the moment, and the map in four parts.
+        assert_eq!(Picture::all().count() as u32 + 5, Picture::COUNT);
+        assert_eq!(Picture::Map(3).layer(), Picture::COUNT - 1);
+    }
+
+    #[test]
+    fn a_map_is_held_in_four_parts_and_shows_as_bright_as_it_is() {
+        let own =
+            |x: usize, z: usize| [x / 256 * 200 + 20, z / 256 * 200 + 20, 128].map(|v| v as u8);
+        let pixels: Vec<[u8; 3]> = (0..MAP_SIDE * MAP_SIDE)
+            .map(|i| own(i % MAP_SIDE, i / MAP_SIDE))
+            .collect();
+        for part in 0..4_u8 {
+            let held = map_part(&pixels, part, false);
+            let turned = map_part(&pixels, part, true);
+            assert_eq!(held.len(), (SIDE * SIDE * 4) as usize);
+            let one = own(usize::from(part % 2) * 256, usize::from(part / 2) * 256);
+            for (k, v) in one.into_iter().enumerate() {
+                assert_eq!(held[k], turned[2 - k]);
+                let light = crate::palette::srgb(u32::from(held[k]), 1.0)[2] * EXPOSURE;
+                let wanted = crate::palette::srgb(u32::from(v), 1.0)[2];
+                assert!((light - wanted).abs() < 0.02, "{light} for {wanted}");
+            }
+            assert!(held.chunks(4).all(|p| p == &held[..4]));
+        }
     }
 }

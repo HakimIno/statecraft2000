@@ -93,8 +93,7 @@ land value decides whether houses, rows, apartments or towers are built. AI
 governors add side streets. The client draws curved roads and small houses with
 gardens. Saves are at ruleset 4.
 The [renderer](adr/0034-frame-and-culling.md) was rebuilt on 22 December 2026 and awaits
-review. The start screen offers one city, nation 1, while the engine and the look are
-worked on. The simulation still runs all four nations.
+review.
 Empty town lots show [gardens, squares, markets and car
 parks](adr/0035-open-ground-on-empty-lots.md), as presentation only, also awaiting review.
 Broad walls and flat roofs have [materials with visible
@@ -123,6 +122,9 @@ With the harbours, views are at protocol 17 and saves at ruleset 9.
 The map shows [borders and what the land holds](adr/0054-what-the-land-holds.md): forests, soil, fresh water, fish, stone, iron ore
 and coal, different in every country. The rules do not use them yet: building still takes the one pooled
 material. Stores at the harbour and a chain from wood and stone to homes come next. Awaiting review.
+A player can now [set up a new game](adr/0055-maps-made-for-a-new-game.md): one to four countries with a strength each, four kinds of
+[made maps](systems/worldgen.md) and the drawn one, and how rich the land is. Saves carry their map and are at ruleset 10. Awaiting
+review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

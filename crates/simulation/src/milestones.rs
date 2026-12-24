@@ -75,7 +75,7 @@ pub fn milestones_needed(milestones: &[Milestone], what: Unlock) -> usize {
 }
 
 impl Scenario {
-    pub(crate) fn validate_milestones(&self, nations: &[Nation; 4]) -> Result<(), String> {
+    pub(crate) fn validate_milestones(&self, nations: &[Nation]) -> Result<(), String> {
         let list = &self.milestones;
         if list.is_empty() {
             return Ok(());

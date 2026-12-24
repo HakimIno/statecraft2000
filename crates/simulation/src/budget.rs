@@ -381,7 +381,7 @@ impl Simulation {
         let Some(rules) = &self.scenario.budget else {
             return;
         };
-        let road_lengths = self.road_lengths;
+        let road_lengths = &self.road_lengths;
         let towns = &self.scenario.towns;
         let works = self.scenario.public_works.as_ref();
         let units = self

@@ -74,9 +74,9 @@ pub struct Chart {
 }
 
 impl PartialEq for Atlas {
-    /// Everything else follows from these.
+    /// Everything follows from the land.
     fn eq(&self, other: &Self) -> bool {
-        self.view.seed() == other.view.seed() && self.view.map() == other.view.map()
+        self.view.same_land(&other.view)
     }
 }
 
@@ -108,7 +108,7 @@ impl Atlas {
     }
 
     /// What part of all that there is lies in each country, in millionths.
-    pub fn shares(&self, wealth: Wealth) -> [u32; 4] {
+    pub fn shares(&self, wealth: Wealth) -> Vec<u32> {
         self.view.nature().shares(wealth)
     }
 
@@ -230,8 +230,37 @@ fn smooth_borders(mut owners: Vec<u8>) -> (Vec<u8>, Vec<f32>) {
     (owners, far)
 }
 
-fn countries(view: &Snapshot, owners: &[u8]) -> Vec<Country> {
+/// So many cells in hundredths of a square kilometre.
+pub fn hundredths(cells: u32) -> u32 {
+    (u64::from(cells) * u64::from(CELL_METRES * CELL_METRES) / 10_000) as u32
+}
+
+/// Of each country what it has more of than its size would give it, the most
+/// first, and what it has nothing of worth the name. The map need not be in play.
+pub fn known(view: &Snapshot) -> Vec<[Vec<Wealth>; 2]> {
     let (map, nature) = (view.map(), view.nature());
+    let cells: Vec<f32> = (view.nations().iter())
+        .map(|&id| map.counts(id).map_or(0, |c| c.total) as f32)
+        .collect();
+    let all = cells.iter().sum::<f32>().max(1.0);
+    (cells.iter().enumerate())
+        .map(|(n, cells)| {
+            // What it has of something for each part of the land that it has.
+            let size = (cells / all).max(1e-6);
+            let mut kinds: Vec<(f32, Wealth)> = (nature.wealth())
+                .map(|w| (nature.shares(w)[n] as f32 / 1e6 / size, w))
+                .collect();
+            let lacks = kinds.iter().filter(|(much, _)| *much < 0.12);
+            let lacks = lacks.map(|&(_, w)| w).collect();
+            kinds.retain(|(much, _)| *much > 1.1);
+            kinds.sort_by(|a, b| b.0.total_cmp(&a.0));
+            [kinds.into_iter().map(|(_, w)| w).collect(), lacks]
+        })
+        .collect()
+}
+
+fn countries(view: &Snapshot, owners: &[u8]) -> Vec<Country> {
+    let map = view.map();
     let unit = CELL_METRES as f32;
     // Its name goes where the land is widest.
     let shore = |i: usize| {
@@ -246,28 +275,13 @@ fn countries(view: &Snapshot, owners: &[u8]) -> Vec<Country> {
             *own = (d, i);
         }
     }
-    let cells: Vec<u64> = (view.nations().iter())
-        .map(|&id| u64::from(map.counts(id).map_or(0, |c| c.total)))
-        .collect();
-    let all = cells.iter().sum::<u64>().max(1);
-    (view.nations().iter().enumerate())
-        .map(|(n, &nation)| {
-            let size = cells[n] as f32 / all as f32;
-            // What it has of something for each part of the land that it has.
-            let mut kinds: Vec<(f32, Wealth)> = (nature.wealth())
-                .map(|w| (nature.shares(w)[n] as f32 / 1e6 / size.max(1e-6), w))
-                .collect();
-            let lacks = kinds.iter().filter(|(much, _)| *much < 0.12);
-            let lacks = lacks.map(|&(_, w)| w).collect();
-            kinds.retain(|(much, _)| *much > 1.1);
-            kinds.sort_by(|a, b| b.0.total_cmp(&a.0));
-            Country {
-                nation,
-                land: (cells[n] * u64::from(CELL_METRES * CELL_METRES) / 10_000) as u32,
-                middle: middle(best[n].1).map(|v| v * unit),
-                rich: kinds.into_iter().map(|(_, w)| w).collect(),
-                lacks,
-            }
+    (view.nations().iter().zip(known(view)).enumerate())
+        .map(|(n, (&nation, [rich, lacks]))| Country {
+            nation,
+            land: map.counts(nation).map_or(0, |c| hundredths(c.total)),
+            middle: middle(best[n].1).map(|v| v * unit),
+            rich,
+            lacks,
         })
         .collect()
 }

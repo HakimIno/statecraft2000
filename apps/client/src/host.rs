@@ -281,19 +281,28 @@ impl Live {
         }
     }
 
+    /// The first tick of a world that was set up, with a baseline beside it.
+    pub fn open(world: &worldgen::World, player: NationId, seats: AiSeats) -> Self {
+        let seed = Some(world.opening.seed());
+        let make = || Simulation::on(&world.scenario, world.map.clone(), seed);
+        let [session, baseline] = [(); 2].map(|()| make().expect("a checked world"));
+        Self::start(session, baseline, player, seats)
+    }
+
     /// Write the played session to a save slot.
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         let save = crate::saves::SaveGame::new(self.player, self.host.checkpoint()?);
         crate::saves::write(path, &save)
     }
 
-    /// Resume a save against the client's own scenario. The baseline is
-    /// rebuilt by stepping a fresh session to the saved tick.
+    /// Resume a save of the client's own scenario or of a game that was set up. The
+    /// baseline is rebuilt by stepping a fresh session to the saved tick.
     pub fn load(scenario: &str, path: &std::path::Path, seats: AiSeats) -> Result<Self, String> {
         let save = crate::saves::read(path)?;
+        let own = save.checkpoint.scenario();
+        let scenario = if worldgen::is_own(own) { own } else { scenario };
         let session = Simulation::from_checkpoint(scenario, &save.checkpoint)?;
-        let seed = session.snapshot().seed();
-        let baseline = Simulation::from_toml(scenario, Some(seed))?;
+        let baseline = session.again();
         let mut live = Self::start(session, baseline, save.player, seats);
         let mut ignored = Vec::new();
         while live.baseline.snapshot().tick() < save.checkpoint.tick() {

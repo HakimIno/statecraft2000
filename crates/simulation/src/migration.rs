@@ -1,7 +1,10 @@
 //! Migration between nations by living standard, and the relocation grant
 //! ([ADR 0027](../../../docs/adr/0027-goals-and-rivals.md)). Runs inside the
 //! monthly population update when the scenario has a `[migration]` table.
-use crate::{Nation, PermitFee, PermitRules, Scenario, Simulation, economy::AdministrationPayment};
+use crate::{
+    MAX_NATIONS, Nation, PermitFee, PermitRules, Scenario, Simulation,
+    economy::AdministrationPayment,
+};
 use game_core::{
     NationId, Tick,
     commands::{Fact, Rejection, RequestId},
@@ -90,19 +93,19 @@ impl Simulation {
     /// Households leave each nation for the one that lives best among those
     /// with room. Origins go in nation order, on standards fixed beforehand.
     /// Returns the share of arrivals from abroad each nation keeps.
-    pub(super) fn relocate_households(&mut self) -> [u64; 4] {
+    pub(super) fn relocate_households(&mut self) -> Vec<u64> {
         let scenario = &self.scenario;
         let (Some(rules), Some(people)) = (&scenario.migration, &scenario.population) else {
-            return [PPM; 4];
+            return vec![PPM; self.nations.len()];
         };
         let nations = Arc::make_mut(&mut self.nations);
-        let standards = nations
-            .each_ref()
-            .map(|n| scenario.living_standard(n).unwrap_or(0));
-        let grants = nations.each_ref().map(|n| scenario.offered_grant(n));
-        for origin in 0..4 {
+        let standards: Vec<u64> = (nations.iter())
+            .map(|n| scenario.living_standard(n).unwrap_or(0))
+            .collect();
+        let grants: Vec<u64> = nations.iter().map(|n| scenario.offered_grant(n)).collect();
+        for origin in 0..nations.len() {
             let own = standards[origin];
-            let best = (0..4)
+            let best = (0..nations.len())
                 .filter(|&j| standards[j] > own && people.room(&nations[j]) > 0)
                 .max_by_key(|&j| (standards[j], Reverse(j)));
             let Some(dest) = best.filter(|_| own > 0) else {
@@ -126,11 +129,12 @@ impl Simulation {
                 b.grants_this_month += paid;
             }
         }
-        let best = standards.into_iter().max().unwrap_or(0);
-        standards.map(|own| {
+        let best = standards.iter().copied().max().unwrap_or(0);
+        let kept = standards.into_iter().map(|own| {
             let lead = lead_ppm(best, own).min(rules.abroad_lead_ppm);
             PPM - lead * PPM / rules.abroad_lead_ppm
-        })
+        });
+        kept.collect()
     }
 
     pub(super) fn activate_grants(&mut self, tick: Tick) {
@@ -210,9 +214,9 @@ impl crate::Snapshot {
 
     /// Residents who moved to `id` from each nation, in nation order, over
     /// the last 12 months.
-    pub fn moved_in(&self, id: NationId) -> [u32; 4] {
+    pub fn moved_in(&self, id: NationId) -> [u32; MAX_NATIONS] {
         self.nation(id)
             .and_then(|n| n.demography)
-            .map_or([0; 4], |d| d.moved_in_last_year())
+            .map_or([0; MAX_NATIONS], |d| d.moved_in_last_year())
     }
 }

@@ -10,6 +10,7 @@ use crate::{
     host::{AiSeats, Live},
     lang::{self, Lang},
     menu::Menu,
+    newgame::{Change, Seat},
     review::Review,
     scene::ViewParams,
     sky::{Hold, Place, Sky, Weather, Wish},
@@ -20,8 +21,9 @@ use game_core::{
     grid::{Cell, Density},
     road::RoadKind,
 };
-use simulation::{Simulation, Wealth};
+use simulation::{Riches, Simulation, Strength, Wealth};
 use std::time::Duration;
+use worldgen::Form;
 
 const SIZE: [u32; 2] = [1280, 720];
 
@@ -327,7 +329,7 @@ fn the_clock_sets_the_pace_and_opens_the_game_menu() {
 #[test]
 fn a_lot_and_a_page_stay_open_together_and_the_map_stays_reachable() {
     let mut g = Game::new();
-    g.review.select(g.menu.cards().first().map(|c| c.town));
+    g.review.select(Some(g.menu.town(g.menu.chosen())));
     g.settle();
     assert!(
         g.panel
@@ -359,7 +361,7 @@ fn sheets_stay_apart_at_every_window_size() {
     let mut g = Game::new();
     g.run_to(20);
     g.panel.page = Some(Page::Treasury);
-    g.review.select(g.menu.cards().first().map(|c| c.town));
+    g.review.select(Some(g.menu.town(g.menu.chosen())));
     for size in [
         [1280, 720],
         [900, 600],
@@ -471,7 +473,7 @@ fn a_tools_card_keeps_off_an_open_page() {
     let mut g = Game::new();
     g.run_to(20);
     g.panel.page = Some(Page::Treasury);
-    g.review.select(g.menu.cards().first().map(|c| c.town));
+    g.review.select(Some(g.menu.town(g.menu.chosen())));
     // A hospital is still locked and has no card.
     let tools = tools()
         .into_iter()
@@ -530,7 +532,7 @@ fn an_hour_and_a_weather_are_held_and_let_go() {
 fn the_choice_of_weather_covers_nothing_and_reads_in_every_language() {
     let mut g = Game::new();
     g.run_to(20);
-    g.review.select(g.menu.cards().first().map(|c| c.town));
+    g.review.select(Some(g.menu.town(g.menu.chosen())));
     g.panel.sky = true;
     for lang in Lang::ALL {
         lang::set(lang);
@@ -561,7 +563,7 @@ fn a_road_being_drawn_says_what_it_takes_beside_the_pointer() {
     g.tool = Some(Tool::Road(RoadKind::Street));
     g.settle();
     assert_eq!(g.ui.loose(), []);
-    let town = g.menu.cards()[0].town;
+    let town = g.menu.town(g.menu.chosen());
     let (x, z) = town.coordinates();
     let cell = |x, z| Cell::new(x, z).unwrap();
     // Along a street that is there, and into the lake.
@@ -615,7 +617,7 @@ fn text_keeps_apart_in_every_language() {
     g.live.submit_fee(fee).unwrap();
     let _ = g.live.submit_fee(fee);
     g.run_to(1_200);
-    g.review.select(g.menu.cards().first().map(|c| c.town));
+    g.review.select(Some(g.menu.town(g.menu.chosen())));
     // The tall window shows each page whole.
     for (lang, size) in Lang::ALL
         .into_iter()
@@ -652,7 +654,7 @@ fn text_keeps_apart_in_every_language() {
 fn a_tiny_window_still_draws() {
     let mut g = Game::new();
     g.run_to(20);
-    g.review.select(g.menu.cards().first().map(|c| c.town));
+    g.review.select(Some(g.menu.town(g.menu.chosen())));
     g.tool = Some(Tool::Zone(Zone::Commercial));
     for size in [[1, 1], [160, 90], [300, 150]] {
         g.size = size;
@@ -666,32 +668,30 @@ fn a_tiny_window_still_draws() {
     }
 }
 
+/// The start screen, or the page of a new game.
+fn start(ui: &mut Ui, menu: &Menu) -> Vec<Action> {
+    ui.begin(SIZE, 1.0, 0.05);
+    let actions = start_screen(ui, &crate::menu_input(menu));
+    ui.end();
+    actions
+}
+
+#[track_caller]
+fn click(ui: &mut Ui, menu: &Menu, control: Id) -> Vec<Action> {
+    start(ui, menu);
+    start(ui, menu);
+    let r = ui.find(control).expect("the control shows");
+    ui.aim([r.cx(), r.cy()]);
+    ui.press();
+    ui.release();
+    start(ui, menu)
+}
+
 #[test]
-fn the_start_screen_picks_a_nation_and_starts() {
+fn the_start_screen_offers_a_new_game_and_saved_ones() {
     let dir = tempfile::tempdir().unwrap();
-    let mut menu = Menu::whole(simulation::TERM_SCENARIO, dir.path().to_path_buf()).unwrap();
+    let mut menu = Menu::new(simulation::TERM_SCENARIO, dir.path().to_path_buf()).unwrap();
     let mut ui = Ui::default();
-    let show = |ui: &mut Ui, menu: &Menu| {
-        let input = MenuInput {
-            cards: menu.cards(),
-            chosen: menu.chosen(),
-            slots: menu.slots(),
-            message: menu.message(),
-        };
-        ui.begin(SIZE, 1.0, 0.05);
-        let actions = start_screen(ui, &input);
-        ui.end();
-        actions
-    };
-    let click = |ui: &mut Ui, menu: &Menu, control: Id| {
-        show(ui, menu);
-        show(ui, menu);
-        let r = ui.find(control).expect("the control shows");
-        ui.aim([r.cx(), r.cy()]);
-        ui.press();
-        ui.release();
-        show(ui, menu)
-    };
     for lang in Lang::ALL.into_iter().rev() {
         let chosen = click(&mut ui, &menu, id(("language", lang)));
         assert_eq!(ui.crowded(), [""; 0], "{}", lang::current().code());
@@ -705,23 +705,102 @@ fn the_start_screen_picks_a_nation_and_starts() {
         assert_eq!(chosen, [Action::Resize(size)]);
         let before = ui.window().w;
         ui.set_size(size);
-        show(&mut ui, &menu);
+        start(&mut ui, &menu);
         assert_ne!(ui.window().w, before);
         assert_eq!(ui.crowded(), [""; 0], "{size:?}");
         menu.resize(size).unwrap();
         assert_eq!(menu.size(), size, "it holds next time");
     }
-    let third = menu.cards()[2].id;
-    let pick = click(&mut ui, &menu, id(("nation", third.get())));
-    assert_eq!(pick, [Action::Choose(third)]);
-    menu.choose(third);
-    assert_eq!(click(&mut ui, &menu, id("start")), [Action::NewGame]);
+    assert_eq!(click(&mut ui, &menu, id("new game")), [Action::Plan]);
     assert_eq!(ui.find(id(("Load", 1_usize))), None, "nothing to load");
     let live = menu.new_game();
     menu.save(&live, 1).unwrap();
     let load = click(&mut ui, &menu, id(("Load", 1_usize)));
     assert_eq!(load, [Action::Load(1)]);
     assert_eq!(click(&mut ui, &menu, id("quit")), [Action::Quit]);
+}
+
+#[test]
+fn a_new_game_is_set_up_and_starts_when_its_map_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut menu = Menu::new(simulation::NEW_CITY_SCENARIO, dir.path().to_path_buf()).unwrap();
+    let mut ui = Ui::default();
+    menu.plan(7);
+    // The drawn map needs no making, so the test does not wait long.
+    let drawn = click(&mut ui, &menu, id(("form", Form::ALL.len())));
+    assert_eq!(drawn, [Action::Change(Change::Form(None))]);
+    menu.change(Change::Form(None));
+    let nation = |n| NationId::new(n).unwrap();
+    let three = click(&mut ui, &menu, id(("seat", 3_u32, Seat::You)));
+    assert_eq!(three, [Action::Change(Change::Seat(nation(3), Seat::You))]);
+    menu.change(Change::Seat(nation(3), Seat::You));
+    let mines = click(&mut ui, &menu, id(("strength", 2_u32, 1_usize)));
+    let mines_of_two = Change::Strength(nation(2), Strength::Mines);
+    assert_eq!(mines, [Action::Change(mines_of_two)]);
+    menu.change(mines_of_two);
+    start(&mut ui, &menu);
+    let out = ui.find(id(("seat", 1_u32, Seat::Out)));
+    assert_eq!(out, None, "the drawn map takes all four");
+    assert_eq!(
+        click(&mut ui, &menu, id("another map")),
+        [Action::AnotherMap]
+    );
+    assert_eq!(click(&mut ui, &menu, id("start")), [Action::NewGame]);
+    assert!(
+        menu.start().is_none() && menu.eager(),
+        "it waits for the map"
+    );
+    start(&mut ui, &menu);
+    assert_eq!(ui.find(id("start")), None, "once is enough");
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    while !menu.poll() {
+        assert!(std::time::Instant::now() < until, "no map came");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(menu.made().unwrap().facts.len(), 4);
+    for lang in Lang::ALL.into_iter().rev() {
+        lang::set(lang);
+        for size in [Size::Small, Size::Large, Size::Medium] {
+            ui.set_size(size);
+            for (form, riches, strength) in [
+                (Some(Form::Continent), Riches::Balanced, Strength::Mixed),
+                (Some(Form::Islands), Riches::Uneven, Strength::Mines),
+                (Some(Form::InlandSea), Riches::Scarce, Strength::Farms),
+                (Some(Form::Peninsulas), Riches::Plenty, Strength::Fishing),
+                (None, Riches::Balanced, Strength::Woods),
+            ] {
+                menu.change(Change::Form(form));
+                menu.change(Change::Riches(riches));
+                menu.change(Change::Seat(nation(4), Seat::Out));
+                (1..=4).for_each(|n| menu.change(Change::Strength(nation(n), strength)));
+                start(&mut ui, &menu);
+                start(&mut ui, &menu);
+                assert_eq!(ui.crowded(), [""; 0], "{} {form:?} {size:?}", lang.code());
+                let sheet = ui.sheets()[0];
+                let last = ui.find(id(("seat", 4_u32, Seat::You))).unwrap();
+                assert!(
+                    last.bottom() + 40.0 < sheet.bottom(),
+                    "{last:?} in {sheet:?}"
+                );
+            }
+        }
+        menu.change(Change::Seat(nation(4), Seat::Ai));
+    }
+    // Back to what the map was made for: it is still there.
+    menu.change(Change::Riches(Riches::Balanced));
+    (1..=4).for_each(|n| menu.change(Change::Strength(nation(n), Strength::Mixed)));
+    menu.change(mines_of_two);
+    assert_eq!(menu.progress(), None);
+    start(&mut ui, &menu);
+    assert_eq!(ui.crowded(), [""; 0]);
+    let live = menu.start().expect("the map is there");
+    assert_eq!(live.player(), nation(3));
+    menu.save(&live, 1).unwrap();
+    assert_eq!(click(&mut ui, &menu, id("leave setup")), [Action::Leave]);
+    menu.leave();
+    assert!(menu.game().is_none());
+    let loaded = menu.load(1).expect("a game that was set up loads");
+    assert_eq!(loaded.snapshot(), live.snapshot());
 }
 
 #[test]

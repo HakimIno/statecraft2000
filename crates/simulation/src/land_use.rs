@@ -670,7 +670,7 @@ pub(crate) struct ZoningRules {
     pub opening: LandUse,
     /// The centre of each opening town, for ranking parcels.
     #[serde(skip)]
-    centres: [(u64, u64); 4],
+    centres: Vec<(u64, u64)>,
 }
 
 #[derive(Debug, Eq, PartialEq, Deserialize)]
@@ -702,7 +702,7 @@ const WORK: [CellUse; 4] = [
 const ZONES: usize = HOMES.len() + WORK.len();
 
 /// Lots that developers may use, per nation and zone.
-pub(crate) type Candidates = [[BTreeSet<Candidate>; ZONES]; 4];
+pub(crate) type Candidates = Vec<[BTreeSet<Candidate>; ZONES]>;
 
 /// How closely homes stand in a zone, if they may.
 pub(crate) fn density_in(zone: CellUse) -> Option<Density> {
@@ -731,7 +731,7 @@ impl ZoningRules {
     pub fn validate(
         &mut self,
         map: &WorldMap,
-        towns: &[Town; 4],
+        towns: &[Town],
         mut opening: LandUse,
         founded_later: bool,
     ) -> Result<(), String> {
@@ -746,9 +746,7 @@ impl ZoningRules {
                 "zoning requires [founding], or a [town] with structures for every nation".into(),
             );
         }
-        for (i, town) in towns.iter().enumerate() {
-            self.centres[i] = town.centre();
-        }
+        self.centres = towns.iter().map(Town::centre).collect();
         self.lots.validate()?;
         let built = |c: Cell| towns.iter().any(|t| t.at(c).is_some());
         opening.resize(map, &self.lots, built);

@@ -46,7 +46,7 @@ pub use land_use::{LandChunk, LandUse, PaintChunk, Painted};
 pub use land_value::{LandValue, LandValueRules};
 pub use migration::MigrationRules;
 pub use milestones::{Goal, Milestone, Unlock, milestones_needed};
-pub use nature::{Deposit, Nature, Wealth};
+pub use nature::{Deposit, Nature, Riches, Strength, Wealth};
 pub use policy::{PendingFee, PermitFee, PermitRules};
 pub use population::{Carries, Demography, Employment, POPULATION_INTERVAL, Vital};
 pub use public_works::{
@@ -75,19 +75,22 @@ pub const NEW_CITY_SCENARIO: &str = include_str!("../../../content/scenarios/new
 /// cells and amounts, so it does not follow the tuning of the played term.
 pub const GRID_SCENARIO: &str = include_str!("../../../content/scenarios/term_grid.toml");
 
+/// The most nations that a session can have.
+pub const MAX_NATIONS: usize = 4;
+
 /// Per nation: industry, then commerce.
-pub type BusinessDecisions = [[Option<DeveloperDecision>; 2]; 4];
+pub type BusinessDecisions = Vec<[Option<DeveloperDecision>; 2]>;
 
 pub struct Simulation {
     scenario_source: Box<str>,
     seed: u64,
     tick: Tick,
     scenario: Arc<Scenario>,
-    nations: Arc<[Nation; 4]>,
+    nations: Arc<Vec<Nation>>,
     commands: commands::Commands,
     // Derived from permanently occupied sites. Rebuilt by validated replay.
-    site_cursors: [usize; 4],
-    decisions: [Option<DeveloperDecision>; 4],
+    site_cursors: Vec<usize>,
+    decisions: Vec<Option<DeveloperDecision>>,
     /// Each business developer's last decision for industry, then commerce.
     business_decisions: BusinessDecisions,
     /// Roads and zones. Only governor commands write it.
@@ -97,9 +100,9 @@ pub struct Simulation {
     candidates: land_use::Candidates,
     // Each home candidate's current rank, so a revalued lot can move.
     // Derived like the candidates.
-    home_ranks: [std::collections::BTreeMap<(u32, u32), u64>; 4],
+    home_ranks: Vec<std::collections::BTreeMap<(u32, u32), u64>>,
     /// The roads that each nation keeps up. Derived from land use.
-    road_lengths: [roads::RoadLengths; 4],
+    road_lengths: Vec<roads::RoadLengths>,
     nature: Surveyed,
 }
 
@@ -130,9 +133,20 @@ impl Simulation {
 
     /// Validate the entire document before publishing a session.
     pub fn from_toml(input: &str, seed_override: Option<u64>) -> Result<Self, String> {
-        let (mut scenario, nations, seed) = Scenario::load(input)?;
-        scenario.opening =
-            std::array::from_fn(|i| score::Opening::of(&nations[i], scenario.budget.as_ref()));
+        Self::on(input, None, seed_override)
+    }
+
+    /// The same on a map of its own, for a document that says `map = "own"`.
+    pub fn on(
+        input: &str,
+        map: Option<Arc<Relief>>,
+        seed_override: Option<u64>,
+    ) -> Result<Self, String> {
+        let (mut scenario, nations, seed) = Scenario::load(input, map)?;
+        let count = nations.len();
+        scenario.opening = (nations.iter())
+            .map(|n| score::Opening::of(n, scenario.budget.as_ref()))
+            .collect();
         let land_use = scenario
             .zoning
             .as_ref()
@@ -145,18 +159,24 @@ impl Simulation {
             scenario: Arc::new(scenario),
             nations: Arc::new(nations),
             commands: commands::Commands::default(),
-            site_cursors: [0; 4],
-            decisions: [None; 4],
-            business_decisions: [[None; 2]; 4],
+            site_cursors: vec![0; count],
+            decisions: vec![None; count],
+            business_decisions: vec![[None; 2]; count],
             land_use,
-            candidates: Default::default(),
-            home_ranks: Default::default(),
-            road_lengths: Default::default(),
+            candidates: (0..count).map(|_| Default::default()).collect(),
+            home_ranks: vec![Default::default(); count],
+            road_lengths: vec![Default::default(); count],
             nature: Default::default(),
         };
         sim.index_candidates();
-        (0..4).for_each(|i| sim.measure_roads(i));
+        (0..count).for_each(|i| sim.measure_roads(i));
         Ok(sim)
+    }
+
+    /// The same session at tick zero.
+    pub fn again(&self) -> Self {
+        let own = self.scenario.own_map.then(|| self.scenario.relief.clone());
+        Self::on(&self.scenario_source, own, Some(self.seed)).expect("admitted before")
     }
 
     /// Advance one fixed step. Exhaustion leaves the session unchanged.
@@ -188,8 +208,8 @@ impl Simulation {
             tick: self.tick,
             scenario: Arc::clone(&self.scenario),
             nations: Arc::clone(&self.nations),
-            decisions: self.decisions,
-            business_decisions: self.business_decisions,
+            decisions: self.decisions.clone(),
+            business_decisions: self.business_decisions.clone(),
             land_use: self.land_use.clone(),
             nature: self.nature.clone(),
         }
@@ -202,8 +222,8 @@ pub struct Snapshot {
     seed: u64,
     tick: Tick,
     scenario: Arc<Scenario>,
-    nations: Arc<[Nation; 4]>,
-    decisions: [Option<DeveloperDecision>; 4],
+    nations: Arc<Vec<Nation>>,
+    decisions: Vec<Option<DeveloperDecision>>,
     business_decisions: BusinessDecisions,
     land_use: LandUse,
     nature: Surveyed,
@@ -347,9 +367,31 @@ impl Snapshot {
         &self.scenario.material
     }
 
+    /// The ground that the session plays on.
+    pub fn relief(&self) -> &Arc<Relief> {
+        &self.scenario.relief
+    }
+
+    /// Whether both sessions play on the same ground, with the same borders and the
+    /// same goods in it. Snapshots of one session always do.
+    pub fn same_land(&self, other: &Self) -> bool {
+        let strengths = |s: &Self| -> Vec<_> { s.nations.iter().map(|n| n.strength).collect() };
+        let (own, there) = (&self.scenario, &other.scenario);
+        Arc::ptr_eq(&self.nature.0, &other.nature.0)
+            || self.seed == other.seed
+                && own.riches == there.riches
+                && strengths(self) == strengths(other)
+                && own.map == there.map
+                && (Arc::ptr_eq(&own.relief, &there.relief) || own.relief == there.relief)
+    }
+
     /// What the land holds by nature. The first call surveys the whole map.
     pub fn nature(&self) -> &Nature {
-        let survey = || Nature::of(&FOUR_SEAS, &self.scenario.map, self.seed);
+        let terms = nature::Terms {
+            riches: self.scenario.riches,
+            strengths: self.nations.iter().map(|n| n.strength).collect(),
+        };
+        let survey = || Nature::of(&self.scenario.relief, &self.scenario.map, self.seed, &terms);
         self.nature.0.get_or_init(survey)
     }
 }

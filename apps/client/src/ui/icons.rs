@@ -64,11 +64,20 @@ pub enum Icon {
     Storm,
     Fog,
     Snow,
+    Continent,
+    Islands,
+    InlandSea,
+    Peninsulas,
+    FourSeas,
+    Even,
+    Uneven,
+    Few,
+    Many,
 }
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 54] = [
+    pub const ALL: [Icon; 63] = [
         Icon::Select,
         Icon::Road,
         Icon::Bulldozer,
@@ -123,6 +132,15 @@ impl Icon {
         Icon::Storm,
         Icon::Fog,
         Icon::Snow,
+        Icon::Continent,
+        Icon::Islands,
+        Icon::InlandSea,
+        Icon::Peninsulas,
+        Icon::FourSeas,
+        Icon::Even,
+        Icon::Uneven,
+        Icon::Few,
+        Icon::Many,
     ];
 
     pub fn path(self) -> &'static str {
@@ -203,6 +221,38 @@ impl Icon {
             Icon::Layers => {
                 "M12 2.5 L22 8 L12 13.5 L2 8 Z M4.3 10.9 L12 15.1 L19.7 10.9 L22 12.2 \
                  L12 17.7 L2 12.2 Z M4.3 15 L12 19.2 L19.7 15 L22 16.3 L12 21.8 L2 16.3 Z"
+            }
+            Icon::Continent => {
+                "M4 7 C6 3.5 11 4 14 3.5 C18.5 3 21.5 6 21 10 C20.6 13 22 16 18.5 18.5 C15 21 12 \
+                 19.5 9 20.5 C5 21.5 2.5 18 3 14 C3.3 11.5 2.5 9.5 4 7 Z"
+            }
+            Icon::Islands => {
+                "M3 7 C3.4 3.6 8 2.4 10.4 4.6 C12.4 6.6 10.6 10 7.6 10.4 C4.8 10.8 2.8 9.4 3 7 Z \
+                 M14 5.4 C16 3.4 20.4 4 21 6.8 C21.4 9.2 18.6 10.4 16.4 9.8 C14 9.2 12.6 7 14 5.4 Z \
+                 M4.4 15 C6 12.8 9.6 13.4 10.2 16 C10.8 18.8 8.4 20.8 6 20.2 C3.6 19.6 3 17 4.4 15 \
+                 Z M14 14 C16.6 12.2 20.8 13.4 21 16.6 C21.2 19.8 17.6 21.6 14.8 20.4 C12.2 19.2 \
+                 11.8 15.6 14 14 Z"
+            }
+            Icon::InlandSea => "M14.5 2.8 A9.5 9.5 0 1 1 9.5 2.8 L10.6 7.2 A5 5 0 1 0 13.4 7.2 Z",
+            Icon::Peninsulas => {
+                "M2 3 H22 V8 C20.5 8.5 20.3 13 19.5 17 C19 20 16.8 20 16.3 17 C15.8 13 15.6 9.5 \
+                 14.2 9.5 C12.8 9.5 13 14 12.4 18.5 C12 21.5 9.9 21.5 9.4 18.5 C8.9 14 9 9.5 7.8 \
+                 9.5 C6.6 9.5 6.8 12.5 6.2 15.5 C5.7 18 3.9 18 3.4 15.5 C2.9 12.5 3 9 2 8 Z"
+            }
+            Icon::FourSeas => {
+                "M3 6 C3 4 4 3 6 3 H10.4 V8.4 L8.4 10.4 H3 Z M13.6 3 H18 C20 3 21 4 21 6 V10.4 \
+                 H15.6 L13.6 8.4 Z M3 13.6 H8.4 L10.4 15.6 V21 H6 C4 21 3 20 3 18 Z M15.6 13.6 H21 \
+                 V18 C21 20 20 21 18 21 H13.6 V15.6 Z"
+            }
+            Icon::Even => "M3 9 H7.5 V21 H3 Z M9.75 9 H14.25 V21 H9.75 Z M16.5 9 H21 V21 H16.5 Z",
+            Icon::Uneven => {
+                "M3 3 H7.5 V21 H3 Z M9.75 17.5 H14.25 V21 H9.75 Z M16.5 11 H21 V21 H16.5 Z"
+            }
+            Icon::Few => {
+                "M3 17.5 H7.5 V21 H3 Z M9.75 16 H14.25 V21 H9.75 Z M16.5 17.5 H21 V21 H16.5 Z"
+            }
+            Icon::Many => {
+                "M3 4.5 H7.5 V21 H3 Z M9.75 3 H14.25 V21 H9.75 Z M16.5 4.5 H21 V21 H16.5 Z"
             }
             Icon::Flag => {
                 "M4 2.5 H6.2 V21.5 H4 Z M7.2 4 C10 2.6 12.6 3.2 14.6 4.2 C16.8 5.2 18.8 5.2 21 4.4 \

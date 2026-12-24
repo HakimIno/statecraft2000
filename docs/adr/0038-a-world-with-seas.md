@@ -21,7 +21,7 @@ the only water was a straight strip that a scenario had reserved.
 3. **Nations differ.** Nation 1 is a mainland, nation 3 a peninsula south of it across a
    border river, nation 2 a chain of islands with a volcano, and nation 4 one small island.
 4. **The map is baked offline from a drawing**
-   ([bake_map.rs](../../crates/simulation/examples/bake_map.rs)). Coasts, ranges, rivers
+   ([bake_map.rs](../../crates/worldgen/examples/bake_map.rs)). Coasts, ranges, rivers
    and lakes are drawn by hand as lines. Noise breaks them up, running water cuts the
    valleys, and brooks rise where enough of it gathers. Towns keep level ground.
    The result depends on the source and a fixed seed alone.

@@ -168,10 +168,10 @@ fn components(n: &Nation, o: &Opening, base: &Opening, tick: Tick) -> [u64; 4] {
 
 impl Snapshot {
     /// Every nation's score in nation order, ranked. Needs a budget.
-    pub fn scores(&self) -> Option<[ScoreView; 4]> {
+    pub fn scores(&self) -> Option<Vec<ScoreView>> {
         self.scenario.budget.as_ref()?;
         let par = self.scenario.par.as_ref().map(Par::opening);
-        let mut scores = std::array::from_fn(|i| {
+        let score = |i: usize| {
             let (n, opening) = (&self.nations[i], &self.scenario.opening[i]);
             let [homes, jobs, income, finances] =
                 components(n, opening, par.as_ref().unwrap_or(opening), self.tick);
@@ -187,8 +187,9 @@ impl Snapshot {
                 },
                 rank: 0,
             }
-        });
-        let mut order = [0, 1, 2, 3];
+        };
+        let mut scores: Vec<ScoreView> = (0..self.nations.len()).map(score).collect();
+        let mut order: Vec<usize> = (0..scores.len()).collect();
         // Finished nations first, then by index, then by nation ID.
         order.sort_by_key(|&i| {
             (
@@ -216,7 +217,7 @@ pub struct ComponentResult {
     pub start: u64,
     pub end: u64,
     pub ppm: u64,
-    /// Among the four, by score, ties by nation ID.
+    /// Among all nations, by score, ties by nation ID.
     pub rank: u32,
 }
 
@@ -262,7 +263,7 @@ impl TermReport {
     pub fn new(s: &Snapshot) -> Option<Self> {
         let scores = s.scores()?;
         let ppm = |i: usize, c: usize| component_ppm(&scores[i], c);
-        let mut nations: Vec<_> = (0..4)
+        let mut nations: Vec<_> = (0..scores.len())
             .map(|i| {
                 let n = &s.nations[i];
                 let o = &s.scenario.opening[i];
@@ -279,15 +280,17 @@ impl TermReport {
                     end: end[c],
                     ppm: ppm(i, c),
                     rank: 1
-                        + (0..4)
+                        + (0..scores.len())
                             .filter(|&j| ppm(j, c) > ppm(i, c) || (ppm(j, c) == ppm(i, c) && j < i))
                             .count() as u32,
                 });
-                // Own score minus the best rival's, per component.
+                // Own score minus the best rival's, per component. A nation
+                // alone is neither ahead nor behind.
                 let diff: Vec<i128> = (0..4)
                     .map(|c| {
-                        let rival = (0..4).filter(|&j| j != i).map(|j| ppm(j, c)).max();
-                        i128::from(ppm(i, c)) - i128::from(rival.unwrap_or(0))
+                        let rivals = (0..scores.len()).filter(|&j| j != i);
+                        let rival = rivals.map(|j| ppm(j, c)).max();
+                        rival.map_or(0, |r| i128::from(ppm(i, c)) - i128::from(r))
                     })
                     .collect();
                 let best = (0..4).max_by_key(|&c| (diff[c], std::cmp::Reverse(c)));

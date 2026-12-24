@@ -19,6 +19,7 @@ and source link when a system acquires implementation details worth documenting.
 | Zones by density, the start of a new city | [Simulation](agents/SIMULATION.md), [Graphics](agents/GRAPHICS.md) | [Roads and zones](systems/land-use.md), [zones in the client](systems/client.md#zones), [decision](adr/0049-zones-beside-roads-and-a-city-from-nothing.md) |
 | Goods, forests, soil, fish and minerals of the land | [Simulation](agents/SIMULATION.md), [Economy](agents/ECONOMY.md) | [Resources](systems/resources.md), [registry format](contracts/DATA_SCHEMA.md#goods-and-survey-version-1), [decision](adr/0054-what-the-land-holds.md) |
 | Borders and map layers in the client | [Graphics](agents/GRAPHICS.md) | [Map layers](systems/client.md#map-layers), [decision](adr/0054-what-the-land-holds.md) |
+| Setting up a new game: made maps, one to four countries, riches and strengths | [Simulation](agents/SIMULATION.md), [Graphics](agents/GRAPHICS.md) | [Maps for new games](systems/worldgen.md), [riches and strengths](systems/resources.md#riches-and-strengths), [the page](systems/client.md#start-screen-and-saves), [scenario format](contracts/DATA_SCHEMA.md), [decision](adr/0055-maps-made-for-a-new-game.md) |
 | Accounts, resource flows, activity | [Economy](agents/ECONOMY.md) | [Accounting](contracts/STATE_OWNERSHIP.md) |
 | Taxes, monthly money cycle, debt, fiscal crisis | [Economy](agents/ECONOMY.md), [Policy](agents/POLICY.md) | [Budget](systems/budget.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
 | Firms, workplaces, commercial and industrial zones, material production | [Economy](agents/ECONOMY.md), [Construction](agents/CONSTRUCTION.md) | [Firms](systems/business.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
@@ -112,3 +113,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0052 • Zones on squares of eight metres](adr/0052-fine-zoning-squares.md)
 - [0053 • A town begins at its harbour](adr/0053-a-town-begins-at-its-harbour.md)
 - [0054 • What the land holds, and whose it is](adr/0054-what-the-land-holds.md)
+- [0055 • Maps made for a new game, and who plays on them](adr/0055-maps-made-for-a-new-game.md)

@@ -1,39 +1,36 @@
-//! Start screen state for the term scenario: nation choice, save slots and
-//! the sessions they start. No window or GPU state, so tests drive it directly.
+//! Start screen state: a new game that is being set up, save slots and the
+//! sessions they start. No window or GPU state, so tests drive it directly.
 use crate::{
     host::{AiSeats, Live},
     lang::{self, Lang, t},
+    newgame::{Change, Made, Maker, NewGame},
     saves, settings,
     ui::Size,
 };
 use game_core::{NationId, grid::Cell};
 use simulation::{Simulation, Snapshot};
-use std::path::PathBuf;
-
-/// How many cities the start screen offers. The engine and the look are being
-/// built on one before the others open again. Rival governors still hold those,
-/// and saved games in them still load.
-const OFFERED: usize = 1;
-
-/// What the start screen shows for one nation at tick zero.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NationCard {
-    pub id: NationId,
-    pub residents: u32,
-    pub treasury_minor: u64,
-    /// The middle of the town, or a good place for one. The camera opens here.
-    pub town: Cell,
-}
+use std::{path::PathBuf, time::Instant};
+use worldgen::World;
 
 pub struct Menu {
-    scenario: String,
     saves: PathBuf,
-    opening: Snapshot,
-    cards: Vec<NationCard>,
+    /// The scenario at tick zero, drawn behind the start screen.
+    home: World,
+    /// The map of a new game, once it is made. The one before stays until then.
+    made: Option<Made>,
     chosen: NationId,
+    /// What the player set up last. It stays when they leave the page.
+    game: Option<NewGame>,
+    /// The page on which a new game is set up is open.
+    planning: bool,
+    maker: Maker,
+    /// The player wants to start as soon as the map is there.
+    eager: bool,
     slots: Vec<saves::Slot>,
     /// The last refused load or failed save. The menu stays usable.
     fault: Option<Fault>,
+    /// Why there is no map for what the player wants.
+    no_map: Option<String>,
 }
 
 /// A slot that could not be used, and the technical reason for logs.
@@ -46,53 +43,43 @@ struct Fault {
 impl Menu {
     /// Validates the scenario once, so starting a game cannot fail later.
     pub fn new(scenario: &str, saves: PathBuf) -> Result<Self, String> {
-        Self::offering(scenario, saves, OFFERED)
-    }
-
-    /// With every city, as before and after the work on one.
-    #[cfg(test)]
-    pub fn whole(scenario: &str, saves: PathBuf) -> Result<Self, String> {
-        Self::offering(scenario, saves, usize::MAX)
-    }
-
-    fn offering(scenario: &str, saves: PathBuf, count: usize) -> Result<Self, String> {
         let opening = Simulation::from_toml(scenario, None)?.snapshot();
-        let cards: Vec<NationCard> = opening
-            .nations()
-            .iter()
-            .filter_map(|&id| {
-                let n = opening.nation(id)?;
-                n.governor?;
-                Some(NationCard {
-                    id,
-                    residents: n.residents,
-                    treasury_minor: n.treasury_minor,
-                    town: town(&opening, id),
-                })
-            })
-            .take(count)
-            .collect();
-        let chosen = cards.first().ok_or("scenario has no governed nation")?.id;
+        let chosen = first_governed(&opening).ok_or("scenario has no governed nation")?;
         let mut menu = Self {
-            scenario: scenario.to_owned(),
             saves,
-            opening,
-            cards,
+            home: World {
+                scenario: scenario.to_owned(),
+                map: None,
+                opening,
+            },
+            made: None,
             chosen,
+            game: None,
+            planning: false,
+            maker: Maker::default(),
+            eager: false,
             slots: Vec::new(),
             fault: None,
+            no_map: None,
         };
         menu.refresh();
         Ok(menu)
     }
 
-    /// The scenario at tick zero, drawn behind the start screen.
-    pub fn opening(&self) -> &Snapshot {
-        &self.opening
+    /// What a new game would begin on.
+    fn world(&self) -> &World {
+        let made = self.made.as_ref().filter(|_| self.planning);
+        made.map_or(&self.home, |m| &m.world)
     }
 
-    pub fn cards(&self) -> &[NationCard] {
-        &self.cards
+    /// The world at tick zero that lies behind the start screen.
+    pub fn opening(&self) -> &Snapshot {
+        &self.home.opening
+    }
+
+    /// The last map that was made for a new game.
+    pub fn made(&self) -> Option<&Made> {
+        self.made.as_ref()
     }
 
     pub fn chosen(&self) -> NationId {
@@ -101,17 +88,104 @@ impl Menu {
 
     /// Only governed nations can be chosen.
     pub fn choose(&mut self, nation: NationId) {
-        if self.cards.iter().any(|c| c.id == nation) {
+        let own = self.world().opening.nation(nation);
+        if own.is_some_and(|n| n.governor.is_some()) {
             self.chosen = nation;
         }
     }
 
     /// Where the camera opens for `nation`.
     pub fn town(&self, nation: NationId) -> Cell {
-        self.cards
-            .iter()
-            .find(|c| c.id == nation)
-            .map_or_else(|| town(&self.opening, nation), |c| c.town)
+        town(self.opening(), nation)
+    }
+
+    /// The game that is being set up, while its page is open.
+    pub fn game(&self) -> Option<&NewGame> {
+        self.game.as_ref().filter(|_| self.planning)
+    }
+
+    /// Open the page of a new game. The first map has this number.
+    pub fn plan(&mut self, seed: u64) {
+        let game = self.game.get_or_insert_with(|| NewGame::new(seed));
+        self.planning = true;
+        self.fault = None;
+        self.maker.want(game, Instant::now());
+        self.settle();
+    }
+
+    /// Open the page with a game from the command line, and wait for its map.
+    pub fn plan_as(&mut self, game: NewGame) -> Result<(), String> {
+        self.made = Some(game.make()?);
+        self.game = Some(game);
+        self.planning = true;
+        self.settle();
+        Ok(())
+    }
+
+    /// Back to the start screen, which always looks at the same country.
+    pub fn leave(&mut self) {
+        if let Some(first) = first_governed(&self.home.opening) {
+            self.chosen = first;
+        }
+        self.planning = false;
+        self.eager = false;
+        self.maker.stop();
+        self.refresh();
+    }
+
+    pub fn change(&mut self, change: Change) {
+        let Some(game) = &mut self.game else { return };
+        game.change(change);
+        self.eager = false;
+        self.no_map = None;
+        self.maker.want(game, Instant::now());
+        self.settle();
+    }
+
+    /// The player sits in the country that they took, if it is on the map.
+    fn settle(&mut self) {
+        if let Some(own) = self.game().map(NewGame::player) {
+            self.choose(own);
+        }
+    }
+
+    /// Hundredths of the map that are done, while one is made.
+    pub fn progress(&self) -> Option<u32> {
+        self.maker.busy().then(|| self.maker.progress())
+    }
+
+    pub fn eager(&self) -> bool {
+        self.eager
+    }
+
+    pub fn no_map(&self) -> Option<&str> {
+        self.no_map.as_deref()
+    }
+
+    /// Whether another map is there. Call it with every frame.
+    pub fn poll(&mut self) -> bool {
+        match self.maker.poll(Instant::now()) {
+            None => false,
+            Some(Ok(made)) => {
+                self.made = Some(made);
+                self.settle();
+                true
+            }
+            Some(Err(reason)) => {
+                eprintln!("client: no map: {reason}");
+                self.eager = false;
+                self.no_map = Some(reason);
+                false
+            }
+        }
+    }
+
+    /// Start the game that was set up. It waits for its map: then call this
+    /// again.
+    pub fn start(&mut self) -> Option<Live> {
+        self.eager = self.maker.busy();
+        let ready = !self.eager && self.no_map.is_none();
+        ready.then(|| self.new_game())
     }
 
     pub fn slots(&self) -> &[saves::Slot] {
@@ -150,25 +224,20 @@ impl Menu {
 
     /// Read the slot files again.
     pub fn refresh(&mut self) {
-        // A loaded game may be in a city that is not offered.
-        if !self.cards.iter().any(|c| c.id == self.chosen) {
-            self.chosen = self.cards[0].id;
-        }
         self.slots = saves::list(&self.saves);
     }
 
     /// The chosen nation's governor plays; AI governors hold the other seats,
     /// in the played session and in its baseline.
     pub fn new_game(&mut self) -> Live {
-        let make = || Simulation::from_toml(&self.scenario, None).expect("validated scenario");
         self.fault = None;
-        Live::start(make(), make(), self.chosen, AiSeats::Rivals)
+        Live::open(self.world(), self.chosen, AiSeats::Rivals)
     }
 
     /// A refused slot leaves a message and no session.
     pub fn load(&mut self, slot: usize) -> Option<Live> {
         let path = saves::slot_path(&self.saves, slot);
-        match Live::load(&self.scenario, &path, AiSeats::Rivals) {
+        match Live::load(&self.home.scenario, &path, AiSeats::Rivals) {
             Ok(live) => {
                 self.fault = None;
                 self.chosen = live.player();
@@ -197,6 +266,11 @@ impl Menu {
     }
 }
 
+fn first_governed(opening: &Snapshot) -> Option<NationId> {
+    let governed = |&id: &NationId| opening.nation(id).is_some_and(|n| n.governor.is_some());
+    opening.nations().iter().copied().find(governed)
+}
+
 /// The middle of the nation's town, or a good place for the one that it will
 /// found. The first cell of the map for a scenario without towns.
 pub fn town(snapshot: &Snapshot, nation: NationId) -> Cell {
@@ -213,41 +287,17 @@ mod tests {
     use std::time::Duration;
 
     fn menu(dir: &std::path::Path) -> Menu {
-        Menu::whole(simulation::TERM_SCENARIO, dir.to_path_buf()).unwrap()
+        Menu::new(simulation::TERM_SCENARIO, dir.to_path_buf()).unwrap()
     }
 
     #[test]
-    fn players_start_in_one_city_and_other_saves_still_load() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut whole = menu(dir.path());
-        whole.choose(NationId::new(3).unwrap());
-        let live = whole.new_game();
-        whole.save(&live, 1).unwrap();
-        let mut menu = Menu::new(simulation::TERM_SCENARIO, dir.path().to_path_buf()).unwrap();
-        assert_eq!(menu.cards(), &whole.cards()[..1]);
-        menu.choose(NationId::new(3).unwrap());
-        assert_eq!(menu.chosen().get(), 1);
-        assert_eq!(menu.new_game().player().get(), 1);
-        let live = menu.load(1).unwrap();
-        assert_eq!((live.player().get(), menu.chosen().get()), (3, 3));
-        assert_eq!(menu.town(live.player()), whole.cards()[2].town);
-        // Back at the start screen the offered city is chosen.
-        menu.refresh();
-        assert_eq!(menu.chosen().get(), 1);
-    }
-
-    #[test]
-    fn the_start_screen_lists_four_nations_and_three_empty_slots() {
+    fn the_start_screen_looks_at_a_town_and_lists_three_empty_slots() {
         let dir = tempfile::tempdir().unwrap();
         let menu = menu(dir.path());
-        let ids: Vec<u32> = menu.cards().iter().map(|c| c.id.get()).collect();
-        assert_eq!(ids, [1, 2, 3, 4]);
-        let first = menu.cards()[0];
-        assert_eq!((first.residents, first.treasury_minor), (12_000, 5_000_000));
         // Each town lies inside its district from the scenario.
-        let (x, z) = first.town.coordinates();
+        let (x, z) = menu.town(menu.chosen()).coordinates();
         assert!((60..100).contains(&x) && (80..120).contains(&z), "{x}, {z}");
-        let (x, z) = menu.cards()[3].town.coordinates();
+        let (x, z) = menu.town(NationId::new(4).unwrap()).coordinates();
         assert!(
             (560..600).contains(&x) && (580..620).contains(&z),
             "{x}, {z}"
@@ -286,7 +336,7 @@ mod tests {
         let mut live = menu.new_game();
         let player = live.player();
         assert_eq!(player.get(), 3);
-        assert_eq!(menu.town(player), menu.cards()[2].town);
+        assert_eq!(menu.town(player), town(menu.opening(), player));
         live.set_speed(2);
         let frame = Duration::from_millis(50);
         while live.snapshot().tick().get() < 20_000 {

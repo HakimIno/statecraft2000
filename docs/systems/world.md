@@ -18,7 +18,8 @@ each nation. [Construction](construction.md) checks both layers at approval.
 
 ## Ground
 
-A scenario takes its land from a baked map or from rectangles. With
+A scenario takes its land from a map or from rectangles. `map = "own"` stands for a map that was
+[made for the game](worldgen.md) and comes with it. With
 `map = "four_seas"` ([ADR 0038](../adr/0038-a-world-with-seas.md)) the
 [relief](../../crates/simulation/src/relief.rs) gives heights, water levels and owners.
 `snapshot.map().ground(cell)` tells what the ground allows:
@@ -34,9 +35,9 @@ Only `Open` counts as buildable. A nation's land total leaves out its waters. Th
 rules read nothing else from the relief, and it never changes during a game. The
 [client](client.md#scene) draws the same heights and water.
 
-To change the map, edit
-[bake_map.rs](../../crates/simulation/examples/bake_map.rs), run
-`cargo run --release -p simulation --example bake_map -- PREVIEW.ppm` and look at the
+To change the drawn map, edit
+[bake_map.rs](../../crates/worldgen/examples/bake_map.rs), run
+`cargo run --release -p worldgen --example bake_map -- [MAP.bin] [PREVIEW.ppm]` and look at the
 preview. It keeps the towns of the scenarios level and prints slopes that the client's
 camera could not follow.
 

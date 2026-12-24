@@ -297,7 +297,7 @@ pub struct LandCache {
     value: Vec<Option<(Sources, Arc<[Instance]>)>>,
     /// What the ground is coloured for.
     pub layer: Option<MapLayer>,
-    /// Borders and nature, from the first snapshot on.
+    /// Borders and nature, from the first snapshot on this land on.
     pub atlas: Option<Arc<Atlas>>,
     /// Show the lots beside roads and their zones, while the player plans.
     pub zones: bool,
@@ -329,6 +329,16 @@ impl Default for LandCache {
 impl LandCache {
     pub fn chunk(&mut self, map: &WorldMap, nations: &[NationId], chunk: usize) -> &[Instance] {
         self.territory[chunk].get_or_insert_with(|| instances(map, nations, chunk))
+    }
+
+    /// Forget everything that was made for the ground, which is another now.
+    pub fn forget_ground(&mut self) {
+        *self = Self {
+            layer: self.layer,
+            zones: self.zones,
+            ahead: self.ahead,
+            ..Self::default()
+        };
     }
 
     /// Whether the land value map lies in place of zone tints.

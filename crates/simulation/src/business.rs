@@ -42,7 +42,7 @@ pub struct BusinessRules {
     #[serde(default)]
     offices: Option<WorkplaceRules>,
     pub industry: WorkplaceRules,
-    developers: [BusinessDeveloper; 4],
+    developers: Vec<BusinessDeveloper>,
 }
 
 #[derive(Debug, Eq, PartialEq, Deserialize)]
@@ -103,7 +103,7 @@ impl BusinessRules {
 
     pub(crate) fn validate(
         &self,
-        nations: &[Nation; 4],
+        nations: &[Nation],
         housing_actors: &[NonZeroU32],
         price: u64,
     ) -> Result<(), String> {
@@ -129,6 +129,9 @@ impl BusinessRules {
         }
         if self.sales_cover_ppm > PPM {
             return Err("business: sales_cover_ppm is at most 1000000".into());
+        }
+        if self.developers.len() != nations.len() {
+            return Err("business.developers: one per nation, in nation order".into());
         }
         for (d, n) in self.developers.iter().zip(nations) {
             if d.nation_id != n.id.get() {

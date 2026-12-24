@@ -2,7 +2,7 @@
 
 ## Initial workspace
 
-The virtual Cargo workspace has one lockfile, a pinned Rust toolchain and eight
+The virtual Cargo workspace has one lockfile, a pinned Rust toolchain and nine
 packages. Arrows show dependency direction. The table includes future responsibilities.
 See [the current implementation](systems/simulation.md) for the available API.
 
@@ -11,6 +11,7 @@ apps/sandbox ──► crates/simulation ──► crates/game-core
       ├────────► crates/persistence
       └──────────────────────────────► crates/game-core
 apps/client ───► crates/simulation
+      ├────────► crates/worldgen ────► crates/simulation, crates/game-core
       ├────────► crates/ai ──────────► crates/simulation, crates/game-core
       ├────────► crates/persistence
       └──────────────────────────────► crates/game-core
@@ -24,12 +25,13 @@ apps/server ───► crates/simulation
 | --- | --- | --- |
 | game-core | Stable IDs, integer quantities and ticks, shared command and event types | None |
 | simulation | Authoritative session, nation aggregates, indexed buildings, validation, ordered systems and read-only snapshots | game-core |
+| worldgen | [Maps and scenarios for new games](systems/worldgen.md), made before a session begins ([ADR 0055](adr/0055-maps-made-for-a-new-game.md)). Works with fractions, so its result is data for a session | simulation, game-core |
 | persistence | File encoding, checksums and replacement of local saves | None |
 | sandbox | Headless executable, scenario selection, command input, stepping, save and load, reports | simulation, game-core, persistence |
 | network | Versioned envelope, JSON codec, view deltas and remote client state for the [loopback proof](systems/network.md) | game-core |
 | ai | [Rule-based governors](systems/ai.md): static scenario data and a governor's view in, ordinary commands out ([ADR 0019](adr/0019-ai-governors.md)) | simulation, game-core |
 | server | Loopback host: credentials, connections, receipts routing, view delivery and AI seats until a client claims them | simulation, network, ai, game-core |
-| client | Phase 7 [client](systems/client.md): in-process host and pacing, winit window, wgpu boxes, [our own interface](adr/0028-own-interface.md) and start screen, camera, picking and captures, AI seats in live play, save slots | simulation, ai, persistence, game-core |
+| client | Phase 7 [client](systems/client.md): in-process host and pacing, winit window, wgpu boxes, [our own interface](adr/0028-own-interface.md) and start screen, camera, picking and captures, AI seats in live play, save slots, setting up new games | simulation, worldgen, ai, persistence, game-core |
 
 The sandbox can run a fixed number of ticks as fast as possible. A real-time host
 will pace the same steps. Hosts have no direct write access to simulation state. See

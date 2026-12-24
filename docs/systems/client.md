@@ -104,19 +104,41 @@ under any keyboard layout.
 
 ## Start screen and saves
 
-[The menu](../../apps/client/src/menu.rs) builds games for `new_city.toml`
-([ADR 0020](../adr/0020-game-frame.md#15b--start-screen-speed-saves-and-server-seats)).
-It lists the cities on offer with their opening residents, treasury and town,
-and the three slots. For now that is nation 1 alone
-([ADR 0034](../adr/0034-frame-and-culling.md)); saved games of the others still load. The
-chosen nation's governor is the player. The other three have AI seats in the
-played session and its baseline. Every command goes out as the
-player's governor.
+[The menu](../../apps/client/src/menu.rs) offers a new game, the three slots, the language and the size of the interface
+([ADR 0020](../adr/0020-game-frame.md#15b--start-screen-speed-saves-and-server-seats)). Behind it lies the drawn map.
+
+**New game** opens a [page](../../apps/client/src/ui/setup.rs) on which the player sets one up
+([ADR 0055](../adr/0055-maps-made-for-a-new-game.md)):
+
+- The form of the map and its riches, each with a line that says what one gains and loses.
+- A row for each country with its number, colour and style of buildings. It is played by the player, by an AI governor or not
+  at all, and has one of five [strengths](resources.md#riches-and-strengths). Who takes another seat leaves the old one to an AI
+  governor. The player cannot leave, and the drawn map needs all four.
+- The number of the map, typed or by chance. The same number brings the same map back.
+- The map from above in the colours of the countries, with the place where each town may lie, and the size and riches of the player's
+  land.
+
+[`NewGame`](../../apps/client/src/newgame.rs) holds the choices. `Maker` makes the [map](worldgen.md) on a thread of its own a
+moment after the last change, and stops one that nobody wants any more. A bar shows how far it is. Start can be pressed before it
+is done. The page remembers its choices until the program ends.
+
+The other seats go to AI governors in the played session and in its baseline. Every command goes out as the player's governor.
+
+`--game FORM:RICHES:SEATS:SEED` sets up a game from the command line, for the page with `--menu` or to play at once with `--live`:
+
+```sh
+cargo run --release -p client -- --menu --game islands:plenty:you-fishing,ai,off,ai-mines:42 --capture page
+```
+
+**The ground can change** while the program runs. [`terrain::play_on`](../../apps/client/src/terrain.rs) takes the relief of the
+session that is shown and counts a turn. The renderer sends heights again after a turn, and the
+[review](../../apps/client/src/review.rs) forgets all that was made for other land, also when only the goods in it differ.
 
 [Slots](../../apps/client/src/saves.rs) are `saves/slot-N.json`, or under
 `--saves DIR`. Esc or the menu button pauses and opens the game menu, which
 saves, returns to the start screen or quits. The term report offers
-the last two. Loading validates the checkpoint against the scenario,
+the last two. Loading validates the checkpoint against the scenario, or against the one that a set-up game
+[brings along](persistence.md),
 seats the AI again and rebuilds the baseline. A refused slot says that the file
 is damaged or from another version, and its hint adds the technical reason.
 
@@ -1183,10 +1205,11 @@ meet the ground, that the road clears the water, that no car jumps between two c
 that every point is painted once. The
 [traffic tests](../../apps/client/src/traffic.rs) follow every vehicle on the roads of
 `term_2000.toml` from one frame to the next.
-For step 15B the [menu tests](../../apps/client/src/menu.rs) check the one city on
-offer and, with every city, list the nations, towns and empty slots, keep the menu usable after a bad slot, and play a whole
+For step 15B the [menu tests](../../apps/client/src/menu.rs) list the empty slots, keep the menu usable after a bad slot, and play a whole
 term through the start screen: nation 3 at 2×, a save, a load and 4× to the
-report. Host tests cover the chosen nation, speed and saves. The
+report. Host tests cover the chosen nation, speed and saves. The [tests of a new game](../../apps/client/src/newgame.rs) cover its
+choices and the thread that makes maps. One goes from the start screen to a game on islands and back, and expects the same
+picture that a fresh renderer draws. The
 [interface tests](../../apps/client/src/ui/tests.rs) aim, press and release as a
 player would and read the intents: every tab, tool, speed, menu and start screen
 button, a tax change from stepper to receipt, a locked hospital, a warning that opens

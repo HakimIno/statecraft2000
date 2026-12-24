@@ -1,8 +1,9 @@
-//! Real ground: heights, water and borders, baked by `examples/bake_map.rs`.
+//! Real ground: heights, water and borders. `worldgen` makes such maps, and has
+//! baked the one that comes with the program.
 //! What can be built on follows from the heights here, in whole decimetres, so
 //! the rules and the picture never disagree about where the sea begins.
 use game_core::grid::{CELLS_PER_SIDE, Cell};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 /// What the ground of a cell allows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,10 +40,16 @@ const QUAY: i16 = 30;
 const DRAUGHT: i16 = 10;
 
 /// The map of `map = "four_seas"`.
-pub static FOUR_SEAS: LazyLock<Relief> = LazyLock::new(|| {
-    Relief::read(include_bytes!("../../../content/maps/four_seas.bin")).expect("a baked map")
+pub static FOUR_SEAS: LazyLock<Arc<Relief>> = LazyLock::new(|| {
+    let map = Relief::read(include_bytes!("../../../content/maps/four_seas.bin"));
+    Arc::new(map.expect("a baked map"))
 });
 
+/// Decimetres that water would stand below dry ground, by which a map says that
+/// there is none.
+const DRY: i32 = 120;
+
+#[derive(Eq, PartialEq)]
 pub struct Relief {
     heights: Vec<i16>,
     water: Vec<i16>,
@@ -52,12 +59,18 @@ pub struct Relief {
     coast: Vec<Coast>,
 }
 
+impl std::fmt::Debug for Relief {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Relief")
+    }
+}
+
 impl Relief {
     /// Points along a side, 16 m apart: the corners of the cells.
     pub const SIDE: usize = CELLS_PER_SIDE as usize + 1;
 
     /// Two grids of heights, then the owner of every cell in runs.
-    fn read(bytes: &[u8]) -> Option<Self> {
+    pub fn read(bytes: &[u8]) -> Option<Self> {
         let (cells, points) = (CELLS_PER_SIDE as usize, Self::SIDE * Self::SIDE);
         let grid = |bytes: &[u8]| -> Vec<i16> {
             let pairs = bytes.as_chunks::<2>().0;
@@ -71,7 +84,16 @@ impl Relief {
             let count = usize::from(u16::from_le_bytes([low, high]));
             owners.resize(owners.len() + count, owner);
         }
-        if !rest.is_empty() || owners.len() != cells * cells {
+        if !rest.is_empty() {
+            return None;
+        }
+        Self::of(heights, water, owners)
+    }
+
+    /// Work out what the rules need to know of a map.
+    fn of(heights: Vec<i16>, water: Vec<i16>, owners: Vec<u8>) -> Option<Self> {
+        let (cells, points) = (CELLS_PER_SIDE as usize, Self::SIDE * Self::SIDE);
+        if heights.len() != points || water.len() != points || owners.len() != cells * cells {
             return None;
         }
         let ground = (0..cells * cells)
@@ -120,8 +142,66 @@ impl Relief {
     }
 
     /// The map that a scenario names.
-    pub(crate) fn named(name: &str) -> Option<&'static Self> {
-        (name == "four_seas").then(|| &*FOUR_SEAS)
+    pub(crate) fn named(name: &str) -> Option<Arc<Self>> {
+        (name == "four_seas").then(|| FOUR_SEAS.clone())
+    }
+
+    /// What a neighbour says about the ground and the water at a point.
+    fn guess(heights: &[i16], water: &[i16], i: usize) -> [i32; 2] {
+        let at = |k: usize| i32::from(heights[k]);
+        let ground = match (i % Self::SIDE, i / Self::SIDE) {
+            (0, 0) => 0,
+            (0, _) => at(i - Self::SIDE),
+            (_, 0) => at(i - 1),
+            _ => at(i - 1) + at(i - Self::SIDE) - at(i - Self::SIDE - 1),
+        };
+        // Water stands level. `ground` stays a guess, so water is asked later.
+        let level = i.checked_sub(1).map(|k| i32::from(water[k]));
+        let dry = i
+            .checked_sub(1)
+            .is_none_or(|k| i32::from(water[k]) == at(k) - DRY);
+        [ground, level.filter(|_| !dry).unwrap_or(i32::MIN)]
+    }
+
+    /// The map as text for a save, a quarter of the size that it has in memory.
+    pub(crate) fn pack(&self) -> String {
+        let mut out = Packer::default();
+        for i in 0..self.heights.len() {
+            let [ground, level] = Self::guess(&self.heights, &self.water, i);
+            let own = i32::from(self.heights[i]);
+            out.put(own - ground);
+            let level = if level == i32::MIN { own - DRY } else { level };
+            out.put(i32::from(self.water[i]) - level);
+        }
+        let mut before = 0;
+        for &own in &self.owners {
+            out.put(i32::from(own) - before);
+            before = i32::from(own);
+        }
+        out.text()
+    }
+
+    pub(crate) fn unpack(text: &str) -> Result<Self, String> {
+        let points = Self::SIDE * Self::SIDE;
+        let read = || -> Option<Self> {
+            let mut from = Unpacker::of(text)?;
+            let (mut heights, mut water) = (vec![0; points], vec![0; points]);
+            for i in 0..points {
+                let [ground, level] = Self::guess(&heights, &water, i);
+                let own = ground.checked_add(from.take()?)?;
+                heights[i] = i16::try_from(own).ok()?;
+                let level = if level == i32::MIN { own - DRY } else { level };
+                water[i] = i16::try_from(level.checked_add(from.take()?)?).ok()?;
+            }
+            let mut before = 0_i32;
+            let owners = (0..(CELLS_PER_SIDE * CELLS_PER_SIDE)).map(|_| {
+                before = before.checked_add(from.take()?)?;
+                u8::try_from(before).ok()
+            });
+            let owners = owners.collect::<Option<Vec<u8>>>()?;
+            from.done().then(|| Self::of(heights, water, owners))?
+        };
+        read().ok_or_else(|| "map: damaged".into())
     }
 
     /// Decimetres above the sea, row by row from the north-west. The bottom
@@ -142,7 +222,7 @@ impl Relief {
 
     /// The number of the nation that the cell belongs to. Waters belong to the
     /// nearest coast.
-    pub(crate) fn owner(&self, cell: Cell) -> u8 {
+    pub fn owner(&self, cell: Cell) -> u8 {
         self.owners[Self::index(cell)]
     }
 
@@ -160,6 +240,98 @@ impl Relief {
     fn index(cell: Cell) -> usize {
         let (x, z) = cell.coordinates();
         z as usize * CELLS_PER_SIDE as usize + x as usize
+    }
+}
+
+const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Writes numbers that are mostly small and often zero. Each takes one digit of
+/// 64 for every five bits; a zero is followed by how many more there are.
+#[derive(Default)]
+struct Packer {
+    out: String,
+    zeros: u32,
+}
+
+impl Packer {
+    fn put(&mut self, v: i32) {
+        if v == 0 {
+            self.zeros += 1;
+            return;
+        }
+        self.flush();
+        self.write(((v << 1) ^ (v >> 31)) as u32);
+    }
+
+    fn flush(&mut self) {
+        if self.zeros > 0 {
+            self.write(0);
+            self.write(self.zeros - 1);
+            self.zeros = 0;
+        }
+    }
+
+    fn write(&mut self, mut v: u32) {
+        loop {
+            let more = u32::from(v > 31) << 5;
+            self.out.push(char::from(DIGITS[(v & 31 | more) as usize]));
+            v >>= 5;
+            if more == 0 {
+                break;
+            }
+        }
+    }
+
+    fn text(mut self) -> String {
+        self.flush();
+        self.out
+    }
+}
+
+struct Unpacker {
+    digits: std::vec::IntoIter<u8>,
+    zeros: u32,
+}
+
+impl Unpacker {
+    fn of(text: &str) -> Option<Self> {
+        let value = |b: u8| DIGITS.iter().position(|&d| d == b).map(|v| v as u8);
+        let values: [Option<u8>; 256] = std::array::from_fn(|b| value(b as u8));
+        let digits = text.bytes().map(|b| values[usize::from(b)]);
+        Some(Self {
+            digits: digits.collect::<Option<Vec<u8>>>()?.into_iter(),
+            zeros: 0,
+        })
+    }
+
+    fn read(&mut self) -> Option<u32> {
+        let (mut v, mut shift) = (0_u32, 0);
+        loop {
+            let digit = u32::from(self.digits.next()?);
+            v |= (digit & 31).checked_shl(shift)?;
+            shift += 5;
+            if digit < 32 {
+                return Some(v);
+            }
+        }
+    }
+
+    fn take(&mut self) -> Option<i32> {
+        if self.zeros > 0 {
+            self.zeros -= 1;
+            return Some(0);
+        }
+        match self.read()? {
+            0 => {
+                self.zeros = self.read()?;
+                Some(0)
+            }
+            v => Some((v >> 1) as i32 ^ -((v & 1) as i32)),
+        }
+    }
+
+    fn done(&self) -> bool {
+        self.zeros == 0 && self.digits.len() == 0
     }
 }
 

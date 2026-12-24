@@ -48,6 +48,7 @@ one command a month:
    three months of obligations. It is the nearest street to the centre, 96 to 160 m long with a slight bend, that
    leaves a finished one, is free from end to end, has room beside it for a lot every 16 m on one side or
    half as many on both, takes the ground of no building and brings at least four lots more than it takes.
+   Where no such street is left, one that goes on from a dead end will do, so that a town does not wall itself in.
 
 [Land](../../crates/ai/src/land.rs) works out patches and streets from the
 month's view, only when something needs them. The view has no [squares](land-use.md#squares-and-lots), as they

@@ -29,7 +29,7 @@ pub(crate) struct HousingRules {
     /// any, every lot takes the standard building above.
     #[serde(default)]
     types: Vec<HousingType>,
-    pub developers: [Developer; 4],
+    pub developers: Vec<Developer>,
 }
 
 /// One kind of housing. The permit fee, the site risk and the minimum margin
@@ -196,9 +196,9 @@ impl SiteArea {
 impl HousingRules {
     pub fn validate(
         &mut self,
-        nations: &[Nation; 4],
+        nations: &[Nation],
         map: &WorldMap,
-        towns: &[Town; 4],
+        towns: &[Town],
         price: u64,
     ) -> Result<(), String> {
         if self.slots == 0
@@ -211,6 +211,9 @@ impl HousingRules {
             || self.minimum_margin_minor == 0
         {
             return Err("housing: quantities, terms and periods must be positive".into());
+        }
+        if self.developers.len() != nations.len() {
+            return Err("housing.developers: one per nation".into());
         }
         if !(1..=MAX_PROJECTS).contains(&self.max_projects) {
             return Err(format!("housing.max_projects must be 1 to {MAX_PROJECTS}"));

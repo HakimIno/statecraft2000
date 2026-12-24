@@ -11,14 +11,76 @@ together = []
 
 [start]
 about = "Govern one nation from the start of 2000 to the start of 2021."
-rivals = "AI governors run the other three under the same rules"
 new_game = "New game"
-start = "Start as nation {nation}"
 load_heading = "Load"
 load = "Load"
 controls = "Move with WASD or the arrows, turn with Q and E, tilt with Page Up and Page Down, zoom with the wheel. Drag to pan; drag with the right button to turn."
 language = "Language · ภาษา"
 quit = "Quit"
+
+[setup]
+title = "New game"
+note = "Choose who plays, and on what kind of map."
+leave = "Main menu"
+form = "Map"
+riches = "Resources"
+countries = "Countries"
+number = "Map number"
+number_note = "The same number with the same choices always gives the same map."
+another = "Another map"
+making = "Making the map: {done}%"
+waiting = "Starts when the map is done: {done}%"
+no_map = "There is no such map. Try another one."
+start = "Start"
+own_land = "Your land"
+out_note = "Not on this map"
+all_four = "This map has a place for all four countries, so none can be left out."
+sit_elsewhere = "To change your country, choose “You” at another one."
+
+[seat]
+you = "You"
+ai = "AI"
+out = "Off"
+
+[form]
+continent = "Continent"
+continent_note = "One land for all. Much room, but neighbours along the border."
+islands = "Islands"
+islands_note = "Each country has islands of its own. Long coasts, but little flat land."
+inland = "Inland sea"
+inland_note = "All lie around one sea. Harbours are close, but there is one way out."
+peninsulas = "Peninsulas"
+peninsulas_note = "Land reaches into the sea. Much coast, but narrow ground."
+drawn = "Four Seas"
+drawn_note = "A drawn map, always with four countries. The number only moves what is in the ground."
+
+[riches]
+balanced = "Balanced"
+balanced_note = "Countries have about the same, but for the strength you choose."
+uneven = "Uneven"
+uneven_note = "Each has too much of some things and hardly any of others."
+scarce = "Scarce"
+scarce_note = "Little of everything. Deposits are small and far apart."
+plenty = "Plenty"
+plenty_note = "Much of everything. Deposits are large and easy to find."
+
+[strength]
+mixed = "Mixed"
+mixed_note = "Good at nothing, short of nothing"
+mines = "Mines"
+mines_note = "Much stone and ore, but little good soil"
+farms = "Farms"
+farms_note = "Wide land, good soil and fresh water, but hardly any ore"
+fishing = "Fishing and harbours"
+fishing_note = "Much fish, but small land and few woods"
+woods = "Woods"
+woods_note = "Wide woods, but little ore and good soil"
+
+[style]
+china = "Chinese style"
+japan = "Japanese style"
+korea = "Korean style"
+singapore = "Singapore style"
 
 [menu]
 open = "Game menu (Esc)"
@@ -246,7 +308,7 @@ bulldoze_note = "Click a road or a building to take it away. Drag over several r
 open = "Map layers"
 open_note = "Borders, land prices and what the ground holds. (V)"
 countries = "Countries"
-countries_note = "Four countries of different sizes. No two have the same."
+countries_note = "Countries differ in size and in what they have."
 value = "Land price"
 value_note = "Homes are worth more near jobs and clinics, less beside industry."
 forest = "Forest"

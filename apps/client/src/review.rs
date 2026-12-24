@@ -10,7 +10,7 @@ use crate::{
     portraits::Picture,
     roads::Plot,
     scene::{self, Scene, Shown, ViewParams},
-    zones,
+    terrain, zones,
 };
 use game_core::{
     NationId,
@@ -78,6 +78,7 @@ impl Review {
     pub fn new(snapshots: Vec<Snapshot>, params: ViewParams, selected: Option<Cell>) -> Self {
         assert!(!snapshots.is_empty(), "at least one held snapshot");
         let index = snapshots.len() - 1;
+        terrain::play_on(snapshots[index].relief());
         let land = LandCache::default();
         let scene = scene::join(snapshots[index].tick(), &land, &params, None);
         let mut review = Self {
@@ -267,6 +268,12 @@ impl Review {
 
     /// Live mode: the current snapshot moves forward in place.
     pub fn replace_current(&mut self, snapshot: Snapshot) {
+        // A new game may be on another map, or on this one with other goods in it.
+        let moved = terrain::play_on(snapshot.relief());
+        if moved || !snapshot.same_land(&self.snapshots[self.index]) {
+            self.land.forget_ground();
+            self.drawn = None;
+        }
         self.snapshots[self.index] = snapshot;
         self.rebuild();
     }

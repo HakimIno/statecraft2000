@@ -59,8 +59,9 @@ private section, so it yields no warnings.
 
 ## Start screen, speed and saves
 
-`cargo run --release -p client` opens the start screen for `new_city.toml`.
-The player chooses a nation, and AI governors take the other three. The clock
+`cargo run --release -p client` opens the start screen. The player
+[sets up a game](client.md#start-screen-and-saves): one to four nations, their own seat and AI governors in the
+others, on a [made map](worldgen.md) or the drawn one. The clock
 waits until the player has [founded a town](founding.md). Play runs
 at 1×, 2× or 4× and pauses on Space. Three save slots hold the played
 session's checkpoint and the player's nation. These are presentation and host

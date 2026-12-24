@@ -1,6 +1,7 @@
 # Resources and what the land holds
 
-[Decision](../adr/0054-what-the-land-holds.md). Goods come from one registry, and every place on the
+Decisions on [the survey](../adr/0054-what-the-land-holds.md) and on
+[riches and strengths](../adr/0055-maps-made-for-a-new-game.md). Goods come from one registry, and every place on the
 map holds its own share of nature. So far this can be seen and is not used yet: homes, firms and trade
 still run on the one pooled [construction material](business.md). Extraction, stores and
 trade by good come next.
@@ -32,7 +33,7 @@ A **deposit** is one body of one mineral, in one piece, with all that it holds, 
 is to reach. Steep, high ground far from the sea is hard to reach. Whole provinces lack a mineral, so
 countries differ.
 
-What the four countries have with seed 42, in percent of the map:
+What the four countries of the drawn map have with seed 42 and `natural` riches, in percent of the map:
 
 | Nation | Land, km² | Forest | Soil | Fresh water | Fish | Stone | Iron ore | Coal |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -44,12 +45,35 @@ What the four countries have with seed 42, in percent of the map:
 `cargo run --release -p simulation --example land_report -- [SEED] [FOLDER]` prints this table and every
 deposit for a seed, and draws each layer into the folder.
 
+## Riches and strengths
+
+A [new game](worldgen.md) says how much there is and what each country is good at. The scenario carries both.
+
+| `riches` | What it does |
+| --- | --- |
+| `natural` | Only the ground decides. For scenarios that say nothing |
+| `balanced` | Every country gets its number of deposits, so those of one strength have about the same |
+| `uneven` | Of each good a country has 35, 60, 150 or 175%, by chance |
+| `scarce` | 68% of what grows, half the deposits, and 70% in each |
+| `plenty` | 125% of what grows, 170% of the deposits, and 130% in each |
+
+| `strength` | Forest | Soil | Fresh water | Fish | Stone | Ore and coal | Land |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `mixed` | 100 | 100 | 100 | 100 | 100 | 100 | 100 |
+| `mines` | 85 | 55 | 90 | 85 | 190 | 190 | 95 |
+| `farms` | 80 | 135 | 130 | 100 | 40 | 25 | 110 |
+| `fishing` | 55 | 80 | 100 | 210 | 75 | 60 | 68 |
+| `woods` | 155 | 75 | 100 | 90 | 85 | 35 | 105 |
+
+The figures are percent of a mixed country. The land counts only on made maps. In an uneven world a strength weighs twice, and
+luck leaves alone the goods that it changes. The steps at a border are blended over some 600 m. A country alone gets half of the deposits of a whole map.
+
 ## Contract
 
 | | |
 | --- | --- |
-| Owner | Nobody writes it. It follows from the relief, the borders, the seed of the session and the registry. |
-| Reads | `FOUR_SEAS`, the scenario's owners of land, the seed. |
+| Owner | Nobody writes it. It follows from the relief, the borders, the riches, the strengths, the seed of the session and the registry. |
+| Reads | The session's map, its owners of land, riches and strengths, the seed. |
 | Writes, commands, events | None. |
 | Cadence | Once in a session, when a view first asks with `Snapshot::nature()`. All views of the session share it. |
 | Invariants | The same seed finds the same on every machine, because only whole numbers decide. No forest or soil under water, no fish on dry land, no mineral on flat ground or in water. Deposits do not overlap. |

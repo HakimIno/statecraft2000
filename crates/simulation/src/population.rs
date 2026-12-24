@@ -1,6 +1,6 @@
 //! Cohorts, employment and housing demand. Monthly demography and migration
 //! run only when the scenario has a `[population]` table.
-use crate::{Nation, Simulation};
+use crate::{MAX_NATIONS, Nation, Simulation};
 use game_core::Tick;
 use serde::{Deserialize, Serialize};
 use std::{num::NonZeroU64, sync::Arc};
@@ -90,7 +90,7 @@ pub(crate) struct PopulationRules {
     immigration_ppm: u64,
     migrant_household: Composition,
     #[serde(skip)]
-    openings: [Opening; 4],
+    openings: [Opening; MAX_NATIONS],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
@@ -147,12 +147,12 @@ pub struct Demography {
     /// Residents who moved in from each nation slot in each of the last 12
     /// months, oldest first.
     #[serde(default)]
-    pub moved_in: [[u32; 4]; MONTHS_PER_YEAR as usize],
+    pub moved_in: [[u32; MAX_NATIONS]; MONTHS_PER_YEAR as usize],
 }
 
 impl Demography {
     /// Residents who moved in from each nation, in nation order.
-    pub fn moved_in_last_year(&self) -> [u32; 4] {
+    pub fn moved_in_last_year(&self) -> [u32; MAX_NATIONS] {
         std::array::from_fn(|from| self.moved_in.iter().map(|month| month[from]).sum())
     }
 }
@@ -165,7 +165,7 @@ fn take(carry: &mut u64, base: u32, ppm: u64) -> u32 {
 }
 
 impl PopulationRules {
-    pub fn validate(&mut self, nations: &mut [Nation; 4]) -> Result<(), String> {
+    pub fn validate(&mut self, nations: &mut [Nation]) -> Result<(), String> {
         let rates = [
             self.birth_ppm,
             self.child_death_ppm,
@@ -301,7 +301,7 @@ impl PopulationRules {
     /// Households already removed from `origin` join `dest`.
     pub(crate) fn settle(
         &self,
-        nations: &mut [Nation; 4],
+        nations: &mut [Nation],
         origin: usize,
         dest: usize,
         households: u32,
@@ -347,11 +347,11 @@ impl Simulation {
             .as_ref()
             .map_or(0, |w| w.clinic.death_reduction_ppm);
         let nations = Arc::make_mut(&mut self.nations);
-        let mut leaving = [0_u32; 4];
+        let mut leaving = [0_u32; MAX_NATIONS];
         for (i, n) in nations.iter_mut().enumerate() {
             let mut d = n.demography.expect("enabled with the rules");
             d.moved_in.rotate_left(1);
-            d.moved_in[MONTHS_PER_YEAR as usize - 1] = [0; 4];
+            d.moved_in[MONTHS_PER_YEAR as usize - 1] = [0; MAX_NATIONS];
             let survival = PPM - n.coverage_ppm() * reduction / PPM;
             rules.age(n, &mut d, survival);
             rules.derive(i, n);
@@ -367,10 +367,10 @@ impl Simulation {
             n.demography = Some(d);
         }
         // Leavers prefer the nation with the most vacant jobs, then the lowest ID.
-        for origin in 0..4 {
+        for origin in 0..nations.len() {
             let mut remaining = leaving[origin];
             while remaining > 0 {
-                let best = (0..4)
+                let best = (0..nations.len())
                     .filter(|&j| j != origin && rules.room(&nations[j]) > 0)
                     .max_by_key(|&j| (nations[j].vacant_jobs(), std::cmp::Reverse(j)));
                 let Some(dest) = best else { break };

@@ -1,38 +1,168 @@
-//! The ground and its water in metres, from the map that the simulation plays
-//! on. Both picking and drawing use the same southwest-to-northeast diagonal
+//! The ground and its water in metres, from the map that the session plays on. Both picking and drawing use the same southwest-to-northeast diagonal
 //! in each cell.
 use crate::camera::Vec3;
 use game_core::grid::{CELL_METRES, CELLS_PER_SIDE, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell};
-use std::{collections::VecDeque, sync::LazyLock};
+use simulation::Relief;
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    sync::{
+        Arc, LazyLock, Mutex, OnceLock, RwLock,
+        atomic::{AtomicU32, Ordering},
+    },
+};
 
 const SIDE: usize = CELLS_PER_SIDE as usize + 1;
 const CELL: f32 = CELL_METRES as f32;
 
-/// At each corner of a cell the ground, and the level at which water stands or
-/// would stand. The ground is the bottom where it is lower than the water.
-pub static GRID: LazyLock<Vec<[f32; 2]>> = LazyLock::new(|| {
-    let map = &*simulation::FOUR_SEAS;
-    let both = map.heights().iter().zip(map.water());
-    both.map(|(&h, &w)| [h, w].map(|v| f32::from(v) * 0.1))
-        .collect()
-});
+/// Real ground as the picture needs it.
+struct Terrain {
+    relief: Arc<Relief>,
+    /// At each corner of a cell the ground, and the level at which water stands or
+    /// would stand. The ground is the bottom where it is lower than the water.
+    grid: Vec<[f32; 2]>,
+    ways: OnceLock<Vec<[f32; 2]>>,
+    ranges: OnceLock<Vec<Range>>,
+}
+
+impl Terrain {
+    fn of(relief: &Arc<Relief>) -> Arc<Self> {
+        let both = relief.heights().iter().zip(relief.water());
+        Arc::new(Self {
+            relief: relief.clone(),
+            grid: both
+                .map(|(&h, &w)| [h, w].map(|v| f32::from(v) * 0.1))
+                .collect(),
+            ways: OnceLock::new(),
+            ranges: OnceLock::new(),
+        })
+    }
+
+    fn ways(&self) -> &[[f32; 2]] {
+        self.ways.get_or_init(|| ways(&self.grid))
+    }
+
+    fn ranges(&self) -> &[Range] {
+        self.ranges.get_or_init(|| ranges(&self.grid))
+    }
+}
+
+/// The map in play. All threads read it, thousands of times for a chunk, so each
+/// keeps it at hand and looks again when the turn has changed.
+static NOW: LazyLock<RwLock<Arc<Terrain>>> =
+    LazyLock::new(|| RwLock::new(Terrain::of(&simulation::FOUR_SEAS)));
+static TURN: AtomicU32 = AtomicU32::new(1);
+/// A map that a new game may play on, worked out ahead.
+static NEXT: Mutex<Option<Arc<Terrain>>> = Mutex::new(None);
+
+thread_local! {
+    static OWN: RefCell<(u32, Option<Arc<Terrain>>)> = const { RefCell::new((0, None)) };
+}
+
+fn on<R>(read: impl FnOnce(&Terrain) -> R) -> R {
+    OWN.with(|own| {
+        let turn = TURN.load(Ordering::Acquire);
+        if own.borrow().0 != turn {
+            let now = NOW.read().expect("no panic while it changes").clone();
+            *own.borrow_mut() = (turn, Some(now));
+        }
+        read(own.borrow().1.as_ref().expect("read above"))
+    })
+}
+
+/// Changes with the map in play, and only then.
+pub fn turn() -> u32 {
+    TURN.load(Ordering::Acquire)
+}
+
+/// Work out what the picture needs of a map before it comes into play.
+pub fn prepare(relief: &Arc<Relief>) {
+    let next = Terrain::of(relief);
+    next.ways();
+    next.ranges();
+    *NEXT.lock().expect("no panic while it changes") = Some(next);
+}
+
+/// Draw another map from now on. Whatever was built on the old one must go.
+/// Returns whether it is another.
+pub fn play_on(relief: &Arc<Relief>) -> bool {
+    if on(|now| Arc::ptr_eq(&now.relief, relief)) {
+        return false;
+    }
+    let ready = NEXT.lock().expect("no panic while it changes").take();
+    let next = ready
+        .filter(|t| Arc::ptr_eq(&t.relief, relief))
+        .unwrap_or_else(|| Terrain::of(relief));
+    *NOW.write().expect("no panic while it changes") = next;
+    TURN.fetch_add(1, Ordering::Release);
+    true
+}
+
+/// The middle of the nearest cell with dry and level ground around it, or the place
+/// itself on a map without any.
+pub fn level_near(place: [f32; 2]) -> [f32; 2] {
+    /// Cells on each side that count, how much they may rise in metres, and how far
+    /// from the edge of the map it stays.
+    const AROUND: usize = 2;
+    const RISE: f32 = 1.0;
+    const EDGE: usize = 48;
+    on(|t| {
+        let [cx, cz] = place.map(|v| (v / CELL) as usize);
+        let level = |x: usize, z: usize| {
+            let mut span = [f32::MAX, f32::MIN];
+            for k in z - AROUND..=z + 1 + AROUND {
+                for &[ground, water] in &t.grid[k * SIDE + x - AROUND..=k * SIDE + x + 1 + AROUND] {
+                    if ground < water + 0.5 {
+                        return false;
+                    }
+                    span = [span[0].min(ground), span[1].max(ground)];
+                }
+            }
+            span[1] - span[0] < RISE
+        };
+        let range = EDGE..SIDE - 1 - EDGE;
+        let found = (0..SIDE).find_map(|far| {
+            let lines = [cz.saturating_sub(far), cz + far];
+            let rows = cz.saturating_sub(far)..=cz + far;
+            rows.filter(|z| range.contains(z)).find_map(|z| {
+                let whole = lines.contains(&z);
+                let step = if whole { 1 } else { (2 * far).max(1) };
+                (cx.saturating_sub(far)..=cx + far)
+                    .step_by(step)
+                    .filter(|x| range.contains(x))
+                    .find(|&x| level(x, z))
+                    .map(|x| [x, z])
+            })
+        });
+        found.map_or(place, |at| at.map(|v| (v as f32 + 0.5) * CELL))
+    })
+}
+
+/// Ground, water and the way that the water moves at each corner of a cell.
+pub fn waters() -> Vec<[f32; 4]> {
+    on(|t| {
+        let both = t.grid.iter().zip(t.ways());
+        both.map(|(&[ground, water], &[x, z])| [ground, water, x, z])
+            .collect()
+    })
+}
 
 /// Which way the water moves at each corner of a cell. By the open sea it is the
 /// direction toward a shore nearby, no longer than one. In a river it is the
 /// current in metres a second: over three, and more where it falls. Lakes hardly
 /// move. The client works this out for its picture alone.
-pub static WAYS: LazyLock<Vec<[f32; 2]>> = LazyLock::new(|| {
-    let wet = |i: usize| GRID[i][1] > GRID[i][0];
+fn ways(grid: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let wet = |i: usize| grid[i][1] > grid[i][0];
     // Low ground that the sea could wash, and the way up the beach there. From a
     // river mouth, the way out ends at the other bank.
     let shoreward = |i: usize| -> Option<[f32; 2]> {
         let (x, z) = (i % SIDE, i / SIDE);
         let inside = (2..SIDE - 2).contains(&x) && (2..SIDE - 2).contains(&z);
-        if !inside || GRID[i][1] >= 0.1 || !(-14.0..6.0).contains(&GRID[i][0]) {
+        if !inside || grid[i][1] >= 0.1 || !(-14.0..6.0).contains(&grid[i][0]) {
             return None;
         }
-        let dx = GRID[i + 2][0] - GRID[i - 2][0];
-        let dz = GRID[i + 2 * SIDE][0] - GRID[i - 2 * SIDE][0];
+        let dx = grid[i + 2][0] - grid[i - 2][0];
+        let dz = grid[i + 2 * SIDE][0] - grid[i - 2 * SIDE][0];
         let long = dx.hypot(dz).max(0.4);
         let way = [dx / long, dz / long];
         let mut afloat = wet(i);
@@ -43,7 +173,7 @@ pub static WAYS: LazyLock<Vec<[f32; 2]>> = LazyLock::new(|| {
                 return Some(way);
             }
             let k = b * SIDE + a;
-            if GRID[k][0] < -5.0 {
+            if grid[k][0] < -5.0 {
                 return Some(way);
             }
             if afloat && !wet(k) {
@@ -53,8 +183,8 @@ pub static WAYS: LazyLock<Vec<[f32; 2]>> = LazyLock::new(|| {
         }
         None
     };
-    let shores: Vec<_> = (0..GRID.len()).map(shoreward).collect();
-    let at_sea = |i: usize| GRID[i][1] < 0.1 && (shores[i].is_some() || GRID[i][0] < -5.0);
+    let shores: Vec<_> = (0..grid.len()).map(shoreward).collect();
+    let at_sea = |i: usize| grid[i][1] < 0.1 && (shores[i].is_some() || grid[i][0] < -5.0);
     let beside = |i: usize| {
         let (x, z) = ((i % SIDE) as i32, (i / SIDE) as i32);
         (-1..=1)
@@ -64,9 +194,9 @@ pub static WAYS: LazyLock<Vec<[f32; 2]>> = LazyLock::new(|| {
             .filter(move |&k| k != i)
     };
     // From the sea up every river. Each point learns which one it drains to.
-    let mut down: Vec<u32> = vec![u32::MAX; GRID.len()];
+    let mut down: Vec<u32> = vec![u32::MAX; grid.len()];
     let mut next: VecDeque<usize> = VecDeque::new();
-    for i in (0..GRID.len()).filter(|&i| wet(i) && at_sea(i)) {
+    for i in (0..grid.len()).filter(|&i| wet(i) && at_sea(i)) {
         down[i] = i as u32;
         if beside(i).any(|k| wet(k) && !at_sea(k)) {
             next.push_back(i);
@@ -88,7 +218,7 @@ pub static WAYS: LazyLock<Vec<[f32; 2]>> = LazyLock::new(|| {
         let x = (k % SIDE) as f32 - (i % SIDE) as f32;
         [x, (k / SIDE) as f32 - (i / SIDE) as f32]
     };
-    let mut far = vec![0.0_f32; GRID.len()];
+    let mut far = vec![0.0_f32; grid.len()];
     for &i in &upstream {
         let [x, z] = apart(i, down[i] as usize);
         far[i] = far[down[i] as usize] + x.hypot(z);
@@ -116,13 +246,13 @@ pub static WAYS: LazyLock<Vec<[f32; 2]>> = LazyLock::new(|| {
         let whole = xx * zz - xz * xz;
         [(a * zz - b * xz) / whole, (b * xx - a * xz) / whole]
     };
-    let mut ways = vec![[0.0_f32; 2]; GRID.len()];
+    let mut ways = vec![[0.0_f32; 2]; grid.len()];
     for &i in &upstream {
         // The fall over the next few points.
         let end = (0..5).fold(i, |k, _| down[k] as usize);
         let ahead = apart(i, end);
         let long = ahead[0].hypot(ahead[1]).max(1.0);
-        let fall = (GRID[i][1] - GRID[end][1]).max(0.0) / (long * CELL);
+        let fall = (grid[i][1] - grid[end][1]).max(0.0) / (long * CELL);
         // Wide water is slow. Its middle lies far from any bank.
         let (x, z) = (i % SIDE, i / SIDE);
         let open = [(5, 0), (-5, 0), (0, 5), (0, -5)].iter().all(|&(dx, dz)| {
@@ -146,7 +276,7 @@ pub static WAYS: LazyLock<Vec<[f32; 2]>> = LazyLock::new(|| {
     // Points between two branches settle on what lies around them.
     for _ in 0..2 {
         let before = ways.clone();
-        let mut seen = vec![false; GRID.len()];
+        let mut seen = vec![false; grid.len()];
         for &i in &upstream {
             for k in beside(i).filter(|&k| !(wet(k) && at_sea(k))) {
                 if std::mem::replace(&mut seen[k], true) {
@@ -165,7 +295,7 @@ pub static WAYS: LazyLock<Vec<[f32; 2]>> = LazyLock::new(|| {
         }
     }
     ways
-});
+}
 
 fn axis(v: f32) -> (usize, f32) {
     let t = (v / CELL).clamp(0.0, CELLS_PER_SIDE as f32);
@@ -175,7 +305,7 @@ fn axis(v: f32) -> (usize, f32) {
 
 fn corners(x: usize, z: usize) -> [[f32; 2]; 4] {
     let i = z * SIDE + x;
-    [GRID[i], GRID[i + 1], GRID[i + SIDE], GRID[i + SIDE + 1]]
+    on(|t| [i, i + 1, i + SIDE, i + SIDE + 1].map(|k| t.grid[k]))
 }
 
 /// The ground and the water at a point.
@@ -221,7 +351,7 @@ struct Range {
     wet: bool,
 }
 
-static CHUNK_RANGES: LazyLock<Vec<Range>> = LazyLock::new(|| {
+fn ranges(grid: &[[f32; 2]]) -> Vec<Range> {
     let (per_side, side) = (CHUNKS_PER_SIDE as usize, CHUNK_SIDE as usize);
     (0..per_side * per_side)
         .map(|chunk| {
@@ -232,7 +362,7 @@ static CHUNK_RANGES: LazyLock<Vec<Range>> = LazyLock::new(|| {
                 wet: false,
             };
             for z in cz..=cz + side {
-                for &[ground, water] in &GRID[z * SIDE + cx..=z * SIDE + cx + side] {
+                for &[ground, water] in &grid[z * SIDE + cx..=z * SIDE + cx + side] {
                     let top = ground.max(water);
                     range.low = range.low.min(top);
                     range.high = range.high.max(top);
@@ -242,16 +372,15 @@ static CHUNK_RANGES: LazyLock<Vec<Range>> = LazyLock::new(|| {
             range
         })
         .collect()
-});
+}
 
 pub fn chunk_range(chunk: usize) -> (f32, f32) {
-    let Range { low, high, .. } = CHUNK_RANGES[chunk];
-    (low, high)
+    on(|t| (t.ranges()[chunk].low, t.ranges()[chunk].high))
 }
 
 /// Whether any water stands in a chunk.
 pub fn wet(chunk: usize) -> bool {
-    CHUNK_RANGES[chunk].wet
+    on(|t| t.ranges()[chunk].wet)
 }
 
 pub fn point(x: f32, z: f32) -> Vec3 {
@@ -262,14 +391,17 @@ pub fn point(x: f32, z: f32) -> Vec3 {
 mod tests {
     use super::*;
 
+    /// The map that the game ships with.
+    static MAP: LazyLock<Arc<Terrain>> = LazyLock::new(|| Terrain::of(&simulation::FOUR_SEAS));
+
     #[test]
     fn ground_and_water_are_continuous_and_agree_with_the_rules() {
         use simulation::{FOUR_SEAS, Ground};
-        for (i, [ground, water]) in GRID.iter().enumerate() {
+        for (i, [ground, water]) in MAP.grid.iter().enumerate() {
             let top = ground.max(*water);
             assert!((0.0..700.0).contains(&top), "{i} {top}");
             for k in [(i % SIDE != 0).then(|| i - 1), i.checked_sub(SIDE)] {
-                let Some([g, w]) = k.map(|k| GRID[k]) else {
+                let Some([g, w]) = k.map(|k| MAP.grid[k]) else {
                     continue;
                 };
                 assert!((g.max(w) - top).abs() < CELL * 0.61, "{i}");
@@ -296,18 +428,18 @@ mod tests {
         assert_eq!(height(16_000.0, 16_000.0), 0.0);
         assert_eq!(height(-50.0, 8000.0), 0.0);
         assert!(freeboard(13_000.0, 15_000.0) < -20.0);
-        assert!(wet(624) && !CHUNK_RANGES.iter().all(|r| r.wet));
+        assert!(wet(624) && !MAP.ranges().iter().all(|r| r.wet));
     }
 
     #[test]
     fn rivers_run_down_to_the_sea_and_surf_runs_up_the_beach() {
-        let level = |i: usize| GRID[i][1];
-        let wet = |i: usize| GRID[i][1] > GRID[i][0];
+        let level = |i: usize| MAP.grid[i][1];
+        let wet = |i: usize| MAP.grid[i][1] > MAP.grid[i][0];
         let near = |x: f32, z: f32| z.round() as usize * SIDE + x.round() as usize;
         let (mut rivers, mut wrong) = (0, 0);
         let (mut banks, mut across) = (0.0_f32, 0.0_f32);
-        for i in (0..GRID.len()).filter(|&i| wet(i) && level(i) > 0.35) {
-            let way = WAYS[i];
+        for i in (0..MAP.grid.len()).filter(|&i| wet(i) && level(i) > 0.35) {
+            let way = MAP.ways()[i];
             let speed = way[0].hypot(way[1]);
             assert!(speed < 8.5, "{i} {speed}");
             // Lakes without a river to the sea lie still.
@@ -351,13 +483,14 @@ mod tests {
         );
         // By the open sea the way points up the beach.
         let (mut shores, mut wrong) = (0, 0);
-        for i in (0..GRID.len()).filter(|&i| wet(i) && level(i) == 0.0 && GRID[i][0] > -4.0) {
-            let [dx, dz] = WAYS[i];
+        for i in (0..MAP.grid.len()).filter(|&i| wet(i) && level(i) == 0.0 && MAP.grid[i][0] > -4.0)
+        {
+            let [dx, dz] = MAP.ways()[i];
             if (0.6..=1.001).contains(&dx.hypot(dz)) {
                 let (x, z) = ((i % SIDE) as f32, (i / SIDE) as f32);
                 shores += 1;
-                let up = GRID[near(x + 2.0 * dx, z + 2.0 * dz)][0];
-                wrong += usize::from(up < GRID[i][0]);
+                let up = MAP.grid[near(x + 2.0 * dx, z + 2.0 * dz)][0];
+                wrong += usize::from(up < MAP.grid[i][0]);
             }
         }
         // But for spits, where the beach falls off again.
@@ -378,6 +511,6 @@ mod tests {
             assert!(low <= h && h <= high, "{chunk}: {low} {h} {high}");
             assert!(x < side * 25.0);
         }
-        assert!(CHUNK_RANGES.iter().any(|r| r.high - r.low > 100.0));
+        assert!(MAP.ranges().iter().any(|r| r.high - r.low > 100.0));
     }
 }

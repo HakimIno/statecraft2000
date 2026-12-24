@@ -45,7 +45,7 @@ impl Snapshot {
                 let governs = actor.is_some_and(|a| n.governor == Some(a.0));
                 nation_view(
                     n,
-                    scores.map(|s| s[i]),
+                    scores.as_ref().map(|s| s[i]),
                     self.demand(n.id),
                     self.migration_view(n),
                     governs.then(|| Private {

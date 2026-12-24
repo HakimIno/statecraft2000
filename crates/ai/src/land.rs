@@ -2,7 +2,7 @@
 //! open lots on its streets, and the next side street once those run out.
 use crate::{NationStatic, Patch, Static};
 use game_core::{
-    curve::{Curve, Line, Point},
+    curve::{Curve, Line, Point, Way},
     grid::{Cell, CellUse},
     lots::Lots,
     net::{REACH, Segment, cell_of, cells_near, middle},
@@ -176,7 +176,8 @@ impl<'a> Land<'a> {
     }
 
     /// The street nearest the centre of a drawn town that opens enough free lots
-    /// and pulls nothing down. Blocks have streets around them already.
+    /// and pulls nothing down. Blocks have streets around them already. A town that
+    /// is walled in by its own houses takes a dead end further.
     pub fn side_street(&self) -> Option<Course> {
         if !self.home.blocks.is_empty() {
             return None;
@@ -193,12 +194,33 @@ impl<'a> Land<'a> {
                     .collect::<Vec<_>>()
             })
             .collect();
-        offers.sort_by_key(|&(d, c)| (d, c.a, c.c));
         // Streets that are tried one after the other lie by the same squares.
         let mut land = self.land.clone();
-        let open = offers.iter().filter(|(_, c)| self.is_open(c));
-        let mut courses = open.filter_map(|(_, c)| Course::of(&[*c], [0, 0]));
-        courses.find(|c| self.fits(&mut land, c))
+        let mut best = |offers: &mut Vec<(i64, Curve)>| {
+            offers.sort_by_key(|&(d, c)| (d, c.a, c.c));
+            let open = offers.iter().filter(|(_, c)| self.is_open(c));
+            let mut courses = open.filter_map(|(_, c)| Course::of(&[*c], [0, 0]));
+            courses.find(|c| self.fits(&mut land, c))
+        };
+        best(&mut offers).or_else(|| best(&mut self.dead_ends()))
+    }
+
+    /// Streets that go on from where one ends.
+    fn dead_ends(&self) -> Vec<(i64, Curve)> {
+        let net = self.land.net();
+        let roads = net.iter().filter(|&(id, r)| self.leads(id, r));
+        roads
+            .flat_map(|(id, r)| {
+                let line = net.line(id).expect("listed");
+                [0, line.length()].map(|along| {
+                    let share = line.share(along);
+                    let (from, (x, z)) = (r.curve.at(share), r.curve.way(share));
+                    let on = if along == 0 { (-x, -z) } else { (x, z) };
+                    (net.at_node(from).len() == 1).then(|| self.street(from, on, (-z, x)))?
+                })
+            })
+            .flatten()
+            .collect()
     }
 
     /// Side streets may leave this road.
@@ -209,19 +231,23 @@ impl<'a> Land<'a> {
             && !self.land.is_cut_off(id)
     }
 
-    /// A street that leaves a place on a road to one side, and its squared
-    /// distance from the centre.
+    /// A street that leaves a place on a road to one side.
     fn offer(&self, road: &Segment, share: i64, left: bool) -> Option<(i64, Curve)> {
-        let from = road.curve.at(share);
         let (x, z) = road.curve.way(share);
         let out = if left { (z, -x) } else { (-z, x) };
+        self.street(road.curve.at(share), out, (x, z))
+    }
+
+    /// A street that leaves a place in some direction and bends a little across it,
+    /// and its squared distance from the centre.
+    fn street(&self, from: Point, out: Way, across: Way) -> Option<(i64, Curve)> {
         let cell = cell_of(from)?;
         // A fixed mix of lengths and bends, so that new quarters form no grid.
         let mix = key(cell).0.wrapping_mul(0x9e37_79b1) ^ key(cell).1.wrapping_mul(0x85eb_ca77);
         let long = (SHORTEST + i64::from((mix >> 13) % 5)) * CELL;
         let bend = i64::from((mix >> 17) % 5) - 2;
         let half = from.along(out, long / 2);
-        let to = from.along(out, long).along((x, z), bend * 600);
+        let to = from.along(out, long).along(across, bend * 600);
         let (cx, cz) = self.centre;
         let centre = Point::new(cx as i32 * CELL as i32, cz as i32 * CELL as i32);
         let curve = Curve {

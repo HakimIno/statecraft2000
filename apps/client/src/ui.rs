@@ -10,6 +10,7 @@ mod layerbar;
 mod pages;
 mod roadbar;
 mod screens;
+mod setup;
 mod sheet;
 mod text;
 mod theme;
@@ -33,7 +34,7 @@ use crate::{
     host::{PlayerRequest, Status},
     inspect::Lot,
     lang::Lang,
-    menu::NationCard,
+    newgame::{Change, Facts, NewGame},
     portraits::Picture,
     saves::Slot,
     sky::{Report, Wish},
@@ -74,8 +75,15 @@ pub enum Action {
     OpenMenu,
     /// Save slots are numbered from 1.
     Save(usize),
-    /// Start screen: highlight a nation and open on its town.
-    Choose(NationId),
+    /// Open the page on which a new game is set up.
+    Plan,
+    /// Leave it for the start screen.
+    Leave,
+    /// Another wish for the new game.
+    Change(Change),
+    /// Any other map of the same kind.
+    AnotherMap,
+    /// Start the game that was set up, as soon as its map is there.
     NewGame,
     Load(usize),
     /// Leave the played term for the start screen.
@@ -204,11 +212,25 @@ pub struct Site {
 
 /// What the start screen shows.
 pub struct MenuInput<'a> {
-    pub cards: &'a [NationCard],
+    /// The page of a new game, while it is open.
+    pub setup: Option<SetupInput<'a>>,
     pub chosen: NationId,
     pub slots: &'a [Slot],
     /// The last refused load.
     pub message: Option<String>,
+}
+
+/// What the page of a new game shows.
+pub struct SetupInput<'a> {
+    pub game: &'a NewGame,
+    /// Hundredths of its map that are done, while it is made.
+    pub progress: Option<u32>,
+    /// The game starts as soon as the map is there.
+    pub eager: bool,
+    /// The last map that was made.
+    pub facts: Option<&'a [Facts]>,
+    /// There is no such map.
+    pub failed: bool,
 }
 
 /// A nation's name and score over its town at national scale.

@@ -23,10 +23,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let start = Instant::now();
     let nature = view.nature();
     println!("seed {}, surveyed in {:?}", view.seed(), start.elapsed());
-    println!("{:>12} {:>7} {:>7} {:>7} {:>7}", "% of the map", 1, 2, 3, 4);
+    let row = |name: &str, own: Vec<String>| {
+        let own: Vec<String> = own.iter().map(|v| format!("{v:>7}")).collect();
+        println!("{name:>12} {}", own.join(" "));
+    };
+    let nations = view.nations().iter().map(|n| n.get().to_string());
+    row("% of the map", nations.collect());
     for wealth in nature.wealth() {
-        let [a, b, c, d] = nature.shares(wealth).map(|ppm| f64::from(ppm) / 10_000.0);
-        println!("{:>12} {a:7.1} {b:7.1} {c:7.1} {d:7.1}", name(wealth));
+        let shares = nature.shares(wealth);
+        let part = |ppm: &u32| format!("{:.1}", f64::from(*ppm) / 10_000.0);
+        row(&name(wealth), shares.iter().map(part).collect());
     }
     println!(
         "\n{:>10} {:>10} nation {:>9} quality access cells",

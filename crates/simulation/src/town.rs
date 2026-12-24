@@ -82,7 +82,7 @@ pub struct Opening {
 }
 
 /// One nation's opening structures in placement order, indexed by chunk.
-#[derive(Default, Debug, Eq, PartialEq)]
+#[derive(Clone, Default, Debug, Eq, PartialEq)]
 pub struct Town {
     structures: Vec<Opening>,
     chunks: BTreeMap<usize, BTreeMap<usize, usize>>,
@@ -204,12 +204,12 @@ impl TownRules {
     /// structures.
     pub fn build(
         rules: Option<&mut Self>,
-        nations: &[Nation; 4],
+        nations: &[Nation],
         map: &WorldMap,
         zoned: impl Fn(NationId, Cell) -> bool,
-    ) -> Result<([Town; 4], LandUse), String> {
+    ) -> Result<(Vec<Town>, LandUse), String> {
         let Some(rules) = rules else {
-            return Ok(Default::default());
+            return Ok((vec![Town::default(); nations.len()], LandUse::default()));
         };
         if !rules.plans.is_empty() {
             return rules.draw(nations, map, zoned);
@@ -221,7 +221,7 @@ impl TownRules {
         if rules.districts.len() != nations.len() {
             return Err("town: expected exactly one district per nation".into());
         }
-        let mut towns: [Town; 4] = Default::default();
+        let mut towns = vec![Town::default(); nations.len()];
         for (i, (d, n)) in rules.districts.iter().zip(nations).enumerate() {
             if d.nation_id != n.id.get() {
                 return Err("town: expected exactly one district per nation".into());
@@ -306,10 +306,10 @@ impl TownRules {
     /// left for developers.
     fn draw(
         &mut self,
-        nations: &[Nation; 4],
+        nations: &[Nation],
         map: &WorldMap,
         zoned: impl Fn(NationId, Cell) -> bool,
-    ) -> Result<([Town; 4], LandUse), String> {
+    ) -> Result<(Vec<Town>, LandUse), String> {
         if !self.districts.is_empty()
             || self.home_slots + self.workplace_jobs + self.block_cells > 0
         {
@@ -332,7 +332,7 @@ impl TownRules {
         }
         let mut land = LandUse::default();
         land.open(map, net, |_| false);
-        let mut towns: [Town; 4] = Default::default();
+        let mut towns = vec![Town::default(); nations.len()];
         for (i, ((plan, n), town)) in self.plans.iter().zip(nations).zip(&mut towns).enumerate() {
             let fail = |reason: String| format!("town.plans[{i}]: {reason}");
             town.streets = (land.paved())

@@ -1,7 +1,8 @@
 //! Versioned save contract. A checkpoint is never installed as unchecked runtime state.
 use crate::{
     Budget, Building, Clinic, Demography, DeveloperDecision, Nation, PermitFee, Project,
-    PublicProject, Simulation, TICKS_PER_SECOND, Workplace, WorkplaceProject, commands::Record,
+    PublicProject, Relief, Simulation, TICKS_PER_SECOND, Workplace, WorkplaceProject,
+    commands::Record,
 };
 use game_core::{
     NationId, Tick,
@@ -10,6 +11,7 @@ use game_core::{
     view::{LandRow, RoadView, ZoneRow},
 };
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// 2: nations hold lists of housing and workplace projects.
 /// 3: milestones, migration between nations and hospitals.
@@ -21,7 +23,8 @@ use serde::{Deserialize, Serialize};
 /// 8: zones painted on squares of eight metres, lots of many sizes, and zones
 ///    for mixed use and for green areas.
 /// 9: towns that begin at a harbour.
-const RULESET: u32 = 9;
+/// 10: one to four nations, and maps that are made for a session.
+const RULESET: u32 = 10;
 /// Bound work induced by a file's tick counter in the replay-validated v1 format.
 pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 
@@ -35,10 +38,13 @@ pub struct Checkpoint {
     scenario: String,
     seed: u64,
     tick: Tick,
-    nations: [SavedNation; 4],
-    decisions: [Option<DeveloperDecision>; 4],
+    /// The map of a session that was made for it. Absent for a map by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    map: Option<String>,
+    nations: Vec<SavedNation>,
+    decisions: Vec<Option<DeveloperDecision>>,
     /// Absent unless the scenario has business developers.
-    #[serde(default, skip_serializing_if = "no_decisions")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     business_decisions: crate::BusinessDecisions,
     history: Vec<Record>,
     /// Rows whose roads differ from the opening plan. Absent when none do.
@@ -141,11 +147,12 @@ impl From<&Nation> for SavedNation {
     }
 }
 
-fn no_decisions(d: &crate::BusinessDecisions) -> bool {
-    d.iter().flatten().all(Option::is_none)
-}
-
 impl Checkpoint {
+    /// The document that the session was opened with.
+    pub fn scenario(&self) -> &str {
+        &self.scenario
+    }
+
     pub fn tick(&self) -> Tick {
         self.tick
     }
@@ -165,9 +172,19 @@ impl Simulation {
             scenario: self.scenario_source.to_string(),
             seed: self.seed,
             tick: self.tick,
-            nations: self.nations.each_ref().map(SavedNation::from),
-            decisions: self.decisions,
-            business_decisions: self.business_decisions,
+            map: (self.scenario.own_map).then(|| self.scenario.relief.pack()),
+            nations: self.nations.iter().map(SavedNation::from).collect(),
+            decisions: self.decisions.clone(),
+            business_decisions: if self
+                .business_decisions
+                .iter()
+                .flatten()
+                .all(Option::is_none)
+            {
+                Vec::new()
+            } else {
+                self.business_decisions.clone()
+            },
             history: self.commands.history(),
             land: self.land_use.rows(&opening),
             zones: self.land_use.zone_rows(&opening),
@@ -189,7 +206,8 @@ impl Simulation {
         if saved.scenario != scenario {
             return Err("scenario mismatch: use the original scenario file".into());
         }
-        let mut candidate = Self::from_toml(scenario, Some(saved.seed))?;
+        let map = saved.map.as_deref().map(Relief::unpack).transpose()?;
+        let mut candidate = Self::on(scenario, map.map(Arc::new), Some(saved.seed))?;
         let mut inputs: Vec<_> = saved
             .history
             .iter()

@@ -143,7 +143,8 @@ residential except where road runs.
 the sizes of lots as `[wide, deep]` in squares of 8 m, `wide` along the road. A size listed twice comes twice as often.
 A zone without a list has lots of `[2, 2]`.
 
-- Supply four unique positive 32-bit nation IDs. Input order is immaterial.
+- Supply one to four nations with unique positive 32-bit IDs. Input order is immaterial.
+  `strength` is optional: `mixed`, the default, `mines`, `farms`, `fishing` or `woods`.
   Residents, households, eligible workers, jobs, housing slots and stock units
   are unsigned 32-bit counts. Households and workers cannot exceed residents.
   Only an empty population can have zero households.
@@ -151,9 +152,11 @@ A zone without a list has lots of `[2, 2]`.
   supplier's stock must refer to it. Treasury, developer, supplier and aggregate
   household balances are endowments in minor units. The opening cash total
   and each stock valuation must fit unsigned 64-bit arithmetic.
-- `map` names a baked map, of which `four_seas` is the only one. It gives every cell
-  its owner and ground. Without it, `[[regions]]` must cover the world. Giving both,
-  or an unknown name, is an error.
+- `map` gives every cell its owner and ground. `four_seas` is the map in the program. `own` stands for one that
+  the host supplies with the scenario, as a [made map](../systems/worldgen.md) or from a save; one without the other is an
+  error. Without `map`, `[[regions]]` must cover the world. Giving both, or an unknown name, is an error.
+- `riches` is optional: `natural`, the default, `balanced`, `uneven`, `scarce` or `plenty`. With `strength` it
+  decides [what the land holds](../systems/resources.md#riches-and-strengths).
 - Each region assigns an owner and buildability to a rectangle of cells.
   Coordinates are [x, z] with inclusive min and exclusive end.
   See [world invariants](../systems/world.md).

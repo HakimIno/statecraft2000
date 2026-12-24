@@ -51,7 +51,8 @@ road, the first reason against it and the share of buildable land within 640 m. 
 points at a shore.
 
 `Snapshot::promising_site(nation)` compares squares of 8 by 8 cells near water by the buildable land within about
-700 m, and returns the place with the shortest harbour in the best of them that takes a town. It depends on the map alone.
+700 m, and finds the place with the shortest harbour in the best of them. It returns the first from which a town reaches at least
+three fifths of that land without crossing water, or else the one that reaches most. It depends on the map alone.
 
 `Snapshot::town_centre(nation)` is the cell before the gate, or the centre of the town that the scenario gave.
 

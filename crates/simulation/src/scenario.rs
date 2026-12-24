@@ -1,5 +1,5 @@
 use crate::{
-    Buildings, PermitFee, PermitRules, Project, Relief,
+    Buildings, FOUR_SEAS, MAX_NATIONS, PermitFee, PermitRules, Project, Relief, Riches, Strength,
     budget::{Budget, BudgetRules},
     business::{BusinessRules, Workplace, WorkplaceProject},
     developer::HousingRules,
@@ -11,7 +11,7 @@ use crate::{
 };
 use game_core::NationId;
 use serde::Deserialize;
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, sync::Arc};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,11 +34,15 @@ struct Definition {
     #[serde(default)]
     milestones: Vec<crate::Milestone>,
     par: Option<crate::score::Par>,
-    nations: [Nation; 4],
-    /// Real ground by name. Fixtures give rectangles instead.
+    nations: Vec<Nation>,
+    /// Real ground by name, or `own` for a map that comes with the session.
+    /// Fixtures give rectangles instead.
     map: Option<String>,
     #[serde(default)]
     regions: Vec<Region>,
+    /// How much the land holds, and how evenly.
+    #[serde(default)]
+    riches: Riches,
 }
 
 #[derive(Debug, Eq, PartialEq, Deserialize)]
@@ -62,6 +66,9 @@ pub struct Nation {
     #[serde(deserialize_with = "nation_id")]
     pub id: NationId,
     pub governor: Option<NonZeroU32>,
+    /// What its land is good for.
+    #[serde(default)]
+    pub strength: Strength,
     #[serde(skip)]
     pub permit_fee: Option<PermitFee>,
     #[serde(skip)]
@@ -127,11 +134,16 @@ fn nation_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<NationId, D::
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Scenario {
     pub map: WorldMap,
+    /// The ground under it. Rectangles lie on the first map.
+    pub relief: Arc<Relief>,
+    /// The map was made for this session, so a save must hold it.
+    pub own_map: bool,
+    pub riches: Riches,
     pub material: Material,
     pub permit_fee: Option<PermitRules>,
     pub housing: Option<HousingRules>,
     /// Opening structures by nation slot. Immutable after load.
-    pub towns: [Town; 4],
+    pub towns: Vec<Town>,
     /// Towns that governors found themselves, instead of opening ones.
     pub founding: Option<crate::FoundingRules>,
     pub population: Option<PopulationRules>,
@@ -147,17 +159,20 @@ pub(crate) struct Scenario {
     /// What scores half of the points, in place of each nation's opening.
     pub par: Option<crate::score::Par>,
     /// Score and milestone baselines by nation slot, set once at load.
-    pub opening: [crate::score::Opening; 4],
+    pub opening: Vec<crate::score::Opening>,
 }
 
 impl Scenario {
-    pub fn load(input: &str) -> Result<(Self, [Nation; 4], u64), String> {
+    pub fn load(input: &str, own: Option<Arc<Relief>>) -> Result<(Self, Vec<Nation>, u64), String> {
         let mut def: Definition = toml::from_str(input).map_err(|err| err.to_string())?;
         if def.schema_version != 1 {
             return Err(format!("unsupported schema_version {}", def.schema_version));
         }
         if def.material.key.trim().is_empty() || def.material.price_minor == 0 {
             return Err("material: expected a key and positive price_minor".into());
+        }
+        if !(1..=MAX_NATIONS).contains(&def.nations.len()) {
+            return Err(format!("nations: expected 1 to {MAX_NATIONS}"));
         }
         def.nations.sort_by_key(|nation| nation.id);
         if let Some(rules) = &def.permit_fee {
@@ -213,15 +228,23 @@ impl Scenario {
                     .ok_or_else(|| format!("nation {id}: opening balance total overflow"))?;
             }
         }
-        let ids = def.nations.each_ref().map(|n| n.id);
+        let ids: Vec<NationId> = def.nations.iter().map(|n| n.id).collect();
+        let own_map = def.map.as_deref() == Some("own");
+        if own_map != own.is_some() {
+            return Err("map: `own` and a map that comes with the session go together".into());
+        }
+        let relief = match (&own, &def.map) {
+            (Some(own), _) => own.clone(),
+            (None, Some(name)) => {
+                Relief::named(name).ok_or_else(|| format!("map: unknown {name}"))?
+            }
+            (None, None) => FOUR_SEAS.clone(),
+        };
         let map = match &def.map {
             Some(_) if !def.regions.is_empty() => {
                 return Err("map: a named map has its own borders, so give no regions".into());
             }
-            Some(name) => {
-                let relief = Relief::named(name).ok_or_else(|| format!("map: unknown {name}"))?;
-                WorldMap::of(ids, relief)?
-            }
+            Some(_) => WorldMap::of(ids, &relief)?,
             None => WorldMap::load(ids, &def.regions)?,
         };
         let zoning = def.zoning.as_ref();
@@ -327,6 +350,9 @@ impl Scenario {
         }
         let scenario = Self {
             map,
+            relief,
+            own_map,
+            riches: def.riches,
             material: def.material,
             permit_fee: def.permit_fee,
             housing: def.housing,

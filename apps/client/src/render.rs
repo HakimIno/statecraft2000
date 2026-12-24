@@ -709,6 +709,8 @@ pub struct Renderer {
     paved: Vec<u8>,
     /// Borders and nature of each cell, and what they were sent for.
     facts: wgpu::Buffer,
+    /// The map whose ground is in `heights`.
+    ground: u32,
     chart: Option<Chart>,
     layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
@@ -765,15 +767,10 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let waters: Vec<[f32; 4]> = terrain::GRID
-            .iter()
-            .zip(terrain::WAYS.iter())
-            .map(|(&[ground, water], &[x, z])| [ground, water, x, z])
-            .collect();
         let heights = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("ground and water"),
-            contents: bytemuck::cast_slice(&waters),
-            usage: wgpu::BufferUsages::STORAGE,
+            contents: bytemuck::cast_slice(&terrain::waters()),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
@@ -1026,6 +1023,7 @@ impl Renderer {
             shapes,
             paved: Vec::new(),
             facts,
+            ground: terrain::turn(),
             chart: None,
             layout,
             bind_group,
@@ -1089,7 +1087,8 @@ impl Renderer {
             + self.crowd.bytes()
             + self.shapes.size()
             + self.facts.size()
-            + (size_of::<Globals>() + terrain::GRID.len() * size_of::<f32>()) as u64;
+            + size_of::<Globals>() as u64
+            + self.heights.size();
         instances
             + mesh
             + self.frame.bytes()
@@ -1170,6 +1169,10 @@ impl Renderer {
             self.paved.clear();
             self.paved.extend_from_slice(shapes);
         }
+        if self.ground != terrain::turn() {
+            self.ground = terrain::turn();
+            queue.write_buffer(&self.heights, 0, bytemuck::cast_slice(&terrain::waters()));
+        }
         self.unroll(queue, scene.chart.as_ref());
         self.lamps.stand(device, queue, scene);
         self.solids = Solids::new(&boxes, &batches);
@@ -1214,7 +1217,9 @@ impl Renderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: self.format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         self.portraits = Some((texture.clone(), None));
@@ -1227,6 +1232,41 @@ impl Renderer {
         self.traffic.upload(&[], &[], true);
         self.crowd.upload(&[], std::iter::empty(), true);
         texture
+    }
+
+    /// Hold the map of a new game, with [`portraits::MAP_SIDE`] points a side.
+    pub fn show_map(&self, queue: &wgpu::Queue, pixels: &[[u8; 3]]) {
+        let Some((texture, _)) = &self.portraits else {
+            return;
+        };
+        let format = texture.format().remove_srgb_suffix();
+        let blue_first = format == wgpu::TextureFormat::Bgra8Unorm;
+        for part in 0..4 {
+            let origin = wgpu::Origin3d {
+                x: 0,
+                y: 0,
+                z: Picture::Map(part).layer(),
+            };
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &portraits::map_part(pixels, part, blue_first),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(portraits::SIDE * 4),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d {
+                    width: portraits::SIDE,
+                    height: portraits::SIDE,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
     }
 
     /// Take the picture of a large building, if it is another one than before.
@@ -1439,7 +1479,13 @@ impl Renderer {
                 Some(MapLayer::Wealth(wealth)) => srgb(wealth_color(wealth), 1.0),
                 _ => [0.0; 4],
             },
-            countries: COUNTRIES.map(|hex| srgb(hex, 1.0)),
+            countries: std::array::from_fn(|slot| {
+                let all = self.chart.as_ref().map(|c| c.atlas.countries());
+                let own = all
+                    .and_then(|c| c.get(slot))
+                    .map_or(0, |c| c.nation.get() as usize);
+                srgb(COUNTRIES[own.saturating_sub(1) % COUNTRIES.len()], 1.0)
+            }),
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         self.shadows.write(queue, &cascades);
