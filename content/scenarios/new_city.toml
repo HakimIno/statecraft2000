@@ -86,13 +86,26 @@ road_cell_minor = 5000
 zone_minor = 0
 risk_minor = 1000
 
+# How many squares of eight metres a building takes, along the road and away
+# from it. Each takes one of these, as the place has it. One that is listed
+# twice comes twice as often.
+[zoning.lots]
+low = [[2, 3], [2, 3], [2, 4], [3, 3]]
+medium = [[3, 3], [3, 4], [4, 3], [2, 3]]
+high = [[4, 4], [3, 4], [4, 5], [3, 3]]
+mixed = [[2, 3], [3, 3], [3, 4]]
+commercial = [[2, 2], [2, 3], [3, 3], [4, 3]]
+offices = [[3, 3], [3, 4], [4, 4]]
+industrial = [[3, 4], [4, 4], [5, 4], [4, 5]]
+
 # Each governor chooses where the town begins: a square with the town hall, a
 # street around it and one that leaves on each side.
 [founding]
-exit_cells = 5
+exit_cells = 8
 
 # Land grows dear where many work. A small town reaches the whole bonus with
-# most of its jobs nearby. A view of the water is worth something from the start.
+# most of its jobs nearby. A view of the water is worth something from the start,
+# and so is a green area within 190 m, the whole bonus for 60 squares of it.
 [land_value]
 base_ppm = 800000
 jobs_radius_cells = 35
@@ -105,6 +118,9 @@ industry_radius_cells = 6
 industry_ppm = 250000
 water_radius_cells = 6
 water_ppm = 80000
+park_radius_cells = 12
+park_squares = 60
+park_ppm = 60000
 
 [budget]
 wage_minor = 1000

@@ -118,6 +118,9 @@ other and open at once. Lots line up along them, and buildings in the way are pa
 down. This replaces the roads made of cells above. Views are at protocol 15 and saves at ruleset 7.
 Also awaiting review. The notes on systems and contracts still describe roads of cells and wait for
 an update.
+[Zones on squares of eight metres](adr/0052-fine-zoning-squares.md) are awaiting review: squares beside the roads
+up to six deep, lots of many sizes, mixed ground, green areas and two ways to paint. Views are at protocol 16 and
+saves at ruleset 8.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

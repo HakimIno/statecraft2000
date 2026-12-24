@@ -145,7 +145,7 @@ fn a_town_is_a_square_with_a_street_around_it_and_four_that_leave() {
         assert_eq!(land.at(c(x, z)), CellUse::Road(RoadKind::Street));
     }
     let lots = land.plots().iter().count();
-    assert!((40..80).contains(&lots), "{lots} lots to begin with");
+    assert!((30..80).contains(&lots), "{lots} lots to begin with");
     // Founding is free. The streets cost their upkeep from now on.
     let money = |s: &Snapshot| s.nation(nation).unwrap().treasury_minor;
     assert_eq!(money(&s), money(&before));
@@ -302,8 +302,8 @@ fn homes_by_the_water_are_worth_more() {
 #[test]
 fn houses_then_shops_go_up_where_the_player_zones_them() {
     let mut sim = new_city(NEW_CITY_SCENARIO);
-    zone(&mut sim, (75, 89), (82, 103), LOW);
-    zone(&mut sim, (83, 89), (89, 103), Zone::Commercial);
+    zone(&mut sim, (71, 86), (82, 106), LOW);
+    zone(&mut sim, (83, 86), (92, 106), Zone::Commercial);
     run_to(&mut sim, 1_800);
     let s = sim.snapshot();
     let n = s.nation(home()).unwrap();
@@ -418,7 +418,7 @@ fn definitions_that_mix_two_ways_are_refused() {
     );
     refuses("residents = 1000\n", "residents = 300\n", "must rise");
     refuses("unlocks = \"offices\"", "unlocks = \"high_homes\"", "twice");
-    refuses("exit_cells = 5\n", "exit_cells = 0\n", "exit_cells");
-    refuses("[founding]\nexit_cells = 5\n", "", "[founding]");
+    refuses("exit_cells = 8\n", "exit_cells = 0\n", "exit_cells");
+    refuses("[founding]\nexit_cells = 8\n", "", "[founding]");
     refuses("water_ppm = 80000\n", "", "water_radius_cells");
 }

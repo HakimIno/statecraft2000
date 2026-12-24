@@ -89,13 +89,13 @@ impl Square {
                 (0, _) => (Model::SquareSide, 0.0),
                 _ => (Model::SquareSide, FRAC_PI_2),
             };
-            let plot = Plot { at, turn };
+            let plot = Plot::pad(at, turn);
             grounds::stand(out, catalog, model, plot, level(plot, 5.0, SUNK), place);
         }
     }
 
     fn hall(&self, out: &mut Drawing, catalog: Option<&Catalog>, at: [f32; 2], view: ChunkView) {
-        let plot = Plot { at, turn: 0.0 };
+        let plot = Plot::pad(at, 0.0);
         let near = view.detail == Detail::Near;
         let start = out.instances.len();
         match catalog {
@@ -173,7 +173,7 @@ fn pave(out: &mut Drawing, [x, z]: [f32; 2], [dx, dz]: [i32; 2]) {
 /// The ground that something up to `half` metres around its middle stands on.
 /// It reaches `sunk` metres into it, which hides what is left uneven.
 fn level(plot: Plot, half: f32, sunk: f32) -> (f32, f32) {
-    let (low, high) = scene::relief_within(plot, half);
+    let (low, high) = scene::relief_within(plot, [half; 2]);
     if high - low > UNEVEN {
         return (low, high - sunk);
     }

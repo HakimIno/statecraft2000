@@ -62,7 +62,7 @@ impl Point {
 }
 
 /// `a / b` to the nearest whole number, for `b > 0`.
-fn rounded(a: i64, b: i64) -> i64 {
+pub(crate) fn rounded(a: i64, b: i64) -> i64 {
     (a + b / 2).div_euclid(b)
 }
 

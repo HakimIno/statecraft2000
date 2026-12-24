@@ -22,8 +22,10 @@ pub enum Icon {
     Raise,
     Snap,
     Homes,
+    Mixed,
     Shops,
     Industry,
+    Park,
     Zones,
     Unzone,
     Clinic,
@@ -59,7 +61,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 45] = [
+    pub const ALL: [Icon; 47] = [
         Icon::Select,
         Icon::Road,
         Icon::Bulldozer,
@@ -72,8 +74,10 @@ impl Icon {
         Icon::Raise,
         Icon::Snap,
         Icon::Homes,
+        Icon::Mixed,
         Icon::Shops,
         Icon::Industry,
+        Icon::Park,
         Icon::Zones,
         Icon::Unzone,
         Icon::Clinic,
@@ -157,6 +161,16 @@ impl Icon {
                 "M3 21 V10.5 L8.5 14 V10.5 L14 14 L15 3 H18.6 L20 14 L21 21 Z \
                  M5.8 16.2 V18.7 H8.3 V16.2 Z M10.6 16.2 V18.7 H13.1 V16.2 Z \
                  M15.4 16.2 V18.7 H17.9 V16.2 Z"
+            }
+            // A tall building beside a low one.
+            Icon::Mixed => {
+                "M3 21 V3 H12 V21 Z M5.2 5.4 V8 H9.8 V5.4 Z M5.2 10 V12.6 H9.8 V10 Z \
+                 M5.2 14.6 V17.2 H9.8 V14.6 Z M13.4 21 V11.5 H21 V21 Z M15.4 14 V17 H19 V14 Z"
+            }
+            // Two trees.
+            Icon::Park => {
+                "M9 2.5 L15 11 H12.4 L16 16.5 H10.2 V21 H7.8 V16.5 H2 L5.6 11 H3 Z \
+                 M17.6 8 L21.6 14 H20 L22.6 18 H18.6 V21 H16.8 V18 H17 L14.6 13 H15.6 L14.8 11.6 Z"
             }
             Icon::Zones => {
                 "M3 3 H11 V11 H3 Z M13 3 H21 V11 H13 Z M14.8 4.8 V9.2 H19.2 V4.8 Z \
@@ -309,6 +323,8 @@ impl From<Tool> for Icon {
             Tool::Road(_) => Icon::Road,
             Tool::Bulldoze => Icon::Bulldozer,
             Tool::Zone(Zone::Residential(_)) => Icon::Homes,
+            Tool::Zone(Zone::Mixed) => Icon::Mixed,
+            Tool::Zone(Zone::Park) => Icon::Park,
             Tool::Zone(Zone::Commercial) => Icon::Shops,
             Tool::Zone(Zone::Offices) => Icon::Work,
             Tool::Zone(Zone::Industrial) => Icon::Industry,

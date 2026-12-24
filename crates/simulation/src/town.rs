@@ -6,6 +6,7 @@ use game_core::{
     curve::{Curve, Point},
     grid::{CELLS_PER_SIDE, Cell},
     net::{LOOK, RoadNet, SHORTEST, cell_of, middle},
+    plot::Plot,
     road::{Course, RoadKind},
 };
 use serde::Deserialize;
@@ -351,9 +352,10 @@ impl TownRules {
                 }
             }
             town.heart = plan.places.first().map(|p| p.centre);
+            let left = |plot: &Plot| cell_of(plot.door()).is_some_and(|c| zoned(n.id, c));
             let mut lots: BTreeSet<(u32, u32)> = (land.plots().iter())
+                .filter(|&(c, plot)| map.land(c).owner == n.id && !left(plot))
                 .map(|(c, _)| c)
-                .filter(|&c| map.land(c).owner == n.id && !zoned(n.id, c))
                 .map(|c| (c.coordinates().1, c.coordinates().0))
                 .collect();
             for (k, place) in plan.places.iter().enumerate() {

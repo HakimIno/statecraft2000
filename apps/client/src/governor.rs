@@ -29,10 +29,10 @@ impl Kind {
     /// Whose demand a zone answers. Shops and offices share theirs.
     pub fn of(zone: Zone) -> Option<Self> {
         match zone {
-            Zone::Residential(_) => Some(Self::Homes),
+            Zone::Residential(_) | Zone::Mixed => Some(Self::Homes),
             Zone::Commercial | Zone::Offices => Some(Self::Shops),
             Zone::Industrial => Some(Self::Industry),
-            Zone::Unzoned => None,
+            Zone::Park | Zone::Unzoned => None,
         }
     }
 
@@ -363,7 +363,8 @@ fn access(snapshot: &Snapshot, nation: NationId, what: Unlock, exists: bool) -> 
         })
 }
 
-/// Densities and offices are there when the scenario tells them apart.
+/// Densities and offices are there when the scenario tells them apart, and
+/// mixed ground where it has both flats and shops.
 fn zones(snapshot: &Snapshot, nation: NationId) -> Vec<(Zone, Access)> {
     let homes = Density::ALL.map(|density| {
         let exists = density == Density::Low || snapshot.homes_by_density();
@@ -371,6 +372,10 @@ fn zones(snapshot: &Snapshot, nation: NationId) -> Vec<(Zone, Access)> {
     });
     let business = snapshot.business_rules();
     let work = [
+        (
+            Zone::Mixed,
+            business.is_some() && snapshot.homes_by_density(),
+        ),
         (Zone::Commercial, business.is_some()),
         (Zone::Offices, business.is_some_and(|b| b.has_offices())),
         (Zone::Industrial, business.is_some()),
@@ -378,7 +383,7 @@ fn zones(snapshot: &Snapshot, nation: NationId) -> Vec<(Zone, Access)> {
     homes
         .into_iter()
         .chain(work)
-        .chain([(Zone::Unzoned, true)])
+        .chain([(Zone::Park, true), (Zone::Unzoned, true)])
         .map(|(zone, exists)| {
             let access = match Unlock::of(zone) {
                 Some(what) => access(snapshot, nation, what, exists),

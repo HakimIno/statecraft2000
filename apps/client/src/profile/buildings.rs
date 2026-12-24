@@ -105,6 +105,7 @@ fn placed(sites: &[Site], choices: &[Choice]) -> Vec<Placed> {
         paint: choice.paint,
         relief: site.ground.relief(),
         plaza: 1.0,
+        lot: None,
     })
     .collect()
 }

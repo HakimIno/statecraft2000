@@ -264,13 +264,22 @@ fn reached(snapshot: &Snapshot, held: &Sources, now: &Sources, chunk: usize) -> 
 pub type Around<T> = [Option<Arc<T>>; 9];
 pub type Neighbourhood = Around<LandChunk>;
 
-pub fn neighbourhood<T>(chunk: usize, of: impl Fn(usize) -> Option<Arc<T>>) -> Around<T> {
+/// A chunk and those that touch it, row by row. `None` lies off the map.
+fn grid_around(chunk: usize) -> [Option<usize>; 9] {
     let side = CHUNKS_PER_SIDE as usize;
     std::array::from_fn(|i| {
         let x = (chunk % side + i % 3).checked_sub(1)?;
         let z = (chunk / side + i / 3).checked_sub(1)?;
-        (x < side && z < side).then(|| of(z * side + x))?
+        (x < side && z < side).then_some(z * side + x)
     })
+}
+
+pub fn around(chunk: usize) -> impl Iterator<Item = usize> {
+    grid_around(chunk).into_iter().flatten()
+}
+
+pub fn neighbourhood<T>(chunk: usize, of: impl Fn(usize) -> Option<Arc<T>>) -> Around<T> {
+    grid_around(chunk).map(|c| c.and_then(&of))
 }
 
 pub fn same<T>(a: &Around<T>, b: &Around<T>) -> bool {

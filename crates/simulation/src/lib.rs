@@ -1,9 +1,6 @@
 //! Headless authority for a single Statecraft session.
 
-use game_core::{
-    NationId, Tick,
-    grid::{CellUse, Density},
-};
+use game_core::{NationId, Tick, grid::Density};
 use std::num::NonZeroU64;
 use std::{fmt, sync::Arc};
 
@@ -43,7 +40,7 @@ pub use demolition::{Cleared, Razed};
 pub use developer::{DeveloperDecision, HousingType};
 pub use economy::Escrow;
 pub use founding::{Founding, FoundingRules, Survey};
-pub use land_use::{LandChunk, LandUse};
+pub use land_use::{LandChunk, LandUse, PaintChunk, Painted};
 pub use land_value::{LandValue, LandValueRules};
 pub use migration::MigrationRules;
 pub use milestones::{Goal, Milestone, Unlock, milestones_needed};
@@ -282,14 +279,10 @@ impl Snapshot {
     /// value. `None` where the land is worth too little for the zone.
     pub fn housing_at(&self, cell: game_core::grid::Cell) -> Option<HousingType> {
         let i = self.scenario.map.slot(self.scenario.map.land(cell).owner);
-        let value = self
-            .scenario
-            .land_value(i, &self.nations[i], cell)
-            .value_ppm;
-        let density = match self.land_use.at(cell) {
-            CellUse::Residential(density) => density,
-            _ => Density::High,
-        };
+        let n = &self.nations[i];
+        let value = self.scenario.land_value(i, n, &self.land_use, cell);
+        let value = value.value_ppm;
+        let density = land_use::density_in(self.land_use.at(cell)).unwrap_or(Density::High);
         self.scenario.housing.as_ref()?.type_at(value, density)
     }
 

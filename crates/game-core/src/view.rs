@@ -3,7 +3,7 @@
 //! structures come from the scenario document, not from views.
 use crate::{
     NationId, Tick,
-    commands::{Rejection, RequestId, Service},
+    commands::{Rejection, RequestId, Service, Zone},
     grid::{Cell, CellUse},
     net::Segment,
     plot::Plot,
@@ -18,8 +18,10 @@ pub struct View {
     pub nations: Vec<NationView>,
     /// Structures built during the session, in request ID order.
     pub structures: Vec<BuiltView>,
-    /// Rows whose roads or zones differ from the scenario's opening plan, by Z.
+    /// Rows whose roads differ from the scenario's opening plan, by Z.
     pub land: Vec<LandRow>,
+    /// Rows of tiles whose zones differ from it, by Z and then by chunk.
+    pub zones: Vec<ZoneRow>,
     /// Roads that the opening plan does not have or has otherwise, by number.
     pub roads: Vec<RoadView>,
     /// Roads of the opening plan that are gone, in ascending order.
@@ -62,6 +64,18 @@ pub struct LandRun {
     pub x: u32,
     pub len: u32,
     pub kind: CellUse,
+}
+
+/// The current zones of the tiles in a row of one chunk that differ from the
+/// opening plan, like [`LandRow`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ZoneRow {
+    pub z: u32,
+    /// The chunk's place along X.
+    pub chunk: u32,
+    /// The first tile in the chunk, how many there are, and what they are for.
+    pub runs: Vec<(u32, u32, Zone)>,
 }
 
 /// Public conditions of a nation. `private` is present only for its governor.

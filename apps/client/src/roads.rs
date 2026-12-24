@@ -11,19 +11,20 @@ mod surface;
 use crate::{
     land::{self, Around},
     models::Country,
-    scene::{cell_at, neighbours},
+    scene::cell_at,
 };
 use bridges::Decks;
 pub use bridges::{Bridge, End, FOOT, Span};
 use game_core::{
     curve::Point,
-    grid::{CHUNK_COUNT, CHUNK_SIDE, Cell, CellUse},
+    grid::{CHUNK_COUNT, Cell, CellUse},
     net::{Piece, RoadNet},
     plot::{Plot as Lot, Plots},
     road::RoadKind,
 };
+use net::Net;
 pub use net::Road;
-use net::{Net, metres};
+pub use net::metres;
 pub use posts::{Furniture, Post, Posts};
 use simulation::{LandChunk, Snapshot};
 use std::{
@@ -207,6 +208,8 @@ pub struct Plot {
     pub at: V2,
     /// The way its front faces: from the south toward the east, in radians.
     pub turn: f32,
+    /// Metres along the road and away from it.
+    pub size: V2,
 }
 
 impl From<&Lot> for Plot {
@@ -215,11 +218,38 @@ impl From<&Lot> for Plot {
         Self {
             at,
             turn: (front[0] - at[0]).atan2(front[1] - at[1]),
+            size: own.sides().map(|s| s as f32 / 100.0),
         }
     }
 }
 
 impl Plot {
+    /// Sixteen metres each way: what a house, a shop or a garden takes.
+    pub const PAD: f32 = 16.0;
+
+    pub fn pad(at: V2, turn: f32) -> Self {
+        Self {
+            at,
+            turn,
+            size: [Self::PAD; 2],
+        }
+    }
+
+    /// The part at the road where a house stands, or some halls side by side.
+    /// The rest is yard.
+    pub fn front(&self, halls: u32) -> Self {
+        Self {
+            at: self.place([0.0, (self.size[1] - Self::PAD) / 2.0]),
+            size: [halls as f32 * Self::PAD, Self::PAD],
+            ..*self
+        }
+    }
+
+    /// Metres from its middle to its corners.
+    pub fn reach(&self) -> f32 {
+        self.size[0].hypot(self.size[1]) / 2.0
+    }
+
     /// A point of the lot on the map. Its front lies toward positive Z.
     pub fn place(&self, [x, z]: V2) -> V2 {
         let (s, c) = self.turn.sin_cos();
@@ -229,40 +259,42 @@ impl Plot {
     /// Whether what stands on both lots would run into each other. Rows of
     /// houses that only touch do not.
     pub fn meets(&self, other: &Self) -> bool {
-        self.overlap(other, 7.5).is_some_and(|deep| deep > 1.0)
+        self.overlap(other).is_some_and(|deep| deep > 1.0)
     }
 
-    /// How deep the middle squares of two lots lie in each other.
-    fn overlap(&self, other: &Self, half: f32) -> Option<f32> {
-        if distance(self.at, other.at) > 2.0 * std::f32::consts::SQRT_2 * half {
+    /// How deep two lots lie in each other, without the rim of both.
+    fn overlap(&self, other: &Self) -> Option<f32> {
+        if distance(self.at, other.at) > self.reach() + other.reach() {
             return None;
         }
+        let half = |p: &Self| p.size.map(|s| s / 2.0 - 0.5);
         let ways = [self, other].map(|p| [p.turn.sin(), p.turn.cos()]);
         let gap = [other.at[0] - self.at[0], other.at[1] - self.at[1]];
         let mut least = f32::INFINITY;
         for way in ways {
             for axis in [way, [way[1], -way[0]]] {
-                let across = |w: &V2| {
-                    (w[0] * axis[0] + w[1] * axis[1]).abs()
-                        + (w[1] * axis[0] - w[0] * axis[1]).abs()
+                let across = |(w, [wide, deep]): (&V2, V2)| {
+                    deep * (w[0] * axis[0] + w[1] * axis[1]).abs()
+                        + wide * (w[1] * axis[0] - w[0] * axis[1]).abs()
                 };
-                let reach: f32 = ways.iter().map(|w| half * across(w)).sum();
+                let halves = [half(self), half(other)];
+                let reach: f32 = ways.iter().zip(halves).map(across).sum();
                 least = least.min(reach - (gap[0] * axis[0] + gap[1] * axis[1]).abs());
             }
         }
         (least > 0.0).then_some(least)
     }
 
-    /// Whether a point is within `half` metres of the middle, along both of
-    /// the lot's own sides.
-    pub fn covers(&self, p: V2, half: f32) -> bool {
+    /// Whether a point lies on it or within some metres of it.
+    pub fn covers(&self, p: V2, room: f32) -> bool {
         let [x, z] = [p[0] - self.at[0], p[1] - self.at[1]];
+        let half = self.size.map(|s| s / 2.0 + room);
         // Most points are far away, and turning costs more than this.
-        if x * x + z * z > 2.0 * half * half {
+        if x * x + z * z > half[0] * half[0] + half[1] * half[1] {
             return false;
         }
         let (s, c) = self.turn.sin_cos();
-        (x * c - z * s).abs() < half && (x * s + z * c).abs() < half
+        (x * c - z * s).abs() < half[0] && (x * s + z * c).abs() < half[1]
     }
 }
 
@@ -477,15 +509,14 @@ impl Roads {
                 count: local.shapes.len() as u32 - first,
             });
         }
-        let lot = |c: Cell| self.plots.at(c).map(Plot::from);
         for group in &self.groups {
             for &(cell, passage) in &group.passages {
                 locals[chunk(cell)].passages.push((cell, passage));
             }
             for &(cell, post) in &group.posts {
                 // Where a lot has little room, its walls come close to the kerb.
-                let mut near = neighbours(cell, 2).filter_map(lot);
-                if post.what == Furniture::Barrier || !near.any(|p| p.covers(post.at, 7.0)) {
+                let mut near = self.lots_near(post.at, 0.0);
+                if post.what == Furniture::Barrier || !near.any(|(_, p)| p.covers(post.at, -1.0)) {
                     locals[chunk(cell)].posts.push(post);
                 }
             }
@@ -515,13 +546,14 @@ impl Roads {
             local.posts = posts;
         }
         self.beside.iter_mut().for_each(Vec::clear);
-        for (cell, _) in self.plots.iter() {
-            let (own, offset) = cell.chunk_address();
-            let (x, z) = (offset as u32 % CHUNK_SIDE, offset as u32 / CHUNK_SIDE);
-            if [x, z].iter().all(|v| (2..CHUNK_SIDE - 2).contains(v)) {
-                continue;
-            }
-            let others = neighbours(cell, 2).map(chunk).filter(|&c| c != own);
+        for (cell, lot) in self.plots.iter() {
+            let (own, plot) = (chunk(cell), Plot::from(lot));
+            // As far as something else may keep clear of it.
+            let far = plot.reach() + 20.0;
+            let [x, z] = plot.at;
+            let corners = [(-far, -far), (far, -far), (-far, far), (far, far)];
+            let others = corners.iter().filter_map(|(a, b)| cell_at(x + a, z + b));
+            let others = others.map(chunk).filter(|&c| c != own);
             let others: BTreeSet<usize> = others.collect();
             others.into_iter().for_each(|c| self.beside[c].push(cell));
         }
@@ -546,6 +578,16 @@ impl Roads {
         self.plots.at(cell).map(Plot::from)
     }
 
+    /// The lots that reach to within some metres of a point.
+    pub fn lots_near(&self, [x, z]: V2, room: f32) -> impl Iterator<Item = (Cell, Plot)> + '_ {
+        /// Metres from the middle of the largest lot to its corner.
+        const LARGEST: f32 = 40.0;
+        let p = Point::new((x * 100.0) as i32, (z * 100.0) as i32);
+        let near = self.plots.near([p, p], ((LARGEST + room) * 100.0) as i64);
+        let near = near.map(|(cell, lot)| (cell, Plot::from(lot)));
+        near.filter(move |(_, plot)| distance(plot.at, [x, z]) < plot.reach() + room)
+    }
+
     /// The road that the map shows at a point.
     pub fn road_at(&self, x: f32, z: f32) -> Option<u32> {
         let p = Point::new((x * 100.0) as i32, (z * 100.0) as i32);
@@ -568,11 +610,9 @@ impl Roads {
         if self.road_at(x, z).is_some() {
             return Some(own);
         }
-        neighbours(own, 3)
-            .filter_map(|c| {
-                let plot = self.plot(c).filter(|p| p.covers([x, z], 8.0))?;
-                Some((distance(plot.at, [x, z]), c))
-            })
+        self.lots_near([x, z], 0.0)
+            .filter(|(_, plot)| plot.covers([x, z], 0.0))
+            .map(|(c, plot)| (distance(plot.at, [x, z]), c))
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map_or(Some(own), |(_, c)| Some(c))
     }
@@ -969,7 +1009,7 @@ mod tests {
             assert!(meets.is_none(), "{plot:?} runs into {meets:?}");
             let ahead = (8..24).any(|d| tar(&roads, plot.place([0.0, d as f32])) < 0.0);
             assert!(ahead, "{plot:?} faces away");
-            assert!(plot.covers(plot.place([5.0, -5.0]), 5.1));
+            assert!(plot.covers(plot.place([5.0, -5.0]), -2.9));
         }
     }
 

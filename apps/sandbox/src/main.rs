@@ -339,9 +339,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     min,
                     max,
                     zone,
-                    cells,
+                    squares,
                 } => format!(
-                    "Nation {} set {cells} cells to {zone:?} from {:?} to {:?}",
+                    "Nation {} set {squares} squares to {zone:?} from {:?} to {:?}",
                     event.nation.get(),
                     min.coordinates(),
                     max.coordinates()

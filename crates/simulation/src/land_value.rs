@@ -1,10 +1,10 @@
 //! Land value of home lots. Jobs within commuting distance and a clinic
-//! nearby raise it, and so does a view of water; an industrial workplace next
-//! door lowers it. It scales
+//! nearby raise it, and so do a view of water and green areas; an industrial
+//! workplace next door lowers it. It scales
 //! the housing developer's expected proceeds and ranks its sites. Present only
 //! with a `[land_value]` table: without one every lot is worth the scenario
 //! price and sites rank by distance to the town centre, as before.
-use crate::{Nation, Simulation, WorldMap, town::Use};
+use crate::{LandUse, Nation, Simulation, WorldMap, town::Use};
 use game_core::{
     commands::Sector,
     grid::{Area, Cell},
@@ -41,6 +41,14 @@ pub struct LandValueRules {
     pub water_radius_cells: u32,
     #[serde(default)]
     pub water_ppm: u64,
+    /// Green areas this close add to homes, the whole bonus from as many
+    /// squares of 64 m². Zero without.
+    #[serde(default)]
+    pub park_radius_cells: u32,
+    #[serde(default)]
+    pub park_squares: u32,
+    #[serde(default)]
+    pub park_ppm: u64,
 }
 
 /// A home lot's value and what made it.
@@ -52,6 +60,8 @@ pub struct LandValue {
     pub industry: bool,
     /// Water nearby adds to the value.
     pub water: bool,
+    /// Green areas nearby do.
+    pub park: bool,
     /// Millionths of the scenario's price per home.
     pub value_ppm: u64,
 }
@@ -77,9 +87,19 @@ impl LandValueRules {
         if self.water_radius_cells > 80 || (self.water_radius_cells == 0) != (self.water_ppm == 0) {
             return Err("land_value: water_radius_cells must be 1 to 80, with water_ppm".into());
         }
-        if self.base_ppm + self.jobs_ppm + self.clinic_ppm + self.water_ppm > 4 * PPM
-            || self.industry_ppm > self.base_ppm
-        {
+        let parks = [
+            u64::from(self.park_radius_cells),
+            u64::from(self.park_squares),
+            self.park_ppm,
+        ];
+        if self.park_radius_cells > 40 || parks.contains(&0) != parks.iter().all(|&v| v == 0) {
+            return Err(
+                "land_value: park_radius_cells must be 1 to 40, with park_squares and park_ppm"
+                    .into(),
+            );
+        }
+        let good = self.clinic_ppm + self.water_ppm + self.park_ppm;
+        if self.base_ppm + self.jobs_ppm + good > 4 * PPM || self.industry_ppm > self.base_ppm {
             return Err(
                 "land_value: values must stay within 0 and 4,000,000 ppm of the price".into(),
             );
@@ -158,19 +178,19 @@ impl crate::Scenario {
 
     /// The value of a home lot on nation slot `i`'s land. Only the nation's
     /// own opening workplaces, firms and clinics count.
-    pub(crate) fn land_value(&self, i: usize, n: &Nation, cell: Cell) -> LandValue {
+    pub(crate) fn land_value(&self, i: usize, n: &Nation, land: &LandUse, cell: Cell) -> LandValue {
         let Some(r) = &self.land_value else {
             return LandValue {
                 value_ppm: PPM,
                 ..LandValue::default()
             };
         };
-        r.value(&self.map, &self.sources(r, i, n, cell, cell), cell)
+        r.value(&self.map, &self.sources(r, i, n, cell, cell), land, cell)
     }
 }
 
 impl LandValueRules {
-    fn value(&self, map: &WorldMap, s: &Sources, cell: Cell) -> LandValue {
+    fn value(&self, map: &WorldMap, s: &Sources, land: &LandUse, cell: Cell) -> LandValue {
         let r2 = u64::from(self.jobs_radius_cells).pow(2);
         let weighted: u64 = s
             .jobs
@@ -187,7 +207,14 @@ impl LandValueRules {
             .iter()
             .any(|&c| within(c, cell, self.industry_radius_cells));
         let water = self.water_ppm > 0 && map.water_within(cell, self.water_radius_cells);
+        let green = if self.park_ppm > 0 {
+            land.green_near(cell, self.park_radius_cells)
+        } else {
+            0
+        };
         let value_ppm = self.base_ppm
+            + self.park_ppm * u64::from(green.min(self.park_squares))
+                / u64::from(self.park_squares.max(1))
             + if water { self.water_ppm } else { 0 }
             + self.jobs_ppm * u64::from(jobs).min(s.full) / s.full
             + if clinic { self.clinic_ppm } else { 0 }
@@ -197,6 +224,7 @@ impl LandValueRules {
             clinic,
             industry,
             water,
+            park: green > 0,
             value_ppm,
         }
     }
@@ -221,13 +249,36 @@ impl Simulation {
     }
 }
 
+impl Simulation {
+    /// Re-rank the home lots near ground that became green, or no longer is.
+    pub(super) fn revalue_by_parks(&mut self, i: usize, [min, max]: [Cell; 2]) {
+        let radius = match &self.scenario.land_value {
+            Some(rules) if rules.park_ppm > 0 => rules.park_radius_cells,
+            _ => return,
+        };
+        let ((x0, z0), (x1, z1)) = (min.coordinates(), max.coordinates());
+        let near = |&&(x, z): &&(u32, u32)| {
+            x + radius >= x0 && x <= x1 + radius && z + radius >= z0 && z <= z1 + radius
+        };
+        let near: Vec<Cell> = self.home_ranks[i]
+            .keys()
+            .filter(near)
+            .map(|&(x, z)| Cell::new(x, z).expect("indexed cell"))
+            .collect();
+        for c in near {
+            self.refresh_candidate(c);
+        }
+    }
+}
+
 impl crate::Snapshot {
     /// The value of a home lot, with a `[land_value]` table.
     pub fn land_value(&self, cell: Cell) -> Option<LandValue> {
         self.scenario.land_value.as_ref()?;
         let owner = self.scenario.map.land(cell).owner;
         let i = self.scenario.map.slot(owner);
-        Some(self.scenario.land_value(i, &self.nations[i], cell))
+        let n = &self.nations[i];
+        Some(self.scenario.land_value(i, n, &self.land_use, cell))
     }
 
     pub fn land_value_rules(&self) -> Option<&LandValueRules> {
@@ -248,7 +299,7 @@ impl crate::Snapshot {
                         self.scenario
                             .sources(r, i, &self.nations[i], area.min(), area.max())
                     });
-                    r.value(map, s, cell)
+                    r.value(map, s, &self.land_use, cell)
                 })
                 .collect(),
         )
@@ -286,7 +337,8 @@ mod tests {
             assert_eq!(homes.len(), sim.home_ranks[i].len());
             for &(rank, _, z, x) in homes {
                 let cell = Cell::new(x, z).unwrap();
-                let value = sim.scenario.land_value(i, &sim.nations[i], cell);
+                let n = &sim.nations[i];
+                let value = sim.scenario.land_value(i, n, &sim.land_use, cell);
                 assert_eq!(rank, u64::MAX - value.value_ppm, "({x}, {z})");
                 assert_eq!(sim.home_ranks[i][&(x, z)], rank);
             }

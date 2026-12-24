@@ -18,7 +18,7 @@ use crate::{
     companies::Paint,
     land::{self, Around},
     models::{Country, Mark, ModelMesh},
-    roads::{Local, Roads},
+    roads::{Local, Plot, Roads},
     scene,
 };
 use ahead::Ahead;
@@ -154,6 +154,8 @@ pub struct Placed {
     pub relief: (f32, f32),
     /// Metres of paving around it. Busy places have no room for lawns.
     pub plaza: f32,
+    /// The lot that it has to itself, if it was built during the game.
+    pub lot: Option<Plot>,
 }
 
 /// What the sites of a chunk follow from, besides the opening town.
@@ -271,7 +273,7 @@ impl Sites {
 #[derive(PartialEq)]
 struct Claims {
     lots: Vec<Cell>,
-    /// Finished blocks of flats among them.
+    /// Finished blocks of flats and offices among them.
     flats: Vec<Structure>,
 }
 
@@ -282,7 +284,12 @@ impl Claims {
         let new: Vec<_> = new
             .filter(|s| !matches!(s.id, StructureId::Opening(_)))
             .collect();
-        let done = |s: &&Structure| matches!(s.state, StructureState::Completed { .. });
+        let done = |s: &&Structure| {
+            matches!(
+                s.state,
+                StructureState::Completed { .. } | StructureState::Firm { .. }
+            )
+        };
         Self {
             lots: claimed(snapshot, chunk, new.iter().map(|s| s.cell).collect()),
             flats: new.iter().filter(done).copied().collect(),
@@ -292,15 +299,10 @@ impl Claims {
 
 /// Built lots of a chunk and those that wait for a builder.
 fn claimed(snapshot: &Snapshot, chunk: usize, mut out: Vec<Cell>) -> Vec<Cell> {
-    let world = snapshot.world_view();
-    if let Some(plan) = snapshot.land_use().chunk(chunk) {
-        let (ox, oz) = crate::land::chunk_origin(chunk);
-        let side = game_core::grid::CHUNK_SIDE;
-        let zoned = (0..side * side).filter(|&i| {
-            let plan = plan.at(i as usize);
-            plan != CellUse::Unzoned && !plan.is_public()
-        });
-        let zoned = zoned.filter_map(|i| Cell::new(ox + i % side, oz + i / side));
+    let (world, land) = (snapshot.world_view(), snapshot.land_use());
+    if let Some(lots) = land.plots().chunk(chunk) {
+        let cells = lots.keys().map(|&i| Cell::from_address(chunk, i));
+        let zoned = cells.filter(|&c| land.at(c) != CellUse::Unzoned);
         out.extend(zoned.filter(|&c| world.parcel(c).occupant.is_none()));
     }
     out
@@ -321,6 +323,7 @@ fn place(
         .collect();
     let new = claims.flats.iter().filter_map(|s| site::single(s, roads));
     let new: Vec<_> = new.map(|site| (choice::alone(&site), site)).collect();
+    let kept = planned.len();
     let fitted = planned.iter().map(|(site, choice)| {
         if others.iter().any(|o| o.meets(&site.ground, 0.0)) {
             (site.lots, choice::smaller(*choice, site.lots.size))
@@ -338,7 +341,9 @@ fn place(
         .chain(new.iter().map(|(_, site)| site))
         .zip(fitted)
         .zip(shapes)
-        .map(|((site, (ground, choice)), shape)| Placed {
+        .enumerate()
+        .map(|(i, ((site, (ground, choice)), shape))| Placed {
+            lot: (i >= kept).then(|| scene::plot(roads, site.cells[0])),
             lots: site
                 .cells
                 .iter()

@@ -28,7 +28,7 @@ const SIZE: [u32; 2] = [1280, 720];
 fn tools() -> Vec<Tool> {
     let homes = |tool: &Tool| match tool {
         Tool::Zone(Zone::Residential(density)) => *density == Density::Low,
-        Tool::Zone(Zone::Offices) => false,
+        Tool::Zone(Zone::Offices | Zone::Mixed) => false,
         _ => true,
     };
     let all = Section::ALL.into_iter().flat_map(Section::tools);
@@ -87,7 +87,7 @@ impl Game {
             &self.review,
             Some(&self.live),
             false,
-            (self.tool, Drawing::default()),
+            (self.tool, Drawing::default(), Brush::default()),
             self.pointer,
             DebugStats::default(),
             Some(&self.menu),
@@ -229,6 +229,19 @@ fn the_tray_offers_every_unlocked_tool_and_can_be_put_away() {
     assert_eq!(g.click(section(Section::Roads)), []);
     g.settle();
     assert!(g.ui.find(tile(avenue)).is_some());
+}
+
+#[test]
+fn the_bar_over_the_zones_tells_how_they_are_painted() {
+    let mut g = Game::new();
+    let brush = |b: Brush| id(("brush", b));
+    g.settle();
+    assert_eq!(g.ui.find(brush(Brush::Block)), None, "no zone is in hand");
+    g.tool = Some(Tool::Zone(Zone::Commercial));
+    g.settle();
+    for b in Brush::ALL {
+        assert_eq!(g.click(brush(b)), [Action::SetBrush(b)]);
+    }
 }
 
 #[test]
@@ -415,10 +428,10 @@ fn a_tools_card_keeps_off_an_open_page() {
         g.settle();
         let sheets = g.ui.sheets();
         let goals = usize::from(g.ui.window().h >= 880.0);
-        // A road brings the ways to draw it, too.
-        let bar = usize::from(matches!(tool, Tool::Road(_)));
+        // A road and a zone bring the ways to draw them, too.
+        let bar = usize::from(matches!(tool, Tool::Road(_) | Tool::Zone(_)));
         let wanted = 11 + goals + bar;
-        assert_eq!(sheets.len(), wanted, "the card joins the rest");
+        assert_eq!(sheets.len(), wanted, "{tool:?}: the card joins the rest");
         for (i, a) in sheets.iter().enumerate() {
             for b in &sheets[..i] {
                 let shared = a.meet(*b);

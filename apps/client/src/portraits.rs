@@ -5,9 +5,10 @@ use crate::{
     camera::{Camera, Vec3, add, normalize, scale},
     city,
     companies::{self, Paint},
+    grounds,
     models::{Catalog, Country, Model},
-    roads::{Class, Passage, Patch, Road, Roads},
-    scene::{self, Aabb, Scene, VisualKey},
+    roads::{Class, Passage, Patch, Plot, Road, Roads},
+    scene::{self, Aabb, ChunkView, Detail, Drawing, Scene, Trees, VisualKey},
     terrain,
     traffic::Slot,
     vehicles::Vehicle,
@@ -25,6 +26,8 @@ use game_core::{
 pub enum Picture {
     Building(Model),
     Road(RoadKind),
+    /// A garden, for ground that is kept green.
+    Garden,
     /// A building under construction.
     Site,
     /// The large building of the chosen lot, by the number of its shape. Only
@@ -40,14 +43,16 @@ const PLACE: [f32; 2] = [1112.0, 1400.0];
 const TILT_DEGREES: f32 = 9.0;
 
 impl Picture {
-    /// The site and the large building come after the roads.
-    pub const COUNT: u32 = (Model::BUILT.len() + RoadKind::ALL.len()) as u32 + 2;
+    /// The garden, the site and the large building come after the roads.
+    pub const COUNT: u32 = (Model::BUILT.len() + RoadKind::ALL.len()) as u32 + 3;
 
     /// Every picture that never changes.
     pub fn all() -> impl Iterator<Item = Picture> {
         let buildings = Model::BUILT.iter().copied().map(Picture::Building);
         let roads = RoadKind::ALL.map(Picture::Road);
-        buildings.chain(roads).chain([Picture::Site])
+        buildings
+            .chain(roads)
+            .chain([Picture::Garden, Picture::Site])
     }
 
     /// Its place among [`Picture::all`], and its layer in the texture.
@@ -55,6 +60,7 @@ impl Picture {
         match self {
             Self::Building(m) => m as u32,
             Self::Road(kind) => Model::BUILT.len() as u32 + kind as u32,
+            Self::Garden => Self::COUNT - 3,
             Self::Site => Self::COUNT - 2,
             Self::Made(..) => Self::COUNT - 1,
         }
@@ -125,8 +131,21 @@ impl Picture {
                 let here = own.passages.iter().filter(|(c, _)| *c == cell(column));
                 traffic.extend(here.map(|&(_, p)| passing(p)));
             }
+            Self::Garden => {
+                let pad = Plot::pad([x, z], 0.0);
+                let view = ChunkView {
+                    index: 0,
+                    detail: Detail::Near,
+                    trees: Trees::All,
+                };
+                let mut own = Drawing::default();
+                let look = (Country::Japan, view);
+                let relief = scene::relief(pad);
+                grounds::stand(&mut own, catalog, Model::CourtGarden, pad, relief, look);
+                instances = own.instances;
+            }
             Self::Site => {
-                scene::construction(&mut instances, x, z, 3);
+                scene::construction(&mut instances, [x, z], [7.0; 2], 3);
                 for i in &mut instances {
                     i.center[1] += ground;
                 }

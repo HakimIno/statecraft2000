@@ -32,8 +32,8 @@ one command a month:
 4. **Zoning:** for each developer waiting `NoEligibleSite`, zone the open patch
    nearest the centre for its use. The order is housing, commerce, then
    industry. In a [drawn town](world.md#opening-city) a patch is a 5 × 5 square
-   with at least four free lots on a street that nobody has zoned. The order names
-   only those lots, and one beside every ninth street cell stays open for a side street.
+   with at least four free lots on a street that nobody has zoned. The orders paint the
+   [squares](land-use.md#squares-and-lots) of those lots as deep as they go, and one lot beside every ninth street cell stays open for a side street.
    Where homes have densities, it zones towers near the centre, apartments around them and houses
    beyond, and offices for commerce near the centre, as far as milestones allow. In a block
    grid it is an empty block, which gap roads already surround.
@@ -45,12 +45,13 @@ one command a month:
    before developers are given theirs, or none would be left.
 7. **Side street** in a drawn town, when a developer or a service found no
    patch, no public project is under way and the treasury covers the road plus
-   three months of obligations. It is the straight street of 5 to 9 cells nearest
-   the centre that leaves a finished one, is free from end to end, keeps two lots
-   clear of every other street and opens at least four lots.
+   three months of obligations. It is the nearest street to the centre, 96 to 160 m long with a slight bend, that
+   leaves a finished one, is free from end to end, has room beside it for a lot every 16 m on one side or
+   half as many on both, takes the ground of no building and brings at least four lots more than it takes.
 
 [Land](../../crates/ai/src/land.rs) works out patches and streets from the
-month's view, only when something needs them. It sees buildings that have since closed
+month's view, only when something needs them. The view has no [squares](land-use.md#squares-and-lots), as they
+follow from its roads. The driver lends those that the simulation has laid, which saves time and changes no decision. It sees buildings that have since closed
 a way, so a blocked street does not stop the town from growing elsewhere.
 
 Developers check demand before looking for a site. `NoEligibleSite`

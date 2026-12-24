@@ -142,6 +142,7 @@ impl Snapshot {
             nations,
             structures,
             land: self.land_use.rows(&opening),
+            zones: self.land_use.zone_rows(&opening),
             roads,
             roads_gone,
             lots: self.land_use.lot_views(&opening),

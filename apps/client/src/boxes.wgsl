@@ -100,7 +100,7 @@ const SLOPING: u32 = 17u;
 const SCREEN: u32 = 18u;
 // The head of a street lamp, which shines after dark.
 const LANTERN: u32 = 19u;
-// The square of a lot, with a firm edge.
+// The squares of a zone, each with a firm edge.
 const LOT: u32 = 20u;
 const ROAD: u32 = 64u;
 const DECK: u32 = 65u;
@@ -1996,15 +1996,22 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
     if ground { return lot(i); }
     if i.kind == ROAD || i.kind == DECK { return road(i); }
     if i.kind == LOT {
-        // Metres in from the edge, round at the corners.
-        let out = abs(i.local.xz) - i.size.xz + 1.2;
-        let inside = 1.2 - length(max(out, vec2(0.))) - min(max(out.x, out.y), 0.);
+        // It holds squares of eight metres. Metres in from the edge of the one
+        // here, round at the corners.
+        // The grid that carries it is wider than the squares are.
+        let past = abs(i.local.xz) - i.size.xz;
+        if max(past.x, past.y) > 0. { discard; }
+        let at = abs(fract((i.local.xz + i.size.xz)/8.) - 0.5)*8.;
+        let out = at - 3.8 + 0.7;
+        let inside = 0.7 - length(max(out, vec2(0.))) - min(max(out.x, out.y), 0.);
         let pixel = select(across.y, across.x, out.x > out.y);
-        let line = max(0.45, 1.3*pixel);
-        let edge = 1. - smoothstep(line - 0.5*pixel, line + 0.5*pixel, inside);
+        let line = max(0.28, 1.2*pixel);
+        // From afar the lines would hide the colour.
+        let fine = 1. - smoothstep(0.9, 2.2, pixel);
+        let edge = fine*(1. - smoothstep(line - 0.5*pixel, line + 0.5*pixel, inside));
         // Haze hides it as it hides the ground below.
         let to = i.world - g.eye.xyz;
-        let seen = exp(-mist(to, length(to))) * smoothstep(0., pixel, inside);
+        let seen = exp(-mist(to, length(to))) * mix(1., smoothstep(0., pixel, inside), fine);
         return vec4(i.color.rgb, seen * mix(i.color.a, min(1., i.color.a + 0.5), edge));
     }
     if i.kind == 13u {

@@ -610,11 +610,12 @@ mod tests {
             &live.snapshot(),
             home,
             Zone::Commercial,
-            c(90, 100),
-            c(93, 103),
+            [90.0 * 16.0, 100.0 * 16.0],
+            [94.0 * 16.0, 104.0 * 16.0],
         );
-        live.submit(shops.commands(home, &live.snapshot())[0])
-            .unwrap();
+        let shops = shops.commands(home, &live.snapshot());
+        assert_eq!(shops.len(), 1);
+        live.submit(shops[0]).unwrap();
         run_to(&mut live, 2);
         let statuses: Vec<_> = live.requests().iter().map(|r| r.status).collect();
         assert_eq!(

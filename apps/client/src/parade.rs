@@ -59,6 +59,7 @@ fn placed(row: &[Choice]) -> Vec<Placed> {
             paint: choice.paint,
             relief: ground.relief(),
             plaza: 1.0,
+            lot: None,
         }
     };
     row.iter().zip(shapes).enumerate().map(place).collect()

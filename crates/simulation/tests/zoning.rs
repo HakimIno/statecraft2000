@@ -268,10 +268,13 @@ fn map_changes_replay_from_a_checkpoint_and_tampering_is_detected() {
     run_to(&mut resumed, 6_000);
     assert_eq!(resumed.snapshot(), sim.snapshot());
 
-    let rows = sim.snapshot().view_for(None).land;
-    assert_eq!(rows.first().unwrap().z, 120);
-    assert_eq!(rows.len(), 15);
-    assert_eq!(rows[10].runs.len(), 2, "zone run then road run at z = 130");
+    let view = sim.snapshot().view_for(None);
+    let rows = view.land;
+    assert_eq!((rows.first().unwrap().z, rows.len()), (120, 15));
+    assert!(rows.iter().all(|row| row.runs.len() == 1), "only the road");
+    // Five rows of cells are twenty rows of tiles.
+    assert_eq!((view.zones[0].z, view.zones.len()), (4 * 130, 20));
+    assert_eq!(view.zones[0].runs, [(4 * 20, 40, HOMES)]);
 
     let tampered = json.replacen("{\"Road\":\"Street\"}", "{\"Residential\":\"high\"}", 1);
     let forged: simulation::Checkpoint = serde_json::from_str(&tampered).unwrap();

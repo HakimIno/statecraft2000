@@ -31,14 +31,35 @@ pub enum Work {
 }
 
 /// Zones a governor may set. Roads are built, not zoned.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize,
+)]
 pub enum Zone {
+    #[default]
     Unzoned,
     Residential(Density),
     /// Shops.
     Commercial,
     Offices,
     Industrial,
+    /// Homes and shops next to each other.
+    Mixed,
+    /// Kept green. Nothing is built here, and homes nearby are worth more.
+    Park,
+}
+
+impl Zone {
+    pub const ALL: [Self; 9] = [
+        Self::Unzoned,
+        Self::Residential(Density::Low),
+        Self::Residential(Density::Medium),
+        Self::Residential(Density::High),
+        Self::Mixed,
+        Self::Commercial,
+        Self::Offices,
+        Self::Industrial,
+        Self::Park,
+    ];
 }
 
 impl From<Zone> for CellUse {
@@ -49,6 +70,8 @@ impl From<Zone> for CellUse {
             Zone::Commercial => Self::Commercial,
             Zone::Offices => Self::Offices,
             Zone::Industrial => Self::Industrial,
+            Zone::Mixed => Self::Mixed,
+            Zone::Park => Self::Park,
         }
     }
 }
@@ -131,7 +154,8 @@ pub enum Command {
         nation: NationId,
         cell: Cell,
     },
-    /// Every lot is the nation's own and can be built on. Roads among them stay.
+    /// Paint ground. Land that is not the nation's own, or that nobody can build
+    /// on, stays as it is, and so do roads and what stands there.
     SetZone {
         nation: NationId,
         lots: Lots,
@@ -313,7 +337,8 @@ pub enum Fact {
         min: Cell,
         max: Cell,
         zone: Zone,
-        cells: u32,
+        /// Squares beside roads that have another zone now.
+        squares: u32,
     },
     /// Follows the `AdministrationPaid` that covered it.
     TaxRateScheduled {

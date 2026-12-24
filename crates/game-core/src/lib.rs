@@ -10,6 +10,7 @@ pub mod lots;
 pub mod net;
 pub mod plot;
 pub mod road;
+pub mod squares;
 pub mod view;
 
 /// Scenario identity, independent of runtime storage order.

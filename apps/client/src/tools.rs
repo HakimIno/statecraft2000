@@ -7,13 +7,27 @@ use game_core::{
     road::RoadKind,
 };
 
+/// How a zone tool paints.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum Brush {
+    /// A click fills the block, and a drag everything in its rectangle.
+    #[default]
+    Block,
+    /// The squares that the pointer passes.
+    Square,
+}
+
+impl Brush {
+    pub const ALL: [Self; 2] = [Self::Block, Self::Square];
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Tool {
     /// A road of this kind.
     Road(RoadKind),
     /// Takes up roads and pulls down buildings.
     Bulldoze,
-    /// What may go up on the lots beside a road, or nothing.
+    /// What may go up on the squares beside a road, or nothing.
     Zone(Zone),
     /// One lot: the treasury builds it there.
     Service(Service),
@@ -64,8 +78,13 @@ impl Section {
             }
             Self::Zones => {
                 let homes = Density::ALL.map(Zone::Residential).into_iter();
-                let work = [Zone::Commercial, Zone::Offices, Zone::Industrial];
-                let all = homes.chain(work).chain([Zone::Unzoned]);
+                let work = [
+                    Zone::Mixed,
+                    Zone::Commercial,
+                    Zone::Offices,
+                    Zone::Industrial,
+                ];
+                let all = homes.chain(work).chain([Zone::Park, Zone::Unzoned]);
                 all.map(Tool::Zone).collect()
             }
             Self::Services => [Service::Clinic, Service::Hospital]

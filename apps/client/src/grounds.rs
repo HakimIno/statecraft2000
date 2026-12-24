@@ -12,7 +12,11 @@ use crate::{
     traffic,
     woods::Lot,
 };
-use game_core::grid::{CELLS_PER_CHUNK, CHUNK_SIDE, Cell, CellUse};
+use game_core::{
+    commands::Zone,
+    curve::Point,
+    grid::{CELLS_PER_CHUNK, CHUNK_SIDE, Cell, CellUse},
+};
 use simulation::{Snapshot, Structure, StructureState};
 
 /// The most metres that a filled lot may rise from side to side. Steeper ones
@@ -140,6 +144,10 @@ pub fn fill(
     let sites = from.sites();
     let (ox, oz) = chunk_origin(view.index);
     let (plan, map) = (snapshot.land_use(), snapshot.map());
+    let zoned = |[x, z]: [f32; 2]| {
+        let at = Point::new((x * 100.0) as i32, (z * 100.0) as i32);
+        plan.zone_at(at) != Zone::Unzoned
+    };
     let world = snapshot.world_view();
     for (i, lot) in lots.iter_mut().enumerate() {
         let (x, z) = place(i);
@@ -159,18 +167,19 @@ pub fn fill(
             _ => (street && (x + 2 * z).is_multiple_of(5)).then_some(Model::BuildingPlot),
         };
         let Some(model) = model else { continue };
-        let plot = scene::plot(roads, cell);
+        let plot = scene::plot(roads, cell).front(1);
         // Lots along a bend may have stepped back into the one behind them, and
         // where there is little room a building comes first. Asking who stands
         // on a lot is slow, so only those that are near enough are asked for.
-        let taken = scene::neighbours(cell, 2)
-            .filter(|&c| c != cell && roads.plot(c).is_some_and(|p| p.meets(&plot)))
-            .any(|c| !street || world.parcel(c).occupant.is_some());
+        let taken = roads
+            .lots_near(plot.at, plot.reach())
+            .filter(|(c, p)| *c != cell && p.meets(&plot))
+            .any(|(c, _)| !street || world.parcel(c).occupant.is_some());
         // A large building covers more than its own lots.
         let ground = Ground::of(plot);
         // Behind the houses a road may cross a square of the map.
         let crossed = |[x, z]: [f32; 2]| !roads.free(x, z, 0.0);
-        if !street && ground.points(5.0).any(crossed) {
+        if !street && ground.points(5.0).any(|p| crossed(p) || zoned(p)) {
             continue;
         }
         if taken || sites.iter().any(|s| s.ground.meets(&ground, 0.5)) {
@@ -390,13 +399,13 @@ mod tests {
         for car in &town.parked {
             let at = [car.position[0], car.position[2]];
             let mut parks = lots.values().filter(|(_, m)| *m == Model::CarPark);
-            assert!(parks.any(|(p, _)| p.covers(at, 8.0)));
+            assert!(parks.any(|(p, _)| p.covers(at, 0.0)));
         }
         let people = town.instances.iter();
         let mut people = people.filter(|i| matches!(i.key, VisualKey::Person { .. }));
         assert!(people.all(|i| {
             let at = [i.center[0], i.center[2]];
-            lots.values().any(|(p, _)| p.covers(at, 8.0))
+            lots.values().any(|(p, _)| p.covers(at, 0.0))
         }));
         // Selecting one clears it and leaves the others alone.
         let (&(x, z), _) = lots.iter().next().unwrap();
