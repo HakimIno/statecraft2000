@@ -6,9 +6,10 @@ use crate::{
     buildings::{self, site::Ground},
     camera::{Camera, Ray, Vec3},
     companies::{self, Look, Paint},
+    construction::{self, Tower, Works},
     drafting::Marks,
     flora,
-    harbour::{Harbour, Rounds},
+    harbour::{Harbour, Lorries, Rounds},
     land::{self, LandCache, Neighbourhood},
     models::{CATALOG, Catalog, Country, Item, Model, Part, Pose, Use},
     plants::Plant,
@@ -44,11 +45,6 @@ pub enum VisualKey {
     /// The head of a street lamp.
     Lamp,
     Balcony,
-    Crane,
-    Brace {
-        up: bool,
-        east: bool,
-    },
     /// The ground of a lot. It reaches under the verge of the road beside it.
     Paving,
     Lawn,
@@ -418,9 +414,7 @@ impl ViewParams {
 pub const LOT: f32 = CELL_METRES as f32;
 const FOOTPRINT_HALF: f32 = 7.0;
 const FLOOR_HEIGHT: f32 = 3.0;
-const SLAB: f32 = 0.6;
 const WORKPLACE_FLOORS: u64 = 2;
-const SCAFFOLD_DEPTH: f32 = 0.8;
 const OUTLINE: f32 = 0.35;
 /// Direction toward the sun, shared with the shader.
 /// It lights both sides of a building that the opening view shows.
@@ -447,6 +441,10 @@ pub struct Scene {
     pub callers: Vec<Arc<Rounds>>,
     /// The ships of all harbours, in view or not: they come from afar.
     pub ships: Arc<Vec<Line>>,
+    /// The lorries of all harbours, and how many of each there is work for.
+    pub yards: Arc<Vec<(Arc<Lorries>, usize)>>,
+    /// The cranes of the building sites.
+    pub towers: Vec<Tower>,
     pub pickables: Vec<Pickable>,
     /// Borders and what the ground is coloured for. None without a map.
     pub chart: Option<Chart>,
@@ -468,6 +466,8 @@ impl Scene {
             parked: Vec::new(),
             callers: Vec::new(),
             ships: Arc::default(),
+            yards: Arc::default(),
+            towers: Vec::new(),
             pickables,
             chart: None,
         }
@@ -496,146 +496,6 @@ pub(crate) fn boxed(min: Vec3, max: Vec3, key: VisualKey, layer: Layer) -> Insta
         key,
         layer,
     }
-}
-
-/// Floors a project will show. The crew tells a house from a tower.
-fn floors_planned(workers: u32) -> u64 {
-    match workers {
-        0..=4 => 2,
-        5..=15 => 5,
-        _ => 12,
-    }
-}
-
-/// Built floors, derived only from the view tick and project timestamps.
-pub fn floors_built(tick: Tick, started_at: Tick, finish_at: Tick, floors: u64) -> u64 {
-    let total = finish_at.get().saturating_sub(started_at.get()).max(1);
-    let elapsed = tick.get().saturating_sub(started_at.get()).min(total);
-    (floors * elapsed).div_ceil(total).clamp(1, floors)
-}
-
-/// Exposed floor slabs, columns and a stair core, with scaffold on the south
-/// and east faces. Returns the top height.
-pub(crate) fn construction(
-    out: &mut Vec<Instance>,
-    [cx, cz]: [f32; 2],
-    [w, d]: [f32; 2],
-    floors: u64,
-) -> f32 {
-    let frame = |out: &mut Vec<Instance>, min: Vec3, max: Vec3, key| {
-        out.push(boxed(
-            [cx + min[0], min[1], cz + min[2]],
-            [cx + max[0], max[1], cz + max[2]],
-            key,
-            Layer::Opaque,
-        ));
-    };
-    frame(out, [-w, 0.0, -d], [w, SLAB, d], VisualKey::Foundation);
-    let (i, j) = (w - 1.0, d - 1.0);
-    let h = floors as f32 * FLOOR_HEIGHT;
-    for k in 1..=floors {
-        let y = k as f32 * FLOOR_HEIGHT;
-        frame(out, [-i, y - 0.35, -j], [i, y, j], VisualKey::Frame);
-    }
-    // Points from one end to the other, no farther apart than some metres.
-    let along = |half: f32, gap: f32| {
-        let parts = (2.0 * half / gap - 0.01).ceil().max(2.0) as u32;
-        (0..=parts).map(move |k| (2.0 * k as f32 / parts as f32 - 1.0) * half)
-    };
-    let c = 0.3;
-    for x in along(i - c, 6.0) {
-        for z in along(j - c, 6.0) {
-            // The core stands in the middle.
-            if x.abs() > 1.0 || z.abs() > 1.0 {
-                frame(
-                    out,
-                    [x - c, SLAB, z - c],
-                    [x + c, h, z + c],
-                    VisualKey::Frame,
-                );
-            }
-        }
-    }
-    frame(
-        out,
-        [-1.5, SLAB, -1.5],
-        [1.5, h + 1.0, 1.5],
-        VisualKey::Frame,
-    );
-
-    let (s, r) = (i + SCAFFOLD_DEPTH + 0.3, j + SCAFFOLD_DEPTH + 0.3);
-    let top = h + 1.2;
-    let (post, rail) = (0.08, 0.05);
-    let south = along(i, 3.0).chain([s]).map(|x| [x, r]);
-    let east = along(j, 3.0).map(|z| [s, z]);
-    for [x, z] in south.chain(east) {
-        frame(
-            out,
-            [x - post, SLAB, z - post],
-            [x + post, top, z + post],
-            VisualKey::Scaffold,
-        );
-    }
-    for k in 1..=floors {
-        let y = k as f32 * FLOOR_HEIGHT;
-        frame(
-            out,
-            [-i, y - 0.15, j + 0.3],
-            [s, y + 0.43, r],
-            VisualKey::Scaffold,
-        );
-        frame(
-            out,
-            [i + 0.3, y - 0.15, -j],
-            [s, y + 0.43, r],
-            VisualKey::Scaffold,
-        );
-        let y = y + 1.0;
-        frame(
-            out,
-            [-i, y - rail, r - rail],
-            [s, y + rail, r + rail],
-            VisualKey::Scaffold,
-        );
-        frame(
-            out,
-            [s - rail, y - rail, -j],
-            [s + rail, y + rail, r],
-            VisualKey::Scaffold,
-        );
-    }
-    top
-}
-
-/// Simplified block for distant views: built height plus a scaffold band.
-fn construction_far(
-    out: &mut Vec<Instance>,
-    [cx, cz]: [f32; 2],
-    [w, d]: [f32; 2],
-    floors: u64,
-) -> f32 {
-    let h = floors as f32 * FLOOR_HEIGHT;
-    out.push(boxed(
-        [cx - w, 0.0, cz - d],
-        [cx + w, h, cz + d],
-        VisualKey::Frame,
-        Layer::Opaque,
-    ));
-    out.push(boxed(
-        [cx - w, h, cz - d],
-        [cx + w, h + 1.2, cz + d],
-        VisualKey::Scaffold,
-        Layer::Opaque,
-    ));
-    // Seen from above the scaffold is a rim around the top floor.
-    let [w, d] = [w - 1.4, d - 1.4];
-    out.push(boxed(
-        [cx - w, h, cz - d],
-        [cx + w, h + 1.3, cz + d],
-        VisualKey::Frame,
-        Layer::Opaque,
-    ));
-    h + 1.3
 }
 
 /// Floors of a plain block of offices, without a model. They vary by cell.
@@ -893,8 +753,18 @@ pub fn large(
     turn(&mut instances[start..], plot);
 }
 
+/// How many halls stand side by side on a lot.
+pub fn halls(lot: Plot) -> u32 {
+    (lot.size[0] / Plot::PAD).floor().max(1.0) as u32
+}
+
+/// The box around these parts of a building.
+pub fn around(parts: &[Instance]) -> Aabb {
+    let bounds = parts.iter().map(Aabb::of).reduce(Aabb::union);
+    bounds.expect("structure emits geometry")
+}
+
 fn structures(
-    tick: Tick,
     roads: &crate::roads::Roads,
     catalog: Option<&Catalog>,
     made_from: &Inputs,
@@ -904,37 +774,36 @@ fn structures(
     let ChunkView { detail, trees, .. } = view;
     // Empty without the catalog.
     let sites = &made_from.sites;
-    let Drawing {
-        instances,
-        pickables,
-        ..
-    } = out;
     for site in sites.iter() {
-        large(site, view, instances, pickables);
+        large(site, view, &mut out.instances, &mut out.pickables);
     }
     let held = |cell| sites.iter().any(|s| s.lots.iter().any(|l| l.0 == cell));
     let mut yards: Vec<Yard> = sites.iter().filter_map(Yard::behind).collect();
-    for &s in made_from.standing().filter(|s| !held(s.cell)) {
+    let standing = made_from.standing.iter().filter(|(s, _)| !held(s.cell));
+    for &(s, works) in standing {
+        if let (Some(works), Some(catalog)) = (works, catalog) {
+            construction::draw(out, catalog, roads, &s, works, view);
+            continue;
+        }
+        let Drawing {
+            instances,
+            pickables,
+            ..
+        } = &mut *out;
         let lot = plot(roads, s.cell);
         // Works and shops fill the width of their lot with halls side by side.
         let halls = match s.state {
-            StructureState::Firm { .. } => (lot.size[0] / Plot::PAD).floor().max(1.0) as u32,
+            StructureState::Firm { .. } => halls(lot),
             _ => 1,
         };
-        let planned = match s.state {
-            StructureState::UnderConstruction { workers, .. } => floors_planned(workers),
-            _ => 0,
-        };
-        // A block of flats covers most of its lot, a house what is at the road.
-        let tall = (planned > 2).then(|| buildings::site::Ground::standing(lot));
-        let plot = tall.map_or(lot.front(halls), |g| g.plot());
-        let foot = tall.map_or([FOOTPRINT_HALF; 2], |g| g.size.map(|s| s / 2.0));
+        // A house covers what is at the road.
+        let plot = lot.front(halls);
         let [cx, cz] = plot.at;
         // Too small to see from where the woods merge into the land.
         if trees != Trees::None {
             let lawn = companies::look(&s).is_some_and(|l| l.model.has_lawn());
             crate::city::lot(instances, lot, lawn);
-            if planned == 0 {
+            if works.is_none() {
                 yards.push(Yard::of(&s, lot, plot.size[1], lawn));
             }
         }
@@ -951,24 +820,17 @@ fn structures(
                     Layer::Opaque,
                 );
                 crate::city::building(instances, s.cell, shell, near);
-                return h;
+                return;
             };
             for k in 0..halls {
                 let aside = (k as f32 - (halls - 1) as f32 / 2.0) * Plot::PAD;
                 building(instances, catalog, look, [cx + aside, cz], near);
             }
-            catalog.design(look.model).height(look.floors)
         };
-        let top = match s.state {
-            StructureState::UnderConstruction {
-                started_at,
-                finish_at,
-                ..
-            } => {
-                let floors = floors_built(tick, started_at, finish_at, planned);
-                match detail {
-                    Detail::Near => construction(instances, [cx, cz], foot, floors),
-                    Detail::Far => construction_far(instances, [cx, cz], foot, floors),
+        match s.state {
+            StructureState::UnderConstruction { .. } => {
+                if let Some(works) = works {
+                    construction::boxes(instances, Plot::pad(plot.at, 0.0), works);
                 }
             }
             StructureState::Firm {
@@ -992,13 +854,9 @@ fn structures(
             StructureState::Workplace { .. } => {
                 finished(VisualKey::Workplace, opening_floors(s.cell) - 1)
             }
-        };
-        let around = |parts: &[Instance]| {
-            let bounds = parts.iter().map(Aabb::of).reduce(Aabb::union);
-            bounds.expect("structure emits geometry")
-        };
+        }
         let own = around(&instances[start..]);
-        let high = settle(&mut instances[start..], plot);
+        settle(&mut instances[start..], plot);
         turn(&mut instances[start..], plot);
         let bounds = around(&instances[start..]);
         pickables.push(Pickable {
@@ -1009,13 +867,6 @@ fn structures(
         });
         if detail == Detail::Near {
             let start = instances.len();
-            // Only taller buildings need a tower crane.
-            if planned > 2 {
-                let planned = planned as f32 * FLOOR_HEIGHT + 1.2;
-                // Its mast stands at the back corner.
-                let [w, d] = foot.map(|f| f - FOOTPRINT_HALF);
-                crate::city::crane(instances, [cx - w, high, cz - d], top, planned);
-            }
             // The sun pass supplies the cast shadow. Only soften the joint
             // between the building footprint and the pavement here.
             instances.push(boxed(
@@ -1043,6 +894,7 @@ pub struct Drawing {
     pub traffic: Vec<Slot>,
     pub parked: Vec<Driven>,
     pub callers: Vec<Arc<Rounds>>,
+    pub towers: Vec<Tower>,
     pub pickables: Vec<Pickable>,
 }
 
@@ -1085,8 +937,8 @@ pub struct Inputs {
     /// The roads and the lots that face them, here and around.
     roads: [Option<Arc<Local>>; 9],
     selected: Option<Cell>,
-    /// What stands here, and how many floors a building site shows.
-    standing: Vec<(Structure, u64)>,
+    /// What stands here, and how far the building sites are.
+    standing: Vec<(Structure, Option<Works>)>,
     /// Built lots of other chunks that may reach into this one.
     beside: Vec<Cell>,
     /// The large buildings.
@@ -1157,18 +1009,6 @@ impl Inputs {
     }
 }
 
-/// Floors that a building site shows now. Zero for all else.
-fn floors_shown(tick: Tick, s: &Structure) -> u64 {
-    match s.state {
-        StructureState::UnderConstruction {
-            started_at,
-            finish_at,
-            workers,
-        } => floors_built(tick, started_at, finish_at, floors_planned(workers)),
-        _ => 0,
-    }
-}
-
 /// A piece from its inputs. Parts of the one before stay if they still hold.
 fn piece(
     snapshot: &Snapshot,
@@ -1193,11 +1033,11 @@ fn piece(
     let roads = &land.roads;
     let buildings = buildings.unwrap_or_else(|| {
         let mut out = Drawing::default();
-        structures(snapshot.tick(), roads, catalog, &made_from, &mut out);
+        structures(roads, catalog, &made_from, &mut out);
         for harbour in &made_from.harbours {
             harbour.draw(&mut out, catalog, made_from.view);
             let streets = |gate| roads::lanes_at(&made_from.roads, gate);
-            out.callers.extend(harbour.callers(streets));
+            out.callers.push(harbour.callers(streets));
         }
         out
     });
@@ -1276,11 +1116,11 @@ pub fn gather(
     catalog: Option<&Catalog>,
 ) -> bool {
     let world = snapshot.world_view();
-    let tick = world.tick();
     land.atlas.get_or_insert_with(|| Atlas::new(snapshot));
     let paved = land.roads.refresh(snapshot);
     land.sites.receive();
     let mut changed = land.ships.refresh(snapshot, &land.roads, paved);
+    changed |= land.yards.refresh(snapshot, &land.roads, paved);
     for &view in &params.chunks {
         let chunk = view.index;
         let roads = land.roads.around(chunk);
@@ -1309,7 +1149,7 @@ pub fn gather(
             harbours: Harbour::of(snapshot, chunk),
             standing: world
                 .structures_in_chunk(chunk)
-                .map(|s| (s, floors_shown(tick, &s)))
+                .map(|s| (s, Works::of(snapshot, &s)))
                 .collect(),
         };
         let held = land.pieces.get(&chunk);
@@ -1360,6 +1200,8 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         parked: Vec::new(),
         callers: Vec::new(),
         ships: land.ships.lines().clone(),
+        yards: land.yards.all().clone(),
+        towers: Vec::new(),
         pickables: Vec::new(),
         chart: land.atlas.clone().map(|atlas| Chart {
             atlas,
@@ -1373,6 +1215,7 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
             scene.walkers.extend_from_slice(&part.walkers);
             scene.traffic.extend_from_slice(&part.traffic);
             scene.parked.extend_from_slice(&part.parked);
+            scene.towers.extend_from_slice(&part.towers);
             // Every chunk that a harbour reaches into has all of them.
             for own in &part.callers {
                 if !scene.callers.iter().any(|c| c.gate() == own.gate()) {
@@ -1398,6 +1241,11 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
                 ..*s
             }));
         }
+    }
+    // Only here all their neighbours are known.
+    let masts: Vec<Vec3> = scene.towers.iter().map(|t| t.at).collect();
+    for tower in &mut scene.towers {
+        tower.clear_of(&scene.pickables, &masts);
     }
     let harbour = |cell| {
         let mut all = pieces().flat_map(|p| &p.made_from.harbours);
@@ -1859,16 +1707,6 @@ mod tests {
         let eye = cam.eye();
         let inside = (1498.0..=1802.0).contains(&eye[0]) && (1498.0..=1802.0).contains(&eye[2]);
         assert!(!inside || eye[1] >= h + 120.0, "{eye:?}");
-    }
-
-    #[test]
-    fn construction_height_comes_from_ticks() {
-        let t = |n| Tick::ZERO.checked_add(n).unwrap();
-        assert_eq!(floors_built(t(61), t(61), t(141), 5), 1);
-        assert_eq!(floors_built(t(100), t(61), t(141), 5), 3);
-        assert_eq!(floors_built(t(141), t(61), t(141), 5), 5);
-        assert_eq!(floors_built(t(500), t(61), t(141), 5), 5);
-        assert_eq!(floors_built(t(5), t(5), t(5), 5), 1);
     }
 
     #[test]

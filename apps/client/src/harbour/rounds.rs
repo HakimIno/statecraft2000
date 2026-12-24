@@ -1,18 +1,17 @@
-//! Everyone who [calls](crate::calls) at a harbour by road, on their way over the
-//! quay: cars to a bay and out again, taxis and buses round the anchor before the
-//! terminal, and lorries through the yard and under the cranes. Nothing here is
-//! stored from one moment to the next. The way that each errand takes is worked out
-//! once.
+//! Everyone who [calls](crate::calls) at the terminal of a harbour by road, on their
+//! way over the quay: cars to a bay and out again, taxis and buses round the anchor.
+//! Nothing here is stored from one moment to the next. The way that each errand takes
+//! is worked out once. The [lorries](super::lorries) in the yard drive by the same
+//! rules.
 //!
 //! All ways are drawn for traffic that keeps to the right. Where it keeps to the
 //! left the same ways are driven the other way round.
 use super::{
-    Cargo, Harbour, Part, RETURN, YARD,
-    crane::{self, Crane},
+    Harbour, Part, RETURN, YARD,
     line::{Corner, Leg, Line, Pace},
 };
 use crate::{
-    calls::{self, Call, Errand, Gate, Side},
+    calls::{self, Errand, Gate, Side},
     camera::{Vec3, cross, normalize, scale},
     models::Model,
     roads::Plot,
@@ -33,11 +32,10 @@ const RAMP: V2 = [12.0, 20.0];
 /// The top of the tar above the quay.
 pub const TAR: f32 = 0.045;
 /// How far the middle of a lane lies from that of the street, and of a way.
-const STREET: f32 = 1.95;
+pub const STREET: f32 = 1.95;
 const LANE: f32 = 1.25;
-/// The same beside the hut at a barrier, and beside that of the yard.
+/// The same beside the hut at a barrier.
 const HUT: f32 = 2.5;
-const SCALE: f32 = 3.3;
 /// And of those who pass the terminal, and who stop there.
 const PASS: f32 = 3.0;
 const KERB: f32 = 5.4;
@@ -57,15 +55,6 @@ const AFTER: f32 = 5.4;
 /// and how many it backs in all.
 const CLEAR: f32 = 1.7;
 const BACKS: f32 = SWING * FRAC_PI_2 + (BAY + OUT - SWING) + CLEAR;
-/// How far from the middle of the yard the lorries come up to the cranes and go
-/// back, on either side, and how far out the lane behind their gate lies.
-pub const SIDE: f32 = 23.0;
-pub const CROSS: f32 = 38.0;
-/// Metres from the edge of the quay to the two lanes under the cranes. The first
-/// lies right under their hooks.
-pub const UNDER: V2 = [7.6, 11.1];
-/// How far the middle of a container is behind that of its lorry.
-pub const LOAD: f32 = 1.16;
 /// Seconds that a barrier takes to open or close, and that someone waits at it.
 const LIFT: f32 = 1.3;
 const WAIT: f32 = 1.4;
@@ -84,20 +73,19 @@ const CAR: Pace = Pace {
     brake: 2.2,
     side: 1.8,
 };
-const LORRY: Pace = Pace {
+pub const LORRY: Pace = Pace {
     cruise: 5.0,
     push: 1.2,
     brake: 1.7,
     side: 1.5,
 };
-const BACK: Pace = Pace { cruise: 1.9, ..CAR };
+pub const BACK: Pace = Pace { cruise: 1.9, ..CAR };
 
-/// Half of the length of the largest that come for an errand.
-fn half(errand: Errand) -> f32 {
+/// How those with an errand drive, and half of the length of the largest of them.
+fn kind(errand: Errand) -> (Pace, f32) {
     match errand {
-        Errand::Park => 2.5,
-        Errand::Haul => 4.3,
-        Errand::Drop => 6.1,
+        Errand::Park => (CAR, 2.5),
+        Errand::Drop => (LORRY, 6.1),
     }
 }
 
@@ -120,44 +108,45 @@ impl Bay {
 
 /// The arm of a barrier: its hinge, and the way that it points when closed.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Arm {
-    at: V2,
-    way: V2,
+pub struct Arm {
+    pub at: V2,
+    pub way: V2,
 }
 
 /// A drive from one stop to the next.
 #[derive(Clone, Debug, PartialEq)]
-struct Stage {
-    line: usize,
-    leg: Leg,
+pub struct Stage {
+    pub line: usize,
+    pub leg: Leg,
     /// Seconds of rest after it.
-    pause: f32,
+    pub pause: f32,
     /// A barrier that has to be up when it begins, and the seconds until the
     /// vehicle is through.
-    opens: Option<(usize, f32)>,
+    pub opens: Option<(usize, f32)>,
 }
 
-/// What one with an errand does between the gate and the gate.
+/// What someone does before a rest and after it.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Round {
-    come: Vec<Stage>,
-    go: Vec<Stage>,
+pub struct Round {
+    pub come: Vec<Stage>,
+    pub go: Vec<Stage>,
 }
 
-fn seconds(stages: &[Stage]) -> f32 {
+pub fn seconds(stages: &[Stage]) -> f32 {
     stages.iter().map(|s| s.leg.seconds() + s.pause).sum()
 }
 
 /// Where someone is: on which line, how far along, and whether the lights are on.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Place {
-    line: usize,
-    along: f32,
-    lit: bool,
+pub struct Place {
+    pub line: usize,
+    pub along: f32,
+    pub lit: bool,
 }
 
 impl Round {
-    fn place(&self, call: &Call) -> Place {
+    /// Where one is who began so many seconds ago and has so many left.
+    pub fn place(&self, [since, left]: V2) -> Place {
         let on = |stages: &[Stage], mut into: f32| {
             let last = stages.len() - 1;
             for (k, stage) in stages.iter().enumerate() {
@@ -169,7 +158,6 @@ impl Round {
             }
             unreachable!("a round has stages")
         };
-        let (since, left) = (call.since as f32, call.left as f32);
         let (come, go) = (seconds(&self.come), seconds(&self.go));
         let rests = since >= come && left > go;
         let (line, along) = if left < go {
@@ -185,8 +173,7 @@ impl Round {
     }
 
     /// How far each barrier on the way stands open, from 0 to 1.
-    fn opens(&self, call: &Call) -> impl Iterator<Item = (usize, f32)> {
-        let (since, left) = (call.since as f32, call.left as f32);
+    pub fn opens(&self, [since, left]: V2) -> impl Iterator<Item = (usize, f32)> {
         let go = seconds(&self.go);
         let open = |stages: &[Stage], now: f32| {
             let mut from = 0.0;
@@ -211,56 +198,191 @@ impl Round {
 /// those who come and those who go. Without one they appear or vanish there.
 pub type Streets = [Option<f32>; 2];
 
-/// Everyone behind one gate at any moment.
+/// The ground behind one gate: what vehicles drive on there, and the lines that they
+/// follow.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Floor {
+    /// Where the gate lies along the shore.
+    middle: f32,
+    pub left: bool,
+    pub plot: Plot,
+    pub deck: f32,
+    pub streets: Streets,
+    pub lines: Vec<Line>,
+    pub arms: Vec<Arm>,
+}
+
+impl Floor {
+    pub fn new(own: &Harbour, side: Side, streets: Streets, arms: Vec<Arm>) -> Self {
+        Self {
+            middle: middle(side),
+            left: own.country.keeps_left(),
+            plot: own.plot(),
+            deck: own.deck(),
+            streets,
+            lines: Vec::new(),
+            arms,
+        }
+    }
+
+    /// Another line, and its number.
+    pub fn follow(&mut self, line: Line) -> usize {
+        self.lines.push(line);
+        self.lines.len() - 1
+    }
+
+    /// The stages along a line, with a stop at every barrier.
+    pub fn drive(
+        &self,
+        line: usize,
+        [from, to]: V2,
+        ends: V2,
+        (pace, half): (Pace, f32),
+    ) -> Vec<Stage> {
+        let own = &self.lines[line];
+        let mut stops: Vec<(f32, usize)> = Vec::new();
+        for (k, arm) in self.arms.iter().enumerate() {
+            let meets = own.find(from, |at| {
+                let off = [at[0] - arm.at[0], at[1] - arm.at[1]];
+                let along = off[0] * arm.way[0] + off[1] * arm.way[1];
+                let across = off[0] * arm.way[1] - off[1] * arm.way[0];
+                across.abs() < 0.2 && (0.5..4.3).contains(&along)
+            });
+            stops.extend(meets.filter(|&s| s < to).map(|s| (s - half - 0.8, k)));
+        }
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out: Vec<Stage> = Vec::new();
+        let (mut at, mut speed, mut opens) = (from, ends[0], None);
+        for (stop, arm) in stops
+            .into_iter()
+            .map(|(s, k)| (s, Some(k)))
+            .chain([(to, None)])
+        {
+            let last = arm.is_none();
+            let end = if last { ends[1] } else { 0.0 };
+            let leg = Leg::new(own, [at, stop], [speed, end], pace);
+            let past = leg.after(2.0 * half + 1.2);
+            out.push(Stage {
+                line,
+                pause: if last { 0.0 } else { WAIT },
+                opens: opens.map(|arm| (arm, past)),
+                leg,
+            });
+            (at, speed, opens) = (stop, 0.0, arm);
+        }
+        out
+    }
+
+    /// The least and the greatest corner of all around a place on the quay.
+    pub fn bounds(&self, u: f32) -> (Vec3, Vec3) {
+        const REACH: f32 = 80.0;
+        let [x, z] = self.plot.place([u, 55.0]);
+        (
+            [x - REACH, self.deck - 4.0, z - REACH],
+            [x + REACH, self.deck + 6.0, z + REACH],
+        )
+    }
+
+    /// The lanes of a wide street lie farther out than those behind the gate, so
+    /// everyone changes over on the ramp.
+    fn on_ramp(&self, [u, v]: V2) -> V2 {
+        let off = u - self.middle;
+        let comes = (off < 0.0) != self.left;
+        let lane = self.streets[usize::from(!comes)].map_or(STREET, f32::abs);
+        let still = 1.0 - smooth((v - RAMP[0] - 2.0) / 9.0);
+        [u + (lane - STREET) * still * off.signum(), v]
+    }
+
+    /// How high the way lies.
+    fn height(&self, [u, v]: V2) -> f32 {
+        let top = self.deck + TAR;
+        if v >= RAMP[1] {
+            return top;
+        }
+        let slope = top - RISE * (RAMP[1] - v) / (RAMP[1] - RAMP[0]);
+        let [x, z] = self.plot.place([u, v]);
+        slope.max(terrain::height(x, z) + ROAD_TOP)
+    }
+
+    /// A direction on the quay as one on the map.
+    fn way(&self, [u, v]: V2) -> V2 {
+        let (s, c) = self.plot.turn.sin_cos();
+        [u * c + v * s, v * c - u * s]
+    }
+
+    /// Someone whose axles stand on a line.
+    pub fn driven(&self, (vehicle, livery): (Vehicle, Livery), place: Place, half: f32) -> Driven {
+        let line = &self.lines[place.line];
+        let reach = half * 0.55;
+        let [a, b] = [reach, -reach].map(|by| self.on_ramp(line.point(place.along + by)));
+        let at = [0, 1].map(|k| (a[k] + b[k]) / 2.0);
+        let ends = [a, b].map(|p| self.height(p));
+        let [x, z] = self.way([a[0] - b[0], a[1] - b[1]]);
+        let forward = normalize([x, ends[0] - ends[1], z]);
+        // Without a street it grows and shrinks at the gate.
+        let long = line.long();
+        let gaps = [place.along, long - place.along].into_iter();
+        let fades = gaps.zip([at[1] < GATE + 12.0; 2]).zip(self.streets);
+        let size = fades.map(|((gap, near), street)| match street {
+            None if near => smooth(gap / 6.4),
+            _ => 1.0,
+        });
+        let [x, z] = self.plot.place(at);
+        Driven {
+            vehicle,
+            livery,
+            position: [x, (ends[0] + ends[1]) / 2.0, z],
+            forward,
+            up: normalize(cross(forward, [forward[2], 0.0, -forward[0]])),
+            size: size.product(),
+        }
+    }
+
+    /// The arms of the barriers, each open so far from 0 to 1.
+    pub fn barriers(&self, open: &[f32]) -> impl Iterator<Item = (Driven, bool)> {
+        let arms = self.arms.iter().zip(open);
+        arms.map(|(arm, open)| (self.arm(arm, *open), false))
+    }
+
+    fn arm(&self, arm: &Arm, open: f32) -> Driven {
+        let (s, c) = (0.03 + open * 1.4).sin_cos();
+        let [x, z] = self.plot.place(arm.at);
+        let [across, along] = self.way(arm.way);
+        Driven {
+            vehicle: Vehicle::BarrierArm,
+            livery: Livery {
+                paint: 0xc4302b,
+                band: 0xf1f0eb,
+            },
+            position: [x, self.deck + 1.0, z],
+            forward: [across * c, s, along * c],
+            up: scale([across * s, -c, along * s], -1.0),
+            size: 1.0,
+        }
+    }
+}
+
+/// Everyone who calls at the terminal, at any moment.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rounds {
     gate: Gate,
-    left: bool,
-    plot: Plot,
-    deck: f32,
-    streets: Streets,
-    lines: Vec<Line>,
+    floor: Floor,
     /// One for each place in the timetable.
     rounds: Vec<Round>,
-    arms: Vec<Arm>,
-    crane: Option<Crane>,
 }
 
 /// The ways over the quay of one depth.
 struct Ways {
     left: bool,
-    /// The middles of the ways by the loop and before it, and the edge of the quay.
+    /// The middles of the ways by the loop and before it.
     lanes: V2,
-    edge: f32,
-    arms: Vec<Arm>,
 }
 
 impl Ways {
-    fn new(own: &Harbour, side: Side) -> Self {
-        let huts = own.ways().into_iter();
-        let huts = huts.filter(|p| p.model == Model::HarbourPass);
-        // As the models have their posts.
-        let arms = match side {
-            Side::Town => huts
-                .flat_map(|Part { at: [u, v], .. }| {
-                    [-1.0, 1.0].map(|k| Arm {
-                        at: [u - 1.75 * k, v - 0.45 * k],
-                        way: [0.0, -k],
-                    })
-                })
-                .collect(),
-            Side::Yard => [-1.0, 1.0]
-                .map(|k| Arm {
-                    at: [YARD + 0.65 * k, 28.0 + 1.8 * k],
-                    way: [k, 0.0],
-                })
-                .to_vec(),
-        };
+    fn new(own: &Harbour) -> Self {
         Self {
             left: own.country.keeps_left(),
             lanes: own.lanes(),
-            edge: own.edge(),
-            arms,
         }
     }
 
@@ -315,23 +437,6 @@ impl Ways {
         self.driven(come.chain(half.into_iter().rev()).collect())
     }
 
-    /// Past the hut of the yard, up to the cranes, along under them, and back on the
-    /// other side of the containers.
-    fn haul(&self, under: f32) -> Vec<Corner> {
-        let under = self.edge - under;
-        let half = [
-            (STREET, GATE, 0.0),
-            (STREET, 18.5, 12.0),
-            (SCALE, 24.0, 12.0),
-            (SCALE, CROSS, 6.2),
-            (SIDE, CROSS, 6.2),
-            (SIDE, under, 6.0),
-        ];
-        let come = half.into_iter().map(|(u, v, r)| (YARD - u, v, r));
-        let go = half.into_iter().rev().map(|(u, v, r)| (YARD + u, v, r));
-        self.driven(come.chain(go).collect())
-    }
-
     /// Which way along the shore cars drive past a bay.
     fn past(&self, bay: &Bay) -> f32 {
         if (bay.lane == self.lanes[0]) == self.left {
@@ -384,54 +489,6 @@ impl Ways {
         let on = into.part(back - 2.0, back).then(&Line::through(&on));
         Some([into, on])
     }
-
-    /// The stages along a line, with a stop at every barrier.
-    fn drive(
-        &self,
-        lines: &[Line],
-        line: usize,
-        [from, to]: V2,
-        ends: V2,
-        errand: Errand,
-    ) -> Vec<Stage> {
-        let own = &lines[line];
-        let pace = if errand == Errand::Park { CAR } else { LORRY };
-        let mut stops: Vec<(f32, usize)> = Vec::new();
-        for (k, arm) in self.arms.iter().enumerate() {
-            let meets = own.find(from, |at| {
-                let off = [at[0] - arm.at[0], at[1] - arm.at[1]];
-                let along = off[0] * arm.way[0] + off[1] * arm.way[1];
-                let across = off[0] * arm.way[1] - off[1] * arm.way[0];
-                across.abs() < 0.2 && (0.5..4.3).contains(&along)
-            });
-            stops.extend(
-                meets
-                    .filter(|&s| s < to)
-                    .map(|s| (s - half(errand) - 0.8, k)),
-            );
-        }
-        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut out: Vec<Stage> = Vec::new();
-        let (mut at, mut speed, mut opens) = (from, ends[0], None);
-        for (stop, arm) in stops
-            .into_iter()
-            .map(|(s, k)| (s, Some(k)))
-            .chain([(to, None)])
-        {
-            let last = arm.is_none();
-            let end = if last { ends[1] } else { 0.0 };
-            let leg = Leg::new(own, [at, stop], [speed, end], pace);
-            let past = leg.after(2.0 * half(errand) + 1.2);
-            out.push(Stage {
-                line,
-                pause: if last { 0.0 } else { WAIT },
-                opens: opens.map(|arm| (arm, past)),
-                leg,
-            });
-            (at, speed, opens) = (stop, 0.0, arm);
-        }
-        out
-    }
 }
 
 /// All bays of a harbour but those kept free for wheelchairs.
@@ -462,7 +519,7 @@ fn bays(own: &Harbour) -> impl Iterator<Item = Bay> {
 /// The bays where nobody comes or goes, and who has left a car there.
 pub fn left(own: &Harbour) -> Vec<(Bay, u32)> {
     let mix = own.gate(Side::Town).plan().mix;
-    let taken = taken(own, &Ways::new(own, Side::Town), mix);
+    let taken = taken(own, &Ways::new(own), mix);
     let free = bays(own).zip(0..);
     free.filter(|(bay, k)| !taken.contains(bay) && k % 5 != 3)
         .collect()
@@ -474,104 +531,73 @@ fn taken(own: &Harbour, ways: &Ways, mix: u64) -> Vec<Bay> {
     let fits = bays(own).filter(|b| ways.beside(&main, b).is_some());
     let mut all: Vec<(u64, Bay)> = (0..).zip(fits).collect();
     all.sort_by_key(|&(k, _)| scramble(mix << 8 | k));
-    let cars = Side::Town.errands().iter().filter(|&&e| e == Errand::Park);
+    let cars = calls::ERRANDS.iter().filter(|&&e| e == Errand::Park);
     all.truncate(cars.count());
     all.into_iter().map(|(_, bay)| bay).collect()
 }
 
 impl Rounds {
-    pub fn new(own: &Harbour, side: Side, streets: Streets) -> Self {
-        Self::mixed(own, side, streets, own.gate(side).plan().mix)
+    pub fn new(own: &Harbour, streets: Streets) -> Self {
+        Self::mixed(own, streets, own.gate(Side::Town).plan().mix)
     }
 
     /// With the bays in another order, for the search in the tests.
-    fn mixed(own: &Harbour, side: Side, streets: Streets, mix: u64) -> Self {
-        let ways = Ways::new(own, side);
-        let mut lines: Vec<Line> = Vec::new();
+    fn mixed(own: &Harbour, streets: Streets, mix: u64) -> Self {
+        let ways = Ways::new(own);
+        // As the models have their posts.
+        let huts = own.ways().into_iter();
+        let huts = huts.filter(|p| p.model == Model::HarbourPass);
+        let arms = huts.flat_map(|Part { at: [u, v], .. }| {
+            [-1.0, 1.0].map(|k| Arm {
+                at: [u - 1.75 * k, v - 0.45 * k],
+                way: [0.0, -k],
+            })
+        });
+        let mut floor = Floor::new(own, Side::Town, streets, arms.collect());
         let gate = calls::AT_GATE as f32;
-        // Whoever stops on the way itself, where `at` holds.
-        let stop = |lines: &mut Vec<Line>, errand: Errand, corners: Vec<Corner>, at: V2| {
-            let near = |p: V2| (p[0] - at[0]).hypot(p[1] - at[1]) < 0.3;
-            let line = Line::through(&corners);
+        // Whoever lets people out stops at the kerb, on the way itself.
+        let drop = {
+            let kerb = [0.0, ways.lanes[0] + KERB];
+            let line = Line::through(&ways.drop());
+            let near = |p: V2| (p[0] - kerb[0]).hypot(p[1] - kerb[1]) < 0.3;
             let s = line.find(0.0, near).expect("the way passes its stop");
-            // It leads straight on to the very place.
-            let there = line.point(s);
-            let s = s + (there[0] - at[0]).hypot(there[1] - at[1]);
-            let (first, long) = (lines.len(), line.long());
-            lines.push(line);
+            let long = line.long();
+            let line = floor.follow(line);
             Round {
-                come: ways.drive(lines, first, [0.0, s], [gate, 0.0], errand),
-                go: ways.drive(lines, first, [s, long], [0.0, gate], errand),
+                come: floor.drive(line, [0.0, s], [gate, 0.0], kind(Errand::Drop)),
+                go: floor.drive(line, [s, long], [0.0, gate], kind(Errand::Drop)),
             }
         };
-        let park = |lines: &mut Vec<Line>, main: &[Corner], bay: &Bay| {
+        let park = |floor: &mut Floor, main: &[Corner], bay: &Bay| {
             let [into, on] = ways.bay(main, bay).expect("a car reaches the bay");
-            let first = lines.len();
             let (long, whole) = (into.long(), on.long());
-            lines.extend([into, on]);
+            let (into, on) = (floor.follow(into), floor.follow(on));
             let mut go = vec![Stage {
-                line: first,
-                leg: Leg::new(&lines[first], [long, long - BACKS], [0.0, 0.0], BACK),
+                line: into,
+                leg: Leg::new(&floor.lines[into], [long, long - BACKS], [0.0, 0.0], BACK),
                 pause: 0.5,
                 opens: None,
             }];
-            let on = ways.drive(lines, first + 1, [2.0, whole], [0.0, gate], Errand::Park);
-            go.extend(on);
+            go.extend(floor.drive(on, [2.0, whole], [0.0, gate], kind(Errand::Park)));
             Round {
-                come: ways.drive(lines, first, [0.0, long], [gate, 0.0], Errand::Park),
+                come: floor.drive(into, [0.0, long], [gate, 0.0], kind(Errand::Park)),
                 go,
             }
         };
-        let rounds: Vec<Round> = match side {
-            Side::Town => {
-                let kerb = [0.0, ways.lanes[0] + KERB];
-                let drop = stop(&mut lines, Errand::Drop, ways.drop(), kerb);
-                let (main, taken) = (ways.park(), taken(own, &ways, mix));
-                let mut bays = taken.iter();
-                let one = |errand: &Errand| match errand {
-                    Errand::Park => {
-                        let bay = bays.next().expect("a bay for each car");
-                        park(&mut lines, &main, bay)
-                    }
-                    _ => drop.clone(),
-                };
-                side.errands().iter().map(one).collect()
+        let (main, taken) = (ways.park(), taken(own, &ways, mix));
+        let mut bays = taken.iter();
+        let one = |errand: &Errand| match errand {
+            Errand::Park => {
+                let bay = bays.next().expect("a bay for each car");
+                park(&mut floor, &main, bay)
             }
-            Side::Yard => {
-                let ahead = if ways.left { -LOAD } else { LOAD };
-                let both = UNDER.map(|under| {
-                    let hook = [YARD + ahead, ways.edge - under];
-                    stop(&mut lines, Errand::Haul, ways.haul(under), hook)
-                });
-                let count = side.errands().len();
-                both.iter().cycle().take(count).cloned().collect()
-            }
+            Errand::Drop => drop.clone(),
         };
-        let crane = (side == Side::Yard).then(|| {
-            // A turn of the crane begins when both of its lorries will be in time.
-            let begins = [0, 1].map(|place| {
-                side.comes(place) as f32 + seconds(&rounds[place].come) - crane::STANDS[place][0]
-            });
-            Crane {
-                nation: own.nation,
-                plot: own.plot(),
-                deck: own.deck(),
-                edge: own.edge(),
-                way: if ways.left { -1.0 } else { 1.0 },
-                count: own.cranes(),
-                begins: begins[0].max(begins[1]),
-            }
-        });
+        let rounds = calls::ERRANDS.iter().map(one).collect();
         Self {
-            crane,
-            gate: own.gate(side),
-            left: ways.left,
-            plot: own.plot(),
-            deck: own.deck(),
-            streets,
-            lines,
+            gate: own.gate(Side::Town),
+            floor,
             rounds,
-            arms: ways.arms,
         }
     }
 
@@ -579,145 +605,55 @@ impl Rounds {
         self.gate
     }
 
-    /// The cranes that these come to.
-    pub fn crane(&self) -> Option<Crane> {
-        self.crane
-    }
-
     /// The least and the greatest corner of all that they can reach.
     pub fn bounds(&self) -> (Vec3, Vec3) {
-        const REACH: f32 = 80.0;
-        let u = match self.gate.side {
-            Side::Town => -40.0,
-            Side::Yard => YARD,
-        };
-        let [x, z] = self.plot.place([u, 55.0]);
-        (
-            [x - REACH, self.deck - 4.0, z - REACH],
-            [x + REACH, self.deck + 6.0, z + REACH],
-        )
+        self.floor.bounds(-40.0)
     }
 
-    /// The lanes of a wide street lie farther out than those behind the gate, so
-    /// everyone changes over on the ramp.
-    fn on_ramp(&self, [u, v]: V2) -> V2 {
-        let off = u - middle(self.gate.side);
-        let comes = (off < 0.0) != self.left;
-        let lane = self.streets[usize::from(!comes)].map_or(STREET, f32::abs);
-        let still = 1.0 - smooth((v - RAMP[0] - 2.0) / 9.0);
-        [u + (lane - STREET) * still * off.signum(), v]
-    }
-
-    /// How high the way lies.
-    fn height(&self, [u, v]: V2) -> f32 {
-        let top = self.deck + TAR;
-        if v >= RAMP[1] {
-            return top;
-        }
-        let slope = top - RISE * (RAMP[1] - v) / (RAMP[1] - RAMP[0]);
-        let [x, z] = self.plot.place([u, v]);
-        slope.max(terrain::height(x, z) + ROAD_TOP)
-    }
-
-    /// A direction on the quay as one on the map.
-    fn way(&self, [u, v]: V2) -> V2 {
-        let (s, c) = self.plot.turn.sin_cos();
-        [u * c + v * s, v * c - u * s]
-    }
-
-    /// Someone whose axles stand on a line.
-    fn driven(&self, (vehicle, livery): (Vehicle, Livery), place: Place, half: f32) -> Driven {
-        let line = &self.lines[place.line];
-        let reach = half * 0.55;
-        let [a, b] = [reach, -reach].map(|by| self.on_ramp(line.point(place.along + by)));
-        let at = [0, 1].map(|k| (a[k] + b[k]) / 2.0);
-        let ends = [a, b].map(|p| self.height(p));
-        let [x, z] = self.way([a[0] - b[0], a[1] - b[1]]);
-        let forward = normalize([x, ends[0] - ends[1], z]);
-        // Without a street it grows and shrinks at the gate.
-        let long = line.long();
-        let gaps = [place.along, long - place.along].into_iter();
-        let fades = gaps.zip([at[1] < GATE + 12.0; 2]).zip(self.streets);
-        let size = fades.map(|((gap, near), street)| match street {
-            None if near => smooth(gap / 6.4),
-            _ => 1.0,
-        });
-        let [x, z] = self.plot.place(at);
-        Driven {
-            vehicle,
-            livery,
-            position: [x, (ends[0] + ends[1]) / 2.0, z],
-            forward,
-            up: normalize(cross(forward, [forward[2], 0.0, -forward[0]])),
-            size: size.product(),
-        }
-    }
-
-    /// Everyone on the quay and whether they have their lights on, what lorries carry,
-    /// and the arms of the barriers.
-    pub fn at(
-        &self,
-        clock: f32,
-        cargo: Option<&Cargo>,
-        nose: impl Fn(Vehicle) -> f32,
-    ) -> Vec<(Driven, bool)> {
-        let mut open = vec![0.0_f32; self.arms.len()];
+    /// Everyone on the quay and whether they have their lights on, and the arms of
+    /// the barriers.
+    pub fn at(&self, clock: f32, nose: impl Fn(Vehicle) -> f32) -> Vec<(Driven, bool)> {
+        let mut open = vec![0.0_f32; self.floor.arms.len()];
         let mut out = Vec::new();
         for call in self.gate.inside(clock) {
             let Some(who) = self.gate.caller(call.number) else {
                 continue;
             };
             let round = &self.rounds[call.place];
-            for (arm, up) in round.opens(&call) {
+            let stay = [call.since as f32, call.left as f32];
+            for (arm, up) in round.opens(stay) {
                 open[arm] = open[arm].max(up);
             }
-            let place = round.place(&call);
-            let driven = self.driven(who, place, nose(who.0));
+            let place = round.place(stay);
+            let driven = self.floor.driven(who, place, nose(who.0));
             if driven.size > 0.05 {
                 out.push((driven, place.lit));
-                let load = cargo.filter(|_| driven.vehicle == Vehicle::ContainerLorry);
-                let load = load.and_then(|cargo| cargo.stands(&call));
-                out.extend(load.map(|colour| (crane::on(&driven, colour), false)));
             }
         }
-        let arms = self.arms.iter().zip(open);
-        out.extend(arms.map(|(arm, open)| (self.arm(arm, open), false)));
+        out.extend(self.floor.barriers(&open));
         out
-    }
-
-    fn arm(&self, arm: &Arm, open: f32) -> Driven {
-        let (s, c) = (0.03 + open * 1.4).sin_cos();
-        let [x, z] = self.plot.place(arm.at);
-        let [across, along] = self.way(arm.way);
-        Driven {
-            vehicle: Vehicle::BarrierArm,
-            livery: Livery {
-                paint: 0xc4302b,
-                band: 0xf1f0eb,
-            },
-            position: [x, self.deck + 1.0, z],
-            forward: [across * c, s, along * c],
-            up: scale([across * s, -c, along * s], -1.0),
-            size: 1.0,
-        }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
-    use crate::{calls::DAY, harbour::tests::every_kind, models::CATALOG};
+    use crate::{
+        calls::{DAY, comes},
+        harbour::tests::every_kind,
+        models::CATALOG,
+    };
 
-    const STREETS: Streets = [Some(STREET); 2];
+    pub const STREETS: Streets = [Some(STREET); 2];
     /// The least seconds between two at the gate. Any less, and two could be on one
     /// piece of road.
     const APART: f64 = 4.15;
     /// Seconds between two looks.
-    const LOOK: f32 = 0.1;
+    pub const LOOK: f32 = 0.1;
 
     /// A thing seen from above: its middle, the way it looks, and half of its
     /// length and width.
-    type Shape = (V2, V2, V2);
+    pub type Shape = (V2, V2, V2);
 
     fn corners(&(at, way, half): &Shape) -> [V2; 4] {
         [(1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0)].map(|(a, b)| {
@@ -731,7 +667,7 @@ mod tests {
 
     /// How many metres lie between two of them, or less than that. Below zero they
     /// reach into each other.
-    fn apart(a: &Shape, b: &Shape) -> f32 {
+    pub fn apart(a: &Shape, b: &Shape) -> f32 {
         let far = (a.0[0] - b.0[0]).hypot(a.0[1] - b.0[1]);
         let near = far - a.2[0].hypot(a.2[1]) - b.2[0].hypot(b.2[1]);
         if near > 0.5 {
@@ -751,28 +687,24 @@ mod tests {
         gap.fold(f32::MIN, f32::max)
     }
 
-    impl Rounds {
-        /// Seconds that a lorry has to stand under the crane.
-        fn served(&self, place: usize) -> f32 {
-            let crane = self.crane.expect("lorries come to one");
-            let pair = place / 2 * 2;
-            let begins =
-                crane.begins + (self.gate.side.comes(pair) - self.gate.side.comes(0)) as f32;
-            let comes = self.gate.side.comes(place) as f32 + seconds(&self.rounds[place].come);
-            begins + crane::STANDS[place % 2][1] - comes
+    impl Floor {
+        /// Someone so large who stands on a line.
+        pub fn shape(&self, place: Place, half: V2) -> Shape {
+            let (at, way) = self.lines[place.line].stand(place.along, half[0] * 0.55);
+            (at, way, half)
         }
+    }
 
+    impl Rounds {
         /// The largest that may come for an errand, where one with this place is.
-        fn shape(&self, place: usize, call: &Call) -> Shape {
-            let errand = self.gate.side.errands()[place];
+        fn shape(&self, place: usize, stay: V2) -> Shape {
+            let errand = calls::ERRANDS[place];
             let wide = match errand {
                 Errand::Park => 0.93,
-                _ => 1.27,
+                Errand::Drop => 1.27,
             };
-            let half = half(errand);
-            let Place { line, along, .. } = self.rounds[place].place(call);
-            let (at, way) = self.lines[line].stand(along, half * 0.55);
-            (at, way, [half, wide])
+            let place = self.rounds[place].place(stay);
+            self.floor.shape(place, [kind(errand).1, wide])
         }
     }
 
@@ -788,15 +720,9 @@ mod tests {
             let film = |stages: &[Stage], back: bool| {
                 let count = (seconds(stages) / LOOK).ceil() as usize + 1;
                 let looks = (0..count).map(|k| {
-                    let now = f64::from(k as f32 * LOOK);
-                    let (since, left) = if back { (1e4, now) } else { (now, 1e4) };
-                    let call = Call {
-                        place,
-                        number: 0,
-                        since,
-                        left,
-                    };
-                    rounds.shape(place, &call)
+                    let now = k as f32 * LOOK;
+                    let stay = if back { [1e4, now] } else { [now, 1e4] };
+                    rounds.shape(place, stay)
                 });
                 looks.collect()
             };
@@ -826,13 +752,13 @@ mod tests {
     /// Whether two places stay farther than this from each other with these stays,
     /// and else when they do not. The second one is so many seconds early.
     fn clear(
-        (films, side): (&[Film], Side),
+        films: &[Film],
         [a, b]: [usize; 2],
         stays: V2,
         (room, early): (f32, f32),
     ) -> Result<(), f32> {
         let day = DAY as f32;
-        let ahead = (side.comes(a) - side.comes(b)) as f32 + early;
+        let ahead = (comes(a) - comes(b)) as f32 + early;
         for k in 0..(stays[0] / LOOK).round() as usize {
             let since = k as f32 * LOOK;
             let other = (since + ahead).rem_euclid(day);
@@ -846,36 +772,27 @@ mod tests {
         Ok(())
     }
 
-    /// Every gate that a harbour may have, with its harbour and a name.
-    fn every_gate() -> impl Iterator<Item = (Harbour, Side, String)> {
-        let both = |own: Harbour| {
-            Side::BOTH.map(|side| {
-                let (depth, country) = (own.lies.depth, own.country);
-                (own, side, format!("{depth} {country:?} {side:?}"))
-            })
-        };
-        every_kind().into_iter().flat_map(both)
+    /// Every harbour that there may be, with a name.
+    fn every_one() -> impl Iterator<Item = (Harbour, String)> {
+        let named = |own: Harbour| (own, format!("{} {:?}", own.lies.depth, own.country));
+        every_kind().into_iter().map(named)
     }
 
     #[test]
     fn nobody_meets_anybody() {
-        for (own, side, name) in every_gate() {
-            let rounds = Rounds::new(&own, side, STREETS);
+        for (own, name) in every_one() {
+            let rounds = Rounds::new(&own, STREETS);
             let films = Film::all(&rounds);
-            let stays = own.gate(side).plan().stays;
+            let stays = own.gate(Side::Town).plan().stays;
             for (a, film) in films.iter().enumerate() {
                 let rest = stays[a] as f32 - film.busy();
-                let least = match side {
-                    Side::Town => 3.0,
-                    Side::Yard => rounds.served(a),
-                };
-                assert!(rest > least, "{name}: {a} stays for {rest} s, not {least}");
+                assert!(rest > 3.0, "{name}: {a} stays for {rest} s");
                 for b in 0..a {
-                    let leaves = [a, b].map(|k| side.comes(k) + stays[k]);
+                    let leaves = [a, b].map(|k| comes(k) + stays[k]);
                     let gap = (leaves[0] - leaves[1]).rem_euclid(DAY);
                     assert!(gap.min(DAY - gap) > 4.1, "{name}: {a} and {b} leave as one");
                     let both = [stays[a], stays[b]].map(|s| s as f32);
-                    let met = clear((&films, side), [a, b], both, (0.05, 0.0));
+                    let met = clear(&films, [a, b], both, (0.05, 0.0));
                     assert_eq!(met, Ok(()), "{name}: {a} meets {b}");
                 }
             }
@@ -884,8 +801,8 @@ mod tests {
 
     #[test]
     fn everyone_drives_without_a_jump_and_passes_the_gate_at_its_speed() {
-        for (own, side, name) in every_gate() {
-            let rounds = Rounds::new(&own, side, STREETS);
+        for (own, name) in every_one() {
+            let rounds = Rounds::new(&own, STREETS);
             for (place, film) in Film::all(&rounds).iter().enumerate() {
                 let stay = film.busy() + 6.0;
                 let name = format!("{name} {place}");
@@ -906,7 +823,7 @@ mod tests {
                 assert!((pace - gate).abs() < 0.35, "{name} leaves at {pace}");
                 let ends = [film.at(0.0, stay), last].map(|shape| shape.0);
                 for (end, lane) in ends.into_iter().zip([-STREET, STREET]) {
-                    let lane = middle(side) + if rounds.left { -lane } else { lane };
+                    let lane = if rounds.floor.left { -lane } else { lane };
                     let off = (end[0] - lane).hypot(end[1] - GATE);
                     assert!(off < 1.2, "{name} is at {end:?} in the gate");
                 }
@@ -957,13 +874,13 @@ mod tests {
 
     /// Places on a quay where something stands, by squares of so many metres.
     #[derive(Default)]
-    struct Taken(std::collections::HashMap<(i32, i32), Vec<V2>>);
+    pub struct Taken(std::collections::HashMap<(i32, i32), Vec<V2>>);
 
     impl Taken {
         const SIDE: f32 = 4.0;
 
         /// One for each band.
-        fn new(own: &Harbour) -> [Self; 3] {
+        pub fn new(own: &Harbour) -> [Self; 3] {
             let mut out: [Self; 3] = Default::default();
             let mut known: Vec<((Model, f32), Solid)> = Vec::new();
             for part in own.stands() {
@@ -991,7 +908,7 @@ mod tests {
         }
 
         /// Something that a vehicle reaches into.
-        fn under(&self, &(at, way, half): &Shape) -> Option<V2> {
+        pub fn under(&self, &(at, way, half): &Shape) -> Option<V2> {
             let far = half[0].hypot(half[1]);
             let (low, high) = (at.map(|m| m - far), at.map(|m| m + far));
             let (low, high) = (Self::square(low), Self::square(high));
@@ -1006,7 +923,7 @@ mod tests {
         }
     }
 
-    fn wheels(&(at, way, half): &Shape) -> [Shape; 4] {
+    pub fn wheels(&(at, way, half): &Shape) -> [Shape; 4] {
         let axles = (at, way, [half[0] * 0.55, half[1] - 0.15]);
         corners(&axles).map(|at| (at, way, [0.2, 0.1]))
     }
@@ -1021,24 +938,22 @@ mod tests {
             });
             let cars: Vec<Shape> = cars.collect();
             let mut out = Vec::new();
-            for side in Side::BOTH {
-                let films = Film::all(&Rounds::new(&own, side, STREETS));
-                for (film, errand) in films.iter().zip(side.errands()) {
-                    let tall = if *errand == Errand::Park { &low } else { &high };
-                    let hits = |shape: &Shape| {
-                        let kerb = || wheels(shape).iter().find_map(|w| kerbs.under(w));
-                        let car = || cars.iter().find(|car| apart(shape, car) < 0.0);
-                        let thing = tall.under(shape).map(|at| ("runs into", at));
-                        let thing = thing.or_else(|| kerb().map(|at| ("drives over", at)));
-                        thing.or_else(|| car().map(|car| ("touches the car", car.0)))
-                    };
-                    let mut looks = film.come.iter().chain(&film.go);
-                    if let Some((shape, hit)) = looks.find_map(|s| hits(s).map(|hit| (s, hit))) {
-                        let (depth, country) = (own.lies.depth, own.country);
-                        let what = format!("{depth} {country:?} {errand:?} {shape:?} {hit:?}");
-                        if !out.contains(&what) {
-                            out.push(what);
-                        }
+            let films = Film::all(&Rounds::new(&own, STREETS));
+            for (film, errand) in films.iter().zip(calls::ERRANDS) {
+                let tall = if errand == Errand::Park { &low } else { &high };
+                let hits = |shape: &Shape| {
+                    let kerb = || wheels(shape).iter().find_map(|w| kerbs.under(w));
+                    let car = || cars.iter().find(|car| apart(shape, car) < 0.0);
+                    let thing = tall.under(shape).map(|at| ("runs into", at));
+                    let thing = thing.or_else(|| kerb().map(|at| ("drives over", at)));
+                    thing.or_else(|| car().map(|car| ("touches the car", car.0)))
+                };
+                let mut looks = film.come.iter().chain(&film.go);
+                if let Some((shape, hit)) = looks.find_map(|s| hits(s).map(|hit| (s, hit))) {
+                    let (depth, country) = (own.lies.depth, own.country);
+                    let what = format!("{depth} {country:?} {errand:?} {shape:?} {hit:?}");
+                    if !out.contains(&what) {
+                        out.push(what);
                     }
                 }
             }
@@ -1058,12 +973,12 @@ mod tests {
     #[ignore = "a search for the plans in `calls`, to be run when the ways change"]
     fn search_for_plans() {
         let found = std::thread::scope(|scope| {
-            let all = every_gate().map(|(own, side, name)| {
+            let all = every_one().map(|(own, name)| {
                 scope.spawn(move || {
                     let begun = std::time::Instant::now();
                     let mut mixes = (0..99).take_while(|_| begun.elapsed().as_secs() < 40);
                     let found = mixes.find_map(|mix| {
-                        let rounds = Rounds::mixed(&own, side, STREETS, mix);
+                        let rounds = Rounds::mixed(&own, STREETS, mix);
                         search(&rounds).map(|stays| (mix, stays))
                     });
                     match found {
@@ -1085,19 +1000,16 @@ mod tests {
     /// those another stay that goes with more of the rest.
     fn search(rounds: &Rounds) -> Option<Vec<f32>> {
         const MOST: usize = 63;
-        /// A bay or a hook is free for a while before the next one comes.
+        /// A bay is free for a while before the next one comes.
         const FREE: f32 = 7.0;
-        let side = rounds.gate.side;
         let films = Film::all(rounds);
         let count = films.len();
         let choices: Vec<Vec<f32>> = films
             .iter()
-            .zip(side.errands())
-            .enumerate()
-            .map(|(place, (film, errand))| {
+            .zip(calls::ERRANDS)
+            .map(|(film, errand)| {
                 let rest = match errand {
                     Errand::Park => 10.0,
-                    Errand::Haul => rounds.served(place) + 0.3,
                     Errand::Drop => 5.0,
                 };
                 let all = (0..MOST).map(|n| film.busy() + rest + n as f32 * 0.5);
@@ -1105,7 +1017,7 @@ mod tests {
             })
             .collect();
         // For each choice of one the choices of another that go with it.
-        let leaves = |k: usize, stay: f32| side.comes(k) + f64::from(stay);
+        let leaves = |k: usize, stay: f32| comes(k) + f64::from(stay);
         let mut fits = vec![vec![[0_u64; MOST]; count]; count];
         for (a, b) in (0..count).flat_map(|a| (0..a).map(move |b| (a, b))) {
             for (i, &x) in choices[a].iter().enumerate() {
@@ -1114,7 +1026,7 @@ mod tests {
                     let gate = gap.min(DAY - gap) >= APART;
                     let near = |early| {
                         let room = (0.08, early);
-                        clear((&films, side), [a, b], [x, y], room).is_ok()
+                        clear(&films, [a, b], [x, y], room).is_ok()
                     };
                     if gate && [-0.2, 0.0, 0.2].into_iter().all(near) {
                         fits[a][b][i] |= 1 << j;

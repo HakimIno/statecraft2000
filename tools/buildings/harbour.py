@@ -753,6 +753,67 @@ def harbour_yard_lane(m):
         m.cylinder(s * (HALF_WAY + 0.35), 0, 0.55, 0.72, 0.124, BLACK, 10)
 
 
+@sized(5.4, 8)
+def harbour_yard_mouth(m):
+    """The same lane where the bays of the lorries open onto it, on the right."""
+    m.slab(rect(0, 0, 2 * HALF_WAY, 8), 0, 0.02, TAR, TAR)
+    m.far.append(("roof", 0, 0, 2 * HALF_WAY, 8, 0, 0.06))
+    yellow(m, [(-HALF_WAY, 4), (-HALF_WAY, -4)])
+    for k in range(4):
+        m.box(HALF_WAY - 0.2, -3 + 2 * k, 0.02, 0.14, 1.0, 0.012, SAFETY)
+
+
+# Bars of a painted number, as on a clock with digits: across at three heights, and
+# upright on both sides of the upper and the lower half.
+BARS = {
+    "a": (0, 1, 1, 0),
+    "g": (0, 0, 1, 0),
+    "d": (0, -1, 1, 0),
+    "f": (-1, 0.5, 0, 1),
+    "b": (1, 0.5, 0, 1),
+    "e": (-1, -0.5, 0, 1),
+    "c": (1, -0.5, 0, 1),
+}
+DIGITS = {1: "bc", 2: "abged", 3: "abgcd", 4: "fgbc", 5: "afgcd"}
+
+
+def number(m, x, y, z, digit, tall, finish):
+    """A digit painted on the ground. Whoever comes from the left reads it."""
+    half, bold = tall / 2, tall * 0.13
+    for bar in DIGITS[digit]:
+        a, b, across, _ = BARS[bar]
+        long = half + bold
+        u, v = a * half / 2, b * half
+        w, d = (bold, long) if across else (long, bold)
+        m.box(x + v, y - u, z, w, d, 0.01, finish)
+
+
+@sized(13, 20)
+def harbour_yard_bays(m):
+    """Five bays for the lorries of the harbour, which back in from the lane on the
+    left. The lorries come with the traffic."""
+    pitch, near, far = 4.0, -3.1, 5.9
+    m.slab(rect(-0.2, 0, 12.6, 20), 0, 0.02, TAR, TAR)
+    m.slab(rect(6.3, 0, 0.4, 20), 0, 0.16, GRANITE, GRANITE)
+    m.far.append(("roof", 0, 0, 13, 20, 0, 0.06))
+    line = lambda x, y, w, d, finish=SNOW: m.box(x, y, 0.02, w, d, 0.012, finish)
+    for k in range(6):
+        y = min(max(-10 + pitch * k, -9.9), 9.9)
+        line((near + far) / 2, y, far - near, 0.14)
+    for k in range(5):
+        y = -8 + pitch * k
+        # Two short bars in the corners of the mouth, and the number before it.
+        for s in (-1, 1):
+            line(near, y + s * 1.55, 0.14, 0.76)
+        number(m, near - 1.2, y, 0.02, k + 1, 1.3, SAFETY)
+        # Stops for the rear wheels.
+        for s in (-1, 1):
+            m.box(5.35, y + s * 0.85, 0.02, 0.22, 0.95, 0.16, SAFETY)
+    for y in (-9.6, 9.6):
+        m.cylinder(5.8, y, 0, 0.95, 0.12, SAFETY, 10)
+        m.cylinder(5.8, y, 0.55, 0.72, 0.124, BLACK, 10)
+
+
 @sized(54, 18)
 def harbour_route(m):
     """Where the lanes for lorries come to the cranes, and the two lanes under
@@ -1384,14 +1445,13 @@ def harbour_stack(m):
 
 @sized(8, 8)
 def harbour_pile(m):
-    """Two layers of short containers under the back of the crane. It keeps the
-    places on top of them for those that it moves."""
+    """A layer of short containers under the back of the crane. It keeps the places
+    on top of them for those that it moves."""
     last = None
     for row in range(3):
-        for level in range(2):
-            last = m.random.choice([c for c in CONTAINERS if c != last])
-            container(m, 0, -2.6 + 2.6 * row, 2.6 * level, last)
-    m.far.append(("wall", 0, 0, 6.1, 7.6, 0, 5.2))
+        last = m.random.choice([c for c in CONTAINERS if c != last])
+        container(m, 0, -2.6 + 2.6 * row, 0, last)
+    m.far.append(("wall", 0, 0, 6.1, 7.6, 0, 2.6))
 
 
 @sized(4, 4)
@@ -1805,6 +1865,8 @@ DESIGNS = [
     harbour_yard_gate,
     harbour_yard_entry,
     harbour_yard_lane,
+    harbour_yard_mouth,
+    harbour_yard_bays,
     harbour_route,
     harbour_garden,
     harbour_lawn,

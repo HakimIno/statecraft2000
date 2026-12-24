@@ -21,16 +21,17 @@ OUT = ROOT / "assets/runtime/vehicles"
 # A lane is 3.9 m wide, and the client draws 16-bit indices.
 WIDEST, LONGEST = 2.95, 12.5
 # It hangs over the road.
-HANGS = {"crane_trolley"}
+HANGS = {"crane_trolley", "crane_saddle", "crane_flat", "crane_luffer", "crane_boom", "crane_line", "crane_hook"}
 MAX_TRIANGLES = (6500, 950)
 
 
 def designs():
     import bikes
     import cars
+    import cranes
     import trucks
 
-    return {f.__name__: f for m in (cars, trucks, bikes) for f in m.DESIGNS}
+    return {f.__name__: f for m in (cars, trucks, bikes, cranes) for f in m.DESIGNS}
 
 
 def photograph(bpy, things, path, size):
@@ -147,7 +148,7 @@ def make(job):
     note = ""
     if name not in HANGS and (size.x > WIDEST or size.y > LONGEST):
         note += "  TOO BIG"
-    if low < -0.01:
+    if name not in HANGS and low < -0.01:
         note += "  UNDER THE ROAD"
     if any(t > most for t, most in zip(triangles, MAX_TRIANGLES)):
         note += "  TOO MANY TRIANGLES"

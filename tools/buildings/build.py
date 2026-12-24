@@ -26,6 +26,7 @@ def designs(spare=False):
     """The game's designs by name, or those that it does not use."""
     import blocks
     import china
+    import construction
     import grounds
     import harbour
     import homes
@@ -36,7 +37,7 @@ def designs(spare=False):
     import skyline
     import works
 
-    modules = (china, japan, korea, singapore, homes, blocks, skyline, works, grounds, harbour, ships)
+    modules = (china, japan, korea, singapore, homes, blocks, skyline, works, grounds, harbour, ships, construction)
     return {f.__name__: f for m in modules for f in (getattr(m, "SPARE", []) if spare else [*m.DESIGNS, *stacks(m)])}
 
 

@@ -228,7 +228,6 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Paving => 7,
             VisualKey::Lamp => LANTERN,
             VisualKey::Lawn => 14,
-            VisualKey::Brace { up, east } => 8 + u32::from(up) + 2 * u32::from(east),
             VisualKey::ContactShadow => 13,
             VisualKey::Lot { .. } => LOT,
             VisualKey::Apartment => 5,
@@ -1196,7 +1195,8 @@ impl Renderer {
             &scene.traffic,
             &scene.parked,
             &scene.callers,
-            &scene.ships,
+            (&scene.yards, &scene.ships, self.clock),
+            &scene.towers,
             painted,
         );
         self.ships.upload(&scene.ships, painted);
@@ -1249,7 +1249,8 @@ impl Renderer {
         self.batches = Batches::default();
         self.solids = Solids::default();
         self.total = 0;
-        self.traffic.upload(&[], &[], &[], &[], true);
+        self.traffic
+            .upload(&[], &[], &[], (&[], &[], 0.0), &[], true);
         self.crowd.upload(&[], std::iter::empty(), true);
         self.ships.upload(&Arc::default(), true);
         texture

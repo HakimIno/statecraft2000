@@ -121,10 +121,6 @@ fn solid_position(v: VertexIn) -> Placed {
     let kind = v.kind & 0xffffu;
     var q = v.position * v.half_size;
     var n = v.normal;
-    if kind >= 8u && kind <= 11u {
-        let t = select(v.position.z,v.position.x,kind>=10u);
-        q.y += select(-0.8,0.8,(kind & 1u)==1u)*t;
-    }
     if kind == SLOPING {
         // A part of a bridge climbs along its length.
         q.y += v.contact*q.z;
@@ -520,6 +516,10 @@ fn painted(c: f32) -> vec3<f32> {
 const CLOTH: u32 = 8u;
 const FLAG: u32 = 0u;
 const BANNER: u32 = 1u;
+const NET: u32 = 3u;
+// Metres between the pipes of a scaffold, along it and up, that a net is tied to.
+// Matches `tools/buildings/construction.py`.
+const TIES: vec2<f32> = vec2(1.5, 1.7);
 // Where the wind blows, the way that trees sway.
 const WIND: vec3<f32> = vec3(0.93, 0., 0.37);
 
@@ -545,6 +545,15 @@ fn sheet(hold: u32, u: f32, down: f32, start: vec3<f32>, out: vec3<f32>) -> vec3
     }
     let right = cross(up, out);
     let push = dot(WIND, out)*gust;
+    if hold == NET {
+        // Tied to every pipe, it swells only between them. Bays meet halfway from
+        // one post to the next, and gusts run on over the whole wall.
+        let swell = abs(cos(3.14159*u/TIES.x)*sin(3.14159*down/TIES.y));
+        let at = start + right*u - up*down;
+        let run = dot(at, vec3(0.62, 0.41, 0.77));
+        let flap = 0.028*sin(run - 3.6*t) + 0.016*sin(2.7*run - 6.1*t + 1.3);
+        return at + out*(swell*(0.035 + 0.085*push + flap*(0.4 + gust)));
+    }
     var free = down/(down + 0.35);
     var wave = 0.;
     if hold == BANNER {
@@ -971,7 +980,23 @@ fn woven(i: ModelOut, facing: vec3<f32>) -> vec3<f32> {
     let puck = noise(i.uv*vec2(5., 7.) + i.seed*57.) - 0.5;
     let close = 1. - smoothstep(0.01, 0.06, soft);
     var fold = crease*0.55 + puck*0.25;
-    if i.finish.z != FLAG && i.finish.z != BANNER {
+    if i.finish.z == NET {
+        // It is drawn tight from tie to tie. Every sheet has faded in its own way.
+        let post = (fract(i.uv.x/TIES.x) - 0.5)*TIES.x;
+        let lift = (fract(i.uv.y/TIES.y + 0.5) - 0.5)*TIES.y;
+        let ray = atan2(lift, post);
+        let near = 1. - smoothstep(0.05, 0.75, length(vec2(post, lift)));
+        fold = 0.16*sin(ray*5. + i.seed*9.)*near + 0.35*puck;
+        c *= 0.90 + 0.20*hash(floor(vec2(i.world.x + i.world.z, i.world.y)/vec2(3., 3.4)));
+        // Pipes and boards show through as shadows.
+        let pipe = 1. - smoothstep(0.03, 0.03 + max(soft, 0.02), abs(post));
+        let board = 1. - smoothstep(0.05, 0.05 + max(soft, 0.05), abs(lift + 0.03));
+        c *= 1. - 0.16*pipe - 0.24*board;
+        // Open mesh, while a pixel is finer than it is.
+        let mesh = 1. - smoothstep(0.004, 0.016, soft);
+        let holes = sin(i.uv.x*157.)*sin(i.uv.y*157.);
+        c *= 1. - mesh*(0.10 + 0.16*holes);
+    } else if i.finish.z != FLAG && i.finish.z != BANNER {
         // Washing falls in upright folds, deeper toward its foot.
         let lie = i.uv.x + dot(c, vec3(3.1, 5.3, 7.7)) + i.seed;
         let deep = min(0.35 + i.uv.y, 1.)*close;

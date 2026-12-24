@@ -181,10 +181,13 @@ designs! {
     HarbourBays "harbour_bays",
     HarbourReturn "harbour_return",
     /// The way for lorries through the yard: its gate, the hut and the lane behind
-    /// that, a piece of lane beside the containers, and the lanes under the cranes.
+    /// that, a piece of lane beside the containers and one beside the bays where the
+    /// lorries stand, those bays, and the lanes under the cranes.
     HarbourYardGate "harbour_yard_gate",
     HarbourYardEntry "harbour_yard_entry",
     HarbourYardLane "harbour_yard_lane",
+    HarbourYardMouth "harbour_yard_mouth",
+    HarbourYardBays "harbour_yard_bays",
     HarbourRoute "harbour_route",
     /// Lawns about a round place, and one lawn with trees, flowers and a bench.
     HarbourGarden "harbour_garden",
@@ -209,6 +212,53 @@ designs! {
     Ferry "ferry",
     Freighter "freighter",
     HarbourBoat "harbour_boat",
+    // Building sites, by country: a house in three stages, a yard with cabins, a sign,
+    // the scaffold round a larger building in bays and corners, and the mast of a
+    // crane. The upper part of it is among the vehicles.
+    ChinaDig "china_works_dig",
+    ChinaFrame "china_works_frame",
+    ChinaWrap "china_works_wrap",
+    ChinaLodge "china_works_yard",
+    ChinaSign "china_works_sign",
+    ChinaBay "china_scaffold",
+    ChinaNarrow "china_scaffold_narrow",
+    ChinaCorner "china_scaffold_corner",
+    ChinaMast "china_mast",
+    JapanDig "japan_works_dig",
+    JapanFrame "japan_works_frame",
+    JapanWrap "japan_works_wrap",
+    JapanLodge "japan_works_yard",
+    JapanSign "japan_works_sign",
+    JapanBay "japan_scaffold",
+    JapanNarrow "japan_scaffold_narrow",
+    JapanCorner "japan_scaffold_corner",
+    JapanMast "japan_mast",
+    KoreaDig "korea_works_dig",
+    KoreaFrame "korea_works_frame",
+    KoreaWrap "korea_works_wrap",
+    KoreaLodge "korea_works_yard",
+    KoreaSign "korea_works_sign",
+    KoreaBay "korea_scaffold",
+    KoreaNarrow "korea_scaffold_narrow",
+    KoreaCorner "korea_scaffold_corner",
+    KoreaMast "korea_mast",
+    SingaporeDig "singapore_works_dig",
+    SingaporeFrame "singapore_works_frame",
+    SingaporeWrap "singapore_works_wrap",
+    SingaporeLodge "singapore_works_yard",
+    SingaporeSign "singapore_works_sign",
+    SingaporeBay "singapore_scaffold",
+    SingaporeNarrow "singapore_scaffold_narrow",
+    SingaporeCorner "singapore_scaffold_corner",
+    SingaporeMast "singapore_mast",
+    /// Bare walls with the holes that the forms left.
+    KoreaShell "korea_shell",
+    /// Rooms that come wrapped from a factory.
+    SingaporeShell "singapore_shell",
+    /// What stands and lies on the floor that is being built.
+    WorksColumn "works_column",
+    WorksGirder "works_girder",
+    WorksDeck "works_deck",
 }
 
 /// Whose architecture a nation builds in. Presentation only.
@@ -225,7 +275,7 @@ pub enum Country {
 pub enum Use {
     Homes,
     Work,
-    /// Works, clinics, hospitals and the harbour.
+    /// Works, clinics, hospitals, the harbour and building sites.
     Service,
 }
 
@@ -305,12 +355,20 @@ impl Model {
     /// Whether it belongs to a harbour: a terminal, a piece of the quay or a ship.
     pub fn is_harbour(self) -> bool {
         let own = self as usize;
-        own >= Self::HarbourEdge as usize
+        (Self::HarbourEdge as usize..Self::ChinaDig as usize).contains(&own)
             || (Self::ChinaTerminal as usize..Self::CourtGarden as usize).contains(&own)
     }
 
     #[cfg(test)]
-    pub const HARBOUR: &[Model] = Self::ALL.split_at(Self::HarbourEdge as usize).1;
+    pub const HARBOUR: &[Model] = Self::ALL
+        .split_at(Self::HarbourEdge as usize)
+        .1
+        .split_at(Self::ChinaDig as usize - Self::HarbourEdge as usize)
+        .0;
+
+    /// What a [building site](crate::construction) consists of.
+    #[cfg(test)]
+    pub const WORKS: &[Model] = Self::ALL.split_at(Self::ChinaDig as usize).1;
 
     #[cfg(test)]
     pub fn is_ground(self) -> bool {
@@ -364,8 +422,9 @@ pub const SCREEN: u8 = 5;
 /// A thin sheet that the wind moves. Its UVs are metres from the pole and below
 /// the top, and the next byte tells how it is held: one of [`HOLDS`].
 pub const CLOTH: u8 = 8;
-/// By a pole and free to turn with the wind, by a pole and its top, by its top.
-const HOLDS: [&str; 3] = ["cloth.flag", "cloth.banner", "cloth.hung"];
+/// By a pole and free to turn with the wind, by a pole and its top, by its top, and
+/// tied to every pipe of a scaffold.
+const HOLDS: [&str; 4] = ["cloth.flag", "cloth.banner", "cloth.hung", "cloth.net"];
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -505,6 +564,8 @@ pub struct Placed {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Pose {
     Stand,
+    /// In a helmet, on a building site.
+    Work,
     /// Everyone near moves together.
     Dance,
     /// A child who hops about.
@@ -724,6 +785,7 @@ fn item(name: &str) -> Option<Item> {
         },
         ("car", _) => Item::Car,
         ("person", "stand") => Item::Person(Pose::Stand),
+        ("person", "work") => Item::Person(Pose::Work),
         ("person", "dance") => Item::Person(Pose::Dance),
         ("person", "play") => Item::Person(Pose::Play),
         _ => return None,
@@ -1137,6 +1199,39 @@ mod tests {
                     .step_by(2)
                     .all(|a| b.center[a].abs() + b.half[a] <= design.meshes[0].half[a] + 0.05);
                 assert!(inside, "{model:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_building_site_comes_in_pieces_that_fit_together() {
+        let catalog = Catalog::load().unwrap();
+        for &model in Model::WORKS {
+            let design = catalog.design(model);
+            assert_eq!(model.use_(), Use::Service, "{model:?} has no homes");
+            assert!(!model.is_harbour() && !model.has_lawn());
+            assert!(design.far(4).count() > 0, "{model:?} vanishes from afar");
+            let name = format!("{model:?}");
+            let [x, _, z] = design.meshes[0].half.map(|h| 2.0 * h);
+            let is = |ends: &str| name.ends_with(ends);
+            let whole = ["Dig", "Frame", "Wrap", "Lodge"].iter().any(|e| is(e));
+            let (wide, deep) = match () {
+                () if whole => (16.0, 16.0),
+                () if is("Bay") => (3.0, 0.9),
+                () if is("Narrow") => (1.5, 0.9),
+                () if is("Corner") => (0.9, 0.9),
+                () if is("Shell") => (3.0, 0.6),
+                () => continue,
+            };
+            assert!((x - wide).abs() < 0.06, "{name} is {x} m wide");
+            assert!((z - deep).abs() < 0.06, "{name} is {z} m deep");
+            assert_eq!(design.stack.is_none(), whole, "{name}");
+            let people = |m: &&Mark| m.item == Item::Person(Pose::Work);
+            let working = design.marks.iter().filter(people).count();
+            assert!(!whole || is("Lodge") || working > 0, "{name} is empty");
+            // Storeys of all kinds stand beside each other.
+            if let Some(stack) = design.stack {
+                assert_eq!((stack.ground, stack.floor), (3.4, 3.4), "{name}");
             }
         }
     }

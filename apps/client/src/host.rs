@@ -399,7 +399,7 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{drafting::straight_road, review::Plan, scene, zones};
+    use crate::{drafting::straight_road, review::Plan, zones};
     use game_core::{commands::Zone, road::RoadKind};
     use simulation::{DeveloperDecision, StructureState};
 
@@ -469,20 +469,15 @@ mod tests {
     fn construction_appearance_depends_only_on_the_tick() {
         let (reference, _) = reference(141);
         let cell = game_core::grid::Cell::new(100, 100).unwrap();
-        let mut last_floors = 0;
+        let mut last = 0;
         for snapshot in &reference[61..141] {
             let occupant = snapshot.world_view().parcel(cell).occupant.unwrap();
-            let StructureState::UnderConstruction {
-                started_at,
-                finish_at,
-                ..
-            } = occupant.state
-            else {
-                panic!("expected construction before tick 141");
-            };
-            let floors = scene::floors_built(snapshot.tick(), started_at, finish_at, 5);
-            assert!(floors >= last_floors, "progress never moves backwards");
-            last_floors = floors;
+            let works = crate::construction::Works::of(snapshot, &occupant);
+            let works = works.expect("construction before tick 141");
+            assert!(works.step >= last, "progress never moves backwards");
+            let after = reference[141].world_view().parcel(cell).occupant;
+            assert_eq!(after, Some(works.becomes), "it is what was announced");
+            last = works.step;
         }
         assert!(matches!(
             reference[141]

@@ -4,7 +4,9 @@
 //! [simulation](simulation::Founding) to say.
 mod crane;
 mod line;
+mod lorries;
 mod rounds;
+mod work;
 
 use crate::{
     calls,
@@ -15,17 +17,20 @@ use crate::{
     scene::{self, Aabb, ChunkView, Drawing, Instance, Layer, Pickable, Trees, VisualKey},
     terrain, traffic,
 };
-pub use crane::{Cargo, on, unknown};
+pub use crane::on;
 use game_core::{
     NationId,
     grid::{CELL_METRES, CHUNK_SIDE, Cell},
 };
+pub use lorries::Lorries;
 pub use rounds::Rounds;
 use simulation::{HALF_QUAY, QUAY, Snapshot, YARD_GATE};
 use std::{
     f32::consts::{FRAC_PI_2, PI},
     sync::Arc,
 };
+
+pub use work::{Work, Yards};
 
 type V2 = [f32; 2];
 
@@ -267,23 +272,31 @@ impl Harbour {
         1 + usize::from(self.goals >= 3) + usize::from(self.goals >= 5)
     }
 
-    /// Containers, from the cranes toward the land. The ways for lorries stay free,
-    /// and so do the place where the stacker works and that of the pile behind the
-    /// first crane.
+    /// Containers, from the cranes toward the land. The ways for lorries and their bays
+    /// stay free, and so do the place where the stacker works and that of the pile
+    /// behind the first crane.
     fn stacks(&self) -> Vec<V2> {
+        let bays = self.bays();
+        let parks = |[u, v]: V2| (u - bays[0]).abs() < 9.0 && (v - bays[1]).abs() < 14.4;
         let rows = (0..).map(|k| self.edge() - 22.0 - 10.0 * k as f32);
-        let rows = rows.take_while(|v| *v > rounds::CROSS + 7.5);
+        let rows = rows.take_while(|v| *v > lorries::CROSS + 7.5);
         let columns = [0.0, -13.0, 13.0, 32.8, -32.8].map(|by| YARD + by);
         let mut out: Vec<V2> = rows
             .flat_map(|v| columns.map(|u| [u, v]))
             .filter(|&p| p != self.stacker() && p != [YARD, self.edge() - 22.0])
+            .filter(|&p| !parks(p))
             .collect();
         out.extend([-15.0, 15.0, 32.8, -32.8].map(|by| [YARD + by, 26.0]));
         out
     }
 
     fn stacker(&self) -> V2 {
-        [YARD - 32.8, self.edge() - 22.0]
+        [YARD - lorries::down(self) * 32.8, self.edge() - 22.0]
+    }
+
+    /// The middle of the bays for the lorries, beside the lane on which they come back.
+    fn bays(&self) -> V2 {
+        [YARD + lorries::down(self) * 32.2, lorries::BAYS]
     }
 
     /// What stands on the quay and in the water before it. Every goal adds to it.
@@ -313,7 +326,7 @@ impl Harbour {
             part(Model::HarbourJetty, -52.0, edge + 12.0, 0.0, wet),
         ];
         // The first crane loads the lorries. They pass between the legs of the others.
-        let cranes = [0.0, -rounds::SIDE, rounds::SIDE].map(|by| YARD + by);
+        let cranes = [0.0, -lorries::SIDE, lorries::SIDE].map(|by| YARD + by);
         let cranes = cranes.into_iter().take(self.cranes());
         out.extend(cranes.map(|u| part(Model::HarbourCrane, u, edge - 3.0, 0.0, deck)));
         let pile = edge - crane::BEHIND;
@@ -365,7 +378,7 @@ impl Harbour {
     }
 
     /// The way for lorries: past a hut, up on one side of the containers to the
-    /// cranes, and back on the other.
+    /// cranes, and back on the other, where they have their bays.
     fn yard(&self) -> Vec<Part> {
         let y = self.deck() + 0.01;
         let part = |model, u, v| Part {
@@ -382,9 +395,30 @@ impl Harbour {
         ];
         let count = ((last - first) / ROW) as u32;
         let rows = (0..count).map(|k| first + ROW * (k as f32 + 0.5));
+        let down = lorries::down(self);
+        let turn = if down > 0.0 { 0.0 } else { PI };
         out.extend(rows.flat_map(|v| {
-            [-rounds::SIDE, rounds::SIDE].map(|by| part(Model::HarbourYardLane, YARD + by, v))
+            [-down, down].map(|side| {
+                let bays = side == down && (v - lorries::BAYS).abs() < 14.0;
+                Part {
+                    turn: if bays { turn } else { 0.0 },
+                    ..part(
+                        if bays {
+                            Model::HarbourYardMouth
+                        } else {
+                            Model::HarbourYardLane
+                        },
+                        YARD + side * lorries::SIDE,
+                        v,
+                    )
+                }
+            })
         }));
+        let [u, v] = self.bays();
+        out.push(Part {
+            turn,
+            ..part(Model::HarbourYardBays, u, v)
+        });
         out
     }
 
@@ -458,13 +492,10 @@ impl Harbour {
         out
     }
 
-    /// Who comes and goes there by road, through each gate. `streets` tells the lanes
-    /// that meet it there.
-    pub fn callers(&self, streets: impl Fn(calls::Gate) -> rounds::Streets) -> [Arc<Rounds>; 2] {
-        calls::Side::BOTH.map(|side| {
-            let streets = streets(self.gate(side));
-            Arc::new(Rounds::new(self, side, streets))
-        })
+    /// Who calls at the terminal by road. `streets` tells the lanes that meet a gate.
+    pub fn callers(&self, streets: impl Fn(calls::Gate) -> rounds::Streets) -> Arc<Rounds> {
+        let streets = streets(self.gate(calls::Side::Town));
+        Arc::new(Rounds::new(self, streets))
     }
 
     /// What of it lies in the chunk.
@@ -806,7 +837,7 @@ pub mod tests {
                     let here = reached[k];
                     left.retain(|p| {
                         let [u, v] = shared(here, covers(p));
-                        let beside = u.min(v) > -0.5 && u.max(v) >= 5.4;
+                        let beside = u.min(v) > -0.5 && u.max(v) > 5.39;
                         if beside {
                             reached.push(covers(p));
                         }

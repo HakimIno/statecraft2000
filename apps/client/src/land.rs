@@ -3,6 +3,7 @@
 use crate::{
     atlas::{Atlas, MapLayer},
     buildings::Sites,
+    harbour::Yards,
     roads::Roads,
     scene::{Instance, Layer, Piece, VisualKey, boxed},
     ships::Ships,
@@ -307,6 +308,8 @@ pub struct LandCache {
     pub sites: Sites,
     /// Who sails where from the harbours.
     pub ships: Ships,
+    /// The lorries that belong to them.
+    pub yards: Yards,
     /// Work out those that are not in view yet whenever roads change.
     pub ahead: bool,
     /// What stands and lies in each chunk seen so far.
@@ -324,6 +327,7 @@ impl Default for LandCache {
             roads: Roads::default(),
             sites: Sites::default(),
             ships: Ships::default(),
+            yards: Yards::default(),
             ahead: false,
             pieces: HashMap::new(),
         }

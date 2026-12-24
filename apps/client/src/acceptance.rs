@@ -276,8 +276,11 @@ fn a_growing_town_can_be_drawn_at_every_stage() {
             for i in &scene.instances {
                 assert!(i.half.iter().all(|&h| h >= 0.0), "{tick}: {i:?}");
             }
-            let frames = |i: &&scene::Instance| i.key == VisualKey::Frame;
-            tallest = tallest.max(scene.instances.iter().filter(frames).count());
+            let nets = |i: &&scene::Instance| match i.key {
+                VisualKey::Building { model, .. } => model >= crate::models::Model::ChinaDig,
+                _ => false,
+            };
+            tallest = tallest.max(scene.instances.iter().filter(nets).count());
         }
     }
     assert!(tallest > 0, "building sites are in view");

@@ -154,7 +154,9 @@ impl Picture {
                 instances = own.instances;
             }
             Self::Site => {
-                scene::construction(&mut instances, [x, z], [7.0; 2], 3);
+                let look = companies::Look::plain(Model::ChinaFrame);
+                scene::building(&mut instances, catalog, look, [x, z], true);
+                instances.retain(|i| i.key != VisualKey::Foundation);
                 for i in &mut instances {
                     i.center[1] += ground;
                 }
@@ -177,7 +179,9 @@ impl Picture {
             traffic,
             parked: Vec::new(),
             callers: Vec::new(),
+            yards: Default::default(),
             ships: Default::default(),
+            towers: Vec::new(),
             pickables: Vec::new(),
             chart: None,
         };

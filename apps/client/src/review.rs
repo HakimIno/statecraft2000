@@ -321,6 +321,7 @@ mod tests {
     use super::*;
     use crate::camera::Camera;
     use crate::host::{FeeChange, run_review};
+    use crate::models::Model;
     use crate::scene::{Detail, VisualKey};
     use game_core::NationId;
     use simulation::{DeveloperDecision, Simulation, StructureState};
@@ -367,6 +368,12 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// Whether a piece of this model is among them.
+    fn shows(keys: &[VisualKey], model: Model) -> bool {
+        let own = |k: &VisualKey| matches!(k, VisualKey::Building { model: m, .. } if *m == model);
+        keys.iter().any(own)
     }
 
     fn site_pickables(scene: &Scene) -> usize {
@@ -417,8 +424,8 @@ mod tests {
             (39, 80)
         );
         let k = keys(review.scene());
-        assert!(k.contains(&VisualKey::Frame) && k.contains(&VisualKey::Scaffold));
-        assert!(!k.contains(&VisualKey::Apartment));
+        assert!(shows(&k, Model::ChinaBay) && shows(&k, Model::WorksColumn));
+        assert!(!k.iter().any(|k| matches!(k, VisualKey::Made { .. })));
         assert_eq!(site_pickables(review.scene()), 1);
         assert!(
             review
@@ -445,7 +452,7 @@ mod tests {
         );
         let k = keys(review.scene());
         let model = k.iter().any(|k| matches!(k, VisualKey::Made { .. }));
-        assert!(model && !k.contains(&VisualKey::Scaffold));
+        assert!(model && !shows(&k, Model::ChinaBay));
         assert_eq!(
             review.selected(),
             Some(site()),
@@ -496,12 +503,9 @@ mod tests {
             scene::build(&restored, &mut a, &near(), Some(site())),
             scene::build(&held[0], &mut b, &near(), Some(site()))
         );
-        assert!(
-            scene::build(&restored, &mut a, &near(), None)
-                .instances
-                .iter()
-                .any(|i| i.key == VisualKey::Frame)
-        );
+        let again = scene::build(&restored, &mut a, &near(), None);
+        assert!(shows(&keys(&again), Model::ChinaBay));
+        assert!(!again.towers.is_empty());
     }
 
     #[test]
@@ -550,20 +554,20 @@ mod tests {
         let scene = review.scene();
         assert_eq!(site_pickables(scene), 1);
         let keys = keys(scene);
-        assert!(keys.contains(&VisualKey::Frame) && keys.contains(&VisualKey::Scaffold));
+        assert!(!shows(&keys, Model::ChinaBay));
         assert!(!keys.contains(&VisualKey::ContactShadow));
         let structure = keys
             .iter()
             .filter(|k| {
                 matches!(
                     k,
-                    VisualKey::Frame | VisualKey::Scaffold | VisualKey::Foundation
+                    VisualKey::Building { .. } | VisualKey::Distant { .. } | VisualKey::Foundation
                 )
             })
             .count();
-        // The storeys, the scaffold and the floor inside its rim.
-        assert_eq!(structure, 3);
-        assert!(near_count > 2, "{near_count}");
+        // The foot, the storeys, the nets, the floor inside their rim and the mast.
+        assert_eq!(structure, 5);
+        assert!(near_count > 100, "{near_count}");
     }
 
     #[test]

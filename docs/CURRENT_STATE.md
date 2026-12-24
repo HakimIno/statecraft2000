@@ -112,8 +112,11 @@ The game now [starts from open land](adr/0049-zones-beside-roads-and-a-city-from
 [harbour](adr/0053-a-town-begins-at-its-harbour.md) with one road, which the player takes further for 40
 families. A second road leads [lorries](adr/0058-lorries-have-a-gate-of-their-own.md) to the cranes through a gate of their own, and
 cars and buses call at the terminal. A crane [moves containers](adr/0059-the-crane-really-moves-containers.md) between
-lorries, a freighter and a pile. Its [ships sail](adr/0056-ships-that-sail.md) in and out, as presentation only. Nothing grows until zones are painted by density on the lots beside a road. Residents open apartments, offices and towers.
+lorries, a freighter and a pile. Five lorries [wait in the yard](adr/0060-lorries-go-when-there-is-work.md) until
+zones are painted, and more go out as more is built. Its [ships sail](adr/0056-ships-that-sail.md) in and out, as presentation only. Nothing grows until zones are painted by density on the lots beside a road. Residents open apartments, offices and towers.
 `term_2000.toml` keeps its towns for tests and measurements. Also awaiting review.
+[Building sites](adr/0061-every-country-builds-in-its-own-way.md) look different in each country, with scaffolds that
+fit the coming building and tower cranes that turn. Also awaiting review.
 Roads are now [free curves](adr/0050-free-roads.md) of fifteen kinds, which cross, pass over each
 other and open at once. Lots line up along them, and buildings in the way are paid for and pulled
 down. This replaces the roads made of cells above. Also awaiting review. The notes on systems and contracts still describe roads of cells and wait for

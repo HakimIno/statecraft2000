@@ -3,7 +3,8 @@
 use super::lamps::Lamp;
 use crate::{
     camera::Camera,
-    harbour::{self, Cargo, Rounds},
+    construction::Tower,
+    harbour::{self, Lorries, Rounds, Work},
     ships::{Line, Sailing},
     traffic::{Driven, Slot},
     vehicles::{FLEET, Fleet, Part, Vehicle, VehicleVertex},
@@ -40,8 +41,12 @@ pub(super) struct Traffic {
     slots: Vec<Slot>,
     parked: Vec<Driven>,
     callers: Vec<Arc<Rounds>>,
-    /// What the cranes move, for each harbour in view.
-    cargo: Vec<Cargo>,
+    /// What goes on in the yard of every harbour, in view or not. It goes on through
+    /// pictures without any harbour, which show none of it.
+    works: Vec<Work>,
+    away: bool,
+    /// The cranes of building sites.
+    towers: Vec<Tower>,
     painted: bool,
     /// What the last frame drew: a mesh and its instances.
     draws: Draws,
@@ -80,7 +85,9 @@ impl Traffic {
             slots: Vec::new(),
             parked: Vec::new(),
             callers: Vec::new(),
-            cargo: Vec::new(),
+            works: Vec::new(),
+            away: true,
+            towers: Vec::new(),
             painted: true,
             draws: Vec::new(),
             lamps: Vec::new(),
@@ -101,7 +108,8 @@ impl Traffic {
         slots: &[Slot],
         parked: &[Driven],
         callers: &[Arc<Rounds>],
-        ships: &[Line],
+        yards: Yards,
+        towers: &[Tower],
         painted: bool,
     ) {
         self.slots.clear();
@@ -110,9 +118,32 @@ impl Traffic {
         self.parked.extend_from_slice(parked);
         self.callers.clear();
         self.callers.extend_from_slice(callers);
-        let cranes = callers.iter().filter_map(|rounds| rounds.crane());
-        self.cargo = cranes.map(|crane| Cargo::new(crane, ships)).collect();
+        self.hear(yards);
+        self.towers.clear();
+        self.towers.extend_from_slice(towers);
         self.painted = painted;
+    }
+
+    /// Tell the harbours how much there is to do. A picture without any does not stop
+    /// their work.
+    fn hear(&mut self, (yards, ships, clock): Yards) {
+        self.away = yards.is_empty();
+        if self.away {
+            return;
+        }
+        let mut before = std::mem::take(&mut self.works);
+        let all = yards.iter().map(|(lorries, demand)| {
+            let known = before.iter().position(|own| own.is_of(lorries));
+            match known.map(|k| before.swap_remove(k)) {
+                Some(mut own) => {
+                    own.go_on(clock);
+                    own.hear(lorries, *demand, ships);
+                    own
+                }
+                None => Work::new(lorries, *demand, ships, clock),
+            }
+        });
+        self.works = all.collect();
     }
 
     /// Place everyone for one frame. The second clock is that of the water.
@@ -123,9 +154,19 @@ impl Traffic {
         camera: &Camera,
         clocks: [f32; 2],
     ) {
+        for own in &mut self.works {
+            own.go_on(clocks[0]);
+        }
+        let works = if self.away { &[] } else { &self.works[..] };
         let (placed, draws, lamps) = place(
             &FLEET,
-            (&self.slots, &self.parked, &self.callers, &self.cargo),
+            (
+                &self.slots,
+                &self.parked,
+                &self.callers,
+                works,
+                &self.towers,
+            ),
             camera,
             clocks,
             self.painted,
@@ -176,14 +217,24 @@ impl Traffic {
 /// What to draw of each mesh.
 type Draws = Vec<(Part, Range<u32>)>;
 
-/// Who drives in a stream, who is parked, who calls at a harbour, and what the cranes
-/// there move.
-type Everyone<'a> = (&'a [Slot], &'a [Driven], &'a [Arc<Rounds>], &'a [Cargo]);
+/// Who drives in a stream, who is parked, who calls at a harbour, what goes on in the
+/// yards, and the cranes of building sites.
+type Everyone<'a> = (
+    &'a [Slot],
+    &'a [Driven],
+    &'a [Arc<Rounds>],
+    &'a [Work],
+    &'a [Tower],
+);
+
+/// The lorries of all harbours and how many of each are wanted, the ships, and the clock
+/// of the town.
+type Yards<'a> = (&'a [(Arc<Lorries>, usize)], &'a [Line], f32);
 
 /// Everyone in view, grouped by mesh, and the lamps of those that drive.
 fn place(
     fleet: &Fleet,
-    (slots, parked, callers, cargo): Everyone,
+    (slots, parked, callers, works, towers): Everyone,
     camera: &Camera,
     [clock, waves]: [f32; 2],
     painted: bool,
@@ -192,26 +243,22 @@ fn place(
     let mut lamps = Vec::new();
     let nose = |v| fleet.design(v).reach[2];
     let mut called = Vec::new();
-    let loads = |nation| cargo.iter().find(|c| c.crane.nation == nation);
-    for rounds in callers {
-        let (min, max) = rounds.bounds();
-        if !frustum.intersects(min, max) {
-            continue;
+    let seen = |(min, max)| frustum.intersects(min, max);
+    let come = callers.iter().filter(|rounds| seen(rounds.bounds()));
+    let come = come.flat_map(|rounds| rounds.at(clock, nose));
+    let yards = works.iter().filter(|own| seen(own.bounds()[0]));
+    for (driven, lit) in come.chain(yards.flat_map(Work::at)) {
+        if lit {
+            let half = nose(driven.vehicle) * driven.size;
+            lamps.extend(Lamp::vehicle(driven.position, driven.forward, half));
         }
-        for (driven, lit) in rounds.at(clock, loads(rounds.gate().nation), nose) {
-            if lit {
-                let half = nose(driven.vehicle) * driven.size;
-                lamps.extend(Lamp::vehicle(driven.position, driven.forward, half));
-            }
-            called.push(driven);
-        }
+        called.push(driven);
     }
     // What a crane lifts throws its shadow far, so all of it is there or nothing.
     let mut lifted = Vec::new();
-    for own in cargo {
-        let (min, max) = own.crane.bounds();
-        if frustum.intersects(min, max) {
-            lifted.extend(own.at(clock, waves));
+    for own in works {
+        if seen(own.bounds()[1]) {
+            lifted.extend(own.lifted(waves));
         }
         let seen = |ship: &Sailing| {
             let [x, z] = ship.at;
@@ -220,7 +267,14 @@ fn place(
             let (min, max) = ([x - 30.0, 0.0, z - 30.0], [x + 30.0, 20.0, z + 30.0]);
             far < LOST_SCALE && frustum.intersects(min, max)
         };
-        own.afloat(clock, waves, seen, &mut lifted);
+        own.afloat(waves, seen, &mut lifted);
+    }
+    for tower in towers {
+        let away = crate::camera::sub(tower.at, camera.eye());
+        let far = crate::camera::dot(away, away).sqrt() * camera.pixel_angle();
+        if far < LOST_SCALE && seen(tower.bounds()) {
+            tower.at(clock, &mut lifted);
+        }
     }
     let mut hauled = Vec::new();
     let driving: Vec<Driven> = slots
@@ -237,16 +291,19 @@ fn place(
             if !frustum.intersects(min, max) {
                 return None;
             }
-            let driven = slot.at(clock, nose)?;
+            let driven = match slot.yard() {
+                Some(port) => {
+                    let of = |own: &&Work| own.lorries().gate() == port.gate;
+                    let own = works.iter().find(of)?;
+                    let (who, into, colour) = own.passing(&port, slot.passage.hop.length)?;
+                    let driven = slot.drives(who, into, nose)?;
+                    hauled.push(harbour::on(&driven, colour));
+                    driven
+                }
+                None => slot.at(clock, nose)?,
+            };
             let half = fleet.design(driven.vehicle).reach[2] * driven.size;
             lamps.extend(Lamp::vehicle(driven.position, driven.forward, half));
-            if let Some((nation, number, leaves)) = slot.hauls(clock) {
-                let load = match loads(nation) {
-                    Some(own) => own.passes(number, leaves),
-                    None => harbour::unknown(nation, number, leaves),
-                };
-                hauled.extend(load.map(|colour| harbour::on(&driven, colour)));
-            }
             Some(driven)
         })
         .collect();
@@ -312,7 +369,8 @@ mod tests {
         let look = |half_height: f32| {
             let focus = terrain::point(1480.0, 1400.0);
             let camera = Camera::new(focus, half_height, 1600, 900);
-            place(&FLEET, (&slots, &[], &[], &[]), &camera, [5.0; 2], true)
+            let all: Everyone = (&slots, &[], &[], &[], &[]);
+            place(&FLEET, all, &camera, [5.0; 2], true)
         };
         let near_parts = |draws: &[(Part, Range<u32>)]| {
             let near = |p: &Part| Vehicle::ALL.iter().any(|&v| FLEET.design(v).near == *p);
@@ -332,7 +390,8 @@ mod tests {
         assert!(near_parts(&draws) > 0);
         assert_eq!(lamps.len(), 2 * close.len(), "before and behind each");
         let camera = Camera::new(terrain::point(1480.0, 1400.0), 300.0, 1600, 900);
-        let (bare, _, _) = place(&FLEET, (&slots, &[], &[], &[]), &camera, [5.0; 2], false);
+        let all: Everyone = (&slots, &[], &[], &[], &[]);
+        let (bare, _, _) = place(&FLEET, all, &camera, [5.0; 2], false);
         assert_eq!(bare.len(), wide.len(), "missing colours hide nothing");
         assert!(bare.iter().all(|v| v.paint < 0.0 && v.band < 0.0));
     }

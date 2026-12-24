@@ -566,7 +566,8 @@ class Model:
         """A sheet of cloth, flat here and blown by the wind in the client. A
         "flag" is held by a pole at `u0` and flies with the wind, whichever way
         it is made. A "banner" is held at `u0` and by its top, and one that is
-        "hung" by its top alone. `held` is the corner that they hang from, for a
+        "hung" by its top alone. A "net" is tied to the pipes of a scaffold, every
+        1.5 m along it and 1.7 m below its top. `held` is the corner that they hang from, for a
         sign on a sheet that moves along with it."""
         if u1 < u0:
             # Seen from the other side it runs to the right.

@@ -86,6 +86,20 @@ designs! {
     Trolley "crane_trolley",
     Spreader "crane_spreader",
     Ropes "crane_ropes",
+    // Of a tower crane the upper part, which turns on its mast: with a peak, flat, or
+    // with a boom that rises. What runs along the jib, the hook, four metres of a rope,
+    // and what hangs from it.
+    Saddle "crane_saddle",
+    FlatTop "crane_flat",
+    Luffer "crane_luffer",
+    Boom "crane_boom",
+    Runner "crane_runner",
+    Hook "crane_hook",
+    Rope "crane_line",
+    Rebar "load_rebar",
+    Skip "load_skip",
+    Girder "load_girder",
+    Room "load_room",
 }
 
 impl Vehicle {
@@ -292,8 +306,10 @@ mod tests {
         let [side, top, nose] = fleet.design(Vehicle::Container).reach;
         let size = [side - 1.22, top - 2.59, nose - 3.03];
         assert!(size.iter().all(|off| off.abs() < 0.06), "{size:?}");
-        let ropes = fleet.design(Vehicle::Ropes).reach;
-        assert!((ropes[1] - 3.0).abs() < 0.01, "{ropes:?}");
+        for (rope, long) in [(Vehicle::Ropes, 3.0), (Vehicle::Rope, 4.0)] {
+            let reach = fleet.design(rope).reach;
+            assert!((reach[1] - long).abs() < 0.01, "{rope:?} {reach:?}");
+        }
         let drive = |v: &Vehicle| *v < Vehicle::BarrierArm;
         for v in Vehicle::ALL.into_iter().filter(drive) {
             let Design { near, far, reach } = fleet.design(v);

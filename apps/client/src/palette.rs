@@ -90,11 +90,6 @@ impl Palette {
                 map.insert(key, srgb(hex, 1.0));
             }
         }
-        for east in [true, false] {
-            for up in [true, false] {
-                map.insert(VisualKey::Brace { up, east }, srgb(0xbe762e, 1.0));
-            }
-        }
         // Buildings and plants carry their own colours. The entries only mark them present.
         let building = VisualKey::Building {
             model: crate::models::Model::ALL[0],
@@ -116,7 +111,6 @@ impl Palette {
         }
         // The shader paints water. The entry only marks it present.
         map.insert(VisualKey::Water, srgb(0x2c5a72, 1.0));
-        map.insert(VisualKey::Crane, srgb(0xe49f42, 1.0));
         map.insert(VisualKey::Paving, srgb(0xc7c5bb, 1.0));
         map.insert(VisualKey::Lawn, srgb(0x6f8f4e, 1.0));
         map.insert(VisualKey::Limestone, srgb(0xe4e2dc, 1.0));

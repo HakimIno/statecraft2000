@@ -11,6 +11,7 @@ mod camera;
 mod capture;
 mod city;
 mod companies;
+mod construction;
 mod course;
 mod crowd;
 mod drafting;

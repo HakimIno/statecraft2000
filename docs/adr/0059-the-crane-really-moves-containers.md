@@ -1,6 +1,7 @@
 # 0059 • The crane really moves containers
 
-**Implemented, awaiting review.** Builds on [0058](0058-lorries-have-a-gate-of-their-own.md) and
+**Implemented, awaiting review.** Since [0060](0060-lorries-go-when-there-is-work.md) the crane has a state and works only
+when there is something to do. Builds on [0058](0058-lorries-have-a-gate-of-their-own.md) and
 [0056](0056-ships-that-sail.md).
 
 Lorries came with a container and left with the same one, and the hook of the crane hung still. The project owner

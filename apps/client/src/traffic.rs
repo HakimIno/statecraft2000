@@ -2,7 +2,7 @@
 //! each country has, their colours, and where each one is at a moment. Ambient
 //! only: no vehicle is a simulated trip, and none is ever stored.
 use crate::{
-    calls::{Errand, Side},
+    calls::{Errand, Port, Side},
     camera::{Vec3, add, cross, normalize, scale, sub},
     models::Country,
     roads::{Hop, Passage},
@@ -343,9 +343,16 @@ pub fn caller(country: Country, errand: Errand, own: u64) -> (Vehicle, Livery) {
     };
     match errand {
         Errand::Park => pick(country, private(country), own),
-        Errand::Haul => pick(country, [(ContainerLorry, 1)].iter(), own),
         Errand::Drop => pick(country, drops.iter(), own),
     }
+}
+
+/// A lorry of a harbour. No two of them there look the same.
+pub fn lorry(nation: NationId, number: usize) -> (Vehicle, Livery) {
+    let first = scramble(u64::from(nation.get())) as usize;
+    let all = CONTAINER_LORRIES;
+    let own = all[(first % all.len() + number) % all.len()];
+    (Vehicle::ContainerLorry, own)
 }
 
 /// A private car left at a place. `own` picks which.
@@ -435,16 +442,15 @@ impl Slot {
         (at, hop.height(inside / hop.length))
     }
 
-    /// The number of the one on its way to the cranes of a harbour or from there,
-    /// whose they are, and whether it has been there.
-    pub fn hauls(&self, clock: f32) -> Option<(NationId, i64, bool)> {
+    /// Where the lorries of a harbour drive through this cell, if they do.
+    pub fn yard(&self) -> Option<Port> {
         let port = self.passage.hop.port.filter(|_| self.row == 0)?;
-        let (number, _) = self.passing(clock)?;
-        (port.gate.side == Side::Yard).then_some((port.gate.nation, number as i64, port.leaves))
+        (port.gate.side == Side::Yard).then_some(port)
     }
 
     /// Who drives through this cell now, if anyone. `nose` tells how long a
-    /// vehicle is, from its middle.
+    /// vehicle is, from its middle. The [lorries of a harbour](Self::yard) go by its
+    /// work.
     pub fn at(&self, clock: f32, nose: impl Fn(Vehicle) -> f32) -> Option<Driven> {
         let (own, into) = self.passing(clock)?;
         let hop = self.passage.hop;
@@ -452,6 +458,26 @@ impl Slot {
         if port.is_none() && own % 256 >= u64::from(self.busy) {
             return None;
         }
+        let kinds = match hop.bus {
+            Some(row) if row == self.row => self.country.buses(),
+            _ => self.country.vehicles(),
+        };
+        let who = match port {
+            Some(port) => port.gate.caller(own as i64)?,
+            None => pick(self.country, kinds.iter(), own >> 8),
+        };
+        self.drives(who, into, nose)
+    }
+
+    /// Someone who is so many metres into this cell.
+    pub fn drives(
+        &self,
+        (vehicle, livery): (Vehicle, Livery),
+        into: f32,
+        nose: impl Fn(Vehicle) -> f32,
+    ) -> Option<Driven> {
+        let hop = self.passage.hop;
+        let port = hop.port.filter(|_| self.row == 0);
         // Behind the gate of a harbour everyone goes on.
         let gate = |leaves: bool| port.is_some_and(|p| p.leaves == leaves);
         // A lane that does not go on ends there.
@@ -471,14 +497,6 @@ impl Slot {
         if size < 0.05 {
             return None;
         }
-        let kinds = match hop.bus {
-            Some(row) if row == self.row => self.country.buses(),
-            _ => self.country.vehicles(),
-        };
-        let (vehicle, livery) = match port {
-            Some(port) => port.gate.caller(own as i64)?,
-            None => pick(self.country, kinds.iter(), own >> 8),
-        };
         // It stands on its axles, so it turns and tilts with the road.
         let narrow = vehicle.is_narrow();
         let reach = nose(vehicle) * 0.6;
@@ -594,9 +612,11 @@ mod tests {
             seen_anywhere.extend(seen);
         }
         // These only come to a harbour, or stand there.
-        let port = (0..200).map(|own| caller(Country::China, Errand::Haul, own).0);
+        let port = [lorry(NationId::new(1).unwrap(), 0).0].into_iter();
         let parts = [BarrierArm, Container, Trolley, Spreader, Ropes];
-        seen_anywhere.extend(port.chain(parts));
+        // What turns over a building site, and what hangs from it.
+        let site = Vehicle::ALL.into_iter().filter(|v| *v >= Saddle);
+        seen_anywhere.extend(port.chain(parts).chain(site));
         assert_eq!(seen_anywhere.len(), Vehicle::ALL.len(), "none is unused");
     }
 

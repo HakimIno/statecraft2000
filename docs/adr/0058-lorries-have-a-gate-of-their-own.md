@@ -1,6 +1,7 @@
 # 0058 • Lorries have a gate of their own
 
-**Implemented, awaiting review.** Replaces the size and the single road in decision 1 of
+**Implemented, awaiting review.** Since [0060](0060-lorries-go-when-there-is-work.md) lorries have no timetable.
+Replaces the size and the single road in decision 1 of
 [0053](0053-a-town-begins-at-its-harbour.md), and the depths in its decision 2.
 
 The project owner found the harbour too small and proposed a separate road for lorries. Cars, buses and lorries had

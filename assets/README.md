@@ -14,6 +14,7 @@ The client embeds them. Do not edit them by hand: the next build overwrites them
 | [china.py](../tools/buildings/china.py), [japan.py](../tools/buildings/japan.py), [korea.py](../tools/buildings/korea.py), [singapore.py](../tools/buildings/singapore.py) | Homes, shops, halls and landmarks of each country |
 | [blocks.py](../tools/buildings/blocks.py), [works.py](../tools/buildings/works.py) | Flats, offices, works, clinics and hospitals found everywhere |
 | [harbour.py](../tools/buildings/harbour.py) | The harbour: a terminal for each country, the quay in pieces, the ways for cars and the bays, the yard with its lanes and hut, both gates, gardens, a lighthouse, cranes, containers |
+| [construction.py](../tools/buildings/construction.py) | Building sites of each country: houses in three stages, scaffolds in bays, masts of cranes, yards and signs |
 | [ships.py](../tools/buildings/ships.py) | A ferry, a freighter and a fishing boat. They float at height zero with the bow toward +X, and `.accent` is the colour of the owner |
 | [skyline.py](../tools/buildings/skyline.py) | Towers of unusual shape and buildings with video walls |
 | [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
@@ -60,7 +61,7 @@ for each part of it and `shows` for its shape from afar.
 
 `cloth` makes a flag, a banner or a piece of washing. Model it flat: the client moves it in
 the wind. `hold` says what carries it: `"flag"` a pole, `"banner"` a pole and a rod along the
-top, `"hung"` a line. Write on a banner with `cloth_glyph`, which moves along with it. A box
+top, `"hung"` a line, `"net"` the pipes of a scaffold. Write on a banner with `cloth_glyph`, which moves along with it. A box
 as thin as cloth stays as stiff as a board.
 
 ## Video walls
@@ -93,7 +94,7 @@ function and add it to `CLIPS`.
 ## Vehicles
 
 Graphics owns the 37 vehicles in [runtime/vehicles](runtime/vehicles/), and what moves among them: the barrier arm,
-the container, and the trolley, spreader and ropes of a crane. Our own [scripts](../tools/vehicles) make them
+the container, the trolley, spreader and ropes of a crane, and what turns on the cranes of building sites. Our own [scripts](../tools/vehicles) make them
 ([ADR 0032](../docs/adr/0032-traffic-of-own-vehicles.md)). The client embeds them. Do
 not edit them by hand: the next build overwrites them.
 
@@ -101,6 +102,7 @@ not edit them by hand: the next build overwrites them.
 | --- | --- |
 | [cars.py](../tools/vehicles/cars.py) | Cars, vans, taxis, minibus, ambulance and police |
 | [trucks.py](../tools/vehicles/trucks.py) | Trucks, a lorry for containers, fire engine and buses, the arm of a barrier, a container, and the moving parts of a crane |
+| [cranes.py](../tools/vehicles/cranes.py) | The upper parts of tower cranes, their hook and rope, and the loads |
 | [bikes.py](../tools/vehicles/bikes.py) | Two-wheelers and the cargo tricycle, with riders |
 | [shell.py](../tools/vehicles/shell.py) | The shared kit: bodies, wheels, windows and surfaces |
 
@@ -125,7 +127,10 @@ A test fails if no country uses it.
 
 The crane in a harbour, the freighter, the lorry and the container fit together by the measures in
 [crane.rs](../apps/client/src/harbour/crane.rs) and [ships.rs](../apps/client/src/ships.rs)
-([ADR 0059](../docs/adr/0059-the-crane-really-moves-containers.md)). Change them there as well.
+([ADR 0059](../docs/adr/0059-the-crane-really-moves-containers.md)). Change them there as well. The bays of
+`harbour_yard_bays` fit the places in [lorries.rs](../apps/client/src/harbour/lorries.rs).
+The parts of tower cranes fit by the measures in [tower.rs](../apps/client/src/construction/tower.rs), and the bays
+of scaffolds by those in [construction.rs](../apps/client/src/construction.rs) and `boxes.wgsl`.
 
 ## People
 

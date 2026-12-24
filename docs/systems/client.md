@@ -253,7 +253,7 @@ the inspector says when a lot is water or too steep.
 The renderer batches structures, plants, people, draped terrain and roads, translucent
 zones and previews, and contact shadows. Building bases extend
 down from the highest parcel corner to the lowest. Above 0.4 m per pixel,
-construction collapses to a block with a scaffold band and loses its contact
+a building site collapses to plain blocks in the colour of its nets and loses its contact
 shadow. [Trees](../../apps/client/src/woods.rs), of the [kinds](#plants) of each country, grow where the
 rules know [a forest](resources.md), thin out at the edges and stand singly in meadows and between
 buildings. None grow in water or above the tree line, and few on beaches. They clear occupied, planned, selected and [filled](#open-ground) parcels. From 0.9 m per
@@ -324,7 +324,7 @@ each is made again only when something that it follows from has changed:
 | Part | Follows from the view, the roads, the zones, the large buildings and |
 | --- | --- |
 | Streets: land, zones, lights, traffic, bridges | How many structures stand there, up to where streets look busiest |
-| Buildings | What stands there, and the storeys of building sites |
+| Buildings | What stands there, and how far the building sites are, in 32 steps |
 | Open lots | Where homes and work stand, tall or not, built lots just outside the chunk, the selection |
 | Woods | The same, and which lots are filled |
 
@@ -400,31 +400,47 @@ shader bends the limbs. Beyond 0.22 m per pixel nobody is drawn.
 
 ### Callers at a harbour
 
-Cars, taxis, buses and lorries [call](../../apps/client/src/calls.rs) at a harbour. For each gate a timetable of 150 s gives
-12 callers for the terminal and 6 for the yard their second of coming and of leaving, and what they come for. Who
-each of them is follows from the nation and a number. Some of those for the terminal never come.
+Cars, taxis and buses [call](../../apps/client/src/calls.rs) at the terminal of a harbour. A timetable of 150 s gives
+12 callers their second of coming and of leaving, and what they come for. Who each of them is follows from the
+nation and a number. Some never come. Lorries go [when there is work](#lorries-and-the-crane).
 
 - On the street, `Port` puts them into the [streams](../../apps/client/src/roads/streams.rs) that begin or end at a gate, in
   place of other traffic.
-- On the quay, [`Rounds`](../../apps/client/src/harbour/rounds.rs) has the way for each: to a bay and out of it again, round the
-  loop, or through the yard. [`Leg`](../../apps/client/src/harbour/line.rs) gives the speed along it, slower in bends, with stops
+- On the quay, [`Rounds`](../../apps/client/src/harbour/rounds.rs) has the way for each: to a bay and out of it again, or round the
+  loop. [`Leg`](../../apps/client/src/harbour/line.rs) gives the speed along it, slower in bends, with stops
   at barriers. The arms open for whoever comes.
 - Both sides use the same seconds and the same speed at the gate, so nobody jumps there.
 - The ways are drawn for traffic on the right. Japan and Singapore drive them the other way round.
 - Tests look at all of it every 0.1 s, for every depth and both sides of driving: nobody meets anybody, drives over a
   kerb, or runs into what stands there or a parked car.
 
-[`Cargo`](../../apps/client/src/harbour/crane.rs) is what the first crane does
-([ADR 0059](../adr/0059-the-crane-really-moves-containers.md)). In every turn of 50 s it loads one lorry and unloads one.
+### Lorries and the crane
 
-- `Cargo::new` lists the 72 turns until the clock starts again: at which ship or at the pile each is, and the colours of the
-  two containers. It is made again only when callers or ships change.
-- `at` gives the trolleys, spreaders, ropes and containers at a moment, `afloat` the containers on freighters under way, and
-  `stands` and `passes` those on lorries in the yard and on the street. All of them read the same list.
-- `Gait` moves the hook: up, along and down, each as soon as nothing is in the way.
+Five lorries belong to each harbour. They wait in their bays until the town has work for them
+([ADR 0060](../adr/0060-lorries-go-when-there-is-work.md)). This is the one part of the presentation with a state.
+The renderer holds it, it is never saved, and the simulation never reads it.
+
+| The town has | Lorries at work |
+| --- | --- |
+| Nothing painted, or no street at the gate of the yard | None |
+| Land painted for homes or work | 1 |
+| Building sites | 1 for each |
+| Workplaces | 1 more for every 4, up to 3 |
+
+- `Yards` in [work.rs](../../apps/client/src/harbour/work.rs) counts this when the scene is gathered. There are never more than 5.
+- [`Lorries`](../../apps/client/src/harbour/lorries.rs) has the ways from each bay to the crane, out of the gate, and back. They
+  are worked out again only when the streets, the harbour or the ground change.
+- `Work` plans one turn of the crane ahead, of 50 s each. In a turn at most one lorry is loaded and one unloaded. A lorry is
+  back at the crane three turns after it was loaded, with the same container, and may go again two turns later.
+- When work begins while all are at home, the turn moves so that the first lorry leaves its bay 1.5 s later.
+- [`Crane`](../../apps/client/src/harbour/crane.rs) gives the trolleys, spreaders, ropes and containers at a moment of a turn, and
+  `Stock` what lies on the pile and on each freighter. `Gait` moves the hook: up, along and down, each as soon as nothing is
+  in the way.
 - `Frame` in [ships.rs](../../apps/client/src/ships.rs) lifts and tilts containers as the shader does the ship.
-- Tests follow all containers every 0.1 s through every ship and over the start of the clock: none appears, goes, jumps or
-  changes its colour, except at the gate and out at sea. The hook finds every lorry within 5 cm.
+- Tests follow lorries and containers every 0.1 s through every ship and over the start of the clock: none appears, goes,
+  jumps or changes its colour, except at the gate and out at sea. The hook finds every lorry within 5 cm, and in no
+  combination of turns does one lorry meet another.
+- A capture begins with all of them at home. `--clock S` shows the yard S seconds after its work began.
 
 ### Ships
 
@@ -465,11 +481,8 @@ Two presentation clocks drive the motion. People, traffic, ships and video walls
 Trees, cloth, clouds and water never do. Captures hold both at zero, or take a picture at
 each second that `--clock` lists. None of this is simulated.
 
-An active project at near detail draws a foundation, floor slabs,
-columns, a core and scaffold. Built floors come from the view tick and the
-project's start and finish ticks. The size of its crew gives the planned height:
-two, five or twelve floors, with a crane above two. Only `StructureState::Completed` draws the
-finished block. Every structure stays inside its 16 × 16 m lot, which turns with its road.
+Projects draw as [building sites](#building-sites). Every structure stays inside its lot, which turns
+with its road. Only a scaffold may stand about a metre over its edge.
 
 ### Water
 
@@ -772,6 +785,41 @@ stay free, and a filling goes when its lot is built on, zoned or selected.
 The design's file marks where plants, parked cars and people stand, and the client
 draws its own there. People stand, dance or play there. Cars and people show at near detail. Where one tree
 stands for a lot, bare ground and two trees stand for the design.
+
+### Building sites
+
+A [site](../../apps/client/src/construction.rs) shows the way of building of its country
+([ADR 0061](../adr/0061-every-country-builds-in-its-own-way.md)). `Works` looks up which building a project ends
+in and how much of its time has passed, in 32 steps.
+
+| Country | Round the building | Behind it | Crane |
+| --- | --- | --- | --- |
+| China | Green nets on yellow pipes, red signs, blue sheets | Concrete | Yellow, with a peak |
+| Japan | Pale sheets, white fence with a green line | A steel frame | Red and white, its boom rises |
+| South Korea | A blue cage that climbs with the top floors | Bare concrete walls | Orange and flat |
+| Singapore | Orange bands on an open scaffold | Wrapped rooms from a factory | White and blue, its boom rises |
+
+What is lower than 12.5 m, and all works, goes up as a house: three models of 16 × 16 m for its foundation, its
+frame and its roof. Of halls side by side every other one is a stage behind. Around anything higher stands a
+scaffold in whole bays:
+
+| Steps | Shows |
+| --- | --- |
+| 0 to 2 | Foundation and first columns, soon behind a fence |
+| 3 to 23 | The frame rises storey by storey, with workers, columns and the crane on top |
+| 24 to 28 | The finished building stands behind the scaffold |
+| 29 to 31 | The scaffold comes down |
+
+In a row of houses there is no room for a scaffold at the sides, so it stands only in front and behind. The crane
+stands behind the building if the lot has 3.4 m to spare, and otherwise rises through its middle until the roof is on.
+A deep lot also gets a yard with cabins.
+
+A [tower crane](../../apps/client/src/construction/tower.rs) moves one load in 60 s, by the clock that also drives
+traffic. `Tower::clear_of` finds a way for it past the buildings and other masts in view. If there is none it waits.
+From 2 m per pixel cranes are left out. Nets are [cloth](#cloth-and-clocks) that is tied to every pipe, so they only
+swell between them.
+
+Without the models a site is a block with a rim of scaffold.
 
 ## Opening city
 
