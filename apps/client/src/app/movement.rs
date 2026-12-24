@@ -1,6 +1,6 @@
 //! Keys that are held and window edges, which move the camera.
 use super::App;
-use crate::{scene, tools::Tool};
+use crate::scene;
 use std::time::Instant;
 use winit::keyboard::KeyCode;
 
@@ -104,7 +104,8 @@ impl App {
             self.camera.clear_of(|x, z| scene::roof_at(pickables, x, z));
             self.last_move = Some(now);
             self.refresh(false, false);
-            if self.tool.is_some_and(Tool::is_road) || self.founding() {
+            // Another place lies under the pointer now.
+            if self.tool.is_some() || self.founding() {
                 self.show_plan();
             }
         } else {

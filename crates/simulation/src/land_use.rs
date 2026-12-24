@@ -438,6 +438,23 @@ impl LandUse {
         self.squares.fill(&self.net, around, &rules);
     }
 
+    /// The squares as they would lie if every road led to the town, to show what
+    /// a road is good for before it is joined.
+    pub fn squares_once_joined(&self, map: &WorldMap) -> Squares {
+        let rules = LotRules {
+            map,
+            chunks: &self.chunks,
+            paint: &self.paint,
+            cut_off: &BTreeSet::new(),
+            sizes: &self.sizes,
+            built: |_: Cell| false,
+        };
+        let mut squares = self.squares.clone();
+        let boxes = boxes_along(&self.net, self.cut_off.iter().copied());
+        squares.update(&self.net, &boxes, &rules);
+        squares
+    }
+
     /// The ground to paint for some lots: the columns of squares that they stand
     /// on, as deep as they go. A bigger building may come of it.
     pub fn columns(&self, lots: &[Cell]) -> Vec<Tile> {

@@ -487,6 +487,17 @@ impl Camera {
         Self::surface(&self.ray(px, py), self.view_distance() * 1.5)
     }
 
+    /// Metres of ground from one pixel to the next beside it, at a window
+    /// position.
+    pub fn pixel_on_ground(&self, px: f32, py: f32) -> f32 {
+        const STEP: f32 = 4.0;
+        let two = [px - STEP, px + STEP].map(|x| self.ground_point(x, py));
+        match two {
+            [Some(a), Some(b)] => (a[0] - b[0]).hypot(a[2] - b[2]) / (2.0 * STEP),
+            _ => self.metres_per_pixel(),
+        }
+    }
+
     /// Metres per pixel at the focus.
     pub fn metres_per_pixel(&self) -> f32 {
         2.0 * self.pose.half_height / self.height as f32

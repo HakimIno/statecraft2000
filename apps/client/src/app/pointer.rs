@@ -11,6 +11,15 @@ const DRAG_TURN: f32 = 0.006;
 
 const DRAG_TILT: f32 = 0.004;
 
+/// The ground under a button that went down. The view may move before it comes
+/// up again, and what began there stays.
+#[derive(Clone, Copy)]
+pub(super) struct Anchor {
+    pub(super) at: [f32; 2],
+    /// Metres that a pixel covered there.
+    pub(super) pixel: f32,
+}
+
 /// A held button: where it went down, the last pointer position and
 /// whether it has moved far enough to count as a drag instead of a click.
 #[derive(Clone, Copy)]
@@ -18,6 +27,8 @@ pub(super) struct Press {
     pub(super) start: (f32, f32),
     pub(super) last: (f32, f32),
     pub(super) dragging: bool,
+    /// None over the sky, and for buttons that only turn the view.
+    pub(super) anchor: Option<Anchor>,
 }
 
 impl Press {
@@ -26,6 +37,7 @@ impl Press {
             start: at,
             last: at,
             dragging: false,
+            anchor: None,
         }
     }
 
@@ -65,7 +77,7 @@ impl App {
             let paints = matches!(tool, Tool::Zone(_)) && self.brush == Brush::Square;
             if let Some(press) = self.press.filter(|p| paints && p.dragging) {
                 if self.stroke.is_empty() {
-                    self.stroke.extend(self.ground(press.start));
+                    self.stroke.extend(press.anchor.map(|a| a.at));
                 }
                 // A hand at rest adds nothing.
                 let last = self.stroke.last().copied();
@@ -84,6 +96,18 @@ impl App {
         if self.founding() {
             self.show_plan();
         }
+    }
+
+    pub(super) fn left_down(&mut self) {
+        let (x, y) = self.cursor;
+        let anchor = self.ground((x, y)).map(|at| Anchor {
+            at,
+            pixel: self.camera.pixel_on_ground(x, y),
+        });
+        self.press = Some(Press {
+            anchor,
+            ..Press::new((x, y))
+        });
     }
 
     /// The left button came up: a tool does its work, or a click selects.

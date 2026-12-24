@@ -170,8 +170,11 @@ pub struct Sketch {
     /// The pointer in window pixels.
     pub at: [f32; 2],
     pub metres: u32,
-    /// Degrees between it and the road that it leaves.
+    /// Degrees between it and the road that it leaves, unless the map shows
+    /// them there.
     pub angle: Option<u16>,
+    /// Whole squares that it is long.
+    pub squares: Option<u32>,
     /// Metres of bridge in it.
     pub bridge: u32,
     pub cost_minor: u64,
@@ -179,6 +182,8 @@ pub struct Sketch {
     pub homes: u32,
     pub jobs: u32,
     pub refused: Option<Rejection>,
+    /// No way leads from it to the town yet.
+    pub alone: bool,
 }
 
 /// Squares that a zone tool would paint, counted beside the pointer.
@@ -255,11 +260,34 @@ pub struct MapFlow {
     pub origin: NationId,
 }
 
-/// What national scale draws over the map.
+/// A corner between two roads: an arc from one to the other.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CornerMark {
+    pub rim: Vec<[f32; 2]>,
+    pub label: [f32; 2],
+    pub degrees: u16,
+}
+
+/// Lines that help to draw a road. All places are window positions in physical
+/// pixels.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Aids {
+    /// What holds the pointer.
+    pub guides: Vec<Vec<[f32; 2]>>,
+    /// The two legs of a bend.
+    pub legs: Vec<Vec<[f32; 2]>>,
+    pub corners: Vec<CornerMark>,
+    /// Where the road would go, and whether it joins another there.
+    pub tip: Option<([f32; 2], bool)>,
+}
+
+/// What lies over the map: names and movers at national scale, and the lines of
+/// a road that is being drawn.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapOverlay {
     pub labels: Vec<MapLabel>,
     pub flows: Vec<MapFlow>,
+    pub aids: Option<Aids>,
 }
 
 /// A short message over the map.

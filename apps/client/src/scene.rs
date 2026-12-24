@@ -1510,9 +1510,14 @@ pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, params: &ViewPara
             for &lot in &marks.razed {
                 cover(&mut scene.instances, lot, VisualKey::Razed);
             }
-            let squares = marks.squares.iter();
-            let squares = squares.map(|&p| crate::zones::marked(p, open));
-            scene.instances.extend(squares);
+            let faint = VisualKey::Lot {
+                zone: Zone::Unzoned,
+                lit: false,
+            };
+            for (squares, key) in [(&marks.squares, open), (&marks.faint, faint)] {
+                let squares = squares.iter().map(|&p| crate::zones::marked(p, key));
+                scene.instances.extend(squares);
+            }
             planned_roads(scene, roads, &marks.pieces);
             return;
         }

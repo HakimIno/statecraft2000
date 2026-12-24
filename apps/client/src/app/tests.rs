@@ -129,7 +129,7 @@ impl App {
 
     fn click(&mut self, x: u32, z: u32) {
         self.hover(x, z);
-        self.press = Some(Press::new(self.cursor));
+        self.left_down();
         self.left_up();
     }
 
@@ -140,7 +140,7 @@ impl App {
 
     fn click_at(&mut self, at: [f32; 2]) {
         self.point_at(at);
-        self.press = Some(Press::new(self.cursor));
+        self.left_down();
         self.left_up();
     }
 
@@ -234,7 +234,7 @@ fn roads_are_drawn_with_the_mouse() {
         "it shows where it starts"
     );
     // A drag is one straight road.
-    app.press = Some(Press::new(app.cursor));
+    app.left_down();
     app.hover(71, 125);
     app.hover(71, 128);
     let (_, answer) = app.review.planned_road().expect("a drag shows its price");
@@ -425,7 +425,7 @@ fn the_bulldozer_takes_roads_and_buildings_and_another_kind_replaces_one() {
     let seen = app.aimed(&app.draft, Tool::Bulldoze, app.cursor);
     let cell = seen.and_then(|a| a.lot).expect("a building");
     assert!(app.review.snapshot().razed(nation, cell).is_some());
-    app.press = Some(Press::new(app.cursor));
+    app.left_down();
     app.left_up();
     assert_eq!(app.review.snapshot().razed(nation, cell), None);
     assert!(app.statuses().iter().all(|s| *s == Status::Applied));
@@ -455,7 +455,7 @@ fn zones_are_painted_on_the_squares_beside_a_road() {
     assert_eq!(app.statuses(), []);
     // A drag takes the squares inside it, and no others.
     app.hover(74, 122);
-    app.press = Some(Press::new(app.cursor));
+    app.left_down();
     app.hover(77, 118);
     app.left_up();
     assert_eq!(app.statuses(), [Status::Applied]);
@@ -480,7 +480,7 @@ fn zones_are_painted_on_the_squares_beside_a_road() {
     app.take(Some(Tool::Zone(Zone::Commercial)));
     app.brush = Brush::Square;
     app.point_at([1_180.0, ROW]);
-    app.press = Some(Press::new(app.cursor));
+    app.left_down();
     app.point_at([1_212.0, ROW]);
     app.left_up();
     assert_eq!(zone(&app, 1_196.0), Zone::Commercial);
@@ -525,4 +525,132 @@ fn a_road_that_cannot_be_is_not_ordered_and_can_be_mended() {
     app.click(71, 119);
     app.key(KeyCode::Escape);
     assert!(app.draft.is_empty() && app.tool.is_some());
+}
+
+/// Where the road that is being drawn ends, in metres.
+fn tip(app: &App) -> [f32; 2] {
+    let at = app.review.drawn_road().and_then(|o| o.tip).unwrap().at;
+    [at.x as f32 / 100.0, at.z as f32 / 100.0]
+}
+
+#[test]
+fn the_end_of_a_road_stays_at_the_pointer_from_near_and_from_afar() {
+    for (half_height, moves) in [(40.0, 0.5), (150.0, 0.25)] {
+        let mut app = app_on(
+            simulation::GRID_SCENARIO,
+            (74, 130),
+            half_height,
+            AiSeats::Off,
+        );
+        app.take(Some(Tool::Road(Street)));
+        // Open land, off every round angle.
+        app.click_at([1_180.0, 2_080.0]);
+        let (mut ends, mut farthest) = (std::collections::BTreeSet::new(), 0.0_f32);
+        const STEPS: usize = 120;
+        for i in 0..STEPS {
+            // Two pixels at a time.
+            app.moved((900.0 + 2.0 * i as f32, 520.0));
+            let (at, there) = (tip(&app), app.ground(app.cursor).unwrap());
+            let pixel = app.camera.pixel_on_ground(app.cursor.0, app.cursor.1);
+            farthest = farthest.max((at[0] - there[0]).hypot(at[1] - there[1]) / pixel);
+            ends.insert(at.map(|v| (v * 100.0) as i32));
+        }
+        // It rests on a line or a length now and then, never far away.
+        assert!(farthest < 30.0, "{farthest} pixels at {half_height}");
+        let share = ends.len() as f32 / STEPS as f32;
+        assert!(share > moves, "{} places at {half_height}", ends.len());
+    }
+}
+
+#[test]
+fn a_road_that_leads_nowhere_shows_its_squares_and_says_so() {
+    let mut app = app();
+    app.take(Some(Tool::Road(Street)));
+    let answer = |app: &App| {
+        let order = *app.review.drawn_road().unwrap();
+        order.answer(app.review.snapshot())
+    };
+    app.click(66, 130);
+    app.hover(76, 130);
+    let alone = answer(&app);
+    assert_eq!(alone.refused, None);
+    assert!(alone.alone && alone.shown.squares.is_empty());
+    assert!(alone.shown.faint.len() > 100, "{}", alone.shown.faint.len());
+    // From the street above it the same land counts at once.
+    app.draft.clear();
+    app.click(71, 119);
+    app.hover(71, 130);
+    let joined = answer(&app);
+    assert_eq!(joined.refused, None);
+    assert!(!joined.alone && joined.shown.faint.is_empty());
+    assert!(joined.shown.squares.len() > 100);
+    // It leaves the street at a right angle.
+    let order = app.review.drawn_road().unwrap();
+    assert_eq!(order.corners[0].map(|c| c.degrees()), Some(90));
+}
+
+/// Turn, zoom and move the view with the pointer at rest.
+fn move_view(app: &mut App) {
+    app.camera.zoom_at(300.0, 200.0, 0.6);
+    app.camera.orbit(0.4, 0.1);
+    app.camera.drive(0.6, -0.5, 0.0, 0.0, 0.3);
+    app.camera.settle();
+    app.show_plan();
+}
+
+#[test]
+fn what_a_drag_began_stays_on_the_ground_while_the_view_moves() {
+    let mut app = app();
+    app.live.as_mut().unwrap().set_paused(true);
+    app.take(Some(Tool::Road(Street)));
+    let start = |app: &App| match app.review.drawn_road().unwrap().work {
+        crate::drafting::Work::Road(course, _) => course.ends()[0],
+        other => panic!("no road: {other:?}"),
+    };
+    // On open land, where nothing but the ground holds it.
+    app.point_at([1_183.0, 2_045.0]);
+    app.left_down();
+    app.point_at([1_230.0, 2_071.0]);
+    let (began, ended) = (start(&app), tip(&app));
+    move_view(&mut app);
+    assert_eq!(start(&app), began, "the view moved, the road did not");
+    assert_ne!(tip(&app), ended, "its end stays at the pointer");
+    // It is laid from there too.
+    app.point_at([1_230.0, 2_071.0]);
+    app.left_up();
+    assert_eq!(app.statuses(), [Status::Applied]);
+    let net = app.review.snapshot().land_use().net().clone();
+    assert_eq!(net.at_node(began).len(), 1);
+    // A click counts where the button went down.
+    app.point_at([1_183.0, 1_985.0]);
+    app.left_down();
+    let there = app.ground(app.cursor).unwrap();
+    move_view(&mut app);
+    app.left_up();
+    app.point_at([1_120.0, 1_985.0]);
+    let at = start(&app);
+    let off = (at.x as f32 / 100.0 - there[0]).hypot(at.z as f32 / 100.0 - there[1]);
+    assert!(off < 5.0, "{off} metres away");
+}
+
+#[test]
+fn the_frame_of_a_zone_stays_where_it_began_while_the_view_moves() {
+    let mut app = app();
+    app.live.as_mut().unwrap().set_paused(true);
+    app.take(Some(Tool::Zone(Zone::Offices)));
+    let squares = |app: &App| match app.review.plan() {
+        Some(Plan::Zone { squares, .. }) => squares.clone(),
+        other => panic!("no zone: {other:?}"),
+    };
+    app.hover(74, 122);
+    app.left_down();
+    app.hover(77, 118);
+    let before = squares(&app);
+    assert!(!before.is_empty());
+    move_view(&mut app);
+    app.hover(77, 118);
+    assert!(
+        squares(&app) == before,
+        "the same corners, the same squares"
+    );
 }

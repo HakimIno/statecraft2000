@@ -1978,17 +1978,15 @@ fn surface(k: Track, pos: vec2<f32>, scale: f32, near: f32) -> vec3<f32> {
     return tar*(1. + 0.10*open*(1.-smoothstep(0.2,0.75,wheels)));
 }
 
-// A road that is only planned: its width and lanes in clear colours.
+// What a road that is only planned wears over its own surface: a clear colour,
+// and how much of it.
 fn planned(k: Track, scale: f32, blur: f32) -> vec4<f32> {
-    let colours = array<vec3<f32>, 3>(
-        vec3(0.10,0.62,0.24), vec3(0.85,0.42,0.045), vec3(0.72,0.045,0.035));
-    var c = colours[min(setting(k.over) - PLAN, 2u)];
-    let inside = 1. - smoothstep(-blur, blur, k.edge);
+    let colours = array<vec4<f32>, 3>(
+        vec4(0.10,0.62,0.24,0.30), vec4(0.85,0.42,0.045,0.42), vec4(0.72,0.045,0.035,0.62));
+    let c = colours[min(setting(k.over) - PLAN, 2u)];
     // A bright rim, which stays in sight from afar.
     let rim = band(k.edge + max(0.3, scale*1.2), max(0.3, scale*1.2), blur);
-    let bed = 1. - smoothstep(-blur, blur, k.tar);
-    c = mix(c, vec3(0.9), 0.75*paint_on(k, scale));
-    return vec4(mix(c, c*1.35 + 0.08, rim), inside*max(mix(0.45, 0.66, bed), 0.95*rim));
+    return vec4(mix(c.rgb, c.rgb*1.35 + 0.08, rim), max(c.a, 0.95*rim));
 }
 
 fn road(i: VertexOut) -> vec4<f32> {
@@ -2003,17 +2001,15 @@ fn road(i: VertexOut) -> vec4<f32> {
     let blur = max(scale*0.8, 0.06);
     let alpha = 1. - smoothstep(-blur, blur, k.edge);
     if alpha <= 0. { return vec4(0.); }
-    if setting(k.beside) >= PLAN {
-        let c = planned(k, scale, blur);
-        return vec4(air(c.rgb, i.world), c.a);
-    }
+    // One that is planned looks as it would in a town.
+    let plan = setting(k.beside) >= PLAN;
     let normal = normalize(i.normal);
     let near = 1. - smoothstep(0.08, 0.35, scale);
     let kind = kind_of(k.beside);
     // What lies beside the tar. A bridge is all concrete.
     let fast = is_fast(kind);
     let stony = kind == TRACK || kind == PATH;
-    let country = !deck && (setting(k.beside) != 0u || stony) && !fast && kind != MARKET
+    let country = !deck && ((setting(k.beside) != 0u && !plan) || stony) && !fast && kind != MARKET
         && kind != GREEN;
     let kerbed = !country && !fast;
     // From afar all of them average out to their plain colours.
@@ -2067,7 +2063,13 @@ fn road(i: VertexOut) -> vec4<f32> {
     let tracks = select(0., 1. - smoothstep(0.25, 0.75, abs(off_lane(k) - 0.8)), driven);
     c = snowed(c, normal.y, pos, mix(0.92, 0.50 - 0.42*tracks, on_tar));
     c *= 1. - 0.42*g.fall.x*(1. - 0.6*turf);
-    return vec4(air(soaked(c*light(normal,i.world), i.world, normal, scale),i.world), alpha);
+    c = soaked(c*light(normal,i.world), i.world, normal, scale);
+    if plan {
+        let own = planned(k, scale, blur);
+        // The ground shows through a little: nothing is built yet.
+        return vec4(air(mix(c, own.rgb, own.a), i.world), alpha*max(0.90, own.a));
+    }
+    return vec4(air(c,i.world), alpha);
 }
 
 // The ground of a lot: paving or lawn.

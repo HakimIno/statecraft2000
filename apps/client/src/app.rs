@@ -421,7 +421,7 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
                 match button {
-                    MouseButton::Left if pressed => self.press = Some(Press::new(self.cursor)),
+                    MouseButton::Left if pressed => self.left_down(),
                     MouseButton::Left => self.left_up(),
                     MouseButton::Middle | MouseButton::Right if pressed => {
                         self.orbit = Some(Press::new(self.cursor));

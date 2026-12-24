@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     drafting::{Drawing, Shape},
+    guides::Snaps,
     lang::t,
     tools::RoadGroup,
 };
@@ -115,11 +116,11 @@ pub fn tabs(ui: &mut Ui, r: Rect, open: RoadGroup) -> Option<RoadGroup> {
     clicked
 }
 
-/// The ways to draw, the height and the hold on angles. Returns the top edge.
+/// The ways to draw, the height and what holds the pointer. Returns the top edge.
 pub fn bar(ui: &mut Ui, now: Drawing, cx: f32, bottom: f32, out: &mut Vec<Action>) -> f32 {
     let shapes = Shape::ALL.len() as f32 * PITCH;
     let level = 2.0 * PITCH + LEVEL;
-    let w = shapes + BREAK + level + BREAK + PITCH + 2.0 * PAD;
+    let w = shapes + BREAK + level + BREAK + 3.0 * PITCH + 2.0 * PAD;
     let area = Rect::new(cx - w / 2.0, bottom - TALL, w, TALL);
     ui.layer("road bar", area, |ui| {
         ui.panel(area, sheet::CORNER);
@@ -163,12 +164,41 @@ pub fn bar(ui: &mut Ui, now: Drawing, cx: f32, bottom: f32, out: &mut Vec<Action
         x += level;
         split(ui, x);
         x += BREAK;
-        let hint = format!("{}\n{}", t!("shape.snap"), t!("shape.snap_note"));
-        if icon_button(ui, "snap", button(x), Icon::Snap, now.snap, &hint) {
-            set(Drawing {
-                snap: !now.snap,
-                ..now
-            });
+        let own = now.snaps;
+        let holds = [
+            (
+                Icon::Angle,
+                own.angles,
+                Snaps {
+                    angles: !own.angles,
+                    ..own
+                },
+                [t!("shape.angles"), t!("shape.angles_note")],
+            ),
+            (
+                Icon::Ruler,
+                own.lengths,
+                Snaps {
+                    lengths: !own.lengths,
+                    ..own
+                },
+                [t!("shape.lengths"), t!("shape.lengths_note")],
+            ),
+            (
+                Icon::Guides,
+                own.lines,
+                Snaps {
+                    lines: !own.lines,
+                    ..own
+                },
+                [t!("shape.lines"), t!("shape.lines_note")],
+            ),
+        ];
+        for (icon, on, snaps, hint) in holds {
+            if icon_button(ui, ("hold", icon), button(x), icon, on, &hint.join("\n")) {
+                set(Drawing { snaps, ..now });
+            }
+            x += PITCH;
         }
     });
     area.y

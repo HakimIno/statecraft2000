@@ -1,9 +1,10 @@
 //! What the interface is given to show, worked out from the session.
 use crate::{
     camera::{self, Camera},
-    drafting::Drawing,
+    drafting::{Corner, Drawing, Order, Work},
     focus::focus_point,
     governor,
+    guides::{degrees, turned},
     host::Live,
     menu::Menu,
     review::{Plan, Review},
@@ -11,7 +12,7 @@ use crate::{
     tools::{Brush, Tool},
     ui,
 };
-use game_core::NationId;
+use game_core::{NationId, curve::Point};
 use simulation::Snapshot;
 
 /// Nation labels appear from the scale where trees give way to terrain shading.
@@ -87,7 +88,7 @@ impl PanelData {
                 tool,
                 drawing,
                 brush,
-                sketch: sketch(review, pointer),
+                sketch: sketch(review, pointer, overlay),
                 painted: painted(review, pointer),
                 founding: founding(review, l, pointer),
                 zoning_costs: review.snapshot().zoning_costs(),
@@ -123,7 +124,10 @@ impl PanelData {
 /// between them in the last year, at national scale only.
 pub fn map_overlay(review: &Review, camera: &Camera, player: Option<NationId>) -> ui::MapOverlay {
     let snapshot = review.snapshot();
-    let mut overlay = ui::MapOverlay::default();
+    let mut overlay = ui::MapOverlay {
+        aids: review.drawn_road().map(|order| aids(order, camera)),
+        ..ui::MapOverlay::default()
+    };
     if camera.metres_per_pixel() < LABEL_METRES_PER_PIXEL {
         return overlay;
     }
@@ -171,18 +175,88 @@ pub fn map_overlay(review: &Review, camera: &Camera, player: Option<NationId>) -
     overlay
 }
 
+/// The lines and corners of a road that is being drawn, as they are seen.
+fn aids(order: &Order, camera: &Camera) -> ui::Aids {
+    let (w, h) = camera.viewport();
+    let seen = |p: Point, rise: u8| {
+        let [x, y, z] = terrain::point(p.x as f32 / 100.0, p.z as f32 / 100.0);
+        let (x, y) = camera.project([x, y + f32::from(rise), z]);
+        // Far outside the window a line has no use, and behind the eye no place.
+        let near = x.abs() < 4.0 * w as f32 && y.abs() < 4.0 * h as f32;
+        near.then_some([x, y])
+    };
+    // The ground rises and falls under a line.
+    let line = |from: Point, to: Point| -> Vec<[f32; 2]> {
+        let parts = (from.distance(to) / 800).clamp(1, 60);
+        let on = |k: i64| from.along(from.to(to), from.distance(to) * k / parts);
+        (0..=parts).filter_map(|k| seen(on(k), 0)).collect()
+    };
+    let tip = order.tip;
+    let guides = tip.into_iter().flat_map(|t| t.guides).flatten();
+    let start = match order.work {
+        Work::Road(course, _) => Some(course.ends()[0]),
+        _ => None,
+    };
+    let legs = start.zip(order.bend).zip(tip);
+    let legs = legs.map(|((start, bend), tip)| [line(start, bend), line(bend, tip.at)]);
+    let inside = |[x, y]: [f32; 2]| {
+        (camera.left_inset()..w as f32).contains(&x) && (0.0..h as f32).contains(&y)
+    };
+    let corner = |own: &Corner| {
+        let [x, y] = seen(own.at, 0).filter(|&at| inside(at))?;
+        // As large on the screen from near and from afar.
+        let reach = (camera.pixel_on_ground(x, y) * 52.0).clamp(6.0, 200.0) * 100.0;
+        let turn = degrees(own.ways[0], own.ways[1]);
+        let at = |share: f64, far: f32| {
+            let way = turned(own.ways[0], turn * share);
+            seen(own.at.along(way, (reach * far) as i64), 0)
+        };
+        let rim = if own.degrees() == 90 {
+            // A square corner is a square.
+            let [a, b] = [0.0, 1.0].map(|share| at(share, 0.7));
+            vec![a?, at(0.5, 0.7 * std::f32::consts::SQRT_2)?, b?]
+        } else {
+            let points = (0..=12).map(|k| at(f64::from(k) / 12.0, 1.0));
+            points.collect::<Option<_>>()?
+        };
+        Some(ui::CornerMark {
+            rim,
+            label: at(0.5, 1.75)?,
+            degrees: own.degrees(),
+        })
+    };
+    ui::Aids {
+        guides: guides.map(|g| line(g.from, g.to)).collect(),
+        legs: legs.into_iter().flatten().collect(),
+        corners: order.corners.iter().flatten().filter_map(corner).collect(),
+        tip: tip.and_then(|t| Some((seen(t.at, t.rise)?, t.road.is_some()))),
+    }
+}
+
 /// What the road being drawn would take, once it has begun.
-fn sketch(review: &Review, pointer: (f32, f32)) -> Option<ui::Sketch> {
+fn sketch(review: &Review, pointer: (f32, f32), overlay: &ui::MapOverlay) -> Option<ui::Sketch> {
     let (order, answer) = review.planned_road()?;
+    let angle = order.corners[0].map(|c| c.degrees());
+    let squares = order.whole_squares();
+    let shown = |n: &u16| {
+        let aids = overlay.aids.iter().flat_map(|a| &a.corners);
+        aids.map(|c| c.degrees).any(|own| own == *n)
+    };
     Some(ui::Sketch {
         at: pointer.into(),
-        metres: answer.metres,
-        angle: order.angle,
+        // A length that is cut off below a metre would not agree with them.
+        metres: squares
+            .map(|n| n * 8)
+            .filter(|n| n.abs_diff(answer.metres) <= 1)
+            .unwrap_or(answer.metres),
+        angle: angle.filter(|n| !shown(n)),
+        squares,
         bridge: answer.bridge,
         cost_minor: answer.cost_minor,
         homes: answer.homes,
         jobs: answer.jobs,
         refused: answer.refused,
+        alone: answer.alone,
     })
 }
 

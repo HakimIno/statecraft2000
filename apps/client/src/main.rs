@@ -18,6 +18,7 @@ mod focus;
 mod format;
 mod governor;
 mod grounds;
+mod guides;
 mod harbour;
 mod host;
 mod inspect;

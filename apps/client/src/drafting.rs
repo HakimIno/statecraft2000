@@ -3,6 +3,7 @@
 //! the roads that are there. What comes out is a course of curves; only that
 //! reaches the simulation, which also says what it costs and why it cannot be.
 use crate::{
+    guides::{self, Guides, Last, Snaps, degrees, turned},
     models::Country,
     roads::{Look, Plot, V2},
     tools::Tool,
@@ -12,9 +13,9 @@ use game_core::{
     commands::{Command, Rejection},
     curve::{Curve, Line, ONE, Point, Way, cross, dot, length},
     grid::{Cell, WORLD_METRES},
-    net::{Piece, RoadNet, Segment},
+    net::{Piece, RoadNet, SHORTEST, Segment},
     road::{Course, HIGHEST, Picked, RoadKind, Tier},
-    squares::Block,
+    squares::{Block, SIDE, Squares},
 };
 use simulation::{LandUse, Snapshot};
 use std::collections::{BTreeSet, HashSet};
@@ -62,8 +63,7 @@ pub struct Drawing {
     pub shape: Shape,
     /// Metres above the ground at the pointer.
     pub level: u8,
-    /// The pointer takes hold of round angles and lengths.
-    pub snap: bool,
+    pub snaps: Snaps,
 }
 
 impl Default for Drawing {
@@ -71,7 +71,7 @@ impl Default for Drawing {
         Self {
             shape: Shape::default(),
             level: 0,
-            snap: true,
+            snaps: Snaps::ALL,
         }
     }
 }
@@ -99,11 +99,10 @@ impl Drawing {
 }
 
 /// Centimetres within which the pointer takes hold of a road's end, and beyond
-/// the edge of a road that it takes hold of its middle.
+/// the edge of a road that it takes hold of its middle, both at most. From near
+/// it reaches less far.
 const NODE: i64 = 900;
 const EDGE: i64 = 250;
-/// Lengths snap to half a lot.
-const LENGTH: i64 = 800;
 /// Shortest road worth showing.
 const LEAST: i64 = 300;
 /// Lots along the longer side of a block, and rows of lots across it.
@@ -121,6 +120,29 @@ pub struct Spot {
     pub road: Option<u32>,
     /// It is where roads end or meet.
     pub node: bool,
+    /// The lines that hold it there.
+    pub guides: Guides,
+}
+
+/// Two ways out of one place.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Corner {
+    pub at: Point,
+    pub ways: [Way; 2],
+}
+
+impl Corner {
+    /// The narrowest of the corners that a way makes with others. `None` where
+    /// it goes straight on or back.
+    fn of(at: Point, way: Way, others: impl IntoIterator<Item = Way>) -> Option<Self> {
+        let all = others.into_iter().map(|o| Self { at, ways: [o, way] });
+        all.min_by_key(Self::degrees)
+            .filter(|own| (1..180).contains(&own.degrees()))
+    }
+
+    pub fn degrees(&self) -> u16 {
+        degrees(self.ways[0], self.ways[1]).abs().round() as u16
+    }
 }
 
 /// What an order does.
@@ -149,8 +171,13 @@ pub enum Work {
 pub struct Order {
     pub nation: NationId,
     pub work: Work,
-    /// Degrees between the new road and the one that it leaves.
-    pub angle: Option<u16>,
+    /// Where the new road leaves another, where it bends and where it ends at
+    /// another.
+    pub corners: [Option<Corner>; 3],
+    /// The point that pulls it into a bend.
+    pub bend: Option<Point>,
+    /// The place that the pointer holds.
+    pub tip: Option<Spot>,
 }
 
 /// What the simulation says to an order now, and how the map shows it.
@@ -162,6 +189,8 @@ pub struct Answer {
     pub homes: u32,
     pub jobs: u32,
     pub refused: Option<Rejection>,
+    /// No way leads from it to the town yet, so nobody can build beside it.
+    pub alone: bool,
     pub shown: Marks,
 }
 
@@ -173,9 +202,22 @@ pub struct Marks {
     pub razed: Vec<Plot>,
     /// Squares for zones that a road brings.
     pub squares: Vec<Plot>,
+    /// Those that it would bring if it led to the town.
+    pub faint: Vec<Plot>,
 }
 
 impl Order {
+    /// How many whole squares a straight road is long.
+    pub fn whole_squares(&self) -> Option<u32> {
+        let Work::Road(course, _) = self.work else {
+            return None;
+        };
+        let [a, c] = course.ends();
+        let long = a.distance(c) + 2;
+        let whole = self.bend.is_none() && course.curves().count() == 1 && long % SIDE <= 4;
+        (whole && long >= SIDE).then_some((long / SIDE) as u32)
+    }
+
     /// Nothing is laid out yet.
     pub fn is_start(&self) -> bool {
         matches!(self.work, Work::Start(..))
@@ -318,7 +360,17 @@ impl Order {
             }
         };
         let after = plan.land.as_ref().filter(|_| ok);
-        let squares = after.map_or(Vec::new(), |after| fresh(land, after));
+        let squares = after.map(|after| fresh([land, after].map(LandUse::squares)));
+        let new = |id: &u32| net.get(*id).is_none();
+        let alone = after.filter(|after| {
+            let mut roads = after.net().iter().map(|r| r.0);
+            roads.any(|id| new(&id) && after.is_cut_off(id))
+        });
+        let faint = alone.map(|after| {
+            let map = snapshot.map();
+            let [old, new] = [land, after].map(|l| l.squares_once_joined(map));
+            fresh([&old, &new])
+        });
         Answer {
             metres: plan.metres,
             bridge: plan.bridge_metres,
@@ -326,18 +378,19 @@ impl Order {
             homes: plan.homes(),
             jobs: plan.jobs(),
             refused: plan.outcome.err(),
+            alone: alone.is_some(),
             shown: Marks {
                 pieces: shown,
                 razed: plan.razed.iter().filter_map(|r| plot(r.cell)).collect(),
-                squares,
+                squares: squares.unwrap_or_default(),
+                faint: faint.unwrap_or_default(),
             },
         }
     }
 }
 
 /// The squares of some land that were not there before.
-fn fresh(before: &LandUse, after: &LandUse) -> Vec<Plot> {
-    let [old, new] = [before, after].map(LandUse::squares);
+fn fresh([old, new]: [&Squares; 2]) -> Vec<Plot> {
     let same = |id: u32| std::ptr::eq(old.of(id), new.of(id));
     let of = |blocks: &[Block]| -> Vec<_> {
         let own = blocks.iter();
@@ -374,22 +427,6 @@ fn point([x, z]: V2) -> Point {
     let edge = WORLD_METRES as i32 * 100 - 1;
     let cm = |v: f32| ((f64::from(v) * 100.0).round() as i32).clamp(0, edge);
     Point::new(cm(x), cm(z))
-}
-
-/// A way of a hundred thousand steps, `degrees` to the right of another.
-fn turned(way: Way, degrees: f64) -> Way {
-    let (s, c) = degrees.to_radians().sin_cos();
-    let long = (way.0 as f64).hypot(way.1 as f64).max(1.0);
-    let (x, z) = (way.0 as f64 / long, way.1 as f64 / long);
-    let to = |v: f64| (v * 100_000.0).round() as i64;
-    (to(x * c - z * s), to(x * s + z * c))
-}
-
-/// Degrees from one way to another, to the right.
-fn degrees(from: Way, to: Way) -> f64 {
-    (cross(from, to) as f64)
-        .atan2(dot(from, to) as f64)
-        .to_degrees()
 }
 
 /// The points so far. Empty when the player is not drawing.
@@ -475,52 +512,48 @@ impl Draft {
     }
 
     /// The place that the pointer means: the end or the middle of a road near
-    /// it, or a round angle and length from the last point.
-    pub fn aim(&self, net: &RoadNet, raw: V2, tool: Tool, drawing: &Drawing) -> Spot {
+    /// it, or where a line or a round length holds it. A pixel there covers so
+    /// many metres.
+    pub fn aim(&self, net: &RoadNet, raw: V2, pixel: f32, tool: Tool, drawing: &Drawing) -> Spot {
         let p = point(raw);
         let free = Spot {
             at: p,
             rise: drawing.level(),
             road: None,
             node: false,
+            guides: [None; 2],
         };
         let Tool::Road(kind) = tool else { return free };
-        let last = self.points.last().map(|s| s.at);
-        let mut from = self.points.len();
-        let mut leads = Vec::new();
-        if let (true, Some(last)) = (drawing.snap, last) {
-            from -= 1;
-            let goes = last.to(p);
-            for way in self.ways(net, from) {
-                let off = degrees(way, goes);
-                let near = |step: f64, reach: f64| {
-                    let round = (off / step).round() * step;
-                    ((off - round).abs() < reach).then_some(round)
-                };
-                let angle = near(90.0, 7.0).or(near(45.0, 5.0)).or(near(15.0, 2.5));
-                leads.extend(angle.map(|a| (((a - off).abs() * 100.0) as i64, turned(way, a))));
-            }
-            leads.sort_by_key(|l| l.0);
-        }
-        let lead = leads.first().map(|l| l.1);
-        if let Some(held) = hold(net, p, kind, last.zip(lead)) {
+        let (grip, snaps) = (guides::grip(pixel), drawing.snaps);
+        // A ring only has a size.
+        let ring = drawing.shape == Shape::Round && !self.points.is_empty();
+        let ways = match self.points.len() {
+            0 => Vec::new(),
+            _ if ring => Vec::new(),
+            n => self.ways(net, n - 1),
+        };
+        let long = match self.points[..] {
+            [start, bend] if drawing.shape == Shape::Curve => Some(start.at.distance(bend.at)),
+            _ => None,
+        };
+        let last = self.points.last().map(|own| Last {
+            at: own.at,
+            ways: &ways,
+            long,
+        });
+        let lead = last.as_ref().filter(|_| snaps.angles);
+        let lead = lead.map(|last| (last.at, guides::lead(last, p, grip)));
+        if let Some(held) = hold(net, p, kind, grip, snaps, lead) {
             return held;
         }
-        let Some(last) = last.filter(|_| drawing.snap) else {
-            return free;
+        let snaps = Snaps {
+            lines: snaps.lines && !ring,
+            ..snaps
         };
-        let goes = last.to(p);
-        let way = lead.unwrap_or(goes);
-        let long = dot(goes, way) / length(way).max(1);
-        let long = (long + LENGTH / 2).div_euclid(LENGTH) * LENGTH;
-        let at = if long > 0 && length(way) > 0 {
-            last.along(way, long)
-        } else {
-            p
-        };
+        let (at, guides) = guides::rest(net, p, kind, grip, snaps, last.as_ref());
         let edge = WORLD_METRES as i32 * 100 - 1;
         let at = Point::new(at.x.clamp(0, edge), at.z.clamp(0, edge));
-        Spot { at, ..free }
+        Spot { at, guides, ..free }
     }
 
     /// What the tool would do from the points so far to the pointer. `None`
@@ -536,7 +569,9 @@ impl Draft {
         let order = |work| Order {
             nation,
             work,
-            angle: None,
+            corners: [None; 3],
+            bend: None,
+            tip: None,
         };
         let net = snapshot.land_use().net();
         let picked = || {
@@ -559,6 +594,10 @@ impl Draft {
             return Some(order(Work::Change(picked()?, kind)));
         }
         let pointer = pointer?.spot;
+        let order = |work| Order {
+            tip: Some(pointer),
+            ..order(work)
+        };
         let Some(&start) = self.points.first() else {
             return Some(order(Work::Start(pointer, kind)));
         };
@@ -598,18 +637,21 @@ impl Draft {
             }
             _ => Work::Road(Course::of(&[straight], ends)?, kind),
         };
-        let first = match work {
-            Work::Road(course, _) => course.curves().next().map(|c| c.way(0)),
-            _ => None,
-        };
-        let there = ways_at(net, &start);
-        let there = there.into_iter().chain(self.way);
-        let angle = first.and_then(|own| {
-            let turns = there.map(|w| degrees(w, own).abs().round() as u16);
-            turns.min()
-        });
+        let bend = bend.filter(|_| drawing.shape == Shape::Curve);
+        let mut corners = [None; 3];
+        if let Work::Road(course, _) = work {
+            let back = |(x, z): Way| (-x, -z);
+            let first = course.curves().next().map(|c| c.way(0));
+            let end = course.curves().last().map(|c| back(c.way(ONE)));
+            let there = ways_at(net, &start).into_iter().chain(self.way);
+            corners[0] = first.and_then(|way| Corner::of(start.at, way, there));
+            let legs = bend.map(|b| (b, b.to(start.at), b.to(pointer.at)));
+            corners[1] = legs.and_then(|(at, a, c)| Corner::of(at, c, [a]));
+            corners[2] = end.and_then(|way| Corner::of(pointer.at, way, ways_at(net, &pointer)));
+        }
         Some(Order {
-            angle,
+            corners,
+            bend,
             ..order(work)
         })
     }
@@ -628,16 +670,7 @@ pub struct Aimed {
 /// Ways out of a place along the roads there.
 fn ways_at(net: &RoadNet, spot: &Spot) -> Vec<Way> {
     if spot.node {
-        let roads = net.at_node(spot.at).iter().filter_map(|&id| net.get(id));
-        return roads
-            .map(|r| {
-                if r.curve.a == spot.at {
-                    r.curve.way(0)
-                } else {
-                    r.curve.reversed().way(0)
-                }
-            })
-            .collect();
+        return guides::ways_out(net, spot.at);
     }
     let road = spot.road.and_then(|id| net.get(id).zip(net.line(id)));
     road.map_or(Vec::new(), |(r, line)| {
@@ -653,54 +686,86 @@ fn goes_on(net: &RoadNet, spot: &Spot) -> Option<Way> {
     one.then(|| (-ways[0].0, -ways[0].1))
 }
 
-/// The end or the middle of a road near a place. Along `lead`, from a point and
-/// one way, it is where that meets the road.
-fn hold(net: &RoadNet, p: Point, kind: RoadKind, lead: Option<(Point, Way)>) -> Option<Spot> {
+/// The end or the middle of a road near a place. `last` is the point before,
+/// with the round angle that the pointer keeps to: then it is where that meets
+/// the road, or where the new road would meet it square.
+fn hold(
+    net: &RoadNet,
+    p: Point,
+    kind: RoadKind,
+    grip: i64,
+    snaps: Snaps,
+    last: Option<(Point, Option<Way>)>,
+) -> Option<Spot> {
+    let end = |id: u32, second: bool| {
+        let road = net.get(id)?;
+        Some(Spot {
+            at: if second { road.curve.c } else { road.curve.a },
+            rise: road.rise[usize::from(second)],
+            road: Some(id),
+            node: true,
+            guides: [None; 2],
+        })
+    };
     let near = net.near([p, p], NODE + game_core::net::REACH);
     let ends = near.iter().filter_map(|&id| {
         let road = net.get(id)?;
-        let reach = NODE.max(road.kind.half()).min(NODE + 200);
-        let ends = [(road.curve.a, road.rise[0]), (road.curve.c, road.rise[1])];
+        let reach = (grip * 3 / 2).max(road.kind.half()).min(NODE + 200);
+        let ends = [(road.curve.a, false), (road.curve.c, true)];
         let ends = ends
             .into_iter()
-            .map(move |(at, rise)| (at.square(p), at, rise, id));
+            .map(move |(at, second)| (at.square(p), at, id, second));
         ends.filter(move |e| e.0 < reach * reach).min()
     });
-    if let Some((_, at, rise, id)) = ends.min() {
-        return Some(Spot {
-            at,
-            rise,
-            road: Some(id),
-            node: true,
-        });
+    if let Some((_, _, id, second)) = ends.min() {
+        return end(id, second);
     }
-    if kind == RoadKind::Expressway && lead.is_none() {
+    if kind == RoadKind::Expressway && last.is_none_or(|l| l.1.is_none()) {
         // It begins on open ground more often than on a street.
         return None;
     }
     let roads = near.iter().filter_map(|&id| {
         let foot = net.line(id)?.nearest(p);
-        let reach = net.get(id)?.kind.half() + EDGE;
+        let reach = net.get(id)?.kind.half() + EDGE.min(grip);
         (foot.square < reach * reach).then_some((foot.square, id, foot))
     });
     let (_, id, foot) = roads.min_by_key(|r| (r.0, r.1))?;
     let (road, line) = (net.get(id)?, net.line(id)?);
-    let mut share = foot.share;
-    if let Some((from, way)) = lead {
+    let mut better: Vec<i64> = Vec::new();
+    if let Some((from, lead)) = last {
         let reach = from.distance(p) + 2_500;
-        let ray: Line = Curve::straight(from, from.along(way, reach)).line();
-        let met = ray.crossings(line).into_iter().map(|(_, t)| t);
-        let off = |t: i64| road.curve.at(t).square(p);
-        let best = met
-            .min_by_key(|&t| off(t))
-            .filter(|&t| off(t) < 1_400 * 1_400);
-        share = best.unwrap_or(share);
+        let ray = |way| -> Line { Curve::straight(from, from.along(way, reach)).line() };
+        let met = lead.map(|way| ray(way).crossings(line));
+        better.extend(met.into_iter().flatten().map(|(_, t)| t));
+        better.extend(snaps.angles.then(|| line.nearest(from).share));
+    }
+    let off = |t: i64| road.curve.at(t).square(p);
+    let reach = (3 * grip) * (3 * grip);
+    let better = better.into_iter().filter(|&t| off(t) < reach);
+    let share = better.min_by_key(|&t| off(t)).unwrap_or_else(|| {
+        if !snaps.lengths {
+            return foot.share;
+        }
+        // Whole squares from the nearer end.
+        let rest = line.length() - foot.along;
+        if foot.along <= rest {
+            line.share(guides::whole_squares(foot.along, grip))
+        } else {
+            line.share(line.length() - guides::whole_squares(rest, grip))
+        }
+    });
+    // A road that joins another this near to its end does so at the end.
+    let along = line.nearest(road.curve.at(share)).along;
+    let rest = line.length() - along;
+    if along.min(rest) < SHORTEST {
+        return end(id, rest < along);
     }
     Some(Spot {
         at: road.curve.at(share),
         rise: road.level(share),
         road: Some(id),
         node: false,
+        guides: [None; 2],
     })
 }
 

@@ -575,9 +575,11 @@ fn a_road_being_drawn_says_what_it_takes_beside_the_pointer() {
                 Course::straight(middle(from), middle(to)).unwrap(),
                 RoadKind::Street,
             ),
-            angle: Some(45),
+            corners: [None; 3],
+            bend: None,
+            tip: None,
         };
-        g.review.set_plan(Some(Plan::Road(order)));
+        g.review.set_plan(Some(Plan::Road(Box::new(order))));
         let plan = &g.review.planned_road().unwrap().1;
         assert!(plan.refused.is_some(), "{plan:?}");
         let bridge = plan.bridge;

@@ -34,7 +34,7 @@ pub enum Plan {
     Site(Service, Cell),
     /// The harbour of a town that is to be founded.
     Town(NationId, Cell),
-    Road(Order),
+    Road(Box<Order>),
 }
 
 impl Plan {
@@ -217,6 +217,14 @@ impl Review {
     pub fn planned_road(&self) -> Option<(&Order, &Answer)> {
         match &self.plan {
             Some(Plan::Road(order)) => Some((order, self.answer.as_ref()?)),
+            _ => None,
+        }
+    }
+
+    /// The road tool on the map, also before its first point.
+    pub fn drawn_road(&self) -> Option<&Order> {
+        match &self.plan {
+            Some(Plan::Road(order)) => Some(order),
             _ => None,
         }
     }

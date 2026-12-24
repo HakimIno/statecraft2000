@@ -559,25 +559,45 @@ and other nations' land are left out. A gesture sends as few commands as its gro
 Neighbours of the same zone share a draped rectangle of 3 by 2 squares, and the shader draws the lines between them.
 From afar the lines fade and the colour stays.
 
-**Drawing roads** ([drafting](../../apps/client/src/drafting.rs),
-[ADR 0039](../adr/0039-roads-of-any-course.md)):
+**Drawing roads** ([drafting](../../apps/client/src/drafting.rs), [guides](../../apps/client/src/guides.rs),
+[ADR 0050](../adr/0050-free-roads.md)):
 
-| Gesture | What it does |
+| Way | Points |
 | --- | --- |
-| Drag | A straight road at any angle, ordered on release |
-| Click, click, … | Points of a smooth curve |
-| Click the last point again, Enter, or click on a road | Orders the road |
-| Right click or Backspace | Takes the last point back. With none left, puts the tool away |
-| Esc | Drops the drawing, then the tool |
+| Straight | Start and end, or one drag |
+| Curve | Start, the point that pulls it into a bend, end |
+| On and on | Click after click. Each piece goes on the way that the last one went, until it meets a road |
+| Grid | A corner, the end of the first side, the depth |
+| Roundabout | The middle, then the size |
+| Change | Click or drag over roads |
 
-The preview is the road as it would lie: green where it is new, amber where a road gets
-wider, red where it cannot be, with the reason in the label. An order that would be refused is
-not sent, and the points stay. A path along roads that are there follows them round every bend, for
-widening and removal. One that begins or ends on a bridge takes the whole bridge. Over water a road
+Right click or Backspace takes the last point back. With none left a right click puts the tool away. Esc drops the
+drawing, then the tool. Page Up and Page Down raise and lower the end.
+
+A drag keeps its start as a place on the ground, so the view may turn, zoom and move under way. The end stays at the
+pointer. The same holds for the frame of a zone.
+
+The pointer takes hold of what lies within about 14 pixels, so a closer view allows finer work. Roads always hold it, at
+their ends and along their middle. The bar has a button for each of the rest:
+
+| Button | What holds the pointer |
+| --- | --- |
+| Round angles | 90°, 45° and 15° from the road that it leaves or from the leg before, and square to the road where it ends |
+| Whole squares | Lengths of 8 m, and a second leg as long as the first |
+| Guide lines | On from the end of a road up to 200 m away, square to it, or beside a straight road with 4, 6, 8 or 12 squares between |
+
+Where two lines meet near the pointer, it takes that place. Between them all the road ends right at the pointer.
+Dashed lines, corners with their angle and a ring where it joins a road show what holds it. They are part of the interface, on
+places that `map_overlay` in [panel_data](../../apps/client/src/panel_data.rs) projects.
+
+The preview is the road as it would lie, with its lanes: green where it is new, amber where a road
+changes, red where it cannot be, with the reason in the label. An order that would be refused is
+not sent, and the points stay. A road that would not lead to the town shows the squares that it could have
+(`LandUse::squares_once_joined`), and the label says that nobody can build there yet. Over water a road
 becomes a bridge by itself. An order that is given while paused runs one tick, so that it shows.
 
 `--draw street 81,135:73,145` opens a capture with a road being drawn, and `--order` gives an order at
-the start of a live one. Both also take `low`, `medium`, `high`, `shops`, `offices`, `industry` and `clear` with
+the start of a live one. `+guides` after the tool lets the lines hold the points. Both also take `low`, `medium`, `high`, `shops`, `offices`, `industry` and `clear` with
 two corners.
 
 ## Building models

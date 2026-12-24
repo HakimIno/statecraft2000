@@ -4,8 +4,8 @@
 //! a row of small buttons with the demand beside them, and above it the things
 //! to build of the section that is open.
 use super::{
-    Action, DebugStats, Founding, LiveState, MapFlow, MapLabel, MapOverlay, Notice, Painted, Panel,
-    PanelInput, ShownMap, Site, Sketch,
+    Action, Aids, DebugStats, Founding, LiveState, MapFlow, MapLabel, MapOverlay, Notice, Painted,
+    Panel, PanelInput, ShownMap, Site, Sketch,
     icons::Icon,
     kit::{Align, CORNER, Rect, Ui, id},
     layerbar,
@@ -1503,7 +1503,8 @@ fn sketch_label(ui: &mut Ui, sketch: &Sketch) {
     let long = (sketch.metres > 0).then(|| t!("sketch.length", n = sketch.metres));
     let angle = sketch.angle.filter(|a| (1..180).contains(a));
     let angle = angle.map(|n| t!("sketch.angle", n = u32::from(n)));
-    let first: Vec<String> = long.into_iter().chain(angle).collect();
+    let squares = sketch.squares.map(|n| t!("sketch.squares", n = n));
+    let first: Vec<String> = long.into_iter().chain(squares).chain(angle).collect();
     let first = first.join(" · ");
     let cost = grouped(sketch.cost_minor);
     let some = |n: u32, text: String, ink: Color| (n > 0).then_some((text, ink));
@@ -1541,7 +1542,15 @@ fn sketch_label(ui: &mut Ui, sketch: &Sketch) {
         w = w.max(ui.width(figure, &cost) + 21.0);
         h += 20.0;
     }
-    let why = refused.map_or(Vec::new(), |why| ui.wrap(theme::BODY, 220.0, why));
+    let (why, tone) = match refused {
+        Some(why) => (why, theme::BAD),
+        None if sketch.alone => (t!("sketch.alone"), theme::CAUTION),
+        None => ("", theme::BAD),
+    };
+    let why = match why {
+        "" => Vec::new(),
+        why => ui.wrap(theme::BODY, 220.0, why),
+    };
     for line in &why {
         w = w.max(ui.width(theme::BODY, line));
         h += 18.0;
@@ -1574,7 +1583,7 @@ fn sketch_label(ui: &mut Ui, sketch: &Sketch) {
     y += 1.0;
     for line in &why {
         y += 18.0;
-        ui.line(Align::Left, x, y, theme::BODY, theme::BAD, line);
+        ui.line(Align::Left, x, y, theme::BODY, tone, line);
     }
 }
 
@@ -1738,11 +1747,92 @@ fn debug(ui: &mut Ui, d: &DebugStats) {
 
 /// Flows below the labels, so an arrow never hides a nation's name.
 fn map_overlay(ui: &mut Ui, overlay: &MapOverlay) {
+    if let Some(aids) = &overlay.aids {
+        drawing_aids(ui, aids);
+    }
     for f in &overlay.flows {
         map_flow(ui, f);
     }
     for l in &overlay.labels {
         map_label(ui, l);
+    }
+}
+
+/// A line through some points, in dashes or whole.
+fn trail(ui: &mut Ui, points: &[[f32; 2]], width: f32, color: Color, dashes: Option<[f32; 2]>) {
+    let [on, off] = dashes.unwrap_or([f32::INFINITY, 0.0]);
+    let window = ui.window().grow(20.0);
+    let mut gone = 0.0;
+    for leg in points.windows(2) {
+        let [a, b] = [leg[0], leg[1]];
+        let long = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let at = |d: f32| [0, 1].map(|k| a[k] + (b[k] - a[k]) * d / long.max(1e-3));
+        let mut from = 0.0;
+        while from < long {
+            let into = if dashes.is_some() {
+                gone % (on + off)
+            } else {
+                0.0
+            };
+            let shown = into < on;
+            // Never stand still where the parts add up badly.
+            let step = (if shown { on - into } else { on + off - into }).max(0.1);
+            let to = (from + step).min(long);
+            let (p, q) = (at(from), at(to));
+            if shown && (window.contains(p) || window.contains(q)) {
+                let middle = [0, 1].map(|k| (p[k] + q[k]) / 2.0);
+                ui.curve([p, middle, q], width, color);
+            }
+            gone += to - from;
+            from = to;
+        }
+    }
+}
+
+/// The lines, angles and places that help to draw a road.
+fn drawing_aids(ui: &mut Ui, aids: &Aids) {
+    if ui.covers_pointer() {
+        return;
+    }
+    let shade = theme::INK.fade(0.45);
+    let placed = |ui: &Ui, points: &[[f32; 2]]| -> Vec<[f32; 2]> {
+        points.iter().map(|&p| ui.point(p)).collect()
+    };
+    for guide in &aids.guides {
+        let line = placed(ui, guide);
+        trail(ui, &line, 3.4, shade, Some([8.0, 6.0]));
+        trail(ui, &line, 1.8, theme::WHITE, Some([8.0, 6.0]));
+    }
+    for leg in &aids.legs {
+        let line = placed(ui, leg);
+        trail(ui, &line, 1.6, theme::FIGURES.fade(0.9), Some([3.0, 5.0]));
+    }
+    for corner in &aids.corners {
+        let rim = placed(ui, &corner.rim);
+        trail(ui, &rim, 4.0, shade, None);
+        trail(ui, &rim, 2.0, theme::WHITE, None);
+        let [x, y] = ui.point(corner.label);
+        let text = t!("sketch.angle", n = u32::from(corner.degrees));
+        let r = Rect::around(x, y, ui.width(theme::FIGURE, &text) + 14.0, 19.0);
+        ui.panel(r, 5.0);
+        // A square corner is what most players look for.
+        let ink = if corner.degrees == 90 {
+            theme::FIGURES
+        } else {
+            theme::WHITE
+        };
+        ui.line(Align::Centre, x, y, theme::FIGURE, ink, &text);
+    }
+    if let Some((at, joins)) = aids.tip {
+        let [x, y] = ui.point(at);
+        if joins {
+            ui.disc(x, y, 9.0, shade);
+            ui.disc(x, y, 7.5, theme::MAIN[0]);
+            ui.disc(x, y, 4.5, theme::INK);
+        } else {
+            ui.disc(x, y, 5.0, shade);
+        }
+        ui.disc(x, y, 3.0, theme::WHITE);
     }
 }
 

@@ -1,6 +1,7 @@
 //! A tool with the points that it is given, and what they make on the map.
 use crate::{
     drafting::{Aimed, Draft, Drawing, Shape},
+    guides::Snaps,
     review::{Plan, Review},
     tools::Tool,
     zones,
@@ -17,7 +18,14 @@ pub fn is_road(tool: Tool, drawing: &Drawing) -> bool {
     matches!(tool, Tool::Road(_)) && drawing.shape != Shape::Replace
 }
 
+/// Metres that a pixel covers where points come from the command line.
+const PIXEL: f32 = 0.1;
+
 pub fn course(tool: &str, points: &str) -> Result<Course, Box<dyn Error>> {
+    let (tool, held) = match tool.strip_suffix("+guides") {
+        Some(tool) => (tool, true),
+        None => (tool, false),
+    };
     let (tool, level) = tool.split_once('@').unwrap_or((tool, "0"));
     let (tool, shape) = tool.split_once('/').unwrap_or((tool, "straight"));
     let drawing = Drawing {
@@ -31,8 +39,8 @@ pub fn course(tool: &str, points: &str) -> Result<Course, Box<dyn Error>> {
             _ => return Err(format!("no way to draw {shape}").into()),
         },
         level: level.parse()?,
-        // The points say exactly where it goes.
-        snap: false,
+        // The points say exactly where it goes, unless lines may hold them.
+        snaps: if held { Snaps::ALL } else { Snaps::NONE },
     };
     let kind = |k: &RoadKind| format!("{k:?}").eq_ignore_ascii_case(tool);
     let road = RoadKind::ALL.into_iter().find(kind);
@@ -59,12 +67,20 @@ pub fn course(tool: &str, points: &str) -> Result<Course, Box<dyn Error>> {
     Ok((tool, drawing, points))
 }
 
-/// What lies at a point of the ground for a tool that follows roads.
-pub fn aimed(review: &Review, draft: &Draft, tool: Tool, drawing: &Drawing, at: [f32; 2]) -> Aimed {
+/// What lies at a point of the ground for a tool that follows roads. A pixel
+/// there covers so many metres.
+pub fn aimed(
+    review: &Review,
+    draft: &Draft,
+    tool: Tool,
+    drawing: &Drawing,
+    at: [f32; 2],
+    pixel: f32,
+) -> Aimed {
     let roads = review.roads();
     let net = review.snapshot().land_use().net();
     Aimed {
-        spot: draft.aim(net, at, tool, drawing),
+        spot: draft.aim(net, at, pixel, tool, drawing),
         over: roads.road_at(at[0], at[1]),
         lot: roads.cell_at(at[0], at[1]),
     }
@@ -83,14 +99,14 @@ pub fn drawn(review: &Review, nation: NationId, (tool, drawing, points): &Course
     let mut draft = Draft::default();
     let (&last, first) = points.split_last()?;
     for &at in first {
-        let there = aimed(review, &draft, *tool, drawing, at);
+        let there = aimed(review, &draft, *tool, drawing, at, PIXEL);
         if is_road(*tool, drawing) {
             draft.click(there.spot, drawing.shape);
         } else {
             draft.sweep(there.over);
         }
     }
-    let there = aimed(review, &draft, *tool, drawing, last);
+    let there = aimed(review, &draft, *tool, drawing, last, PIXEL);
     let order = draft.order(*tool, nation, review.snapshot(), drawing, Some(there))?;
-    Some(Plan::Road(order))
+    Some(Plan::Road(Box::new(order)))
 }

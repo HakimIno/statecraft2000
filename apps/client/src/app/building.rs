@@ -2,7 +2,7 @@
 use super::{App, pointer::Press};
 use crate::{
     course::{aimed, is_road},
-    drafting::{Aimed, Click, Draft, Drawing, Order},
+    drafting::{Aimed, Click, Draft, Drawing, Order, Spot},
     host::Live,
     review::Plan,
     scene,
@@ -45,7 +45,7 @@ impl App {
                 if order.is_none() && !self.draft.is_empty() {
                     return;
                 }
-                order.map(Plan::Road)
+                order.map(|order| Plan::Road(Box::new(order)))
             }
             Some(tool) => self.placed(tool, self.press),
         };
@@ -78,7 +78,7 @@ impl App {
             if self.brush == Brush::Square {
                 return Some(zones::stroke(snapshot, nation, zone, &self.stroke));
             }
-            let (from, to) = (ground(press.start)?, ground(self.cursor)?);
+            let (from, to) = (press.anchor?.at, ground(self.cursor)?);
             return Some(zones::within(snapshot, nation, zone, from, to));
         }
         // Over the interface there is nothing to point at.
@@ -104,7 +104,8 @@ impl App {
     pub(super) fn aimed(&self, draft: &Draft, tool: Tool, (x, y): (f32, f32)) -> Option<Aimed> {
         let ground = self.camera.ground_point(x, y)?;
         let at = [ground[0], ground[2]];
-        let own = aimed(&self.review, draft, tool, &self.drawing, at);
+        let pixel = self.camera.pixel_on_ground(x, y);
+        let own = aimed(&self.review, draft, tool, &self.drawing, at, pixel);
         if tool != Tool::Bulldoze {
             return Some(own);
         }
@@ -121,6 +122,14 @@ impl App {
         !is_road(tool, &self.drawing)
     }
 
+    /// Where a road begins that a press lays out, wherever the view is by now.
+    fn began(&self, tool: Tool, press: Press) -> Option<Spot> {
+        let own = press.anchor?;
+        let none = Draft::default();
+        let under = aimed(&self.review, &none, tool, &self.drawing, own.at, own.pixel);
+        Some(under.spot)
+    }
+
     /// The points so far, with the one where a drag began, and what the pointer
     /// adds to them unless the interface lies under it.
     pub(super) fn drafted(&self, tool: Tool, press: Option<Press>) -> (Draft, Option<Aimed>) {
@@ -128,9 +137,9 @@ impl App {
         if draft.is_empty()
             && !self.sweeps(tool)
             && let Some(press) = press.filter(|p| p.dragging)
-            && let Some(start) = self.aimed(&draft, tool, press.start)
+            && let Some(start) = self.began(tool, press)
         {
-            draft.click(start.spot, self.drawing.shape);
+            draft.click(start, self.drawing.shape);
         }
         let pointer = self
             .over_map()
@@ -157,9 +166,15 @@ impl App {
             }
             return;
         }
-        let (Some(pointer), shape) = (pointer, self.drawing.shape) else {
+        let (Some(mut pointer), shape) = (pointer, self.drawing.shape) else {
             return;
         };
+        // The first point lies where the button went down.
+        if draft.is_empty()
+            && let Some(start) = self.began(tool, press)
+        {
+            pointer.spot = start;
+        }
         let done = draft.click(pointer.spot, shape) == Click::Done;
         self.draft = draft;
         // Something may be in the way: then the player goes on from there.

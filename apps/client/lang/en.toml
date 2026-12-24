@@ -611,7 +611,9 @@ ramp_note = "Leads from a street to an expressway, one way."
 [sketch]
 length = { one = "{n} metre", other = "{n} metres" }
 bridge = "{n} m of bridge"
+squares = { one = "{n} square", other = "{n} squares" }
 angle = "{n}°"
+alone = "Not joined to the town's roads yet, so nobody can build beside it."
 homes = { one = "{n} home goes", other = "{n} homes go" }
 jobs = { one = "{n} job goes", other = "{n} jobs go" }
 
@@ -633,8 +635,12 @@ height = "{n} m up"
 height_note = "How high this end of the road lies, up to {most} m. Page Up and Page Down do the same."
 raise = "Raise the road"
 lower = "Lower the road"
-snap = "Straighten"
-snap_note = "Keeps angles and lengths tidy. Turn it off to draw freely."
+angles = "Round angles"
+angles_note = "Helps to meet other roads at 90°, 45° and the like."
+lengths = "Whole squares"
+lengths_note = "Helps to fit the length to the squares of land, 8 m each."
+lines = "Guide lines"
+lines_note = "Helps to line up with roads nearby, square to them or side by side."
 
 [works]
 busy = "The public crews are at work"

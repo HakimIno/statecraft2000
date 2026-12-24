@@ -20,7 +20,9 @@ pub enum Icon {
     Round,
     Replace,
     Raise,
-    Snap,
+    Angle,
+    Ruler,
+    Guides,
     Homes,
     Mixed,
     Shops,
@@ -77,7 +79,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 63] = [
+    pub const ALL: [Icon; 65] = [
         Icon::Select,
         Icon::Road,
         Icon::Bulldozer,
@@ -88,7 +90,9 @@ impl Icon {
         Icon::Round,
         Icon::Replace,
         Icon::Raise,
-        Icon::Snap,
+        Icon::Angle,
+        Icon::Ruler,
+        Icon::Guides,
         Icon::Homes,
         Icon::Mixed,
         Icon::Shops,
@@ -179,9 +183,18 @@ impl Icon {
             }
             Icon::Replace => "M12 2.5 L20.5 11.5 H15.2 V16 H8.8 V11.5 H3.5 Z M5 18 H19 V21 H5 Z",
             Icon::Raise => "M12 7 L19.5 16.5 H4.5 Z",
-            Icon::Snap => {
-                "M4 9 H9 V13 A3 3 0 0 0 15 13 V9 H20 V13 A8 8 0 0 1 4 13 Z \
-                 M4 3.5 H9 V7 H4 Z M15 3.5 H20 V7 H15 Z"
+            Icon::Angle => {
+                "M3 21 L14.6 3.2 L16.8 4.6 L7.9 18.4 H21 V21 Z \
+                 M12.2 10.2 A12 12 0 0 1 16.6 17 H14.2 A9.6 9.6 0 0 0 10.9 12.2 Z"
+            }
+            Icon::Ruler => {
+                "M2 7.5 H22 V16.5 H2 Z M5 7.5 H6.6 V11 H5 Z M8.2 7.5 H9.8 V13 H8.2 Z \
+                 M11.4 7.5 H13 V11 H11.4 Z M14.6 7.5 H16.2 V13 H14.6 Z M17.8 7.5 H19.4 V11 H17.8 Z"
+            }
+            // Two broken lines that cross.
+            Icon::Guides => {
+                "M2 10.8 H6.6 V13.2 H2 Z M9.4 10.8 H14.6 V13.2 H9.4 Z M17.4 10.8 H22 V13.2 H17.4 Z \
+                 M10.8 2 H13.2 V7.6 H10.8 Z M10.8 16.4 H13.2 V22 H10.8 Z"
             }
             Icon::Homes => "M12 3 L22 11.5 H19 V21 H14 V14.5 H10 V21 H5 V11.5 H2 Z",
             Icon::Shops => {
