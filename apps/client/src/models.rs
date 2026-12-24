@@ -160,11 +160,15 @@ designs! {
     ChinaSquare "china_square",
     ChinaMarket "china_market",
     // The rest of the harbour where a town begins, some of it larger than a lot.
-    /// Pieces of the quay, 16 by 8 m: where ships lie, for people, for cargo,
-    /// the steps up from the land, the gate, and the street behind it.
+    /// Pieces of the quay, 16 by 8 m: where people board and where cargo is
+    /// landed, for people, for cargo, the steps up from the land, the gate, and
+    /// the street behind it.
     HarbourEdge "harbour_edge",
+    HarbourBerth "harbour_berth",
     HarbourDeck "harbour_deck",
     HarbourYard "harbour_yard",
+    /// The yard with the rail for the back legs of the cranes.
+    HarbourTrack "harbour_track",
     HarbourSteps "harbour_steps",
     HarbourGate "harbour_gate",
     HarbourDrive "harbour_drive",
@@ -177,8 +181,11 @@ designs! {
     Lighthouse "lighthouse",
     HarbourJetty "harbour_jetty",
     HarbourCrane "harbour_crane",
-    /// Containers.
+    /// Containers, what lifts and what carries them, and a mast with floodlights.
     HarbourStack "harbour_stack",
+    HarbourStacker "harbour_stacker",
+    HarbourTruck "harbour_truck",
+    HarbourMast "harbour_mast",
     HarbourShed "harbour_shed",
     Ferry "ferry",
     Freighter "freighter",
@@ -1086,8 +1093,10 @@ mod tests {
             use Model::*;
             let quay = [
                 HarbourEdge,
+                HarbourBerth,
                 HarbourDeck,
                 HarbourYard,
+                HarbourTrack,
                 HarbourSteps,
                 HarbourGate,
                 HarbourDrive,

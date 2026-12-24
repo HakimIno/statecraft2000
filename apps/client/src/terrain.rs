@@ -138,6 +138,11 @@ pub fn level_near(place: [f32; 2]) -> [f32; 2] {
     })
 }
 
+/// Read the ground and the water at every corner of a cell, row by row.
+pub fn soundings<R>(read: impl FnOnce(&[[f32; 2]]) -> R) -> R {
+    on(|t| read(&t.grid))
+}
+
 /// Ground, water and the way that the water moves at each corner of a cell.
 pub fn waters() -> Vec<[f32; 4]> {
     on(|t| {

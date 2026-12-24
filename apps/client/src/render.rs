@@ -6,6 +6,7 @@ mod frame;
 mod lamps;
 mod materials;
 mod screens;
+mod ships;
 pub mod timing;
 mod traffic;
 use crate::{
@@ -32,6 +33,7 @@ use frame::{Frame, LIGHT, SAMPLES};
 use game_core::grid::CELLS_PER_SIDE;
 use lamps::{Lamps, POOLS};
 use screens::Screens;
+use ships::{Ships, WAKES, Wake};
 use std::{collections::HashMap, sync::Arc};
 use timing::Timing;
 use traffic::Traffic;
@@ -106,6 +108,8 @@ struct Globals {
     /// The colour of what it holds, and of each country.
     wealth: [f32; 4],
     countries: [[f32; 4]; 4],
+    /// Ships that move, the nearest first.
+    wakes: [Wake; WAKES],
 }
 
 /// Which mesh a building is drawn with.
@@ -691,8 +695,12 @@ pub struct Renderer {
     shadow_model: wgpu::RenderPipeline,
     vehicle_pipeline: wgpu::RenderPipeline,
     shadow_vehicle: wgpu::RenderPipeline,
+    ship_pipeline: wgpu::RenderPipeline,
+    shadow_ship: wgpu::RenderPipeline,
+    depth_ship: wgpu::RenderPipeline,
     traffic: Traffic,
     crowd: Crowd,
+    ships: Ships,
     models: Models,
     made: Made,
     /// The pictures of the interface, and the large building among them.
@@ -1000,8 +1008,12 @@ impl Renderer {
             shadow_model: pipeline("vs_model_caster", None, false),
             vehicle_pipeline: pipeline("vs_vehicle", Some("fs_vehicle"), false),
             shadow_vehicle: pipeline("vs_vehicle_caster", None, false),
+            ship_pipeline: pipeline("vs_model_afloat", Some("fs_afloat"), false),
+            shadow_ship: pipeline("vs_model_afloat_caster", None, false),
+            depth_ship: pipeline("vs_model_afloat", None, false),
             traffic: Traffic::new(device),
             crowd: Crowd::new(device),
+            ships: Ships::new(device),
             models: Models::new(device),
             made: Made::default(),
             portraits: None,
@@ -1067,12 +1079,12 @@ impl Renderer {
             0
         };
         // Depth and colour of the land, the sky and two batches of overlays.
-        let moving = self.traffic.draw_calls() + self.crowd.draw_calls();
+        let moving = self.traffic.draw_calls() + self.crowd.draw_calls() + self.ships.count();
         self.shown.draw_calls() + 5 + moving * (2 + squares)
     }
 
     pub fn instances(&self) -> u32 {
-        self.total + self.traffic.vehicles() + self.crowd.people()
+        self.total + self.traffic.vehicles() + self.crowd.people() + self.ships.count()
     }
 
     /// Estimated GPU memory owned by the scene renderer, in bytes.
@@ -1085,6 +1097,7 @@ impl Renderer {
             + self.made.bytes()
             + self.traffic.bytes()
             + self.crowd.bytes()
+            + self.ships.bytes()
             + self.shapes.size()
             + self.facts.size()
             + size_of::<Globals>() as u64
@@ -1180,6 +1193,7 @@ impl Renderer {
         self.total = boxes.len() as u32;
         let painted = palette.resolve(VisualKey::Vehicle) != FALLBACK;
         self.traffic.upload(&scene.traffic, &scene.parked, painted);
+        self.ships.upload(&scene.ships, painted);
         let painted = palette.resolve(VisualKey::Walker) != FALLBACK;
         let staying = scene.instances.iter().filter_map(crate::crowd::staying);
         self.crowd.upload(&scene.walkers, staying, painted);
@@ -1231,6 +1245,7 @@ impl Renderer {
         self.total = 0;
         self.traffic.upload(&[], &[], true);
         self.crowd.upload(&[], std::iter::empty(), true);
+        self.ships.upload(&Arc::default(), true);
         texture
     }
 
@@ -1319,6 +1334,7 @@ impl Renderer {
     fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>, by: &Solid<'_>, view: usize) {
         self.traffic.draw(pass, by.vehicle);
         self.crowd.draw(pass, by.person);
+        self.ships.draw(pass, by.ship, &self.models, by.texel);
         pass.set_vertex_buffer(1, self.visible.slice(..));
         // Which buffers are bound: a page of buildings, or the plants.
         let mut last = None;
@@ -1443,6 +1459,7 @@ impl Renderer {
         if sky {
             self.last = Some((view_proj, self.weather));
         }
+        self.ships.sail(device, queue, camera, self.clock);
         let globals = Globals {
             view_proj,
             look: Look {
@@ -1486,6 +1503,7 @@ impl Renderer {
                     .map_or(0, |c| c.nation.get() as usize);
                 srgb(COUNTRIES[own.saturating_sub(1) % COUNTRIES.len()], 1.0)
             }),
+            wakes: self.ships.wakes,
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         self.shadows.write(queue, &cascades);
@@ -1501,12 +1519,12 @@ impl Renderer {
         let mut encoder = device.create_command_encoder(&Default::default());
         self.screens.play(queue, &mut encoder, self.clock);
         if look.dark() {
-            let moving = self.traffic.lamps();
+            let moving = [self.traffic.lamps(), self.ships.lamps()].concat();
             let globals = &self.bind_group;
             self.lamps
-                .shine(device, queue, &mut encoder, globals, moving, &self.timing);
+                .shine(device, queue, &mut encoder, globals, &moving, &self.timing);
         }
-        for (i, _) in cascades.iter().enumerate().filter(|(_, c)| c.radius > 0.0) {
+        for (i, square) in cascades.iter().enumerate().filter(|(_, c)| c.radius > 0.0) {
             let layer = &self.shadows.layers[i];
             let mut pass = Self::depth_pass(&mut encoder, "shadows", layer, 1.0, &self.timing);
             pass.set_bind_group(0, &self.bind_group, &[]);
@@ -1519,6 +1537,8 @@ impl Renderer {
                 plant: &self.shadow_plant,
                 wood: Some(&self.shadow_wood),
                 person: &self.shadow_person,
+                ship: &self.shadow_ship,
+                texel: square.texel,
                 terrain: None,
             };
             self.draw_solid(&mut pass, &casters, 1 + i);
@@ -1536,6 +1556,8 @@ impl Renderer {
                 plant: &self.depth_plant,
                 wood: Some(&self.depth_wood),
                 person: &self.depth_person,
+                ship: &self.depth_ship,
+                texel: 0.0,
                 terrain: Some(&self.depth_terrain),
             };
             self.draw_solid(&mut pass, &solid, 0);
@@ -1574,6 +1596,8 @@ impl Renderer {
                 plant: &self.plant_pipeline,
                 wood: None,
                 person: &self.person_pipeline,
+                ship: &self.ship_pipeline,
+                texel: 0.0,
                 terrain: Some(&self.terrain_pipeline),
             };
             self.draw_solid(&mut pass, &solid, 0);
@@ -1608,6 +1632,9 @@ struct Solid<'a> {
     /// The solid part of plants, where leaves have a pipeline of their own.
     wood: Option<&'a wgpu::RenderPipeline>,
     person: &'a wgpu::RenderPipeline,
+    ship: &'a wgpu::RenderPipeline,
+    /// Metres in a pixel of a shadow, or zero for the eye.
+    texel: f32,
     /// Land casts no shadow of its own.
     terrain: Option<&'a wgpu::RenderPipeline>,
 }

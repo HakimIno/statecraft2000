@@ -5,6 +5,7 @@ use crate::{
     buildings::Sites,
     roads::Roads,
     scene::{Instance, Layer, Piece, VisualKey, boxed},
+    ships::Ships,
     terrain,
 };
 use game_core::{
@@ -304,6 +305,8 @@ pub struct LandCache {
     pub roads: Roads,
     /// The large buildings of each chunk.
     pub sites: Sites,
+    /// Who sails where from the harbours.
+    pub ships: Ships,
     /// Work out those that are not in view yet whenever roads change.
     pub ahead: bool,
     /// What stands and lies in each chunk seen so far.
@@ -320,6 +323,7 @@ impl Default for LandCache {
             zones: false,
             roads: Roads::default(),
             sites: Sites::default(),
+            ships: Ships::default(),
             ahead: false,
             pieces: HashMap::new(),
         }

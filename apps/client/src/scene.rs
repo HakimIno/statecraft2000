@@ -13,6 +13,7 @@ use crate::{
     models::{CATALOG, Catalog, Country, Item, Model, Part, Pose, Use},
     plants::Plant,
     roads::{self, Hop, Local, Patch, Plot, Shape, Span},
+    ships::Line,
     terrain,
     traffic::{Driven, Slot},
     woods::Lot,
@@ -442,6 +443,8 @@ pub struct Scene {
     pub traffic: Vec<Slot>,
     /// Cars that stand still.
     pub parked: Vec<Driven>,
+    /// The ships of all harbours, in view or not: they come from afar.
+    pub ships: Arc<Vec<Line>>,
     pub pickables: Vec<Pickable>,
     /// Borders and what the ground is coloured for. None without a map.
     pub chart: Option<Chart>,
@@ -461,6 +464,7 @@ impl Scene {
             walkers: Vec::new(),
             traffic: Vec::new(),
             parked: Vec::new(),
+            ships: Arc::default(),
             pickables,
             chart: None,
         }
@@ -1265,7 +1269,7 @@ pub fn gather(
     land.atlas.get_or_insert_with(|| Atlas::new(snapshot));
     let paved = land.roads.refresh(snapshot);
     land.sites.receive();
-    let mut changed = false;
+    let mut changed = land.ships.refresh(snapshot, &land.roads, paved);
     for &view in &params.chunks {
         let chunk = view.index;
         let roads = land.roads.around(chunk);
@@ -1343,6 +1347,7 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         walkers: Vec::new(),
         traffic: Vec::new(),
         parked: Vec::new(),
+        ships: land.ships.lines().clone(),
         pickables: Vec::new(),
         chart: land.atlas.clone().map(|atlas| Chart {
             atlas,

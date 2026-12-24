@@ -76,6 +76,11 @@ impl Lamp {
             Self::pool(at(-half - 0.4), 3.2, TAIL_LIGHT, 1.0),
         ]
     }
+
+    /// The windows and the deck lights of a ship half so many metres long.
+    pub(super) fn ship([x, z]: [f32; 2], half: f32) -> Self {
+        Self::pool([x, 0.0, z], half * 1.1 + 9.0, HOUSE, 1.3)
+    }
 }
 
 /// The lamps that stand still in a scene.

@@ -41,6 +41,7 @@ and source link when a system acquires implementation details worth documenting.
 | World map: coasts, rivers, heights, borders, baking a map | [Simulation](agents/SIMULATION.md), [Graphics](agents/GRAPHICS.md) | [World geometry](systems/world.md#ground), [scene](systems/client.md#scene), [decision](adr/0038-a-world-with-seas.md) |
 | How roads and bridges look, and where lots lie beside them | [Graphics](agents/GRAPHICS.md) | [Scene](systems/client.md#scene), [roads](adr/0037-roads-that-run-smoothly.md), [bridges](adr/0040-bridges.md) |
 | Drawing, widening and removing roads with the mouse | [Graphics](agents/GRAPHICS.md) | [Map tools](systems/client.md#map-tools), [decision](adr/0039-roads-of-any-course.md) |
+| Ships that call at the harbours, their routes, hours and wakes | [Graphics](agents/GRAPHICS.md) | [Ships](systems/client.md#ships), [models](../assets/README.md#buildings), [decision](adr/0056-ships-that-sail.md) |
 | Vehicle models and ambient traffic | [Graphics](agents/GRAPHICS.md) | [Build and add a vehicle](../assets/README.md#vehicles), [ambient life](systems/client.md#ambient-life), [decision](adr/0032-traffic-of-own-vehicles.md) |
 | Models of people, how they walk and what they wear | [Graphics](agents/GRAPHICS.md) | [Build and add a person](../assets/README.md#people), [ambient life](systems/client.md#ambient-life), [decision](adr/0044-people-of-our-own.md) |
 | Time of day, weather, seasons, lamps at night | [Graphics](agents/GRAPHICS.md) | [Hours and weather](systems/client.md#hours-and-weather), [decision](adr/0047-hours-weather-and-seasons.md) |
@@ -114,3 +115,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0053 • A town begins at its harbour](adr/0053-a-town-begins-at-its-harbour.md)
 - [0054 • What the land holds, and whose it is](adr/0054-what-the-land-holds.md)
 - [0055 • Maps made for a new game, and who plays on them](adr/0055-maps-made-for-a-new-game.md)
+- [0056 • Ships that sail](adr/0056-ships-that-sail.md)

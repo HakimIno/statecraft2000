@@ -147,6 +147,63 @@ fn swash(p: vec2<f32>, above: f32, way: vec2<f32>, scale: f32) -> vec2<f32> {
     return vec2(film, max(rim*(0.55 + 0.45*noise(p*1.7)), 0.7*net))*open;
 }
 
+struct Wash {
+    foam: f32,
+    slope: vec2<f32>,
+    crest: f32,
+};
+
+// What ships leave on the water: foam along the hull, the churned lane astern
+// and the two arms of waves that spread from the bow.
+fn wash(p: vec2<f32>, scale: f32) -> Wash {
+    var out = Wash(0., vec2(0.), 0.);
+    for (var k = 0u; k < WAKES; k++) {
+        let w = g.wakes[k];
+        if w.half.x <= 0. { break; }
+        let d = p - w.at;
+        let ahead = dot(d, w.way);
+        let back = w.half.x - ahead;
+        if back < -8. || back > 420. { continue; }
+        // The lane bends as the way of the ship did.
+        let right = vec2(-w.way.y, w.way.x);
+        let behind = max(back - 2.*w.half.x, 0.);
+        let side = dot(d, right) - 0.5*w.bend*behind*behind;
+        let off = abs(side);
+        let fast = clamp(w.speed/9.5, 0., 1.);
+        let long = 14.*w.speed;
+        let arm = w.half.y*0.55 + max(back, 0.)*0.30;
+        if off > arm + 14. + w.half.y { continue; }
+        let ragged = 1.6*(noise(p*0.31) - 0.5) + 0.8*(noise(p*0.9) - 0.5);
+
+        let hull = w.half.y*smoothstep(-0.1, 0.5, back/w.half.x);
+        let along = smoothstep(-5., 3., back)*(1. - smoothstep(w.half.x*2. - 2., w.half.x*2. + 4., back));
+        let rim = along*fast*exp(-max(off - hull + 0.5*ragged, 0.)/(0.4 + 0.8*fast));
+        let astern = back - 2.*w.half.x + 2.;
+        var lane = 0.;
+        if astern > 0. {
+            let wide = w.half.y*0.72 + astern*0.035;
+            lane = (1. - smoothstep(wide*0.45, wide*1.1, off + ragged*(0.5 + 0.012*astern)))
+                *smoothstep(0., 3., astern)*exp(-astern/long)*sqrt(fast);
+        }
+        let old = exp(-max(back, 0.)/(1.3*long + 1.));
+        let front = smoothstep(-3., 5., back)*fast*old;
+        let crest = hump(off, arm + ragged, 0.9 + 0.022*back)*front;
+        out.foam = max(out.foam, max(0.35*rim*rim, lace(p, clamp(0.92*max(lane, rim), 0., 1.), scale)));
+        out.foam = max(out.foam, lace(p, clamp(0.72*crest*fast, 0., 1.), scale));
+
+        // Each arm is a row of short waves, and between them long ones follow.
+        let outward = normalize(right*sign(side + 1e-4)*0.95 + w.way*0.3);
+        let row = (off - arm)/(1.6 + 0.02*back);
+        let near = 1. - smoothstep(1., 5., scale);
+        out.slope -= outward*front*near*0.24*row*exp(-row*row*0.6);
+        let inside = 1. - smoothstep(arm*0.8, arm + 2., off);
+        let follow = 9.81/max(w.speed*w.speed, 4.);
+        out.slope += w.way*cos(back*follow)*inside*front*0.05;
+        out.crest += 0.5*crest + 0.6*lane;
+    }
+    return out;
+}
+
 fn sea(w: Water, vis: f32) -> vec3<f32> {
     let p = w.p.xz;
     let t = wave_clock();
@@ -238,6 +295,12 @@ fn sea(w: Water, vis: f32) -> vec3<f32> {
         foam = max(foam, 0.20*edge*inland*(1. - smoothstep(1., 3., scale)));
     }
 
+    if inland < 1. {
+        let ships = wash(p, scale);
+        slope += ships.slope;
+        crest += ships.crest;
+        foam = max(foam, ships.foam);
+    }
     if inland > 0. { slope += rings(p, scale)*inland; }
     let n = normalize(vec3(-slope.x, 1., -slope.y));
     let lit = ambient(up) + sunshine(up, vis);

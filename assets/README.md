@@ -3,7 +3,7 @@
 ## Buildings
 
 Graphics owns the building models in [runtime/buildings](runtime/buildings/):
-90 GLBs and 27 [materials](runtime/buildings/textures/), all made by our own
+95 GLBs and 35 [materials](runtime/buildings/textures/), all made by our own
 [scripts](../tools/buildings) ([ADR 0031](../docs/adr/0031-own-building-models.md),
 [ADR 0033](../docs/adr/0033-stacked-buildings-and-companies.md),
 [ADR 0035](../docs/adr/0035-open-ground-on-empty-lots.md)).
@@ -13,7 +13,8 @@ The client embeds them. Do not edit them by hand: the next build overwrites them
 | --- | --- |
 | [china.py](../tools/buildings/china.py), [japan.py](../tools/buildings/japan.py), [korea.py](../tools/buildings/korea.py), [singapore.py](../tools/buildings/singapore.py) | Homes, shops, halls and landmarks of each country |
 | [blocks.py](../tools/buildings/blocks.py), [works.py](../tools/buildings/works.py) | Flats, offices, works, clinics and hospitals found everywhere |
-| [harbour.py](../tools/buildings/harbour.py) | The harbour: a terminal for each country, the quay in pieces, the gate, a lighthouse, cranes, ships |
+| [harbour.py](../tools/buildings/harbour.py) | The harbour: a terminal for each country, the quay in pieces, the gate, a lighthouse, cranes, containers |
+| [ships.py](../tools/buildings/ships.py) | A ferry, a freighter and a fishing boat. They float at height zero with the bow toward +X, and `.accent` is the colour of the owner |
 | [skyline.py](../tools/buildings/skyline.py) | Towers of unusual shape and buildings with video walls |
 | [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
 | [homes.py](../tools/buildings/homes.py) | Spare designs that the game does not use |

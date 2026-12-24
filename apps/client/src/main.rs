@@ -46,6 +46,7 @@ mod saves;
 mod scene;
 mod settings;
 mod shadows;
+mod ships;
 mod sky;
 mod terrain;
 mod tools;

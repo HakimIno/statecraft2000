@@ -392,6 +392,31 @@ does, and works out how their joints bend. A foot on the ground stays where it i
 [renderer](../../apps/client/src/render/crowd.rs) puts those in view on the sidewalk, and the
 shader bends the limbs. Beyond 0.22 m per pixel nobody is drawn.
 
+### Ships
+
+A ferry, a freighter and fishing boats [sail](../../apps/client/src/ships.rs) from every harbour
+([ADR 0056](../adr/0056-ships-that-sail.md)). A line has a berth, a way over the sea and hours. Where each of its ships is
+follows from the clock of the town alone, as with traffic.
+
+- `SeaChart` holds how deep the sea is in squares of 64 m. The way out starts along the quay, bends out to sea over water of
+  at least 1.1 m, and takes the cheapest way from there to the edge of the map and 1.5 km beyond. A ship comes in on the
+  left of the harbour and leaves on the right. If one side is closed it uses the other, and if both are it stays at its berth.
+- A lane holds the time at which a ship passes each point, 10 m apart, so speed follows from how far the quay is. The last 13
+  seconds to the quay go sideways only.
+- `LandCache` keeps the lines. Ways are searched again when a town is founded, or when a bridge over the sea or the map
+  changes. A goal only makes the hours busier.
+- `Line::settle` moves a line to other hours, or halves its ships, where they would come too close to those of the lines
+  before it. If nothing fits, its ship stays at the berth.
+- The [renderer](../../apps/client/src/render/ships.rs) draws those in view for each frame with the meshes of the buildings.
+  `afloat` in [boxes.wgsl](../../apps/client/src/boxes.wgsl) lets the swell lift and tilt them. It takes the
+  colours of stains and windows from the number of a ship and not from its place, which would make them flicker.
+- `wash` in [water.wgsl](../../apps/client/src/render/water.wgsl) draws the wakes of the twelve moving ships nearest to the
+  focus.
+
+To add a line, give its berth, hours and colours in `lines` or `through`. The test `no_two_ships_meet` says whether they fit.
+
+### Cloth and clocks
+
 Flags, shop banners, door curtains and washing are thin sheets that the shader moves
 (`CLOTH` in [models.rs](../../apps/client/src/models.rs), `sheet` in
 [boxes.wgsl](../../apps/client/src/boxes.wgsl)). The place of a corner is worked out from its
@@ -402,7 +427,7 @@ threads show up close. A flag may reach 0.8 m out of its lot, which
 [culling](../../apps/client/src/render/cull.rs) allows for. [Making cloth](../../assets/README.md)
 takes one call.
 
-Two presentation clocks drive the motion. People, traffic and video walls stop on pause.
+Two presentation clocks drive the motion. People, traffic, ships and video walls stop on pause.
 Trees, cloth, clouds and water never do. Captures hold both at zero, or take a picture at
 each second that `--clock` lists. None of this is simulated.
 
@@ -494,8 +519,8 @@ stopped ([ADR 0051](../adr/0051-the-player-founds-the-town.md),
 out to sea from the cell before the gate. The quay consists of pieces of 16 by 8 m at one level, at least 2.2 m above
 the sea and above all ground that it covers. The road comes in through
 the gate and ends in a loop around an old anchor, before the terminal. A shed, the first crane and containers stand
-beside it. A
-ferry and small boats lie before it, beside a breakwater with a lighthouse. Each milestone adds more, and trees and
+beside it, on rails that run along the quay. A breakwater with a lighthouse shelters the jetty for small boats, and
+[ships](#ships) call at the quay. Each milestone adds more, and trees and
 parking fill a deep quay. From where trees grow sparse plain blocks stand for all of it. A click on any of it
 selects the harbour, and a line goes around the quay. Until the town is a village the goals card shows the first steps: homes
 for every family, the first shop, 400 residents.

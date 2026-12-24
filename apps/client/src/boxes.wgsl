@@ -582,7 +582,51 @@ fn vs_model_caster(v: ModelIn) -> @builtin(position) vec4<f32> {
 
 @vertex
 fn vs_model(v: ModelIn) -> ModelOut {
-    let stands = blown(v);
+    // Two floors of the same make have other rooms behind their windows.
+    let seed = fract(hash(v.center.xz) + v.contact*0.618);
+    return coated(v, blown(v), seed, v.contact*3.);
+}
+
+// A corner of a ship. The swell lifts it and tilts it as far as it reaches. What
+// a place on the map decides for a house, its number decides for a ship.
+fn afloat(v: ModelIn) -> Placed {
+    var own = v;
+    own.center = vec3(0., v.center.y, 0.);
+    let stands = blown(own);
+    let ahead = turned(vec3(1., 0., 0.), angle(v.kind));
+    let right = vec3(-ahead.z, 0., ahead.x);
+    let long = v.half_size.x*0.7;
+    let wide = v.half_size.z;
+    let at = v.center.xz;
+    let bow = swell(at + ahead.xz*long, 0.);
+    let stern = swell(at - ahead.xz*long, 0.);
+    let one = swell(at + right.xz*wide, 0.);
+    let other = swell(at - right.xz*wide, 0.);
+    let up = normalize(vec3(0., 1., 0.) - ahead*(bow - stern)/(2.*long) - right*(one - other)/wide);
+    let fore = normalize(ahead - up*dot(ahead, up));
+    let side = cross(fore, up);
+    let p = stands.pos;
+    let pos = fore*dot(p, ahead) + up*p.y + side*dot(p, right);
+    let n = stands.normal;
+    return Placed(pos + vec3(at.x, (bow + stern + one + other)*0.25, at.y),
+                  fore*dot(n, ahead) + up*n.y + side*dot(n, right));
+}
+
+@vertex
+fn vs_model_afloat(v: ModelIn) -> ModelOut {
+    var out = coated(v, afloat(v), fract(v.contact*0.618), 0.);
+    // No facade needs this on a ship: whether it moves.
+    if v.finish.y != FACADE { out.pane = vec3(v.color.w); }
+    return out;
+}
+
+@vertex
+fn vs_model_afloat_caster(v: ModelIn) -> @builtin(position) vec4<f32> {
+    return sun_clip(afloat(v).pos);
+}
+
+// `above` are the metres of the storeys below it.
+fn coated(v: ModelIn, stands: Placed, seed: f32, above: f32) -> ModelOut {
     let world = stands.pos;
     // Glass and screens hold numbers in place of a colour.
     let shade = select(pow(v.shade.rgb, vec3(2.2)), v.shade.rgb, v.finish.y == 4u || v.finish.y == 5u);
@@ -600,9 +644,7 @@ fn vs_model(v: ModelIn) -> ModelOut {
         tint = vec4(painted(v.color[select(0u, 2u, v.finish.z >= 16u)]), 1.);
         pane = painted(v.color[1]);
     }
-    // Two floors of the same make have other rooms behind their windows.
-    let seed = fract(hash(v.center.xz) + v.contact*0.618);
-    let height = v.contact*3. + v.position.y + v.half_size.y;
+    let height = above + v.position.y + v.half_size.y;
     return ModelOut(g.view_proj * vec4(world, 1.), stands.normal, tint, world,
                     vec4(shade, v.shade.a), seed, height, v.uv, v.finish, pane);
 }
@@ -968,6 +1010,17 @@ fn woven(i: ModelOut, facing: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return built(i, front, i.world.xz);
+}
+
+// Weather lies on a ship by its own measure, or it would slide along as it sails.
+@fragment
+fn fs_afloat(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return vec4(built(i, front, i.uv*3.).rgb, mix(1., LIVELY, i.pane.x));
+}
+
+// `lies` is where stains and snow take their pattern from.
+fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     look_around(i.clip);
     // Sample before divergent material branches so derivatives select the right
     // mip. Laid courses move on by whole bricks from floor to floor, or every
@@ -1014,7 +1067,7 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
     // Tinted texels average one half, and the mask spares mortar and the like.
     var c = base.rgb*mix(vec3(1.),paint*2.,detail.a);
     // Weather: broad patches wider than a texture, and splashes near the ground.
-    let along = i.world.x + i.world.z;
+    let along = lies.x + lies.y;
     if scale < 0.25 {
         c *= 0.90 + 0.17*noise(vec2(along*0.23, i.world.y*0.17 + i.seed*40.));
         if i.height < 0.9 {
@@ -1036,7 +1089,7 @@ fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec
         front_glass = own.glass;
         behind = own.behind*mix(0.7, 1., open);
     }
-    c = snowed(c, geometric.y, i.world.xz, 1.);
+    c = snowed(c, geometric.y, lies, 1.);
     c *= 1. - 0.30*g.fall.x*max(geometric.y, 0.15);
     let facing = max(dot(relief,view),0.);
     let mirror = mix(mirrored(reflect(-view,relief),i.height,rough,i.seed), ambient(relief), rough);

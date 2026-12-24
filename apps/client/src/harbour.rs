@@ -67,18 +67,53 @@ impl Harbour {
         }
     }
 
-    /// The harbours that reach into a chunk.
-    pub fn of(snapshot: &Snapshot, chunk: usize) -> Vec<Self> {
+    /// The harbours of all towns.
+    pub fn all(snapshot: &Snapshot) -> Vec<Self> {
         let own = snapshot.nations().iter().filter_map(|&id| {
             let n = snapshot.nation(id)?;
             let founded = n.founded?;
-            let own = Self {
+            Some(Self {
                 goals: n.milestones.len() as u8,
                 ..Self::new(id, founded.at, founded.harbour)
-            };
-            own.reaches(chunk).then_some(own)
+            })
         });
         own.collect()
+    }
+
+    /// The harbours that reach into a chunk.
+    pub fn of(snapshot: &Snapshot, chunk: usize) -> Vec<Self> {
+        let mut own = Self::all(snapshot);
+        own.retain(|h| h.reaches(chunk));
+        own
+    }
+
+    /// Whether it is in the same place, whatever goals it has reached.
+    pub fn lies_as(&self, other: &Self) -> bool {
+        (self.at, self.lies, self.country) == (other.at, other.lies, other.country)
+    }
+
+    pub fn country(&self) -> Country {
+        self.country
+    }
+
+    pub fn goals(&self) -> usize {
+        self.goals.into()
+    }
+
+    /// The turn of what looks along the shore, with the sea to its right.
+    pub fn turn(&self) -> f32 {
+        self.plot().turn
+    }
+
+    /// A point so many metres along the shore and out to sea.
+    pub fn point(&self, at: V2) -> V2 {
+        self.plot().place(at)
+    }
+
+    /// The way straight out to sea.
+    pub fn shore(&self) -> V2 {
+        let (s, c) = self.turn().sin_cos();
+        [s, c]
     }
 
     fn reaches(&self, chunk: usize) -> bool {
@@ -103,7 +138,7 @@ impl Harbour {
     }
 
     /// Metres from the middle of the cell before the gate to the edge of the quay.
-    fn edge(&self) -> f32 {
+    pub fn edge(&self) -> f32 {
         FIRST + f32::from(self.lies.depth)
     }
 
@@ -145,6 +180,9 @@ impl Harbour {
         let y = self.deck() - FOOT;
         let piece = |row: i32, column: i32| {
             let (model, turn) = match (row, column) {
+                // The cranes stand on rails in the first two rows.
+                (r, 2..) if r == rows - 1 => (Model::HarbourBerth, 0.0),
+                (r, 2..) if r == rows - 2 => (Model::HarbourTrack, 0.0),
                 (r, _) if r == rows - 1 => (Model::HarbourEdge, 0.0),
                 (0, 0) => (Model::HarbourGate, PI),
                 (0, -1 | 1) => (Model::HarbourSteps, PI),
@@ -161,7 +199,8 @@ impl Harbour {
             .collect()
     }
 
-    /// What stands on the quay and what lies before it. Every goal adds to it.
+    /// What stands on the quay and in the water before it. Every goal adds to it.
+    /// The ships that call there have [hours of their own](crate::ships).
     fn stands(&self) -> Vec<Part> {
         let (edge, deck, goals) = (self.edge(), self.deck(), usize::from(self.goals));
         let part = |model, u, v, turn, y| Part {
@@ -190,30 +229,32 @@ impl Harbour {
             ),
             part(Model::Lighthouse, -66.0, edge + 38.0, PI, deck - FOOT),
             part(Model::HarbourJetty, -52.0, edge + 12.0, 0.0, deck - FOOT),
-            // Ships float at the level of the sea.
-            part(Model::Ferry, -20.5, edge + 5.9, 0.0, -2.3),
         ];
-        let boats = [
-            (-56.5, 7.0, FRAC_PI_2),
-            (-56.3, 19.5, -FRAC_PI_2),
-            (-47.0, 25.0, 0.5),
-            (-54.0, 33.5, 1.1),
-        ];
-        let boat = |&(u, v, turn)| part(Model::HarbourBoat, u, edge + v, turn, -0.8);
-        out.extend(boats.iter().take(2 + goals).map(boat));
-        if goals >= 1 {
-            out.push(part(Model::Freighter, 40.5, edge + 7.0, 0.0, -3.2));
-        }
         let cranes = [44.0, 63.0].into_iter().take(1 + usize::from(goals >= 3));
         out.extend(cranes.map(|u| part(Model::HarbourCrane, u, edge - 3.0, 0.0, deck)));
         // Containers, from the crane toward the land.
         let rows = (0..).map(|k| edge - 21.0 - 11.0 * k as f32);
         let rows = rows.take_while(|v| *v > FIRST + ROW + 6.0);
         let places = rows.flat_map(|v| [47.0, 61.0, 33.0].map(|u| (u, v)));
-        let stacks = places.enumerate().take(4 + goals);
+        let stacks = places.enumerate().take(5 + goals);
         out.extend(
             stacks.map(|(k, (u, v))| part(Model::HarbourStack, u, v, (k % 2) as f32 * PI, deck)),
         );
+        // What works there: the first truck waits right under the hook of its crane.
+        // The masts stand in the gap between two rows of containers.
+        let trucks = [46.0, 63.5].into_iter().take(1 + usize::from(goals >= 3));
+        out.extend(trucks.map(|u| part(Model::HarbourTruck, u, edge - 8.6, 0.0, deck)));
+        if goals >= 2 {
+            out.push(part(
+                Model::HarbourStacker,
+                29.6,
+                edge - 9.0,
+                FRAC_PI_2,
+                deck,
+            ));
+        }
+        let masts = [54.0, 26.0].into_iter().take(1 + usize::from(goals >= 4));
+        out.extend(masts.map(|u| part(Model::HarbourMast, u, edge - 26.5, 0.0, deck)));
         // Trees and parking beside the loop, and beside the street where the
         // quay is deep enough.
         let beside = [
@@ -481,7 +522,7 @@ mod tests {
                 let [x, _, z] = scene::extents(catalog.mesh(part.model, 0).half, part.turn);
                 let ([u, v], edge) = (part.at, own.edge());
                 // Water begins at the quay. The rubble under the head of the
-                // breakwater reaches a little past the berths.
+                // breakwater reaches a little past its end.
                 let afloat = v > edge;
                 let side = HALF + if afloat { 2.5 } else { 1.0 };
                 assert!(u.abs() + x <= side, "{part:?}");
@@ -518,10 +559,13 @@ mod tests {
     fn every_piece_is_drawn_once_and_blocks_stand_for_it_from_afar() {
         for own in harbours(&opening().snapshot()) {
             let near = drawn(&own, Trees::All);
-            for model in [terminal(own.country), Model::Lighthouse, Model::Ferry] {
+            for model in [terminal(own.country), Model::Lighthouse, Model::HarbourMast] {
                 assert_eq!(count(&near, model), 1, "{model:?}");
             }
-            assert_eq!(count(&near, Model::HarbourEdge), 9);
+            // People board on one side, and cargo is landed on the other.
+            assert_eq!(count(&near, Model::HarbourEdge), 6);
+            assert_eq!(count(&near, Model::HarbourBerth), 3);
+            assert_eq!(count(&near, Model::HarbourTrack), 3);
             assert_eq!(count(&near, Model::HarbourGate), 1);
             assert!(near.pickables.iter().all(|p| p.cell == own.heart()));
             let far = drawn(&own, Trees::None);

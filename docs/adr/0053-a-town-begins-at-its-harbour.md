@@ -22,7 +22,8 @@ left. The owner had that taken out too: one road leaves the harbour, and the pla
 4. **The pointer finds the shore.** Few cells take a harbour. While the player searches, the nearest one within
    384 m comes to the pointer, and stands on the map as it will be built.
 5. **The harbour shows what the town has reached.** Every milestone adds to it: a cargo ship, more containers, a
-   second crane, more boats. Nothing that stands there moves.
+   second crane, more boats. Nothing that stands there moves. *Ships sail since
+   [0056](0056-ships-that-sail.md).*
 6. **Each country has its own terminal**, in the manner of its harbours of today. The quay, the ships, the
    cranes and the lighthouse are shared.
 
@@ -38,7 +39,8 @@ left. The owner had that taken out too: one road leaves the harbour, and the pla
   that stands over the shore needs no change to it.
 - **A harbour as a building with jobs and trade.** Trade has rules of its own, which do not know a place yet.
   The harbour is public land that the client draws, as the hall was.
-- **Ships that sail.** They would need routes that keep off the land. The ships lie at the quay for now.
+- **Ships that sail.** They would need routes that keep off the land. The ships lie at the quay for now. *Taken up in
+  [0056](0056-ships-that-sail.md).*
 - **A town inland as well.** One rule is easier to learn, and every nation has a coast.
 
 ## Consequences

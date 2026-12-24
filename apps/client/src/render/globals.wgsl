@@ -2,6 +2,7 @@
 // zero at infinity.
 const CASCADES: u32 = 3u;
 const POOLS: u32 = 2u;
+const WAKES: u32 = 12u;
 
 // A square of the sun's view. Its middle is a point on the ground plane that
 // height moves along the sun's rays.
@@ -9,6 +10,15 @@ struct Cascade {
     middle: vec2<f32>,
     radius: f32,        // half a side in metres, zero for none
     texel: f32,         // metres
+};
+
+// A ship that moves through the water. Matches `render/ships.rs`.
+struct Wake {
+    at: vec2<f32>,
+    way: vec2<f32>,     // where the bow points
+    half: vec2<f32>,    // of its length and its width, zero for none
+    speed: f32,         // metres a second
+    bend: f32,          // one over the radius of its way, which turns to the right
 };
 
 struct Globals {
@@ -47,6 +57,8 @@ struct Globals {
     // The colour of what it holds, and of each country.
     wealth: vec4<f32>,
     countries: array<vec4<f32>, 4>,
+    // The nearest first.
+    wakes: array<Wake, WAKES>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 

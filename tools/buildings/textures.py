@@ -45,6 +45,10 @@ METRES = {
     "travertine": 3.2,
     "glazed": 1.6,
     "ribbed": 2.4,
+    "plating": 6.0,
+    "container": 2.4,
+    "yard": 10.0,
+    "girder": 3.0,
 }
 
 Y, X = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
@@ -524,6 +528,84 @@ def asphalt():
     crack = crack * step(0.45, 0.7, spectrum(187, 1, 6))
     v = (0.70 + 0.46 * tone * stone) * (0.82 + 0.22 * patch + 0.12 * broad) * (1 - 0.5 * crack)
     return grey(v), 0.004 * stone - 0.006 * crack, 0.92 - 0.1 * patch, 1.0
+
+
+def plating():
+    """The side of a ship: welded plates of 3 by 2 m under many coats of paint.
+    Between its frames the steel has sunk in a little, and rust runs from some
+    of the seams."""
+    edge, (tone, warm, _, _), across, down = bond(2, 3, 241)
+    seam = 1 - step(0.8, 2.6, edge)
+    dent = np.sin(np.pi * ((X / SIDE * 8) % 1)) ** 2 * np.sin(np.pi * down) ** 2
+    roll, fine = spectrum(242, 2, 20, 1.0), spectrum(243, 40, 230, 0.3)
+    # A run begins at a seam and fades on its way down.
+    start = step(0.66, 0.95, spectrum(244, 6, 90, 0.5, (1, 40)))
+    run = start * (1 - step(0.05, 0.75, down)) * step(0.45, 0.75, spectrum(245, 1, 6))
+    scuff = step(0.86, 0.99, spectrum(246, 6, 160, 0.6, (5, 1))) * step(0.5, 0.8, spectrum(247, 1, 5))
+    v = 0.92 + 0.05 * tone + 0.07 * (roll - 0.5) + 0.04 * (fine - 0.5) - 0.13 * seam - 0.09 * scuff
+    colour = hue(v * (1 - 0.30 * run), 0.02 * (warm - 0.5) + 0.26 * run)
+    height = 0.004 * seam - 0.012 * dent + 0.0004 * fine
+    return colour, height, 0.36 + 0.10 * roll + 0.30 * run + 0.12 * scuff, 1.0
+
+
+def container():
+    """The wall of a container: folds every 30 cm with flat backs and slopes
+    between them, scratched by its neighbours."""
+    u = (X / SIDE * 8) % 1
+    # Out, slope, in, slope.
+    fold = step(0.0, 0.16, u) - step(0.50, 0.66, u)
+    slope = np.where((u < 0.16) | ((u > 0.50) & (u < 0.66)), 1.0, 0.0)
+    dirt, fine = drips(251, 90, 20), spectrum(252, 30, 220, 0.3)
+    rub = step(0.80, 0.97, spectrum(253, 4, 150, 0.6, (7, 1))) * fold
+    chip = step(0.955, 0.985, spectrum(254, 12, 120, 0.3) - 0.10 * (1 - step(0.72, 0.92, spectrum(255, 1, 7)))) * fold
+    v = (0.80 + 0.20 * fold - 0.07 * slope) * (1 - 0.14 * dirt) + 0.05 * (fine - 0.5) + 0.10 * rub
+    colour = np.where(chip[..., None] > 0.5, np.array([0.30, 0.15, 0.09]), hue(v, 0.10 * dirt) * TEXTURE_MEAN)
+    return colour, 0.036 * fold + 0.0006 * fine, 0.46 + 0.16 * dirt + 0.1 * rub, 1 - step(0.4, 0.6, chip)
+
+
+def yard():
+    """Where cargo lies: slabs of 5 m with tarred joints, dark with tyres and
+    oil, and mended here and there."""
+    edge, (tone, warm, _, _), _, _ = bond(2, 2, 261, offset=0)
+    wave = 1.2 * (spectrum(262, 3, 40, 0.9) - 0.5)
+    joint = 1 - step(0.8, 2.2, edge + wave)
+    grain, cloud = spectrum(263, 50, 250, 0.1), spectrum(264, 1, 9)
+    # Lorries keep to their lanes, which run along the quay.
+    wheel = np.zeros((SIDE, SIDE))
+    for y, bend, phase, dark in ((70, 9, 0.4, 1.0), (108, 9, 0.4, 0.9), (236, 15, 2.0, 0.6), (274, 15, 2.0, 0.7), (401, 6, 4.0, 1.0), (439, 6, 4.0, 0.8)):
+        path = y + bend * np.sin(2 * np.pi * X / SIDE + phase)
+        wheel = np.maximum(wheel, dark * np.exp(-(((Y - path) / 6.5) ** 2)))
+    wheel = wheel * (0.35 + 0.65 * step(0.25, 0.8, spectrum(265, 2, 60, 0.7, (1, 5))))
+    oil = step(0.84, 1.0, spectrum(266, 3, 26, 1.1)) * step(0.4, 0.75, spectrum(268, 1, 5))
+    crack = cracks(267, 12, 1.1)
+    mended = np.zeros((SIDE, SIDE))
+    for x, y, a, b in ((390, 170, 44, 30), (120, 350, 26, 48)):
+        mended = np.maximum(mended, 1 - step(-1.0, 1.0, np.maximum(np.abs(X - x) - a, np.abs(Y - y) - b) + wave))
+    v = 0.90 + 0.13 * (tone - 0.5) + 0.20 * (cloud - 0.5) + 0.16 * (grain - 0.5) + 0.10 * mended
+    v = v * (1 - 0.34 * wheel) * (1 - 0.34 * oil) * (1 - 0.40 * crack) * (1 - 0.62 * joint)
+    height = 0.003 * grain - 0.010 * joint - 0.004 * crack + 0.003 * mended
+    return hue(v, 0.05 * (warm - 0.5) + 0.03 * oil), height, 0.90 - 0.22 * oil - 0.10 * wheel, 1.0
+
+
+def girder():
+    """Painted steel of a crane or a mast: plates welded every 3 m, a splice
+    with its rows of bolts, and paint that has chipped down to the primer."""
+    weld = np.abs((Y - 0.25 * SIDE + SIDE / 2) % SIDE - SIDE / 2)
+    seam = 1 - step(0.8, 2.4, weld)
+    # The splice lies half a repeat away from the weld.
+    from_splice = np.abs(Y - 0.75 * SIDE)
+    plate = 1 - step(40, 42, from_splice)
+    pitch = SIDE / 16
+    near = np.hypot((X + pitch / 2) % pitch - pitch / 2, np.minimum(np.abs(from_splice - 13), np.abs(from_splice - 29)))
+    bolt = 1 - step(3.4, 5.0, near)
+    brush, fine = spectrum(271, 3, 30, 0.9), spectrum(272, 30, 220, 0.3)
+    run = drips(273, 80, 16)
+    chip = step(0.965, 0.99, spectrum(274, 8, 130, 0.35) - 0.10 * (1 - step(0.74, 0.92, spectrum(275, 1, 6))))
+    v = 0.93 + 0.07 * (brush - 0.5) + 0.04 * (fine - 0.5) - 0.12 * seam - 0.10 * run + 0.05 * plate
+    v = v * (1 - 0.22 * (plate * (1 - step(38, 40, from_splice)) < 0.5) * plate) * (1 - 0.18 * step(5.0, 3.4, near) * (1 - bolt))
+    colour = np.where(chip[..., None] > 0.5, np.array([0.26, 0.13, 0.08]), hue(v, 0.12 * run) * TEXTURE_MEAN)
+    height = 0.004 * seam + 0.008 * plate + 0.012 * bolt + 0.0005 * fine
+    return colour, height, 0.42 + 0.1 * brush + 0.2 * run, 1 - step(0.4, 0.6, chip)
 
 
 def bake(name):
