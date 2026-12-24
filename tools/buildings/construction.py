@@ -702,11 +702,6 @@ def np_range(a, b, gap):
     return [a + (b - a) * k / count for k in range(count + 1)]
 
 
-def workers(m, *places):
-    for x, y, z, turn in places:
-        m.mark("person work", x, y, z, turn)
-
-
 def lot_materials(m, kind):
     """What lies in the yard before the house, and beside it."""
     if kind == "china":
@@ -784,7 +779,6 @@ def dig(m, s, kind):
                 m.tube([(x, y, z + 0.4), (x, y, z + 0.62)], 0.018, STEEL, 4)
         for k in range(3):
             m.tube([(HX - 3 + k * 0.35, HY - 1.2, z + 0.1), (HX - 3 + k * 0.35, HY + 1.5, z + 0.1)], 0.055, Finish("smooth", 0x8C9AA0), 6)
-        workers(m, (HX + 2.2, HY - 1.2, z, 40), (-2.4, -3.0, GROUND, 160), (HX - 2.0, HY + 2.6, z, 250))
         return
     # A pit with steps of earth, its floor lower than the ground cannot be, so the
     # spoil lies about it.
@@ -825,7 +819,6 @@ def dig(m, s, kind):
     if kind == "singapore":
         for x in xs[1:3]:
             m.box(x, ys[1], z, 0.42, 0.42, 1.5, PLY)
-    workers(m, (HX + 1.6, HY - 2.0, GROUND + 0.05, 60), (-2.6, -2.9, GROUND, 150), (HX - 2.2, HY + 1.7, GROUND + 0.05, 230))
 
 
 def frame(m, s, kind):
@@ -837,7 +830,6 @@ def frame(m, s, kind):
     if kind == "japan":
         timber(m, z, True)
         scaffold(m, s, (0, 2, 2, 2), (0, 2, 2, 1), False)
-        workers(m, (HX - 1.5, HY - 2.4, z + 3.02, 20), (HX + 2.4, HY + 1.0, z + 3.02, 200), (-2.7, -4.6, GROUND, 90))
         return
     walls = {"china": RED_CLAY, "korea": BARE, "singapore": HOLLOW}[kind]
     shell(m, z, 2.8, walls)
@@ -884,7 +876,6 @@ def frame(m, s, kind):
         nets = (0, 1, 2, 2)
     m.far.append(("wall", HX, HY, HW, HD, 0, up))
     scaffold(m, s, (0, 2, 2, 2), nets, False)
-    workers(m, (HX - 2.2, HY - 3.2, up, 10), (HX + 1.3, HY + 0.4, up, 130), (-2.7, -4.6, GROUND, 90))
 
 
 def timber(m, z, bare):
@@ -965,7 +956,6 @@ def wrap(m, s, kind):
         m.box(HX + 2.9, HY + 2.0, top + 0.25, 2.6, 2.4, 2.1, BARE)
         m.box(HX + 2.9, HY + 2.0, top + 2.35, 2.9, 2.7, 0.15, FRESH)
         planks(m, HX + 3.2, HY - 2.0, 2.2, PLY, top + 0.28, 3)
-        spot = (HX - 1.5, HY - 1.0, top + 0.28, 20)
         high = top + 1.1
     else:
         m.box(HX, HY, top, HW + 0.3, HD + 0.3, 0.2, WHITE if kind == "japan" else BARE)
@@ -999,7 +989,6 @@ def wrap(m, s, kind):
         for x, way in ((HX - HW / 2, -1), (HX + HW / 2, 1)):
             toward(m, [(x, HY - HD / 2, top + 0.2), (x, HY + HD / 2, top + 0.2), (x, HY, ridge - 0.14)], upper, (way, 0, 0))
         m.tube([(x0, HY, ridge + 0.08), (HX + (0.9 if kind != "japan" else 4.0), HY, ridge + 0.08)], 0.13, cover, 6)
-        spot = None
         high = ridge
         m.far.append(("roof", HX, HY, HW + 0.6, HD * 0.55, top, ridge))
     nets = {"china": (2, 2, 2, 2), "japan": (1, 2, 2, 2), "korea": (1, 2, 2, 2), "singapore": (0, 0, 0, 0)}[kind]
@@ -1007,10 +996,6 @@ def wrap(m, s, kind):
     f, half = sides()[0]
     banner(m, f, -0.4, STOREY + 0.55 if kind != "japan" else STOREY - 1.0, 5.4, s, NET + 0.06)
     m.far.append(("wall", HX, HY, BX + 1.7, BY + 1.7, 0, 2 * STOREY + 1.1))
-    places = [(-2.7, -4.6, GROUND, 90), (-4.4, -2.6, GROUND, 200)]
-    if spot:
-        places.append(spot)
-    workers(m, *places)
 
 
 def houses(kind):
@@ -1082,7 +1067,6 @@ def yards(kind):
             bricks(m, -6.2, 0.4, HOLLOW, turn=90)
             banner(m, Frame((-3.4, 4.38, GROUND), 0), 0, 2.48, 6.0, s, 0.05)
         m.far.append(("wall", -3.4, 5.6, 6.6, 2.3, 0, 5.1))
-        workers(m, (0.2, -2.4, GROUND, 200), (-0.8, -2.6, GROUND, 120), (1.4, 3.0, GROUND, 20))
 
     design.__name__ = f"{kind}_works_yard"
     return design
@@ -1257,8 +1241,8 @@ def works_deck(m):
     chest(m, 0.1, 1.515, 0)
     worklight(m, 2.25, 1.0, 0, (-0.35, -1.0))
     # The shapes for afar lie within these, so that a viewer does not show them.
-    m.far.append(("wall", -2.15, 0.93, 1.4, 1.2, 0, 0.6))
-    m.far.append(("wall", 0.1, 1.515, 1.0, 0.5, 0, 0.6))
+    m.far.append(("wall", -2.15, 0.93, 1.4, 1.2, 0.12, 0.6))
+    m.far.append(("wall", 0.1, 1.515, 1.0, 0.5, 0.1, 0.6))
 
 
 COUNTRIES = ("china", "japan", "korea", "singapore")

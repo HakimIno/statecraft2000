@@ -21,7 +21,7 @@ OUT = ROOT / "assets/runtime/vehicles"
 # A lane is 3.9 m wide, and the client draws 16-bit indices.
 WIDEST, LONGEST = 2.95, 12.5
 # It hangs over the road.
-HANGS = {"crane_trolley", "crane_saddle", "crane_flat", "crane_luffer", "crane_boom", "crane_line", "crane_hook"}
+HANGS = {"crane_trolley", "crane_saddle", "crane_flat", "crane_luffer", "crane_boom", "crane_line", "crane_hook", "site_hatch_wide"}
 MAX_TRIANGLES = (6500, 950)
 
 

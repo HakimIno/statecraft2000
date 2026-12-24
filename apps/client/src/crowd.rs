@@ -108,7 +108,6 @@ impl Person {
         (Person::Dress, 3),
         (Person::Student, 2),
     ];
-    const BUILDERS: &'static [(Person, u8)] = &[(Person::Builder, 1)];
     const DANCERS: &'static [(Person, u8)] = &[
         (Person::Grandmother, 6),
         (Person::Runner, 3),
@@ -434,14 +433,13 @@ impl Staying {
         let mut size = 0.95 + 0.09 * share(own, 8);
         let who = match self.pose {
             Pose::Stand => Person::GARDEN,
-            Pose::Work => Person::BUILDERS,
             Pose::Dance => Person::DANCERS,
             Pose::Play => Person::CHILDREN,
         };
         let person = Person::among(who, own >> 40);
         let j = joints(person);
         let (position, forward, stance) = match self.pose {
-            Pose::Stand | Pose::Work => (
+            Pose::Stand => (
                 position,
                 way,
                 Stance::standing(person, clock, share(own, 16)),

@@ -102,7 +102,7 @@ not edit them by hand: the next build overwrites them.
 | --- | --- |
 | [cars.py](../tools/vehicles/cars.py) | Cars, vans, taxis, minibus, ambulance and police |
 | [trucks.py](../tools/vehicles/trucks.py) | Trucks, a lorry for containers, fire engine and buses, the arm of a barrier, a container, and the moving parts of a crane |
-| [cranes.py](../tools/vehicles/cranes.py) | The upper parts of tower cranes, their hook and rope, and the loads |
+| [cranes.py](../tools/vehicles/cranes.py) | The upper parts of tower cranes, their hook and rope, the loads, and the opening in a floor that they come up through |
 | [bikes.py](../tools/vehicles/bikes.py) | Two-wheelers and the cargo tricycle, with riders |
 | [shell.py](../tools/vehicles/shell.py) | The shared kit: bodies, wheels, windows and surfaces |
 

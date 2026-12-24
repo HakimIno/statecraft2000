@@ -12,7 +12,7 @@ use crate::{
     },
     companies::{self, Look, Paint},
     grounds,
-    models::{Catalog, Country, Model, Part, Pose},
+    models::{Catalog, Country, Model, Part},
     roads::{Plot, Roads},
     scene::{self, ChunkView, Detail, Drawing, Face, Instance, Layer, Pickable, Trees, VisualKey},
 };
@@ -385,7 +385,7 @@ impl Site<'_> {
         }
     }
 
-    /// One of the models that bring their own ground, with the people on it.
+    /// One of the models that bring their own ground.
     fn pad(&self, part: &mut Drawing, model: Model, pad: Plot) {
         let relief = scene::relief(pad);
         if self.near() || self.view.trees == Trees::All {
@@ -465,11 +465,10 @@ impl Site<'_> {
         let out = &mut part.instances;
         let start = out.len();
         let [w, d] = size.map(|s| s / 2.0);
-        let mut people = Vec::new();
         let base = [w, d].map(|s| s + 2.0 * MIDDLE - 0.05);
         out.push(solid([0.0; 2], base, [0.0, 0.04], VisualKey::Foundation));
         if self.works.step < STANDS {
-            self.frame(out, [w, d], &mut people);
+            self.frame(out, [w, d]);
         }
         if let Some(scaffold) = self.scaffold() {
             if self.near() {
@@ -493,25 +492,11 @@ impl Site<'_> {
         if self.works.step >= STANDS {
             self.finished(out);
         }
-        for (at, facing) in people {
-            let [x, z] = plot.place([at[0], at[2]]);
-            let turn = (facing + plot.turn) / std::f32::consts::TAU * 256.0;
-            out.push(Instance {
-                center: [x, high + at[1], z],
-                half: [0.4, 1.0, 0.4],
-                turn: 0.0,
-                key: VisualKey::Person {
-                    pose: Pose::Work,
-                    turn: turn.round() as i32 as u8,
-                },
-                layer: Layer::Opaque,
-            });
-        }
     }
 
     /// The bare building: its foot, or what stands of it with the floor on top where
     /// the work goes on.
-    fn frame(&self, out: &mut Vec<Instance>, [w, d]: [f32; 2], people: &mut Vec<([f32; 3], f32)>) {
+    fn frame(&self, out: &mut Vec<Instance>, [w, d]: [f32; 2]) {
         let concrete = plain(self.style.wall);
         // Bare walls come in whole bays, with room for the scaffold round them.
         let [w, d] = [w, d].map(|s| ((2.0 * s - 1.0) / BAY).floor() * BAY / 2.0);
@@ -536,9 +521,6 @@ impl Site<'_> {
             if self.near() {
                 let free = |x: f32, _| x < edge - 0.5;
                 self.columns(out, [w, d], 0.3, free);
-                people.push(([-w * 0.3, 0.3, d * 0.2], 0.6));
-                people.push(([-w * 0.3 + 1.1, 0.3, d * 0.2 + 0.6], 3.9));
-                people.push(([w * 0.3, 0.1, d * 0.7], 2.6));
             }
             return;
         }
@@ -575,15 +557,6 @@ impl Site<'_> {
             let mesh = self.catalog.mesh(Model::WorksDeck, 0);
             let at = [deck[0], top + mesh.rise, deck[1]];
             out.push(standing(Model::WorksDeck, 0, 0, at, mesh.half, 0.0));
-        }
-        people.push(([-w * 0.5, top, d * 0.62], 0.4));
-        people.push(([-w * 0.5 + 1.3, top, d * 0.62 + 0.5], 4.4));
-        // The third stands beside what lies there.
-        let third = deck.map_or([w * 0.18, d * 0.72], |[x, z]| [x - 3.4, z - 0.9]);
-        people.push(([third[0], top, third[1]], 1.9));
-        if w > 9.0 {
-            people.push(([w * 0.7, top, -d * 0.5], 3.0));
-            people.push(([-w * 0.72, top, -d * 0.3], 5.2));
         }
     }
 
@@ -817,12 +790,15 @@ impl Site<'_> {
         let own = own.0.wrapping_mul(0x9e37_79b9) ^ own.1.wrapping_mul(0x85eb_ca6b);
         let own = own >> 7;
         let top = f32::from(self.risen()) * STOREY;
-        // It climbs with the building, and neighbours do not reach alike.
-        let climbs = if Tower::rises(self.country) {
-            (top + 10.0).max(17.0).min(whole + 9.0)
+        // It stands over the whole building from the first day. Only a very tall one
+        // makes it climb, and rarely, since it stops short whenever it does.
+        let last = if Tower::rises(self.country) {
+            whole.max(8.0) + 9.0
         } else {
-            (top + 15.0).max(25.0).min(whole.max(16.0) + 11.0)
+            whole.max(16.0) + 11.0
         };
+        let climbs = (((top + 15.0) / 30.0).ceil() * 30.0).max(60.0).min(last);
+        // Neighbours do not reach alike.
         let sections = (climbs / SECTION).ceil() as u8 + (own % 3) as u8;
         let out = &mut part.instances;
         let start = out.len();
@@ -847,20 +823,19 @@ impl Site<'_> {
         }
         scene::lift(&mut out[start..], low, high);
         scene::turn(&mut out[start..], Plot::pad(at, plot.turn));
-        let [w, d] = self.plan.ring().map(|s| s / 2.0);
         let floor = scene::relief(Plot {
             size: self.plan.ring(),
             ..plot
         });
-        let put = |[x, z]: [f32; 2], y: f32| {
+        let put = |[x, z]: [f32; 2]| {
             let [x, z] = plot.place([x, z]);
-            [x, y, z]
+            [x, floor.1 + top + 0.02, z]
         };
-        let to = put([-w * 0.12, d * 0.12], floor.1 + top + 0.1);
-        let from = match behind {
-            // In the yard behind the mast, or beside it.
-            Some([x, z]) => put([x + 9.0, z - if yard { 6.5 } else { 0.0 }], high + 0.1),
-            None => put([w * 0.6, -d * 0.5], floor.1 + top + 0.1),
+        // Behind the middle and beside it, where nothing else lies.
+        let out = if self.country == Country::Singapore {
+            3.2
+        } else {
+            3.0
         };
         part.towers.push(Tower {
             at: [
@@ -869,8 +844,9 @@ impl Site<'_> {
                 z,
             ],
             country: self.country,
-            from,
-            to,
+            middle: put([0.0; 2]),
+            from: put([0.0, -out]),
+            to: put([-out, 0.0]),
             own,
             works: self.works.step < STANDS,
             way: tower::Way::default(),
@@ -938,13 +914,16 @@ pub fn boxes(out: &mut Vec<Instance>, plot: Plot, works: Works) {
 /// Where the materials lie on a floor of this size, between the mast in its middle and
 /// the columns at its front. A smaller one has no room for them.
 fn deck([w, d]: [f32; 2]) -> Option<[f32; 2]> {
-    (w > 5.9 && d > 5.9).then(|| [w - 4.1, d - 2.85])
+    (w > 5.9 && d > 5.9).then_some([w - 4.1, d - 2.9])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{camera::Camera, land::LandCache, models::CATALOG, scene::ViewParams, terrain};
+    use crate::{
+        camera::Camera, land::LandCache, models::CATALOG, scene::ViewParams, terrain,
+        vehicles::Vehicle,
+    };
     use game_core::NationId;
     use simulation::Simulation;
     use std::collections::BTreeSet;
@@ -1041,6 +1020,48 @@ mod tests {
             }
         }
         assert!(tall > 0 && low > 0, "{tall} {low}");
+    }
+
+    #[test]
+    fn every_crane_of_a_town_works_and_keeps_its_steel_within_the_nets() {
+        let mut seen = 0;
+        for ticks in [250, 400] {
+            let (snapshot, mut land, _) = sites(ticks);
+            for (x, z) in [(1350.0, 1366.0), (9542.0, 1610.0), (1505.0, 9712.0)] {
+                let camera = Camera::new(terrain::point(x, z), 60.0, 1600, 900);
+                let view = ViewParams::from_camera(&camera);
+                let scene = scene::build(&snapshot, &mut land, &view, None);
+                for crane in scene.towers.iter().filter(|t| t.works) {
+                    seen += 1;
+                    let holds = |p: &&scene::Pickable, [x, _, z]: [f32; 3]| {
+                        let b = p.bounds;
+                        (b.min[0]..b.max[0]).contains(&x) && (b.min[2]..b.max[2]).contains(&z)
+                    };
+                    let own = scene.pickables.iter().find(|p| holds(p, crane.at));
+                    let own = own.expect("it stands in its building");
+                    let mut hooks = Vec::new();
+                    for k in 0..150 {
+                        let mut parts = Vec::new();
+                        crane.at(k as f32 * 0.1, &mut parts);
+                        for d in parts {
+                            if d.vehicle == Vehicle::Hook {
+                                hooks.push(d.position[1]);
+                            }
+                            if (Vehicle::Rebar..=Vehicle::WideOpening).contains(&d.vehicle) {
+                                for end in [-3.2, 3.2] {
+                                    let at = [0, 1, 2].map(|a| d.position[a] + d.forward[a] * end);
+                                    assert!(holds(&own, at), "{:?} {:?}", crane.at, d.vehicle);
+                                }
+                            }
+                        }
+                    }
+                    let low = hooks.iter().copied().fold(f32::MAX, f32::min);
+                    let high = hooks.iter().copied().fold(f32::MIN, f32::max);
+                    assert!(high - low > 8.0, "{:?} lifts {low} to {high}", crane.at);
+                }
+            }
+        }
+        assert!(seen > 40, "{seen}");
     }
 
     #[test]

@@ -310,7 +310,39 @@ def load_room(m):
     slings(m, [(x, y, 4.05) for x, y, _ in corners], 6.2)
 
 
+def opening(m, wide, long):
+    """Where loads come up through the floor: a dark opening in a striped rim, with
+    a rail round it."""
+    w, d = wide / 2, long / 2
+    m.box(0, 0, 0, wide, long, 0.03, BLACK)
+    # Boards below, as far as light reaches.
+    count = round(long / 0.55)
+    for k in range(count if m.fine else 0):
+        m.box(0, (k + 0.5) / count * long - d, 0.03, wide - 0.3, 0.05, 0.004, SHADE)
+    parts = round(long / 0.5) if m.fine else 1
+    for k in range(parts):
+        y = (k + 0.5) / parts * long - d
+        m.pair(w - 0.07, y, 0, 0.14, long / parts, 0.16, AMBER if k % 2 == 0 else BLACK)
+    for s in (-1, 1):
+        m.box(0, s * (d - 0.07), 0, wide, 0.14, 0.161, AMBER)
+    ring = [(x, y, 0.16) for x, y in ((-w + 0.07, -d + 0.07), (w - 0.07, -d + 0.07), (w - 0.07, d - 0.07), (-w + 0.07, d - 0.07))]
+    rails(m, [*ring, ring[0]])
+    if m.fine:
+        for y in (-long / 6, long / 6):
+            for x in (-w + 0.07, w - 0.07):
+                m.tube([(x, y, 0.16), (x, y, 1.16)], 0.03, PAINT, 4)
+
+
+def site_hatch(m):
+    opening(m, 1.7, 6.9)
+
+
+def site_hatch_wide(m):
+    """The same for a whole room."""
+    opening(m, 3.4, 6.2)
+
+
 DESIGNS = [
     crane_saddle, crane_flat, crane_luffer, crane_boom, crane_runner, crane_hook, crane_line,
-    load_rebar, load_skip, load_girder, load_room,
+    load_rebar, load_skip, load_girder, load_room, site_hatch, site_hatch_wide,
 ]

@@ -1,5 +1,6 @@
 //! The upper part of a tower crane, which turns with the presentation clock: it takes
-//! a load from the yard, swings it over the building, lets it down and comes back.
+//! a load up through an opening in the floor that is being built, swings it round, lets
+//! it down beside the opening and comes back. Nothing leaves the nets.
 use crate::{
     camera::{Vec3, sub},
     models::Country,
@@ -9,9 +10,17 @@ use crate::{
 };
 use std::f32::consts::{PI, TAU};
 
-/// Seconds from one load to the next. The presentation clock runs in hours, which
-/// whole rounds fill.
-const ROUND: f32 = 60.0;
+/// Between the directions that are tried.
+const STEP: f32 = TAU / 48.0;
+/// How far back from the middle of its side the place for loads may lie. It is nearer to
+/// the opening then, and the crane turns less.
+const SHIFTS: [f32; 4] = [0.0, 0.55, 1.1, 1.65];
+/// Seconds from one load to the next. A building stands within half a minute, and a
+/// crane shows what it does in that time. The presentation clock runs in hours, which
+/// three times any whole number of rounds fill.
+const ROUND: f32 = 15.0;
+/// How far under the floor a load is out of sight.
+const BELOW: f32 = 9.0;
 /// Metres between the ring and what turns on it.
 pub const GAP: f32 = 0.02;
 /// From the ring: the lowest edge of a jib, its end, and that of the arm behind.
@@ -19,7 +28,7 @@ const JIB: f32 = 1.2;
 const REACH: f32 = 32.2;
 const TAIL: f32 = 11.7;
 /// How near the runner comes to the mast, and how far it goes.
-const RUNS: [f32; 2] = [5.0, 30.0];
+const RUNS: [f32; 2] = [2.8, 30.0];
 /// The boom that rises: its hinge before the mast and above the ring, its length, and
 /// how far above its lower edge the ropes leave it.
 const HINGE: [f32; 2] = [1.3, 1.5];
@@ -39,8 +48,10 @@ pub struct Way {
     /// to where it leaves them.
     start: f32,
     swing: f32,
-    /// Nothing to do: it stands and waits.
-    waits: bool,
+    /// With a boom that rises. Where a jib would hit a neighbour every country has one.
+    boom: bool,
+    /// The sides of the building that the opening and the place for loads are on.
+    sides: [f32; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,7 +59,10 @@ pub struct Tower {
     /// The middle of what turns.
     pub at: Vec3,
     pub country: Country,
-    /// Where loads lie, and the floor that they are for.
+    /// The middle of the building, where most of them stand.
+    pub middle: Vec3,
+    /// The opening in the floor, and where loads are left. They lie on two sides of the
+    /// middle, one along each.
     pub from: Vec3,
     pub to: Vec3,
     /// Tells it from others.
@@ -101,81 +115,101 @@ impl Tower {
         rise
     }
 
-    /// Find a way to turn that keeps clear of these buildings and of the masts of
-    /// other cranes, which stand where these turn.
+    /// Find a way to turn that keeps clear of these buildings and of the masts of other
+    /// cranes, with a boom if a jib has none.
     pub fn clear_of(&mut self, all: &[Pickable], others: &[Vec3]) {
-        let (start, near) = self.toward(self.from);
-        let (end, far) = self.toward(self.to);
-        let rises = Self::rises(self.country);
-        let slope = Self::rise(near.max(far)).tan();
-        let (reach, tail) = if rises {
-            (near.max(far) + 1.5, 8.0)
-        } else {
-            (REACH, TAIL)
-        };
-        let [x, y, z] = self.at;
-        // The least height of it so many metres out.
-        let low = |out: f32| match out {
-            0.0.. if rises => y + HINGE[1] + (out - HINGE[0]).max(0.0) * slope - 0.6,
-            0.0.. => y + JIB - 0.4,
-            _ => y - 0.8,
-        };
         let masts = others.iter().filter(|o| **o != self.at);
         let masts = masts.map(|&[x, y, z]| Aabb {
             min: [x - 0.9, 0.0, z - 0.9],
             max: [x + 0.9, y + JIB, z + 0.9],
         });
-        let close: Vec<_> = all
-            .iter()
-            .map(|p| p.bounds)
-            .chain(masts)
-            .filter(|b| {
-                let away = |a: usize, v: f32| (b.min[a] - v).max(v - b.max[a]).max(0.0);
-                b.max[1] > y - 0.8 && away(0, x).hypot(away(2, z)) < reach + 1.5
-            })
-            .collect();
-        let free = |turn: f32| {
-            let (s, c) = turn.sin_cos();
-            let steps = ((reach + tail) / 1.5).ceil() as u32;
-            (0..=steps).all(|k| {
-                let out = mix(-tail, reach, k as f32 / steps as f32);
-                let at = [x + s * out, z + c * out];
-                close.iter().all(|b| {
-                    let over = b.max[1] < low(out);
-                    let inside = |a: usize, v: f32| b.min[a] - 1.3 < v && v < b.max[a] + 1.3;
-                    over || !(inside(0, at[0]) && inside(2, at[1]))
-                })
-            })
+        let [x, y, z] = self.at;
+        let near = |b: &Aabb| {
+            let away = |a: usize, v: f32| (b.min[a] - v).max(v - b.max[a]).max(0.0);
+            b.max[1] > y - 0.8 && away(0, x).hypot(away(2, z)) < REACH + 1.5
         };
-        let short = shorter(start, end);
-        let long = short - TAU * short.signum();
-        let swings = [short, long];
-        let way = swings.into_iter().find(|swing| {
-            let steps = (swing.abs() / 0.09).ceil().max(1.0) as u32;
-            (0..=steps).all(|k| free(start + swing * k as f32 / steps as f32))
+        let all = all.iter().map(|p| p.bounds).chain(masts);
+        let near: Vec<_> = all.filter(near).collect();
+        let sides = [self.from, self.to].map(|place| {
+            let [dx, _, dz] = sub(place, self.middle);
+            dx.atan2(dz)
         });
-        self.way = match way {
-            Some(swing) => Way {
-                start,
-                swing,
-                waits: !self.works,
-            },
-            None => {
-                let turns = (0..48).map(|k| end + k as f32 * TAU / 48.0);
-                Way {
-                    start: turns.clone().find(|&t| free(t)).unwrap_or(end),
-                    swing: 0.0,
-                    waits: true,
+        let (start, _) = self.toward(self.from);
+        let (s, c) = sides[0].sin_cos();
+        let mut best: Option<(u32, Self)> = None;
+        for boom in [false, true]
+            .into_iter()
+            .filter(|b| *b || !Self::rises(self.country))
+        {
+            for back in SHIFTS {
+                let to = [self.to[0] + s * back, self.to[1], self.to[2] + c * back];
+                let (end, _) = self.toward(to);
+                let swing = shorter(start, end);
+                let own = Self {
+                    to,
+                    way: Way {
+                        start,
+                        swing,
+                        boom,
+                        sides,
+                    },
+                    ..*self
+                };
+                let count = (swing.abs() / STEP).ceil().max(1.0) as u32;
+                let turns = (0..=count).map(|k| start + swing * k as f32 / count as f32);
+                let hits = turns.map(|turn| own.hits(&near, turn)).sum();
+                if hits == 0 {
+                    *self = own;
+                    return;
+                }
+                if best.is_none_or(|(least, _)| hits < least) {
+                    best = Some((hits, own));
                 }
             }
+        }
+        // Between towers on every side it brushes them where it does so least.
+        if let Some((_, own)) = best {
+            *self = own;
+        }
+    }
+
+    /// How much of it is in the way of these in one direction.
+    fn hits(&self, near: &[Aabb], turn: f32) -> u32 {
+        let boom = self.way.boom;
+        let (_, a) = self.toward(self.from);
+        let (_, b) = self.toward(self.to);
+        let out = a.max(b);
+        let (reach, tail) = if boom {
+            (out + 1.5, 8.0)
+        } else {
+            (REACH, TAIL)
         };
+        let slope = Self::rise(out).tan();
+        let [x, y, z] = self.at;
+        // The least height of it so many metres out.
+        let low = |out: f32| match out {
+            0.0.. if boom => y + HINGE[1] + (out - HINGE[0]).max(0.0) * slope - 0.6,
+            0.0.. => y + JIB - 0.4,
+            _ => y - 0.8,
+        };
+        let (s, c) = turn.sin_cos();
+        let parts = ((reach + tail) / 1.5).ceil() as u32;
+        let blocked = |part: &u32| {
+            let out = mix(-tail, reach, *part as f32 / parts as f32);
+            let at = [x + s * out, 0.0, z + c * out];
+            near.iter().any(|b| {
+                let inside = |a: usize| b.min[a] - 1.3 < at[a] && at[a] < b.max[a] + 1.3;
+                b.max[1] >= low(out) && inside(0) && inside(2)
+            })
+        };
+        (0..=parts).filter(blocked).count() as u32
     }
 
     /// Everything of it, wherever it turns.
     pub fn bounds(&self) -> (Vec3, Vec3) {
         let [x, y, z] = self.at;
         let reach = REACH + 4.0;
-        let low = self.from[1].min(self.to[1]);
+        let low = self.to[1] - BELOW;
         (
             [x - reach, low - 1.0, z - reach],
             [x + reach, y + 38.0, z + reach],
@@ -200,29 +234,23 @@ impl Tower {
         let Way {
             start,
             swing,
-            waits,
+            boom,
+            sides: [side, last],
         } = self.way;
-        let phase = |from: f32, long: f32| smooth((t - from) / long);
+        let phase = |from: f32, to: f32| smooth((t - from) / (to - from));
         // How far it has turned, and how high the hook is between down and up.
-        let (over, up) = if waits {
-            (0.0, 1.0)
-        } else {
+        let (over, up) = if self.works {
             (
-                phase(13.0, 13.0) - phase(43.0, 11.0),
-                phase(4.0, 9.0) - phase(26.0, 8.0) + phase(38.0, 5.0) - phase(54.0, 6.0),
+                phase(4.0, 7.2) - phase(10.2, 13.0),
+                phase(0.3, 4.2) - phase(6.8, 9.0) + phase(9.4, 10.6) - phase(12.6, 15.0),
             )
+        } else {
+            (1.0, 1.0)
         };
         let (_, near) = self.toward(self.from);
         let (_, far) = self.toward(self.to);
-        let reach = if waits { far } else { mix(near, far, over) };
-        // It stirs a little in the wind while it waits.
-        let turn = start
-            + swing * over
-            + if waits {
-                0.02 * (t * TAU / ROUND).sin()
-            } else {
-                0.0
-            };
+        let reach = mix(near, far, over);
+        let turn = start + swing * over;
         let (s, c) = turn.sin_cos();
         let forward = [s, 0.0, c];
         let [x, y, z] = self.at;
@@ -239,7 +267,7 @@ impl Tower {
             });
         };
         const UP: Vec3 = [0.0, 1.0, 0.0];
-        let top = if Self::rises(self.country) {
+        let top = if boom {
             let rise = Self::rise(reach);
             let (sin, cos) = rise.sin_cos();
             put(Vehicle::Luffer, self.at, forward, UP, 1.0);
@@ -278,10 +306,16 @@ impl Tower {
             put(Vehicle::Runner, runner, forward, UP, 1.0);
             from_mast(reach, JIB - 0.38)
         };
+        // Loads lie along the walls of the building, and turn from one to the other.
+        let along = |t: f32| {
+            let (s, c) = (side + shorter(side, last) * t + PI / 2.0).sin_cos();
+            [s, 0.0, c]
+        };
         let (load, deep) = self.load(round);
-        let floor = mix(self.from[1], self.to[1], if over > 0.5 { 1.0 } else { 0.0 });
-        let high = (self.from[1].max(self.to[1]) + 5.0 + deep).min(top[1] - BLOCK - 1.5);
-        let hook = mix((floor + deep).min(high), high, up);
+        let floor = self.to[1];
+        let foot = if over > 0.5 { floor } else { floor - BELOW };
+        let high = (floor + 5.0 + deep).min(top[1] - BLOCK - 1.5);
+        let hook = mix((foot + deep).min(high), high, up);
         let hangs = [top[0], hook, top[2]];
         put(Vehicle::Hook, hangs, forward, UP, 1.0);
         let long = top[1] - hook - BLOCK;
@@ -291,8 +325,21 @@ impl Tower {
             let size = long / count / ROPE;
             put(Vehicle::Rope, [top[0], y, top[2]], forward, UP, size);
         }
-        if !waits && t < 36.0 {
-            put(load, [top[0], hook - deep, top[2]], forward, UP, 1.0);
+        if !self.works {
+            return;
+        }
+        let hatch = match self.country {
+            Country::Singapore => Vehicle::WideOpening,
+            _ => Vehicle::Opening,
+        };
+        put(hatch, self.from, along(0.0), UP, 1.0);
+        if t < 9.2 {
+            put(load, [top[0], hook - deep, top[2]], along(over), UP, 1.0);
+        }
+        // What was left on the floor makes room for the next only when that is there.
+        let left = if t < 9.2 { round + 2 } else { round };
+        if !(8.4..9.2).contains(&t) {
+            put(self.load(left).0, self.to, along(1.0), UP, 1.0);
         }
     }
 }
@@ -301,12 +348,14 @@ impl Tower {
 mod tests {
     use super::*;
 
+    /// Twelve metres wide, with the free part of its floor at the back.
     fn tower(country: Country) -> Tower {
         Tower {
             at: [100.0, 40.0, 100.0],
             country,
-            from: [108.0, 0.0, 92.0],
-            to: [102.0, 20.0, 115.0],
+            middle: [100.0, 0.0, 100.0],
+            from: [100.0, 20.0, 97.0],
+            to: [97.0, 20.0, 100.0],
             own: 0,
             works: true,
             way: Way::default(),
@@ -329,75 +378,85 @@ mod tests {
     }
 
     #[test]
-    fn a_load_goes_from_the_yard_to_the_floor_and_nothing_jumps() {
+    fn a_load_comes_up_through_the_floor_and_never_leaves_it() {
         for country in Country::ALL {
-            let mut own = tower(country);
-            own.clear_of(&[], &[]);
-            assert!(!own.way.waits);
-            let find = |clock: f32, v: Vehicle| {
-                let all = parts(&own, clock);
-                all.into_iter().find(|d| d.vehicle == v).map(|d| d.position)
+            let mut crane = tower(country);
+            crane.clear_of(&[], &[]);
+            let turned = crane.way.swing.abs();
+            assert!((turned - PI / 2.0).abs() < 0.1, "{country:?} {turned}");
+            let hook = |clock: f32| {
+                let all = parts(&crane, clock);
+                let hook = all.iter().find(|d| d.vehicle == Vehicle::Hook);
+                hook.unwrap().position
             };
-            let (load, _) = own.load(0);
-            let near = |a: Vec3, b: Vec3| {
-                let [x, y, z] = sub(a, b);
-                x.hypot(z) < 0.6 && y.abs() < 0.2
-            };
-            let first = find(1.0, load).unwrap();
-            assert!(near(first, own.from), "{country:?} {first:?}");
-            let last = find(35.0, load).unwrap();
-            assert!(near(last, own.to), "{country:?} {last:?}");
-            assert_eq!(find(37.0, load), None, "{country:?}");
-            let mut before = find(0.0, Vehicle::Hook).unwrap();
-            for k in 1..=1_250 {
-                let hook = find(k as f32 * 0.05, Vehicle::Hook).unwrap();
-                let [x, y, z] = sub(hook, before);
-                assert!(x.hypot(y).hypot(z) < 0.6, "{country:?} {k}");
-                before = hook;
+            // From out of sight to well above the workers, and down to the floor.
+            let (_, deep) = crane.load(0);
+            assert!(hook(0.0)[1] + BLOCK < 20.0, "{country:?}");
+            assert!(hook(4.2)[1] - deep > 23.0, "{country:?}");
+            assert!((hook(9.1)[1] - deep - 20.0).abs() < 0.1, "{country:?}");
+            let mut before = hook(0.0);
+            for k in 0..=1_250 {
+                let clock = k as f32 * 0.05;
+                let now = hook(clock);
+                let [x, y, z] = sub(now, before);
+                assert!(x.hypot(y).hypot(z) < 0.6, "{country:?} {clock}");
+                before = now;
+                // Loads reach 3.2 m to each side of the hook.
+                for d in parts(&crane, clock) {
+                    if !(Vehicle::Rebar..=Vehicle::Room).contains(&d.vehicle) {
+                        continue;
+                    }
+                    for end in [-3.2, 3.2] {
+                        for a in [0, 2] {
+                            let away = d.position[a] + d.forward[a] * end - 100.0;
+                            assert!(away.abs() < 6.0, "{country:?} {clock} {away}");
+                        }
+                    }
+                }
             }
         }
     }
 
     #[test]
-    fn it_turns_the_other_way_round_a_tower_or_waits() {
-        let mut own = tower(Country::China);
-        own.clear_of(&[], &[]);
-        let short = own.way.swing;
-        // One stands where the short way passes. The arm behind passes it as well.
-        let middle = own.way.start + short / 2.0;
-        let at = [100.0 + 25.0 * middle.sin(), 100.0 + 25.0 * middle.cos()];
-        let near = house(
-            [at[0] - 4.0, 0.0, at[1] - 4.0],
-            [at[0] + 4.0, 80.0, at[1] + 4.0],
-        );
-        own.clear_of(std::slice::from_ref(&near), &[]);
-        assert!(own.way.swing * short < 0.0, "{:?}", own.way);
-        assert!(!own.way.waits);
+    fn it_keeps_clear_of_towers_with_a_shorter_way_or_a_boom() {
+        let with = |all: &[Pickable], masts: &[Vec3]| {
+            let mut crane = tower(Country::China);
+            crane.clear_of(all, masts);
+            crane.way
+        };
+        let free = with(&[], &[]);
+        assert!(!free.boom);
+        // One stands where it would stop, 25 m away: it stops a little earlier.
+        let at = |turn: f32| [100.0 + 25.0 * turn.sin(), 100.0 + 25.0 * turn.cos()];
+        let near =
+            |[x, z]: [f32; 2], high: f32| house([x - 1.5, 0.0, z - 1.5], [x + 1.5, high, z + 1.5]);
+        let last = at(free.start + free.swing);
+        let less = with(&[near(last, 80.0)], &[]);
+        assert!(!less.boom, "{less:?}");
+        assert!(less.swing.abs() < free.swing.abs() - 0.1, "{less:?}");
         // A low one is no matter.
-        let mut low = near;
-        low.bounds.max[1] = 30.0;
-        own.clear_of(&[low], &[]);
-        assert_eq!(own.way.swing, short);
+        assert_eq!(with(&[near(last, 30.0)], &[]), free);
         // The mast of a taller crane is in the way, and its own is not.
-        let other = [at[0], 60.0, at[1]];
-        own.clear_of(&[], &[own.at, other]);
-        assert!(own.way.swing * short < 0.0, "{:?}", own.way);
-        // Between tall neighbours it stands still.
+        let own = tower(Country::China).at;
+        assert_eq!(with(&[], &[own]), free);
+        assert_ne!(with(&[], &[own, [last[0], 60.0, last[1]]]), free);
+        // Where no jib can pass, a boom turns all the same.
+        let between = with(&[near(at(free.start + free.swing / 2.0), 80.0)], &[]);
+        assert!(between.boom);
+        assert_eq!(between.swing, free.swing);
+        // Not even that has room here, but it works.
         let row = |x: f32| house([x, 0.0, 60.0], [x + 10.0, 90.0, 140.0]);
-        own.clear_of(&[row(80.0), row(112.0)], &[]);
-        assert!(own.way.waits);
-        let still = parts(&own, 20.0);
-        assert!(still.iter().all(|d| d.vehicle != own.load(0).0));
+        assert_ne!(with(&[row(80.0), row(110.0)], &[]).swing, 0.0);
     }
 
     #[test]
     fn every_part_stays_within_its_bounds() {
         for country in Country::ALL {
-            let mut own = tower(country);
-            own.clear_of(&[], &[]);
-            let (min, max) = own.bounds();
+            let mut crane = tower(country);
+            crane.clear_of(&[], &[]);
+            let (min, max) = crane.bounds();
             for k in 0..60 {
-                for d in parts(&own, k as f32) {
+                for d in parts(&crane, k as f32) {
                     let inside = (0..3).all(|a| (min[a]..max[a]).contains(&d.position[a]));
                     assert!(inside, "{country:?} {d:?}");
                     let along: f32 = (0..3).map(|a| d.forward[a] * d.up[a]).sum();

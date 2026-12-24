@@ -88,7 +88,7 @@ designs! {
     Ropes "crane_ropes",
     // Of a tower crane the upper part, which turns on its mast: with a peak, flat, or
     // with a boom that rises. What runs along the jib, the hook, four metres of a rope,
-    // and what hangs from it.
+    // what hangs from it, and the opening in a floor that it comes up through.
     Saddle "crane_saddle",
     FlatTop "crane_flat",
     Luffer "crane_luffer",
@@ -100,6 +100,8 @@ designs! {
     Skip "load_skip",
     Girder "load_girder",
     Room "load_room",
+    Opening "site_hatch",
+    WideOpening "site_hatch_wide",
 }
 
 impl Vehicle {

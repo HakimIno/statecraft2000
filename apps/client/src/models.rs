@@ -564,8 +564,6 @@ pub struct Placed {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Pose {
     Stand,
-    /// In a helmet, on a building site.
-    Work,
     /// Everyone near moves together.
     Dance,
     /// A child who hops about.
@@ -785,7 +783,6 @@ fn item(name: &str) -> Option<Item> {
         },
         ("car", _) => Item::Car,
         ("person", "stand") => Item::Person(Pose::Stand),
-        ("person", "work") => Item::Person(Pose::Work),
         ("person", "dance") => Item::Person(Pose::Dance),
         ("person", "play") => Item::Person(Pose::Play),
         _ => return None,
@@ -1226,9 +1223,8 @@ mod tests {
             assert!((x - wide).abs() < 0.06, "{name} is {x} m wide");
             assert!((z - deep).abs() < 0.06, "{name} is {z} m deep");
             assert_eq!(design.stack.is_none(), whole, "{name}");
-            let people = |m: &&Mark| m.item == Item::Person(Pose::Work);
-            let working = design.marks.iter().filter(people).count();
-            assert!(!whole || is("Lodge") || working > 0, "{name} is empty");
+            let person = |m: &Mark| matches!(m.item, Item::Person(_));
+            assert!(!design.marks.iter().any(person), "{name}");
             // Storeys of all kinds stand beside each other.
             if let Some(stack) = design.stack {
                 assert_eq!((stack.ground, stack.floor), (3.4, 3.4), "{name}");

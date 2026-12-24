@@ -20,15 +20,25 @@ between countries, for tall buildings and for houses.
 4. **A house has three models of its own**: the foundation, the frame, and the roof behind a scaffold.
 5. **A tower crane turns.** Its mast is a building model, and its upper part, hook, ropes and load are drawn with the
    vehicles, afresh for each frame. A flat or peaked jib serves China and South Korea, a boom that rises Japan and
-   Singapore. Where it is follows from the clock of the town, so it stops on pause.
-6. **It keeps clear of its neighbours.** Once all buildings in view are known, each crane looks for a way to swing that
-   touches no building and no other mast. If there is none it stands still with its hook up.
-7. **It is presentation only.** The project's ticks and its kind decide everything. No rule or save changes.
+   Singapore. Where it is follows from the clock of the town, so it stops on pause. A tower stands within 30 s at
+   normal speed, so one load takes 15 s.
+6. **Steel stays within the nets.** A load comes up through an opening in the floor that is being built, swings a
+   quarter round the mast and is left on the same floor.
+7. **A crane keeps clear of its neighbours and always works.** Once all buildings in view are known, each crane looks for
+   a way to turn over its floor that touches no building and no other mast. Where a jib has none, China and South Korea
+   use a boom that rises as well. If even that has none, it takes the way with the least in it.
+8. **It is presentation only.** The project's ticks and its kind decide everything. No rule or save changes.
 
 ## Rejected
 
 - **One scaffold model for each size of building.** Sizes come in many steps, and each would need its own file.
 - **A crane that hits nothing by its height alone.** Next to a tower of 120 m its mast would dwarf a small site.
+- **A crane that waits when it cannot turn freely**, as in the first version. In a row of sites half of them stood still.
+- **Loads from the ground beside the building**, as in the second version. Real sites do so, but here steel seemed to lie
+  about on the grass outside the nets, and the project owner asked for it to be inside.
+- **Workers on the sites**, as in the first versions. They only stood there, and the project owner prefers sites without
+  people to motions made for them.
+- **A mast that grows with every storey.** The crane jumped up every second or two, and had to look for a new way.
 - **Diggers and other machines.** The project owner finds them unnecessary.
 
 ## Consequences

@@ -806,7 +806,7 @@ scaffold in whole bays:
 | Steps | Shows |
 | --- | --- |
 | 0 to 2 | Foundation and first columns, soon behind a fence |
-| 3 to 23 | The frame rises storey by storey, with workers, columns and the crane on top |
+| 3 to 23 | The frame rises storey by storey, with columns and the crane on top, and materials if it is 12 m wide and deep |
 | 24 to 28 | The finished building stands behind the scaffold |
 | 29 to 31 | The scaffold comes down |
 
@@ -814,8 +814,11 @@ In a row of houses there is no room for a scaffold at the sides, so it stands on
 stands behind the building if the lot has 3.4 m to spare, and otherwise rises through its middle until the roof is on.
 A deep lot also gets a yard with cabins.
 
-A [tower crane](../../apps/client/src/construction/tower.rs) moves one load in 60 s, by the clock that also drives
-traffic. `Tower::clear_of` finds a way for it past the buildings and other masts in view. If there is none it waits.
+A [tower crane](../../apps/client/src/construction/tower.rs) moves one load in 15 s, by the clock that also drives
+traffic: up through an opening in the floor, a quarter round and down beside it. `Tower::clear_of` finds a way for it
+past the buildings and other masts in view, and gives it a boom that rises where a jib has none. Its mast stands over
+the coming roof from the start, and climbs only above 60 m, by 30 m at a time. A test plays the scenario and checks that
+every crane works and that no load leaves its site.
 From 2 m per pixel cranes are left out. Nets are [cloth](#cloth-and-clocks) that is tied to every pipe, so they only
 swell between them.
 
