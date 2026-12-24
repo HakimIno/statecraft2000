@@ -48,6 +48,8 @@ designs! {
     BoxTruck "box_truck",
     Dump "dump",
     Mixer "mixer",
+    /// It has a bare frame for a sea container, to a harbour or from there.
+    ContainerLorry "container_lorry",
     Garbage "garbage",
     FireEngine "fire_engine",
     Ambulance "ambulance",
@@ -76,6 +78,14 @@ designs! {
     Lorry "lorry",
     SingaporeTaxi "taxi_singapore",
     DoubleDecker "double_decker",
+    // No vehicles, but what moves among them: the arm of a barrier, a sea container,
+    // and of a crane in a harbour the trolley, the frame that takes hold of a
+    // container, and a piece of the ropes that this hangs from.
+    BarrierArm "barrier_arm",
+    Container "container",
+    Trolley "crane_trolley",
+    Spreader "crane_spreader",
+    Ropes "crane_ropes",
 }
 
 impl Vehicle {
@@ -277,7 +287,15 @@ mod tests {
     #[test]
     fn every_vehicle_loads_and_fits_a_lane() {
         let fleet = Fleet::load().unwrap();
-        for v in Vehicle::ALL {
+        let arm = fleet.design(Vehicle::BarrierArm).reach;
+        assert!((3.0..=4.3).contains(&arm[2]), "it closes one lane: {arm:?}");
+        let [side, top, nose] = fleet.design(Vehicle::Container).reach;
+        let size = [side - 1.22, top - 2.59, nose - 3.03];
+        assert!(size.iter().all(|off| off.abs() < 0.06), "{size:?}");
+        let ropes = fleet.design(Vehicle::Ropes).reach;
+        assert!((ropes[1] - 3.0).abs() < 0.01, "{ropes:?}");
+        let drive = |v: &Vehicle| *v < Vehicle::BarrierArm;
+        for v in Vehicle::ALL.into_iter().filter(drive) {
             let Design { near, far, reach } = fleet.design(v);
             let [side, top, nose] = *reach;
             // A lane is 3.9 m wide. Mirrors may reach over its line.
@@ -300,7 +318,7 @@ mod tests {
     #[test]
     fn vehicles_carry_paint_glass_and_wheels() {
         let fleet = Fleet::load().unwrap();
-        for v in Vehicle::ALL {
+        for v in Vehicle::ALL.into_iter().filter(|v| *v < Vehicle::Container) {
             let part = &fleet.design(v).near;
             let own = &fleet.indices[part.indices.start as usize..part.indices.end as usize];
             let mut classes = [false; CLASSES.len()];

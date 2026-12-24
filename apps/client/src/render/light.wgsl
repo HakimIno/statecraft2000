@@ -20,8 +20,12 @@ fn noise(p: vec2<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
     let u = f*f*(3.-2.*f);
-    return mix(mix(hash(i), hash(i+vec2(1.,0.)), u.x),
-               mix(hash(i+vec2(0.,1.)), hash(i+vec2(1.)), u.x), u.y);
+    // The next corner has to be the very number that the next square begins with.
+    // Of a plain `i + 1` the compiler makes one step with the product in `hash`,
+    // which rounds otherwise, and an edge shows between the squares.
+    let j = floor(i + 1.5);
+    return mix(mix(hash(i), hash(vec2(j.x, i.y)), u.x),
+               mix(hash(vec2(i.x, j.y)), hash(j), u.x), u.y);
 }
 
 // Where a point's shadow falls on the ground plane at height zero.

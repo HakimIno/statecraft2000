@@ -422,14 +422,6 @@ def cabbage(p):
         p.rosette((0, 0, 0.21), 0.20, "cabbage", 0.09, 0.54, sides)
 
 
-def beans(p):
-    """A vine on a cane."""
-    p.limb([(0, 0, 0), (0, 0, 1.9)], 0.018, 0.012, 0xA98F5C, 2)
-    for k in range(5):
-        p.clump((0.05 * math.cos(k * 2.4), 0.05 * math.sin(k * 2.4), 0.35 + 0.33 * k), np.array([0.25, 0.25, 0.24]) * (1.05 - 0.08 * k), "feather" if k % 2 else "fine", 0.15, 1.5, heart=0.6, body=(0, 0, 0.8), petals=0.1)
-    p.hull(rings=5, sides=6, grow=1.18)
-
-
 # In pots
 
 CLAY, GLAZE, WHITE, SLATE, WOOD = 0xB0603C, 0x234E8C, 0xEDEBE4, 0x3A3F43, 0x7A5638
@@ -523,6 +515,6 @@ def areca_pot(p):
 DESIGNS = [
     camphor, plane, ginkgo, cherry, maple, zelkova, willow, pine, cedar, bamboo, raintree, magnolia, poplar, coconut, royalpalm,
     bush, boxwood, azalea, hydrangea, silvergrass, strelitzia, fern, bougainvillea, hedge,
-    tulips, lavender, daisies, cabbage, beans,
+    tulips, lavender, daisies, cabbage,
     geranium_pot, kumquat_pot, bonsai_pot, boxwood_pot, snake_pot, hydrangea_pot, areca_pot,
 ]

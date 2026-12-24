@@ -110,7 +110,9 @@ build no bridges yet. Also awaiting review.
 The game now [starts from open land](adr/0049-zones-beside-roads-and-a-city-from-nothing.md) in
 `new_city.toml`. The player [chooses where the town begins](adr/0051-the-player-founds-the-town.md): at a
 [harbour](adr/0053-a-town-begins-at-its-harbour.md) with one road, which the player takes further for 40
-families. Its [ships sail](adr/0056-ships-that-sail.md) in and out, as presentation only. Nothing grows until zones are painted by density on the lots beside a road. Residents open apartments, offices and towers.
+families. A second road leads [lorries](adr/0058-lorries-have-a-gate-of-their-own.md) to the cranes through a gate of their own, and
+cars and buses call at the terminal. A crane [moves containers](adr/0059-the-crane-really-moves-containers.md) between
+lorries, a freighter and a pile. Its [ships sail](adr/0056-ships-that-sail.md) in and out, as presentation only. Nothing grows until zones are painted by density on the lots beside a road. Residents open apartments, offices and towers.
 `term_2000.toml` keeps its towns for tests and measurements. Also awaiting review.
 Roads are now [free curves](adr/0050-free-roads.md) of fifteen kinds, which cross, pass over each
 other and open at once. Lots line up along them, and buildings in the way are paid for and pulled
@@ -118,7 +120,7 @@ down. This replaces the roads made of cells above. Also awaiting review. The not
 an update.
 [Zones on squares of eight metres](adr/0052-fine-zoning-squares.md) are awaiting review: squares beside the roads
 up to six deep, lots of many sizes, mixed ground, green areas and two ways to paint.
-With the harbours, views are at protocol 17 and saves at ruleset 9.
+With the harbours, views are at protocol 17 and saves at ruleset 9, and at 11 with the second road.
 The map shows [borders and what the land holds](adr/0054-what-the-land-holds.md): forests, soil, fresh water, fish, stone, iron ore
 and coal, different in every country. The rules do not use them yet: building still takes the one pooled
 material. Stores at the harbour and a chain from wood and stone to homes come next. Awaiting review.

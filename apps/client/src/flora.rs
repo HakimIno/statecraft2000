@@ -207,7 +207,7 @@ pub fn leaf(plant: Plant, own: u32) -> u32 {
         Fern | ArecaPot => [0x476E2D, 0x698B3C],
         Lavender => [0x607858, 0x738867],
         Cabbage => [0x69893C, 0x81994B],
-        Tulips | Daisies | Beans | SnakePot => [0x476E32, 0x5F813C],
+        Tulips | Daisies | SnakePot => [0x476E32, 0x5F813C],
         GeraniumPot | KumquatPot | BonsaiPot => [0x3B6030, 0x527637],
     };
     between(shades, part(own, 17))
@@ -226,7 +226,6 @@ pub fn petal(plant: Plant, own: u32) -> u32 {
         Tulips => &[0xD8352F, 0xF2C43C, 0xE8677F, 0xF1EEE6],
         Lavender => &[0x8A6BC9, 0x7657B8],
         Daisies => &[0xF4F1EA, 0xF2B62C, 0xF4F1EA],
-        Beans => &[0xE4D8EC],
         GeraniumPot => &[0xD8352F, 0xE5557F, 0xF0EDE6, 0xE8862C],
         _ => &[0xF1EEE6],
     };

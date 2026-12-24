@@ -147,8 +147,6 @@ designs! {
     // `Model::BUILT`.
     /// A garden that the houses around share.
     CourtGarden "court_garden",
-    /// Beds of vegetables.
-    Allotments "allotments",
     Playground "playground",
     BallCourt "ball_court",
     CarPark "car_park",
@@ -176,17 +174,20 @@ designs! {
     HarbourLoop "harbour_loop",
     /// The ways for cars over the quay, in pieces 16 m deep whose lanes meet: a
     /// lane that leaves the street, one with a crossing, a hut between barriers,
-    /// bays, and the end of two lanes that meet or of one alone.
+    /// bays, and the end where two lanes meet.
     HarbourFork "harbour_fork",
     HarbourLane "harbour_lane",
     HarbourPass "harbour_pass",
     HarbourBays "harbour_bays",
     HarbourReturn "harbour_return",
-    HarbourReturnLong "harbour_return_long",
-    HarbourEnd "harbour_end",
-    /// The way for lorries through the yard.
+    /// The way for lorries through the yard: its gate, the hut and the lane behind
+    /// that, a piece of lane beside the containers, and the lanes under the cranes.
+    HarbourYardGate "harbour_yard_gate",
+    HarbourYardEntry "harbour_yard_entry",
+    HarbourYardLane "harbour_yard_lane",
     HarbourRoute "harbour_route",
-    /// A lawn with trees, flowers and a bench.
+    /// Lawns about a round place, and one lawn with trees, flowers and a bench.
+    HarbourGarden "harbour_garden",
     HarbourLawn "harbour_lawn",
     /// What stands at the edges of the quay where no ship lies.
     HarbourRail "harbour_rail",
@@ -200,8 +201,9 @@ designs! {
     HarbourCrane "harbour_crane",
     /// Containers, what lifts and what carries them, and a mast with floodlights.
     HarbourStack "harbour_stack",
+    /// Those behind the first crane, which puts others on top of them.
+    HarbourPile "harbour_pile",
     HarbourStacker "harbour_stacker",
-    HarbourTruck "harbour_truck",
     HarbourMast "harbour_mast",
     HarbourShed "harbour_shed",
     Ferry "ferry",
@@ -341,7 +343,6 @@ impl Model {
                 | Self::SingaporeHdb
                 | Self::SingaporeHighrise
                 | Self::CourtGarden
-                | Self::Allotments
                 | Self::Playground
                 | Self::BuildingPlot
                 | Self::ChinaGarden
@@ -1123,6 +1124,7 @@ mod tests {
                 HarbourTrack,
                 HarbourSteps,
                 HarbourGate,
+                HarbourYardGate,
                 HarbourDrive,
             ];
             if quay.contains(&model) {

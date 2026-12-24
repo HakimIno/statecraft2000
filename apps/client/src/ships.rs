@@ -7,6 +7,7 @@
 //! and leaves on the other side for the edge of the map, over deep water all the
 //! way. Fishing boats go out, drift over their ground and come back.
 use crate::{
+    camera::{self, Vec3},
     companies::Paint,
     harbour::Harbour,
     models::{Country, Model},
@@ -69,6 +70,74 @@ pub struct Sailing {
     pub bend: f32,
     /// Whether it lies at its berth.
     pub moored: bool,
+}
+
+/// Places for containers on a freighter that are free for a crane: one row in the
+/// upper layer of its third bay, from side to side. Along the ship, above the
+/// water and from the middle, as `tools/buildings/ships.py` has the others.
+pub const SLOTS: usize = 4;
+const BAY: f32 = 0.58;
+const LAYER: f32 = 8.03;
+const ROWS: [f32; SLOTS] = [-3.81, -1.27, 1.27, 3.81];
+
+/// How a ship lies in the swell.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    at: Vec3,
+    pub ahead: Vec3,
+    pub up: Vec3,
+    side: Vec3,
+}
+
+impl Frame {
+    /// Where the bottom of a container is in one of the [`SLOTS`].
+    pub fn slot(&self, row: usize) -> Vec3 {
+        let ways = [(self.ahead, BAY), (self.up, LAYER), (self.side, ROWS[row])];
+        ways.into_iter().fold(self.at, |at, (way, far)| {
+            camera::add(at, camera::scale(way, far))
+        })
+    }
+}
+
+/// Metres that long waves lift the sea. The same as `swell` in `water.wgsl`.
+fn swell([x, z]: V2, waves: f32) -> f32 {
+    let last = CELLS_PER_SIDE as f32 * CELL_METRES as f32;
+    let edge = x.min(z).min(last - x).min(last - z);
+    let long = |a: f32, b: f32, speed: f32, from: f32| (x * a + z * b - waves * speed + from).sin();
+    smooth(edge / 300.0)
+        * (0.13 * long(0.0372, 0.0251, 0.66, 0.0)
+            + 0.09 * long(-0.0214, 0.0561, 0.77, 1.9)
+            + 0.10 * long(0.0093, -0.0147, 0.41, 4.1))
+}
+
+impl Sailing {
+    /// How the swell lifts and tilts it. `waves` is the clock of the water. The same
+    /// as `afloat` in `boxes.wgsl`.
+    pub fn frame(&self, waves: f32) -> Frame {
+        let (s, c) = self.turn.sin_cos();
+        let (ahead, right) = ([c, -s], [s, c]);
+        let [long, wide] = build(self.model).half;
+        let long = long * 0.7;
+        let lift = |way: V2, by: f32| swell(add(self.at, way, by), waves);
+        let (bow, stern) = (lift(ahead, long), lift(ahead, -long));
+        let (one, other) = (lift(right, wide), lift(right, -wide));
+        let (fore, aside) = ((bow - stern) / (2.0 * long), (one - other) / wide);
+        let ahead = [ahead[0], 0.0, ahead[1]];
+        let tilted = [
+            -ahead[0] * fore - right[0] * aside,
+            1.0,
+            -ahead[2] * fore - right[1] * aside,
+        ];
+        let up = camera::normalize(tilted);
+        let off = camera::scale(up, -camera::dot(ahead, up));
+        let ahead = camera::normalize(camera::add(ahead, off));
+        Frame {
+            at: [self.at[0], (bow + stern + one + other) / 4.0, self.at[1]],
+            ahead,
+            up,
+            side: camera::cross(ahead, up),
+        }
+    }
 }
 
 /// How a kind of ship moves, and how it lies in the water.
@@ -259,8 +328,49 @@ pub struct Line {
 }
 
 impl Line {
+    pub fn model(&self) -> Model {
+        self.model
+    }
+
+    /// Where its ships lie at the quay.
+    pub fn berth(&self) -> V2 {
+        self.berth
+    }
+
+    /// One of its ships at the quay.
+    pub fn berthed(&self) -> Sailing {
+        self.place(0.0)
+    }
+
+    /// Seconds from one ship to the next.
+    #[cfg(test)]
+    pub fn period(&self) -> f32 {
+        self.period
+    }
+
+    /// When the ship of a call comes alongside.
+    pub fn comes(&self, call: usize) -> f32 {
+        (self.first + call as f32 * self.period).rem_euclid(ROUND)
+    }
+
+    /// The call whose ship lies at the quay from one moment to another.
+    pub fn lies(&self, from: f32, to: f32) -> Option<usize> {
+        if self.way == Way::None {
+            return Some(0);
+        }
+        let since = |call: &usize| (from - self.comes(*call)).rem_euclid(ROUND);
+        let all = 0..(ROUND / self.period).round() as usize;
+        all.into_iter()
+            .find(|call| since(call) + to - from <= self.stay)
+    }
+
     /// Its ships that are somewhere to be seen at a moment.
     pub fn sailing(&self, clock: f32) -> impl Iterator<Item = Sailing> + '_ {
+        self.calls(clock).map(|(_, _, ship)| ship)
+    }
+
+    /// The same with the number of its call and the seconds since it came alongside.
+    pub fn calls(&self, clock: f32) -> impl Iterator<Item = (usize, f32, Sailing)> + '_ {
         let now = (clock - self.first).rem_euclid(ROUND);
         let count = (now / self.period).floor();
         let since = now - count * self.period;
@@ -289,12 +399,14 @@ impl Line {
                 Way::None => 0,
                 _ => (count as i32 + k).rem_euclid(round) as u32,
             };
+            let call = own as usize;
             let own = own % self.paints.len() as u32;
-            Some(Sailing {
+            let ship = Sailing {
                 number: self.numbers + own,
                 paint: self.paints[own as usize],
                 ..self.place(seconds)
-            })
+            };
+            Some((call, seconds, ship))
         })
     }
 
@@ -783,7 +895,7 @@ fn through(
     // long it stays.
     let ([u, v], off, bend, stay, colours) = match model {
         Model::Ferry => ([-15.8, 6.1], 36.0, 50.0, 90.0, &FERRIES[..]),
-        _ => ([44.8, 7.0], 27.0, 90.0, 130.0, &FREIGHTERS[..]),
+        _ => ([64.0, 7.0], 27.0, 90.0, 196.0, &FREIGHTERS[..]),
     };
     let Build { cruise, push, .. } = build(model);
     let edge = harbour.edge();
@@ -813,7 +925,13 @@ fn through(
         (Some(inbound), Some(outbound)) => Way::Through { inbound, outbound },
         _ => Way::None,
     };
-    let berth = harbour.point([u, edge + v]);
+    // The crane reaches down into one bay of a freighter.
+    let along = if model == Model::Freighter {
+        u - bow * BAY
+    } else {
+        u
+    };
+    let berth = harbour.point([along, edge + v]);
     Line {
         model,
         paints: paints(colours, from, (ROUND / PERIOD) as usize),
@@ -977,7 +1095,7 @@ fn trip(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use game_core::{
         NationId,
@@ -988,7 +1106,7 @@ mod tests {
 
     /// The harbour that each country would begin with, after so many goals, and
     /// its lines.
-    static TOWNS: LazyLock<Vec<(Harbour, Vec<Line>)>> = LazyLock::new(|| {
+    pub static TOWNS: LazyLock<Vec<(Harbour, Vec<Line>)>> = LazyLock::new(|| {
         let sim = Simulation::from_toml(simulation::NEW_CITY_SCENARIO, None).unwrap();
         let s = sim.snapshot();
         let chart = SeaChart::new(&[]);
@@ -1001,6 +1119,11 @@ mod tests {
         };
         s.nations().iter().enumerate().map(one).collect()
     });
+
+    /// The lines of a harbour that has reached no goal yet.
+    pub fn quiet(lines: &[Line]) -> Vec<Line> {
+        grown(lines.to_vec(), 0)
+    }
 
     fn moments(step: f32) -> impl Iterator<Item = f32> {
         (0..(ROUND / step) as u32).map(move |k| k as f32 * step)

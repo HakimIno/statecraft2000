@@ -481,7 +481,8 @@ def freighter(m):
             j = (k + 1) % 10
             way = (0.55 * math.sin((k + 0.5) * math.pi / 5), math.cos((k + 0.5) * math.pi / 5), 0.8 * math.sin((k + 0.5) * math.pi / 5))
             toward(m, [o[k], o[j], i[j], i[k]], ORANGE, way)
-    # Hatches, the frames that hold the load, and the load: lower toward the bow.
+    # Hatches, the frames that hold the load, and the load: lower toward the bow. The
+    # third bay has room on top for what the crane of a harbour moves.
     last = None
     for bay in range(4):
         x = -16.7 + 7.1 * bay
@@ -494,7 +495,7 @@ def freighter(m):
             for up in (7.75, 8.9):
                 m.box(x + s * 3.36, 0, up, 0.12, 10.3, 0.12, Finish("girder", 0x8C979C))
         for row in range(4):
-            count = (3, 3, 2, 3)[bay] - (row in (0, 3) and bay in (1, 3))
+            count = (3, 3, 1, 3)[bay] - (row in (0, 3) and bay in (1, 3))
             for up in range(count):
                 tone_ = m.random.choice([c for c in CONTAINERS if c != last])
                 last = tone_

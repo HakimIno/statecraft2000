@@ -2,6 +2,7 @@
 //! strand, from a junction or an end to the next, and a sharp bend between two
 //! of them is rounded.
 use super::{Class, V2, distance, lerp};
+use crate::calls::Gate;
 use game_core::{curve::Point, net::Segment, road::RoadKind};
 use std::collections::BTreeMap;
 
@@ -72,6 +73,8 @@ pub struct Road {
     pub rise: [f32; 2],
     /// Traffic keeps to the left.
     pub left: bool,
+    /// The harbours in whose gates it ends.
+    pub gates: [Option<Gate>; 2],
 }
 
 impl Road {
@@ -84,6 +87,7 @@ impl Road {
             ends: [c.a, c.c],
             rise: own.rise.map(f32::from),
             left,
+            gates: [None; 2],
         }
     }
 

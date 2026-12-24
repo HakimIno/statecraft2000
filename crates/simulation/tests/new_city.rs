@@ -71,9 +71,10 @@ fn built(s: &Snapshot) -> usize {
 }
 
 /// Before the gate of nation 1 in these tests, with the sea to the west. The
-/// road from there ends at `END`.
+/// road from there ends at `END`. The one for lorries joins it at `JOINT`.
 const TOWN: (u32, u32) = (31, 119);
 const END: (u32, u32) = (39, 119);
+const JOINT: (u32, u32) = (36, 119);
 
 fn found(at: (u32, u32)) -> Command {
     Command::FoundTown {
@@ -126,7 +127,7 @@ fn a_nation_has_no_town_until_its_governor_founds_one() {
 }
 
 #[test]
-fn a_town_is_a_harbour_and_one_road_that_the_player_takes_further() {
+fn a_town_is_a_harbour_and_two_roads_that_the_player_takes_further() {
     let mut sim = Simulation::from_toml(NEW_CITY_SCENARIO, None).unwrap();
     let (nation, at) = (home(), c(TOWN.0, TOWN.1));
     let before = sim.snapshot();
@@ -139,16 +140,23 @@ fn a_town_is_a_harbour_and_one_road_that_the_player_takes_further() {
     let s = sim.snapshot();
     let founded = s.nation(nation).unwrap().founded.unwrap();
     assert_eq!((founded.at, founded.harbour), (at, harbour));
-    // A harbour of 144 by 80 m, which lies on six cells across the shore.
-    assert_eq!(survey.quay.len(), 9 * 6);
+    // A harbour of 208 by 80 m, which lies on six cells across the shore.
+    assert_eq!(survey.quay.len(), 13 * 6);
     for &cell in &survey.quay {
         assert_eq!(s.land_use().at(cell), CellUse::Square);
         assert!(!s.land_use().reachable(cell), "no lot lies there");
     }
     assert!(survey.quay.iter().any(|&c| s.map().is_water(c)));
-    // One road, from inside the gate into the land.
+    // A road from inside each gate into the land, and one on from where they meet.
     let land = s.land_use();
-    assert_eq!(land.net().len(), 1);
+    let gates = land.net().iter();
+    let gates = gates.filter(|(_, road)| {
+        let ends = [road.curve.a, road.curve.c];
+        ends.iter().any(|p| p.x == middle(at).x - 1_400)
+    });
+    assert_eq!((land.net().len(), gates.count()), (4, 2));
+    let joint = middle(c(JOINT.0, JOINT.1));
+    assert_eq!(land.net().at_node(joint).len(), 3);
     assert!(land.net().iter().all(|(id, _)| !land.is_cut_off(id)));
     for x in TOWN.0..=END.0 {
         assert_eq!(land.at(c(x, 119)), CellUse::Road(RoadKind::Street));
@@ -245,7 +253,7 @@ fn a_harbour_needs_a_low_shore_of_its_own_and_deep_water() {
         let survey = s.survey(home(), c(x, TOWN.1)).unwrap();
         let own = |cell: &Cell| map.land(*cell).owner == home();
         let open = |cell: &Cell| own(cell) && map.land(*cell).buildable;
-        assert_eq!(survey.outcome.is_ok(), survey.road.is_some(), "{x}");
+        assert_eq!(survey.outcome.is_ok(), !survey.roads.is_empty(), "{x}");
         if survey.outcome.is_ok() {
             assert!(survey.quay.iter().all(own), "{x}");
             // Three metres above the sea at most.
@@ -253,11 +261,14 @@ fn a_harbour_needs_a_low_shore_of_its_own_and_deep_water() {
             assert!(survey.quay.iter().all(low), "{x}");
         }
         // All of the road lies on land that can be built on.
-        if let Some(way) = &survey.road {
-            let line = way.curves().next().unwrap().line();
-            let mut cells = line.steps(400).filter_map(|(p, _)| cell_of(p));
+        if let Some(way) = survey.roads.first() {
+            let lines: Vec<_> = way.curves().map(|c| c.line()).collect();
+            let steps = lines.iter().flat_map(|line| line.steps(400));
+            let mut cells = steps.filter_map(|(p, _)| cell_of(p));
             assert!(cells.all(|c| open(&c)), "{x}");
-            assert_eq!(line.length() / 100, 8 * 16 + 14, "{x}");
+            let long: i64 = lines.iter().map(|line| line.length()).sum();
+            assert_eq!(long / 100, 8 * 16 + 14, "{x}");
+            assert_eq!(survey.roads.len(), 2, "{x}");
         }
         seen.insert(format!("{:?}", survey.outcome));
     }

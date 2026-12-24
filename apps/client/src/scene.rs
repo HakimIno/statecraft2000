@@ -8,7 +8,7 @@ use crate::{
     companies::{self, Look, Paint},
     drafting::Marks,
     flora,
-    harbour::Harbour,
+    harbour::{Harbour, Rounds},
     land::{self, LandCache, Neighbourhood},
     models::{CATALOG, Catalog, Country, Item, Model, Part, Pose, Use},
     plants::Plant,
@@ -443,6 +443,8 @@ pub struct Scene {
     pub traffic: Vec<Slot>,
     /// Cars that stand still.
     pub parked: Vec<Driven>,
+    /// Those who call at a harbour, one for each in view.
+    pub callers: Vec<Arc<Rounds>>,
     /// The ships of all harbours, in view or not: they come from afar.
     pub ships: Arc<Vec<Line>>,
     pub pickables: Vec<Pickable>,
@@ -464,6 +466,7 @@ impl Scene {
             walkers: Vec::new(),
             traffic: Vec::new(),
             parked: Vec::new(),
+            callers: Vec::new(),
             ships: Arc::default(),
             pickables,
             chart: None,
@@ -1039,6 +1042,7 @@ pub struct Drawing {
     pub walkers: Vec<Walker>,
     pub traffic: Vec<Slot>,
     pub parked: Vec<Driven>,
+    pub callers: Vec<Arc<Rounds>>,
     pub pickables: Vec<Pickable>,
 }
 
@@ -1094,6 +1098,11 @@ pub struct Inputs {
 impl Inputs {
     pub fn view(&self) -> ChunkView {
         self.view
+    }
+
+    /// The harbours that reach into the chunk.
+    pub fn harbours(&self) -> &[Harbour] {
+        &self.harbours
     }
 
     /// The large buildings of the chunk, which may cover more than their lots.
@@ -1187,6 +1196,8 @@ fn piece(
         structures(snapshot.tick(), roads, catalog, &made_from, &mut out);
         for harbour in &made_from.harbours {
             harbour.draw(&mut out, catalog, made_from.view);
+            let streets = |gate| roads::lanes_at(&made_from.roads, gate);
+            out.callers.extend(harbour.callers(streets));
         }
         out
     });
@@ -1347,6 +1358,7 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         walkers: Vec::new(),
         traffic: Vec::new(),
         parked: Vec::new(),
+        callers: Vec::new(),
         ships: land.ships.lines().clone(),
         pickables: Vec::new(),
         chart: land.atlas.clone().map(|atlas| Chart {
@@ -1361,6 +1373,12 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
             scene.walkers.extend_from_slice(&part.walkers);
             scene.traffic.extend_from_slice(&part.traffic);
             scene.parked.extend_from_slice(&part.parked);
+            // Every chunk that a harbour reaches into has all of them.
+            for own in &part.callers {
+                if !scene.callers.iter().any(|c| c.gate() == own.gate()) {
+                    scene.callers.push(own.clone());
+                }
+            }
             scene
                 .pickables
                 .extend(part.pickables.iter().map(|own| Pickable {
@@ -1456,7 +1474,7 @@ pub enum Shown {
     Town {
         at: Cell,
         harbour: Option<Harbour>,
-        road: Option<Course>,
+        roads: Vec<Course>,
         fits: bool,
     },
 }
@@ -1524,7 +1542,7 @@ pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, params: &ViewPara
         Shown::Town {
             at,
             harbour,
-            road,
+            roads: ways,
             fits,
         } => {
             let key = VisualKey::TownSite { fits: *fits };
@@ -1547,7 +1565,7 @@ pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, params: &ViewPara
             } else {
                 roads::Look::Refused
             };
-            let curves = road.iter().flat_map(Course::curves);
+            let curves = ways.iter().flat_map(Course::curves);
             let pieces = curves.map(|curve| Stretch {
                 curve,
                 rise: [0, 0],

@@ -69,14 +69,9 @@ fn choose(country: Country, street: bool, around: Around, [x, z]: [u32; 2]) -> O
             Some(CourtGarden),
         ],
         // Behind the houses.
-        (false, ..) if 2 * around.tall < around.homes + around.work => &[
-            Some(CourtGarden),
-            None,
-            Some(Allotments),
-            None,
-            Some(Playground),
-            None,
-        ],
+        (false, ..) if 2 * around.tall < around.homes + around.work => {
+            &[Some(CourtGarden), None, None, None, Some(Playground), None]
+        }
         // Between towers.
         (false, true, _) => &[
             Some(CourtGarden),

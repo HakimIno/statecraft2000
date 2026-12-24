@@ -134,52 +134,6 @@ def court_garden(m):
     m.mark("person stand", 5.4, -5.8, GROUND, 180)
 
 
-def allotments(m):
-    """Beds of vegetables, one for each neighbour who wants one."""
-    ground(m, EARTH)
-    paths(m, Finish("gravel", 0xC4B79C), 1.5, 1.9)
-    # Kinds, how high they are, and the colours of flowers and leaves.
-    rows = [("cabbage", 0.26, None, 0x7FA548), ("tulips", 0.4, 0xD8352F, None), ("fern", 0.34, None, 0x8FB04A), ("cabbage", 0.26, None, 0x6A8F6C), ("daisies", 0.3, 0xF0962E, None)]
-    k = 0
-    for cx in (-4.6, 4.6):
-        for cy in (-5.9, -3.0, 3.0, 5.9):
-            if (cx, cy) == (4.6, 5.9):
-                continue
-            w, d = 5.4, 2.1
-            m.slab(rect(cx, cy, w, d), GROUND, GROUND + 0.24, WALNUT, SOIL)
-            crop, tall, petal, leaf = rows[k % len(rows)]
-            if k % 4 == 1:
-                # Beans on a row of canes.
-                for i in range(7):
-                    x = cx - w / 2 + 0.45 + i * 0.75
-                    for s in (-1, 1):
-                        m.tube([(x, cy + s * 0.55, GROUND + 0.2), (x, cy, GROUND + 1.9)], 0.02, OAK, 4)
-                        m.plant("beans", x, cy + s * 0.32, GROUND + 0.2, 1.75, 0.36, 360 * m.random.random(), 0xE4D8EC)
-                m.tube([(cx - w / 2 + 0.3, cy, GROUND + 1.88), (cx + w / 2 - 0.3, cy, GROUND + 1.88)], 0.02, OAK, 4)
-            else:
-                for i in range(9):
-                    for j in range(3):
-                        m.plant(crop, cx - w / 2 + 0.35 + i * 0.59, cy - 0.62 + j * 0.62, GROUND + 0.2, tall, 0.28 + 0.03 * (k % 3), 360 * m.random.random(), petal, leaf)
-            k += 1
-    # The shed where the tools are, with a water butt under its gutter.
-    body = rect(5.2, 6.1, 3.0, 2.4)
-    for i, f in enumerate(edges(body)):
-        with m.facade(f, GROUND, 2.2, Finish("wood", 0x8A6A4A)) as wall:
-            if i == 0:
-                wall.door(-0.6, GROUND, 0.85, 1.85, Finish("wood", 0x4F7A6A))
-                wall.window(0.75, 1.0, Window(0.7, 0.7, cols=2, rows=2, sill=None))
-    m.gable(5.2, 6.1, 3.0, 2.4, 2.2, 0.8, TIN, Finish("wood", 0x8A6A4A), over=0.25, verge=0.2, thick=0.05)
-    m.cylinder(3.2, 5.5, GROUND, GROUND + 0.95, 0.32, Finish("smooth", 0x3B6E8F), 12, top=WATER)
-    for x, y in ((2.6, 7.2), (3.0, 7.3)):
-        m.box(x, y, GROUND, 0.4, 0.4, 0.35, OAK)
-    m.fence([(-7.8, 7.8), (-1.0, 7.8)], 0.9, OAK, 0.35)
-    m.fence([(-7.8, -7.8), (-1.0, -7.8)], 0.9, OAK, 0.35)
-    m.fence([(1.0, -7.8), (7.8, -7.8)], 0.9, OAK, 0.35)
-    m.mark("tree 4.2 1.7", -1.5, 1.6, GROUND)
-    m.mark("person stand", 1.2, -4.4, GROUND, -80)
-    m.mark("person stand", -1.2, 4.4, GROUND, 80)
-
-
 def playground(m):
     """Soft ground with a slide, swings and a sandpit."""
     ground(m, LAWN)
@@ -698,4 +652,4 @@ def level(design):
     return made
 
 
-DESIGNS = [level(d) for d in (court_garden, allotments, playground, ball_court, car_park, building_plot, china_garden, china_square, china_market)]
+DESIGNS = [level(d) for d in (court_garden, playground, ball_court, car_park, building_plot, china_garden, china_square, china_market)]

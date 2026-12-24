@@ -2,22 +2,24 @@
 //! each country has, their colours, and where each one is at a moment. Ambient
 //! only: no vehicle is a simulated trip, and none is ever stored.
 use crate::{
+    calls::{Errand, Side},
     camera::{Vec3, add, cross, normalize, scale, sub},
     models::Country,
     roads::{Hop, Passage},
     terrain,
     vehicles::Vehicle,
 };
+use game_core::NationId;
 
 /// Metres per second, for everyone in a stream: nobody overtakes.
-const SPEED: f64 = 8.5;
+pub const SPEED: f64 = 8.5;
 const FAST: f64 = 19.0;
 /// Metres from one place in a stream to the next. With the shift below, two
 /// vehicles never meet in one cell, which holds up to `Hop::LONGEST`.
 const GAP: f64 = 40.0;
 const SHIFT: f64 = 12.0;
 /// The road lies this far above the ground.
-const ROAD_TOP: f32 = 0.06;
+pub const ROAD_TOP: f32 = 0.06;
 
 /// The paint of a vehicle: its body, and its stripes, load or rider's jacket.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,6 +62,10 @@ const TIPPERS: &[Livery] = liveries!(
     0x24508f 0x7f8a92, 0xe3a81f 0xe3a81f, 0xb3261e 0x5e666c, 0xf1f0eb 0xd8671f, 0x2f7d4f 0x868d90);
 const MIXERS: &[Livery] = liveries!(
     0xf1f0eb 0xd9dde0, 0x24508f 0xf1f0eb, 0xe3a81f 0xf1f0eb, 0x2f7d4f 0xe9e7df, 0xb3261e 0xc9cdd0);
+/// The cab, and the container behind it.
+const CONTAINER_LORRIES: &[Livery] = liveries!(
+    0xf1f0eb 0xa83b30, 0xf1f0eb 0x2b5c8e, 0x24508f 0xc9702f, 0xb3261e 0xd3d6d3, 0xf1f0eb 0x3c7a5b,
+    0xe3a81f 0x4a5560, 0x2f7d4f 0x6a9fb8, 0x24508f 0xbf9c40, 0xb9bdc0 0x77403a, 0xb3261e 0x2b5c8e);
 const REFUSE: &[Livery] = liveries!(
     0xf1f0eb 0x3f8f6b, 0xf1f0eb 0x4e8fc0, 0xe0751f 0xe0751f, 0x2f7d4f 0x2f7d4f);
 
@@ -212,6 +218,7 @@ impl Country {
             (BoxTruck, _) => BOX_TRUCKS,
             (Dump, _) => TIPPERS,
             (Mixer, _) => MIXERS,
+            (ContainerLorry, _) => CONTAINER_LORRIES,
             (Garbage, _) => REFUSE,
             (FireEngine, _) => liveries!(0xb0161a 0xf4f2ea, 0xb0161a 0xf1c22b),
             (Scooter | Motorbike | Bicycle, _) => BIKES,
@@ -285,11 +292,29 @@ pub struct Driven {
     pub size: f32,
 }
 
-/// A private car left at a place. `own` picks which.
-pub fn parked(country: Country, own: u32, position: Vec3, turn: f32) -> Driven {
+/// One of some vehicles by their weights, and its colours.
+fn pick<'a>(
+    country: Country,
+    kinds: impl Iterator<Item = &'a (Vehicle, u8)> + Clone,
+    own: u64,
+) -> (Vehicle, Livery) {
+    let total: u64 = kinds.clone().map(|&(_, w)| u64::from(w)).sum();
+    let mut pick = own % total;
+    let mut kinds = kinds.map(|&(vehicle, w)| {
+        let here = pick < u64::from(w);
+        pick = pick.saturating_sub(u64::from(w));
+        (vehicle, here)
+    });
+    let own_kind = kinds.find(|&(_, here)| here);
+    let (vehicle, _) = own_kind.expect("weights add up to their total");
+    let liveries = country.liveries(vehicle);
+    (vehicle, liveries[(own >> 16) as usize % liveries.len()])
+}
+
+/// What people keep for themselves.
+fn private(country: Country) -> impl Iterator<Item = &'static (Vehicle, u8)> + Clone {
     use Vehicle::*;
-    let own = scramble(u64::from(own) + 1);
-    let private = |v| {
+    country.vehicles().iter().filter(|(v, _)| {
         matches!(
             v,
             Sedan
@@ -304,23 +329,32 @@ pub fn parked(country: Country, own: u32, position: Vec3, turn: f32) -> Driven {
                 | Kei
                 | Van
         )
+    })
+}
+
+/// Who comes to a harbour with an errand. `own` picks which.
+pub fn caller(country: Country, errand: Errand, own: u64) -> (Vehicle, Livery) {
+    use Vehicle::*;
+    let drops = match country {
+        Country::China => &[(ChinaTaxi, 5), (Minibus, 1), (ChinaBus, 4)],
+        Country::Japan => &[(JapanTaxi, 5), (Minibus, 1), (JapanBus, 4)],
+        Country::Korea => &[(KoreaTaxi, 5), (Minibus, 1), (KoreaBus, 4)],
+        Country::Singapore => &[(SingaporeTaxi, 5), (Minibus, 1), (DoubleDecker, 4)],
     };
-    let kinds = country.vehicles().iter().filter(|(v, _)| private(*v));
-    let total: u64 = kinds.clone().map(|&(_, w)| u64::from(w)).sum();
-    let mut pick = own % total;
-    let vehicle = kinds
-        .into_iter()
-        .find(|&&(_, w)| {
-            let here = pick < u64::from(w);
-            pick = pick.saturating_sub(u64::from(w));
-            here
-        })
-        .expect("weights add up to their total")
-        .0;
-    let liveries = country.liveries(vehicle);
+    match errand {
+        Errand::Park => pick(country, private(country), own),
+        Errand::Haul => pick(country, [(ContainerLorry, 1)].iter(), own),
+        Errand::Drop => pick(country, drops.iter(), own),
+    }
+}
+
+/// A private car left at a place. `own` picks which.
+pub fn parked(country: Country, own: u32, position: Vec3, turn: f32) -> Driven {
+    let own = scramble(u64::from(own) + 1);
+    let (vehicle, livery) = pick(country, private(country), own);
     Driven {
         vehicle,
-        livery: liveries[(own >> 24) as usize % liveries.len()],
+        livery,
         position,
         forward: [turn.sin(), 0.0, turn.cos()],
         up: [0.0, 1.0, 0.0],
@@ -346,6 +380,10 @@ impl Slot {
     /// with the vehicle, and how many metres it is into the cell.
     fn passing(&self, clock: f32) -> Option<(u64, f32)> {
         let hop = self.passage.hop;
+        if let Some(port) = hop.port.filter(|_| self.row == 0) {
+            let (number, into) = port.passing(clock, hop.length)?;
+            return Some((number as u64, into));
+        }
         let stream = u64::from(hop.stream) + 1 + (u64::from(self.row) << 20);
         let start = (scramble(stream) % 1024) as f64 / 1024.0 * GAP;
         let speed = if hop.fast { FAST } else { SPEED };
@@ -397,20 +435,34 @@ impl Slot {
         (at, hop.height(inside / hop.length))
     }
 
+    /// The number of the one on its way to the cranes of a harbour or from there,
+    /// whose they are, and whether it has been there.
+    pub fn hauls(&self, clock: f32) -> Option<(NationId, i64, bool)> {
+        let port = self.passage.hop.port.filter(|_| self.row == 0)?;
+        let (number, _) = self.passing(clock)?;
+        (port.gate.side == Side::Yard).then_some((port.gate.nation, number as i64, port.leaves))
+    }
+
     /// Who drives through this cell now, if anyone. `nose` tells how long a
     /// vehicle is, from its middle.
     pub fn at(&self, clock: f32, nose: impl Fn(Vehicle) -> f32) -> Option<Driven> {
         let (own, into) = self.passing(clock)?;
-        if own % 256 >= u64::from(self.busy) {
+        let hop = self.passage.hop;
+        let port = hop.port.filter(|_| self.row == 0);
+        if port.is_none() && own % 256 >= u64::from(self.busy) {
             return None;
         }
-        let hop = self.passage.hop;
+        // Behind the gate of a harbour everyone goes on.
+        let gate = |leaves: bool| port.is_some_and(|p| p.leaves == leaves);
         // A lane that does not go on ends there.
         let alone = |other: Option<Hop>| other.is_some_and(|h| h.lanes <= self.row);
         let Passage { before, after, .. } = self.passage;
         let ends = [
-            (hop.starts || alone(before), into),
-            (hop.ends || alone(after), hop.length - into),
+            ((hop.starts && !gate(true)) || alone(before), into),
+            (
+                (hop.ends && !gate(false)) || alone(after),
+                hop.length - into,
+            ),
         ];
         let size: f32 = ends
             .into_iter()
@@ -423,18 +475,10 @@ impl Slot {
             Some(row) if row == self.row => self.country.buses(),
             _ => self.country.vehicles(),
         };
-        let total: u64 = kinds.iter().map(|&(_, w)| u64::from(w)).sum();
-        let mut pick = (own >> 8) % total;
-        let &(vehicle, _) = kinds
-            .iter()
-            .find(|&&(_, w)| {
-                let here = pick < u64::from(w);
-                pick = pick.saturating_sub(u64::from(w));
-                here
-            })
-            .expect("weights add up to their total");
-        let liveries = self.country.liveries(vehicle);
-        let livery = liveries[(own >> 24) as usize % liveries.len()];
+        let (vehicle, livery) = match port {
+            Some(port) => port.gate.caller(own as i64)?,
+            None => pick(self.country, kinds.iter(), own >> 8),
+        };
         // It stands on its axles, so it turns and tilts with the road.
         let narrow = vehicle.is_narrow();
         let reach = nose(vehicle) * 0.6;
@@ -549,6 +593,10 @@ mod tests {
             assert!(special.iter().all(|v| seen.contains(v)));
             seen_anywhere.extend(seen);
         }
+        // These only come to a harbour, or stand there.
+        let port = (0..200).map(|own| caller(Country::China, Errand::Haul, own).0);
+        let parts = [BarrierArm, Container, Trolley, Spreader, Ropes];
+        seen_anywhere.extend(port.chain(parts));
         assert_eq!(seen_anywhere.len(), Vehicle::ALL.len(), "none is unused");
     }
 

@@ -24,7 +24,8 @@ use std::sync::Arc;
 ///    for mixed use and for green areas.
 /// 9: towns that begin at a harbour.
 /// 10: one to four nations, and maps that are made for a session.
-const RULESET: u32 = 10;
+/// 11: harbours of 208 metres with a road for lorries.
+const RULESET: u32 = 11;
 /// Bound work induced by a file's tick counter in the replay-validated v1 format.
 pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 

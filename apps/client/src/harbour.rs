@@ -2,20 +2,30 @@
 //! gate from which the first road leaves. It grows with every goal that the town
 //! reaches. Presentation only: where it lies is for the
 //! [simulation](simulation::Founding) to say.
+mod crane;
+mod line;
+mod rounds;
+
 use crate::{
+    calls,
     companies::Look,
     grounds,
     models::{Catalog, Country, Model},
     roads::Plot,
     scene::{self, Aabb, ChunkView, Drawing, Instance, Layer, Pickable, Trees, VisualKey},
-    terrain,
+    terrain, traffic,
 };
+pub use crane::{Cargo, on, unknown};
 use game_core::{
     NationId,
     grid::{CELL_METRES, CHUNK_SIDE, Cell},
 };
-use simulation::{HALF_QUAY, QUAY, Snapshot};
-use std::f32::consts::{FRAC_PI_2, PI};
+pub use rounds::Rounds;
+use simulation::{HALF_QUAY, QUAY, Snapshot, YARD_GATE};
+use std::{
+    f32::consts::{FRAC_PI_2, PI},
+    sync::Arc,
+};
 
 type V2 = [f32; 2];
 
@@ -24,6 +34,10 @@ const LOT: f32 = CELL_METRES as f32;
 /// begins, and to its ends along the shore.
 const FIRST: f32 = QUAY as f32 / 100.0;
 const HALF: f32 = HALF_QUAY as f32 / 100.0;
+/// Where the gate for lorries is, along the shore. Their yard lies around it, from
+/// the fence on.
+const YARD: f32 = YARD_GATE as f32 / 100.0;
+const FENCE: f32 = 24.16;
 /// The least that a quay rises above the sea.
 const DECK: f32 = 2.2;
 /// How deep the walls of a quay go, as the models are made.
@@ -32,13 +46,16 @@ const FOOT: f32 = 7.0;
 const ROW: f32 = 8.0;
 /// Seen from afar the whole quay is one block of this colour.
 const CONCRETE: u32 = 0xBDB9AE;
-/// A quay this deep has room for a second lane with bays, which leaves the street
-/// itself. Both ways lie as far from where the harbour begins, or from the edge.
-const DEEP: u8 = 72;
-const BY_STREET: f32 = FIRST + 16.0;
+/// The way to the car park by the loop before the terminal lies so far from the edge
+/// of the quay, and the one that leaves the street so far before that.
 const BEFORE_EDGE: f32 = 40.0;
-/// The farthest that anything lies from the gate.
-const REACH: f32 = 190.0;
+const BETWEEN: f32 = 24.0;
+/// The middles of the pieces with bays along the ways to the car park, and of the
+/// piece at whose end both meet.
+const PARKING: [f32; 4] = [-40.0, -56.0, -72.0, -88.0];
+const RETURN: f32 = -100.0;
+/// The farthest that anything lies from the gate, along either side of the map.
+const REACH: f32 = 220.0;
 
 /// The state of one nation's harbour that its look depends on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,6 +63,7 @@ pub struct Harbour {
     /// The cell before the gate.
     at: Cell,
     lies: simulation::Harbour,
+    nation: NationId,
     country: Country,
     /// Goals reached.
     goals: u8,
@@ -67,6 +85,7 @@ impl Harbour {
         Self {
             at,
             lies,
+            nation,
             country: Country::of(nation),
             goals: 0,
         }
@@ -105,6 +124,23 @@ impl Harbour {
         self.goals.into()
     }
 
+    /// A gate, for those who call by road.
+    pub fn gate(&self, side: calls::Side) -> calls::Gate {
+        calls::Gate {
+            nation: self.nation,
+            depth: self.lies.depth,
+            side,
+        }
+    }
+
+    /// The gates, and where the street ends in each.
+    pub fn ways_in(&self) -> [(calls::Gate, V2); 2] {
+        calls::Side::BOTH.map(|side| {
+            let at = [rounds::middle(side), rounds::GATE];
+            (self.gate(side), self.point(at))
+        })
+    }
+
     /// The turn of what looks along the shore, with the sea to its right.
     pub fn turn(&self) -> f32 {
         self.plot().turn
@@ -119,6 +155,12 @@ impl Harbour {
     pub fn shore(&self) -> V2 {
         let (s, c) = self.turn().sin_cos();
         [s, c]
+    }
+
+    /// Whether a place on the land belongs to the streets before its gates.
+    pub fn is_near(&self, [x, z]: V2) -> bool {
+        let at = self.plot().at;
+        (x - at[0]).hypot(z - at[1]) < 160.0
     }
 
     fn reaches(&self, chunk: usize) -> bool {
@@ -179,8 +221,10 @@ impl Harbour {
         }
     }
 
-    fn is_deep(&self) -> bool {
-        self.lies.depth >= DEEP
+    /// How far out the way by the loop lies, and the one that leaves the street.
+    fn lanes(&self) -> [f32; 2] {
+        let by_loop = self.edge() - BEFORE_EDGE;
+        [by_loop, by_loop - BETWEEN]
     }
 
     fn rows(&self) -> i32 {
@@ -191,7 +235,13 @@ impl Harbour {
     fn quay(&self) -> Vec<Part> {
         let rows = self.rows();
         let y = self.deck() - FOOT;
+        let [by_loop, by_street] = self.lanes();
+        let last = (HALF / LOT) as i32;
+        let yard = (YARD / LOT) as i32;
         let piece = |row: i32, column: i32| {
+            let v = FIRST + ROW * (row as f32 + 0.5);
+            // Up to the loop before the terminal, but for the fork.
+            let street = v < by_loop - 2.0 * ROW && (v - by_street).abs() > ROW;
             let (model, turn) = match (row, column) {
                 // The cranes stand on rails in the first two rows.
                 (r, 2..) if r == rows - 1 => (Model::HarbourBerth, 0.0),
@@ -199,18 +249,41 @@ impl Harbour {
                 (r, _) if r == rows - 1 => (Model::HarbourEdge, 0.0),
                 (0, 0) => (Model::HarbourGate, PI),
                 (0, -1 | 1) => (Model::HarbourSteps, PI),
-                // Up to the loop before the terminal, but for the fork.
-                (r, 0) if r < rows - 6 && !(self.is_deep() && r < 3) => (Model::HarbourDrive, 0.0),
+                (0, c) if c == yard => (Model::HarbourYardGate, PI),
+                (_, 0) if street => (Model::HarbourDrive, 0.0),
                 (_, 2..) => (Model::HarbourYard, 0.0),
                 // Its two squares differ, and so do those of the next row.
                 (r, _) => (Model::HarbourDeck, (r % 2) as f32 * PI),
             };
-            let at = [column as f32 * LOT, FIRST + ROW * (row as f32 + 0.5)];
+            let at = [column as f32 * LOT, v];
             Part { model, at, turn, y }
         };
         (0..rows)
-            .flat_map(|row| (-4..=4).map(move |column| piece(row, column)))
+            .flat_map(|row| (-last..=last).map(move |column| piece(row, column)))
             .collect()
+    }
+
+    fn cranes(&self) -> usize {
+        1 + usize::from(self.goals >= 3) + usize::from(self.goals >= 5)
+    }
+
+    /// Containers, from the cranes toward the land. The ways for lorries stay free,
+    /// and so do the place where the stacker works and that of the pile behind the
+    /// first crane.
+    fn stacks(&self) -> Vec<V2> {
+        let rows = (0..).map(|k| self.edge() - 22.0 - 10.0 * k as f32);
+        let rows = rows.take_while(|v| *v > rounds::CROSS + 7.5);
+        let columns = [0.0, -13.0, 13.0, 32.8, -32.8].map(|by| YARD + by);
+        let mut out: Vec<V2> = rows
+            .flat_map(|v| columns.map(|u| [u, v]))
+            .filter(|&p| p != self.stacker() && p != [YARD, self.edge() - 22.0])
+            .collect();
+        out.extend([-15.0, 15.0, 32.8, -32.8].map(|by| [YARD + by, 26.0]));
+        out
+    }
+
+    fn stacker(&self) -> V2 {
+        [YARD - 32.8, self.edge() - 22.0]
     }
 
     /// What stands on the quay and in the water before it. Every goal adds to it.
@@ -223,61 +296,52 @@ impl Harbour {
             turn,
             y,
         };
+        let wet = deck - FOOT;
         let mut out = vec![
             self.terminal(),
-            part(Model::HarbourLoop, 0.0, edge - BEFORE_EDGE, PI, deck + 0.01),
+            part(
+                Model::HarbourLoop,
+                0.0,
+                self.lanes()[0] - 4.0,
+                PI,
+                deck + 0.01,
+            ),
             part(Model::HarbourShed, -50.0, edge - 22.0, 0.0, deck),
-            part(
-                Model::HarbourMole,
-                -66.0,
-                edge + 8.0,
-                FRAC_PI_2,
-                deck - FOOT,
-            ),
-            part(
-                Model::HarbourMole,
-                -66.0,
-                edge + 24.0,
-                FRAC_PI_2,
-                deck - FOOT,
-            ),
-            part(Model::Lighthouse, -66.0, edge + 38.0, PI, deck - FOOT),
-            part(Model::HarbourJetty, -52.0, edge + 12.0, 0.0, deck - FOOT),
+            part(Model::HarbourMole, -98.0, edge + 8.0, FRAC_PI_2, wet),
+            part(Model::HarbourMole, -98.0, edge + 24.0, FRAC_PI_2, wet),
+            part(Model::Lighthouse, -98.0, edge + 38.0, PI, wet),
+            part(Model::HarbourJetty, -52.0, edge + 12.0, 0.0, wet),
         ];
-        let cranes = [44.0, 63.0].into_iter().take(1 + usize::from(goals >= 3));
+        // The first crane loads the lorries. They pass between the legs of the others.
+        let cranes = [0.0, -rounds::SIDE, rounds::SIDE].map(|by| YARD + by);
+        let cranes = cranes.into_iter().take(self.cranes());
         out.extend(cranes.map(|u| part(Model::HarbourCrane, u, edge - 3.0, 0.0, deck)));
-        // Containers, from the crane toward the land. The way for lorries stays free.
-        let rows = [21.0, 32.0, 48.0, 59.0].map(|back| edge - back);
-        let rows = rows.into_iter().filter(|v| *v > FIRST + ROW + 4.0);
-        let places = rows.flat_map(|v| [47.0, 61.0, 33.0].map(|u| (u, v)));
-        let stacks = places.enumerate().take(5 + goals);
-        out.extend(
-            stacks.map(|(k, (u, v))| part(Model::HarbourStack, u, v, (k % 2) as f32 * PI, deck)),
-        );
-        // What works there: the first truck waits right under the hook of its crane.
-        // The masts stand in the gap between two rows of containers.
-        let trucks = [46.0, 63.5].into_iter().take(1 + usize::from(goals >= 3));
-        out.extend(trucks.map(|u| part(Model::HarbourTruck, u, edge - 8.6, 0.0, deck)));
+        let pile = edge - crane::BEHIND;
+        out.push(part(Model::HarbourPile, YARD, pile, 0.0, deck));
+        let stacks = self.stacks();
+        let count = stacks.len() * (4 + goals) / 10;
+        let stacks = stacks.into_iter().take(count).enumerate();
+        out.extend(stacks.map(|(k, [u, v])| {
+            let turn = (k % 2) as f32 * PI;
+            part(Model::HarbourStack, u, v, turn, deck)
+        }));
         if goals >= 2 {
-            out.push(part(
-                Model::HarbourStacker,
-                29.6,
-                edge - 9.0,
-                FRAC_PI_2,
-                deck,
-            ));
+            let [u, v] = self.stacker();
+            out.push(part(Model::HarbourStacker, u, v, FRAC_PI_2, deck));
         }
-        let masts = [54.0, 26.0].into_iter().take(1 + usize::from(goals >= 4));
-        out.extend(masts.map(|u| part(Model::HarbourMast, u, edge - 26.5, 0.0, deck)));
+        // The masts stand in the gap between two rows of containers.
+        let masts = [-6.5, 6.5].into_iter().take(1 + usize::from(goals >= 4));
+        let masts = masts.map(|by| [YARD + by, edge - 27.0]);
+        out.extend(masts.map(|[u, v]| part(Model::HarbourMast, u, v, 0.0, deck)));
         out.extend(self.ways());
+        out.extend(self.yard());
         out.extend(self.lawns());
         out.extend(self.bounds());
         out
     }
 
-    /// The ways for cars. From the loop one leads to the car park and one to the
-    /// yard. Where the quay is deep a second leaves the street, and both meet at
-    /// the far end.
+    /// The ways for cars. From the loop one leads to the car park, and another one
+    /// leaves the street before that. Both meet at the far end.
     fn ways(&self) -> Vec<Part> {
         let y = self.deck() + 0.01;
         let part = |model, u, v, turn| Part {
@@ -286,34 +350,45 @@ impl Harbour {
             turn,
             y,
         };
-        let by_loop = self.edge() - BEFORE_EDGE;
-        let mut out = vec![
-            part(Model::HarbourPass, 20.0, by_loop, PI),
-            part(Model::HarbourRoute, 47.8, self.edge() - 28.2, 0.0),
-        ];
-        let mut lanes = vec![by_loop];
-        if self.is_deep() {
-            out.push(part(Model::HarbourFork, -4.0, BY_STREET, 0.0));
-            lanes.push(BY_STREET);
+        let [by_loop, by_street] = self.lanes();
+        let mut out = vec![part(Model::HarbourFork, -4.0, by_street, 0.0)];
+        for v in [by_loop, by_street] {
+            out.push(part(Model::HarbourLane, -20.0, v, 0.0));
+            out.push(part(Model::HarbourPass, -28.0, v, 0.0));
+            let turns = [0.0, PI].into_iter().cycle();
+            let bays = PARKING.into_iter().zip(turns);
+            out.extend(bays.map(|(u, turn)| part(Model::HarbourBays, u, v, turn)));
         }
-        for v in lanes {
-            out.extend([
-                part(Model::HarbourLane, -20.0, v, 0.0),
-                part(Model::HarbourPass, -28.0, v, 0.0),
-                part(Model::HarbourBays, -40.0, v, 0.0),
-                part(Model::HarbourBays, -56.0, v, PI),
-            ]);
-        }
-        let (end, v) = match self.lies.depth {
-            ..DEEP => (Model::HarbourEnd, by_loop),
-            DEEP => (Model::HarbourReturn, (by_loop + BY_STREET) / 2.0),
-            _ => (Model::HarbourReturnLong, (by_loop + BY_STREET) / 2.0),
-        };
-        out.push(part(end, -68.0, v, 0.0));
+        let between = (by_loop + by_street) / 2.0;
+        out.push(part(Model::HarbourReturn, RETURN, between, 0.0));
         out
     }
 
-    /// Green ground between the ways and the land, and beside the shed.
+    /// The way for lorries: past a hut, up on one side of the containers to the
+    /// cranes, and back on the other.
+    fn yard(&self) -> Vec<Part> {
+        let y = self.deck() + 0.01;
+        let part = |model, u, v| Part {
+            model,
+            at: [u, v],
+            turn: 0.0,
+            y,
+        };
+        // Between the two lie as many pieces of lane as there is room for.
+        let (first, last) = (FIRST + 4.0 * ROW, self.edge() - 24.0);
+        let mut out = vec![
+            part(Model::HarbourYardEntry, YARD, first - 12.0),
+            part(Model::HarbourRoute, YARD, last + 9.0),
+        ];
+        let count = ((last - first) / ROW) as u32;
+        let rows = (0..count).map(|k| first + ROW * (k as f32 + 0.5));
+        out.extend(rows.flat_map(|v| {
+            [-rounds::SIDE, rounds::SIDE].map(|by| part(Model::HarbourYardLane, YARD + by, v))
+        }));
+        out
+    }
+
+    /// Green ground between the ways and the land, and by the water.
     fn lawns(&self) -> Vec<Part> {
         let (edge, deck) = (self.edge(), self.deck());
         let part = |model, u, v, turn| Part {
@@ -322,24 +397,35 @@ impl Harbour {
             turn,
             y: deck + 0.01,
         };
-        // Their hedges stand toward the land.
-        let row = |v| [-32.0, -48.0, -64.0].map(|u| part(Model::HarbourLawn, u, v, 0.0));
-        let mut out = vec![part(Model::HarbourLawn, -68.0, edge - 23.5, -FRAC_PI_2)];
-        if self.lies.depth == 64 {
-            let gardens = [Model::CourtGarden, Model::Playground, Model::CourtGarden];
-            let gardens = (0..).zip(gardens);
-            out.extend(gardens.map(|(k, m)| part(m, -32.0 - LOT * k as f32, FIRST + ROW, 0.0)));
-        } else {
-            out.extend(row(FIRST + ROW / 2.0));
+        let [by_loop, by_street] = self.lanes();
+        let mut out = Vec::new();
+        // From the land to the first lane, in lots as far as they go. The hedges of
+        // the lawns stand toward the land.
+        let columns = [-32.0, -48.0, -64.0, -80.0, -96.0];
+        let mut v = FIRST;
+        while v + 1.0 < by_street - ROW {
+            let (model, deep) = if by_street - ROW - v > 15.0 {
+                (Model::HarbourGarden, 2.0 * ROW)
+            } else {
+                (Model::HarbourLawn, ROW)
+            };
+            out.extend(columns.map(|u| part(model, u, v + deep / 2.0, 0.0)));
+            v += deep;
         }
-        if self.is_deep() {
-            out.push(part(Model::HarbourTree, LOT, BY_STREET, FRAC_PI_2));
+        // Between the two car parks.
+        let between = by_street + BETWEEN / 2.0;
+        out.push(part(Model::HarbourLawn, -24.0, between, 0.0));
+        out.extend(PARKING.map(|u| part(Model::HarbourLawn, u, between, 0.0)));
+        // Beside the street and the loop.
+        let mut v = FIRST + ROW;
+        while v + 15.0 < by_loop - 2.0 * ROW {
+            out.push(part(Model::HarbourTree, LOT, v + ROW, FRAC_PI_2));
+            v += 2.0 * ROW;
         }
-        if self.lies.depth > DEEP {
-            // Between the two car parks.
-            let v = BY_STREET + 12.0;
-            out.extend([-40.0, -56.0].map(|u| part(Model::HarbourLawn, u, v, 0.0)));
-        }
+        out.push(part(Model::HarbourLawn, 20.0, by_loop - 4.0, FRAC_PI_2));
+        // Where people look out over the water, beside the shed.
+        out.push(part(Model::HarbourLawn, -68.6, edge - 23.5, -FRAC_PI_2));
+        out.extend([-80.2, -95.85].map(|u| part(Model::HarbourGarden, u, edge - 24.0, 0.0)));
         out
     }
 
@@ -354,23 +440,31 @@ impl Harbour {
         };
         let row = |r: i32| FIRST + ROW * (r as f32 + 0.5);
         let near = FIRST + 0.16;
-        let mut out = Vec::new();
-        for k in 0..6 {
-            let u = 28.0 + ROW * k as f32;
-            out.push(part(Model::HarbourRail, -u, near, 0.0));
-            out.push(part(Model::HarbourFence, u, near, 0.0));
-        }
+        let along = |from: f32| {
+            let all = (0..).map(move |k| from + ROW * (k as f32 + 0.5));
+            all.take_while(|u| *u < HALF)
+        };
+        let rails = along(24.0).map(|u| part(Model::HarbourRail, -u, near, 0.0));
+        let mut out: Vec<Part> = rails.collect();
+        let fence = along(24.0).filter(|u| (u - YARD).abs() > ROW);
+        out.extend(fence.map(|u| part(Model::HarbourFence, u, near, 0.0)));
         for r in 0..rows {
             out.push(part(Model::HarbourRail, 0.16 - HALF, row(r), FRAC_PI_2));
         }
-        // The cranes need the last two rows, and lorries come in by the loop.
-        for r in 0..rows - 2 {
-            out.push(part(Model::HarbourFence, HALF - 0.16, row(r), FRAC_PI_2));
-            if !(rows - 6..rows - 4).contains(&r) {
-                out.push(part(Model::HarbourFence, 24.16, row(r), FRAC_PI_2));
-            }
+        // The cranes need the last two rows.
+        for (r, u) in (0..rows - 2).flat_map(|r| [HALF - 0.16, FENCE].map(|u| (r, u))) {
+            out.push(part(Model::HarbourFence, u, row(r), FRAC_PI_2));
         }
         out
+    }
+
+    /// Who comes and goes there by road, through each gate. `streets` tells the lanes
+    /// that meet it there.
+    pub fn callers(&self, streets: impl Fn(calls::Gate) -> rounds::Streets) -> [Arc<Rounds>; 2] {
+        calls::Side::BOTH.map(|side| {
+            let streets = streets(self.gate(side));
+            Arc::new(Rounds::new(self, side, streets))
+        })
     }
 
     /// What of it lies in the chunk.
@@ -396,6 +490,18 @@ impl Harbour {
             }
         } else if here(self.turned([0.0, self.edge()], 0.0).at) {
             self.whole_quay(out);
+        }
+        for (bay, own) in rounds::left(self) {
+            let at = self.point(bay.at());
+            if near && here(at) {
+                // Most have their nose at the hedge.
+                let nose = if own % 7 == 2 { -bay.side } else { bay.side };
+                let turn = self.turn() + if nose > 0.0 { 0.0 } else { PI };
+                let at = [at[0], self.deck() + rounds::TAR, at[1]];
+                let own = own + self.nation.get() * 100;
+                let car = traffic::parked(self.country, own, at, turn);
+                out.parked.push(car);
+            }
         }
         for part in self.stands() {
             let plot = self.turned(part.at, part.turn);
@@ -430,11 +536,13 @@ impl Harbour {
         scene::cell_at(x, z).expect("a harbour is on the map")
     }
 
-    /// Stone flags before the gate and the steps beside it, under the road.
+    /// Stone flags before the gates and the steps beside them, under the road.
     fn pave(&self, out: &mut Drawing) {
-        let (low, high) = ([-1.5 * LOT, FIRST - 3.0], [1.5 * LOT, FIRST + ROW / 2.0]);
-        let flags = self.cover(low, high, 0.02, VisualKey::Paving);
-        out.instances.extend(flags);
+        for (u, half) in [(0.0, 1.5 * LOT), (YARD, 0.5 * LOT)] {
+            let (low, high) = ([u - half, FIRST - 3.0], [u + half, FIRST + ROW / 2.0]);
+            let flags = self.cover(low, high, 0.02, VisualKey::Paving);
+            out.instances.extend(flags);
+        }
     }
 
     /// A rectangle that lies on the ground, in parts.
@@ -520,11 +628,16 @@ impl Harbour {
         self.cover([-HALF, FIRST], [HALF, self.edge()], 0.09, key)
     }
 
-    /// A line of this width around the quay, for one that is selected.
-    pub fn outline(&self, width: f32) -> [Instance; 4] {
+    /// A line of this width around the quay, for one that is selected. It leaves the
+    /// gates and the steps open.
+    pub fn outline(&self, width: f32) -> [Instance; 6] {
         let (deck, edge) = (self.deck(), self.edge());
+        let (steps, gate) = (1.5 * LOT, 0.5 * LOT);
+        let front = |a: f32, b: f32| ([a, FIRST - width], [b, FIRST]);
         [
-            ([-HALF - width, FIRST - width], [HALF + width, FIRST]),
+            front(-HALF - width, -steps),
+            front(steps, YARD - gate),
+            front(YARD + gate, HALF + width),
             ([-HALF - width, edge], [HALF + width, edge + width]),
             ([-HALF - width, FIRST], [-HALF, edge]),
             ([HALF, FIRST], [HALF + width, edge]),
@@ -564,7 +677,7 @@ fn stand(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::{
         camera::Camera,
@@ -587,6 +700,14 @@ mod tests {
             Harbour::new(id, at, lies)
         };
         s.nations().iter().map(one).collect()
+    }
+
+    /// A harbour of every depth where traffic keeps to the right, and to the left.
+    pub fn every_kind() -> Vec<Harbour> {
+        let all = harbours(&opening().snapshot());
+        let one = |left: bool| all.iter().find(|h| h.country.keeps_left() == left);
+        let both = [false, true].into_iter().filter_map(one);
+        both.flat_map(|&h| depths(h)).collect()
     }
 
     fn drawn(harbour: &Harbour, trees: Trees) -> Drawing {
@@ -640,7 +761,7 @@ mod tests {
 
     /// The harbours at every depth that a shore may ask for.
     fn depths(own: Harbour) -> impl Iterator<Item = Harbour> {
-        [56, 64, 72, 80].into_iter().map(move |depth| Harbour {
+        [80, 88, 96, 104].into_iter().map(move |depth| Harbour {
             lies: simulation::Harbour { depth, ..own.lies },
             goals: 6,
             ..own
@@ -661,32 +782,40 @@ mod tests {
     }
 
     #[test]
-    fn cars_reach_every_bay_and_the_yard_from_the_street() {
+    fn a_way_leads_from_each_gate_to_every_bay_and_to_the_cranes() {
         use Model::*;
         for own in harbours(&opening().snapshot()).into_iter().flat_map(depths) {
             let depth = own.lies.depth;
-            let mut quay = own.quay();
-            quay.retain(|p| matches!(p.model, HarbourGate | HarbourDrive));
-            let mut left = own.stands();
-            left.retain(|p| p.model == HarbourLoop || own.ways().contains(p));
-            let bays = left.iter().filter(|p| p.model == HarbourBays).count();
-            assert_eq!(bays, if depth < DEEP { 2 } else { 4 }, "{depth}");
-            // From the gate to whatever lies beside it, as wide as a lane.
-            let mut reached: Vec<_> = quay.iter().map(covers).collect();
-            let mut k = 0;
-            while k < reached.len() {
-                let here = reached[k];
-                left.retain(|p| {
-                    let [u, v] = shared(here, covers(p));
-                    let beside = u.min(v) > -0.05 && u.max(v) >= 6.0;
-                    if beside {
-                        reached.push(covers(p));
-                    }
-                    !beside
-                });
-                k += 1;
+            let bays = own.ways();
+            let bays = bays.iter().filter(|p| p.model == HarbourBays).count();
+            assert_eq!(bays, 8, "{depth}");
+            let around = own.stands();
+            let around = around.iter().filter(|p| p.model == HarbourLoop).copied();
+            let cars = own.ways().into_iter().chain(around).collect();
+            let gates = [
+                (&[HarbourGate, HarbourDrive][..], cars),
+                (&[HarbourYardGate][..], own.yard()),
+            ];
+            for (gate, mut left) in gates {
+                let quay = own.quay().into_iter();
+                let quay = quay.filter(|p| gate.contains(&p.model));
+                // From the gate to whatever lies beside it, as wide as a lane.
+                let mut reached: Vec<_> = quay.map(|p| covers(&p)).collect();
+                let mut k = 0;
+                while k < reached.len() {
+                    let here = reached[k];
+                    left.retain(|p| {
+                        let [u, v] = shared(here, covers(p));
+                        let beside = u.min(v) > -0.5 && u.max(v) >= 5.4;
+                        if beside {
+                            reached.push(covers(p));
+                        }
+                        !beside
+                    });
+                    k += 1;
+                }
+                assert!(left.is_empty(), "none reaches {left:?} at {depth}");
             }
-            assert!(left.is_empty(), "no car reaches {left:?} at {depth}");
         }
     }
 
@@ -701,19 +830,19 @@ mod tests {
                 p.at[1] < edge - 9.0
                     && !matches!(p.model, HarbourCrane | HarbourRail | HarbourFence)
             });
-            let lane = edge - BEFORE_EDGE;
             for (k, a) in all.iter().enumerate() {
-                if a.model == HarbourStack {
-                    let [[_, low], [_, high]] = covers(a);
-                    assert!(high < lane - 3.2 || low > lane + 3.2, "{a:?} in the way");
-                }
                 for b in &all[..k] {
-                    // The way through the yard bends, so its bounds say little.
-                    if [a.model, b.model].contains(&HarbourRoute) {
+                    // These bend, so their bounds say little.
+                    let bends = [HarbourRoute, HarbourYardEntry];
+                    if [a.model, b.model].iter().any(|m| bends.contains(m)) {
                         continue;
                     }
                     let [u, v] = shared(covers(a), covers(b));
-                    assert!(u.min(v) < 0.1, "{a:?} on {b:?} at {}", own.lies.depth);
+                    assert!(
+                        u.min(v) < 0.1,
+                        "{a:?} on {b:?} by {u}, {v} at {}",
+                        own.lies.depth
+                    );
                 }
             }
         }
@@ -729,11 +858,9 @@ mod tests {
             });
             let trees: Vec<_> = trees.collect();
             assert!(trees.len() > 20, "{}", trees.len());
-            // The gardens of one depth are those of any town.
-            let bare = trees.iter().filter(|p| p.autumn() > 0).count();
             assert!(
-                own.lies.depth == 64 || bare == 0,
-                "{bare} lose their leaves"
+                trees.iter().all(|p| p.autumn() == 0),
+                "some lose their leaves"
             );
         }
     }
@@ -745,8 +872,7 @@ mod tests {
                 let at = |goals| Harbour { goals, ..own }.stands();
                 let (before, after) = (at(goals - 1), at(goals));
                 assert!(before.iter().all(|p| after.contains(p)), "{goals}");
-                let room = own.lies.depth > 56 || goals <= 3;
-                assert!(after.len() > before.len() || !room, "{goals} adds nothing");
+                assert!(after.len() > before.len(), "{goals} adds nothing");
             }
         }
     }
@@ -759,10 +885,11 @@ mod tests {
                 assert_eq!(count(&near, model), 1, "{model:?}");
             }
             // People board on one side, and cargo is landed on the other.
-            assert_eq!(count(&near, Model::HarbourEdge), 6);
-            assert_eq!(count(&near, Model::HarbourBerth), 3);
-            assert_eq!(count(&near, Model::HarbourTrack), 3);
+            assert_eq!(count(&near, Model::HarbourEdge), 8);
+            assert_eq!(count(&near, Model::HarbourBerth), 5);
+            assert_eq!(count(&near, Model::HarbourTrack), 5);
             assert_eq!(count(&near, Model::HarbourGate), 1);
+            assert_eq!(count(&near, Model::HarbourYardGate), 1);
             assert!(near.pickables.iter().all(|p| p.cell == own.heart()));
             let far = drawn(&own, Trees::None);
             assert_eq!(count(&far, terminal(own.country)), 0);

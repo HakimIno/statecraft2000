@@ -17,7 +17,7 @@ use crate::{
     sky::{Place, Sky, Weather},
     ui::{self, Painter, Ui},
 };
-use game_core::grid::Cell;
+use game_core::{commands::Command, grid::Cell};
 use simulation::Simulation;
 use std::{
     error::Error,
@@ -37,7 +37,7 @@ struct View {
     scenario: Option<&'static str>,
 }
 
-const VIEWS: [View; 8] = [
+const VIEWS: [View; 9] = [
     View {
         name: "close-up",
         cell: (100, 100),
@@ -89,6 +89,13 @@ const VIEWS: [View; 8] = [
         cell: (80, 98),
         half_height: 420.0,
         scenario: Some(simulation::TERM_SCENARIO),
+    },
+    // Before the gate of a town that has just been founded.
+    View {
+        name: "harbour",
+        cell: (31, 119),
+        half_height: 90.0,
+        scenario: Some(simulation::NEW_CITY_SCENARIO),
     },
 ];
 
@@ -165,6 +172,13 @@ pub fn run(
         } else {
             Live::new(|| Simulation::new(42), change)?
         };
+        if live.founding() {
+            let nation = live.player();
+            live.submit(Command::FoundTown { nation, at: cell })?;
+            live.set_paused(true);
+            live.nudge()?;
+            live.set_paused(false);
+        }
         let mut camera = Camera::new(
             crate::focus_point(cell),
             view.half_height.max(1.0),

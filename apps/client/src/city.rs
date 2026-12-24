@@ -275,7 +275,13 @@ pub fn streets(
                 // One kind lines the streets of a quarter.
                 let (cx, cz) = cell.coordinates();
                 let grove = woods::waves(cx + 300, cz + 700, 14);
-                let plant = flora::tree(country(cell), flora::Site::Street, grove, post.own);
+                // The first streets of a town are green in its first winter.
+                let (site, own) = if place.harbours().iter().any(|h| h.is_near(post.at)) {
+                    (flora::Site::Shore, 0)
+                } else {
+                    (flora::Site::Street, post.own)
+                };
+                let plant = flora::tree(country(cell), site, grove, own);
                 // Trimmed, so that it stays off the walls and the road.
                 let r = flora::radius(plant, h).min(h * 0.33);
                 let at = terrain::point(x, z);

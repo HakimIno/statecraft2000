@@ -70,7 +70,6 @@ designs! {
     Lavender "lavender",
     Daisies "daisies",
     Cabbage "cabbage",
-    Beans "beans",
     GeraniumPot "geranium_pot",
     KumquatPot "kumquat_pot",
     BonsaiPot "bonsai_pot",

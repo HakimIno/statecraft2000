@@ -9,6 +9,7 @@ It uses the environment of tools/buildings. See assets/README.md. Vehicles
 are independent, so they are built in parallel processes.
 """
 import argparse
+import json
 import math
 import multiprocessing
 import os
@@ -19,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "assets/runtime/vehicles"
 # A lane is 3.9 m wide, and the client draws 16-bit indices.
 WIDEST, LONGEST = 2.95, 12.5
+# It hangs over the road.
+HANGS = {"crane_trolley"}
 MAX_TRIANGLES = (6500, 950)
 
 
@@ -70,6 +73,22 @@ def photograph(bpy, things, path, size):
         bpy.ops.render.render(write_still=True)
 
 
+def part_scenes(path):
+    """Leave only the near model in the scene that a viewer opens, and put the plain
+    one in a second scene. Drawn together, they lie in each other. The client finds
+    both by their names."""
+    data = path.read_bytes()
+    size = int.from_bytes(data[12:16], "little")
+    document = json.loads(data[20 : 20 + size])
+    document["scenes"] = [{"name": node["name"], "nodes": [k]} for k, node in enumerate(document["nodes"])]
+    document["scene"] = next(k for k, s in enumerate(document["scenes"]) if s["name"] == "near")
+    text = json.dumps(document, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    rest = data[20 + size :]
+    head = data[:8] + (20 + len(text) + len(rest)).to_bytes(4, "little")
+    path.write_bytes(head + len(text).to_bytes(4, "little") + data[16:20] + text + rest)
+
+
 def make(job):
     name, options = job
     import bpy
@@ -111,6 +130,7 @@ def make(job):
             export_animations=False,
             export_yup=True,
         )
+        part_scenes(path)
         size = things[0].dimensions.copy()
         low = min(v.co.z for v in things[0].data.vertices)
         if options.blend:
@@ -125,7 +145,7 @@ def make(job):
         os.close(quiet)
         os.close(loud)
     note = ""
-    if size.x > WIDEST or size.y > LONGEST:
+    if name not in HANGS and (size.x > WIDEST or size.y > LONGEST):
         note += "  TOO BIG"
     if low < -0.01:
         note += "  UNDER THE ROAD"

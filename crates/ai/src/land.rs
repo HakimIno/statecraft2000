@@ -11,7 +11,7 @@ use game_core::{
     squares::OUT,
     view::View,
 };
-use simulation::LandUse;
+use simulation::{Harbour, LandUse};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Side of the squares that open lots are zoned in, and the fewest open lots
@@ -47,6 +47,8 @@ pub(crate) struct Land<'a> {
     cleared: BTreeSet<At>,
     /// Where the town begins.
     pub centre: (u64, u64),
+    /// Its harbour, which no street may touch.
+    harbour: Option<(Cell, Harbour)>,
 }
 
 impl<'a> Land<'a> {
@@ -62,9 +64,12 @@ impl<'a> Land<'a> {
         }
         let structures = view.structures.iter().filter(|s| s.owner == home.id);
         let founded = view.nations.iter().find(|n| n.id == home.id);
-        let founded = founded.and_then(|n| n.town).map(Cell::coordinates);
+        let founded = founded.and_then(|n| n.town);
+        let harbour = founded.and_then(|at| Some((at, rules.places.harbour(home.id, at)?)));
+        let centre = founded.map(Cell::coordinates);
         Self {
-            centre: founded.map_or(home.centre, |(x, z)| (x.into(), z.into())),
+            centre: centre.map_or(home.centre, |(x, z)| (x.into(), z.into())),
+            harbour,
             rules,
             home,
             land,
@@ -258,13 +263,18 @@ impl<'a> Land<'a> {
         Some((half.square(centre), curve))
     }
 
-    /// Nothing stands or runs where the street would, but for its start.
+    /// Nothing stands or runs where the street would, but for its start, and the
+    /// harbour keeps its ground.
     fn is_open(&self, curve: &Curve) -> bool {
         let line = curve.line();
         let mut steps = line
             .steps(CELL / 2)
             .filter(|&(_, along)| along >= 5 * CELL / 4);
         steps.all(|(p, _)| cell_of(p).is_some_and(|c| self.free(c)))
+            && self.harbour.is_none_or(|(at, harbour)| {
+                let on = harbour.stops(at, RoadKind::Street, &line);
+                on.is_none()
+            })
             && self.brings_lots(curve)
             && self.spares_all(curve, &line)
     }

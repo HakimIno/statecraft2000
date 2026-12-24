@@ -13,7 +13,7 @@ The client embeds them. Do not edit them by hand: the next build overwrites them
 | --- | --- |
 | [china.py](../tools/buildings/china.py), [japan.py](../tools/buildings/japan.py), [korea.py](../tools/buildings/korea.py), [singapore.py](../tools/buildings/singapore.py) | Homes, shops, halls and landmarks of each country |
 | [blocks.py](../tools/buildings/blocks.py), [works.py](../tools/buildings/works.py) | Flats, offices, works, clinics and hospitals found everywhere |
-| [harbour.py](../tools/buildings/harbour.py) | The harbour: a terminal for each country, the quay in pieces, the ways for cars and the bays, the gate, a lighthouse, cranes, containers |
+| [harbour.py](../tools/buildings/harbour.py) | The harbour: a terminal for each country, the quay in pieces, the ways for cars and the bays, the yard with its lanes and hut, both gates, gardens, a lighthouse, cranes, containers |
 | [ships.py](../tools/buildings/ships.py) | A ferry, a freighter and a fishing boat. They float at height zero with the bow toward +X, and `.accent` is the colour of the owner |
 | [skyline.py](../tools/buildings/skyline.py) | Towers of unusual shape and buildings with video walls |
 | [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
@@ -92,15 +92,15 @@ function and add it to `CLIPS`.
 
 ## Vehicles
 
-Graphics owns the 36 vehicles in [runtime/vehicles](runtime/vehicles/), made by our
-own [scripts](../tools/vehicles)
+Graphics owns the 37 vehicles in [runtime/vehicles](runtime/vehicles/), and what moves among them: the barrier arm,
+the container, and the trolley, spreader and ropes of a crane. Our own [scripts](../tools/vehicles) make them
 ([ADR 0032](../docs/adr/0032-traffic-of-own-vehicles.md)). The client embeds them. Do
 not edit them by hand: the next build overwrites them.
 
 | File | Designs |
 | --- | --- |
 | [cars.py](../tools/vehicles/cars.py) | Cars, vans, taxis, minibus, ambulance and police |
-| [trucks.py](../tools/vehicles/trucks.py) | Trucks, fire engine and buses |
+| [trucks.py](../tools/vehicles/trucks.py) | Trucks, a lorry for containers, fire engine and buses, the arm of a barrier, a container, and the moving parts of a crane |
 | [bikes.py](../tools/vehicles/bikes.py) | Two-wheelers and the cargo tricycle, with riders |
 | [shell.py](../tools/vehicles/shell.py) | The shared kit: bodies, wheels, windows and surfaces |
 
@@ -114,12 +114,18 @@ tools/buildings/.venv/bin/python tools/vehicles/build.py kei --far --preview pre
 
 The first line builds everything, the second two designs with a picture of each,
 and the third shows the plain model for the distance. The build fails if a vehicle is
-wider than 2.95 m, longer than 12.5 m or has too many triangles.
+wider than 2.95 m, longer than 12.5 m or has too many triangles. A viewer of glTF files
+opens the scene with the near model, painted in two sample colours. The plain model is in
+a second scene.
 
 To add one, write a function and add it to its file's `DESIGNS`. Then add a line to
 `designs!` in [vehicles.rs](../apps/client/src/vehicles.rs), and in
 [traffic.rs](../apps/client/src/traffic.rs) its share in each country and its colours.
 A test fails if no country uses it.
+
+The crane in a harbour, the freighter, the lorry and the container fit together by the measures in
+[crane.rs](../apps/client/src/harbour/crane.rs) and [ships.rs](../apps/client/src/ships.rs)
+([ADR 0059](../docs/adr/0059-the-crane-really-moves-containers.md)). Change them there as well.
 
 ## People
 
@@ -152,7 +158,7 @@ often they come and their colours. A test fails if nobody or a colour is never s
 
 ## Plants
 
-Graphics owns the 36 plants in [runtime/plants](runtime/plants/) and the pictures of their leaves
+Graphics owns the 35 plants in [runtime/plants](runtime/plants/) and the pictures of their leaves
 (`sprigs`, `boughs`, `strands`, `blooms` and `beds` in
 [textures](runtime/buildings/textures/)), made by our own [scripts](../tools/plants)
 ([ADR 0045](../docs/adr/0045-plants-of-our-own.md)). The client embeds them. Do

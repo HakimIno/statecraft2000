@@ -292,23 +292,32 @@ TAR = Finish("asphalt", 0x8A8A88)
 LANE, STREET = 3.9, 5.6
 
 
-@sized(16, 8)
-def harbour_gate(m):
-    """The way in: the street comes up between pillars, under a light arch."""
+def ramp(m, half, beside):
+    """The street comes up to the quay, `half` as wide as its tar, with a kerb and a
+    pavement up to `beside` on both sides."""
     m.slab(rect(0, 0, 16, 8), FOOT, -1.5, SLABS)
     m.far.append(("roof", 0, 0, 16, 8, FOOT, -0.4))
     low = -1.4
-    slope = lambda x0, x1, up, finish: m.face([(x0, -4, low + up), (x1, -4, low + up), (x1, 4, up), (x0, 4, up)], finish)
-    slope(-LANE, LANE, 0, TAR)
+    # At the foot it is as wide as the street.
+    wide = lambda x: math.copysign(LANE if abs(x) == half else abs(x), x)
+    slope = lambda x0, x1, up, finish: m.face([(wide(x0), -4, low + up), (wide(x1), -4, low + up), (x1, 4, up), (x0, 4, up)], finish)
+    slope(-half, half, 0, TAR)
     for k in range(3):
         y = -2.9 + 2.7 * k
         at = lambda y: low * (4 - y) / 8 + 0.012
         m.face([(-0.07, y, at(y)), (0.07, y, at(y)), (0.07, y + 1.4, at(y + 1.4)), (-0.07, y + 1.4, at(y + 1.4))], SNOW)
     for s in (-1, 1):
-        a, b = sorted((s * LANE, s * STREET))
+        a, b = sorted((s * half, s * beside))
         slope(a, b, 0.12, FLAGS)
-        kerb = [(s * LANE, -4, low), (s * LANE, 4, 0), (s * LANE, 4, 0.12), (s * LANE, -4, low + 0.12)]
+        kerb = [(s * LANE, -4, low), (s * half, 4, 0), (s * half, 4, 0.12), (s * LANE, -4, low + 0.12)]
         toward(m, kerb, GRANITE, (-s, 0, 0))
+
+
+@sized(16, 8)
+def harbour_gate(m):
+    """The way in: the street comes up between pillars, under a light arch."""
+    ramp(m, LANE, STREET)
+    for s in (-1, 1):
         # A bed beside the slope, and a pillar with a lamp in it.
         m.slab(rect(s * 6.8, 0, 2.4, 8), -1.5, 0.45, GRANITE, Finish("leaves", 0x7C9A4E))
         for k in range(7):
@@ -334,6 +343,30 @@ def harbour_gate(m):
 
 
 @sized(16, 8)
+def harbour_yard_gate(m):
+    """The way in for lorries: a wider slope under a beam in warning colours."""
+    ramp(m, 4.6, 6.0)
+    for s in (-1, 1):
+        m.slab(rect(s * 7.0, 0, 2.0, 8), -1.5, 0.3, SLABS, SLABS)
+        # A crash barrier, and a gate of steel pales that stands open.
+        for y in (-3.4, -1.1, 1.2, 3.5):
+            m.post(s * 6.25, y, 0.3, 1.05, 0.12, STEEL)
+        m.box(s * 6.16, 0, 0.72, 0.08, 7.8, 0.32, ZINC_STEEL)
+        m.box(s * 6.9, 0.6, 0.3, 0.55, 0.55, 5.4, ZINC_STEEL)
+        for k in range(6):
+            m.box(s * 6.9, 0.6, 0.6 + 0.3 * k, 0.59, 0.59, 0.15, BLACK if k % 2 else SAFETY)
+        lamp(m, s * 7.3, -2.8, 0.3, 5.6)
+    beam(m, (-6.9, 0.6, 5.55), (6.9, 0.6, 5.55), 0.5, 0.7, NAVY)
+    for k in range(12):
+        # How high a lorry may be: a bar that hangs below the beam.
+        x = -4.4 + 0.8 * k
+        m.box(x, 0.3, 4.72, 0.8, 0.1, 0.22, BLACK if k % 2 else SAFETY)
+    for x in (-4.6, 0.0, 4.6):
+        m.tube([(x, 0.3, 4.9), (x, 0.3, 5.3)], 0.025, STEEL, 4)
+    m.far.append(("wall", 0, 0.6, 14.4, 0.6, 5.1, 5.9))
+
+
+@sized(16, 8)
 def harbour_drive(m):
     """The street goes on over the quay, between two pavements."""
     pier(m, 0)
@@ -356,49 +389,51 @@ def stadium(w, d, steps=14):
     return [turn(x, a + 180 * k / steps) for x, a in ends for k in range(steps + 1)]
 
 
-@sized(32, 16)
+@sized(32, 24)
 def harbour_loop(m):
-    """Where people get out before the terminal: a lane around an island with an
-    old anchor on it. The street comes in from the front."""
-    m.slab(stadium(29, 14.4), 0, 0.03, TAR, TAR)
-    m.slab([(-LANE, -8), (LANE, -8), (LANE + 1.6, -6.9), (-LANE - 1.6, -6.9)], 0, 0.025, TAR, TAR)
+    """Where people get out before the terminal: a lane around a garden with an old
+    anchor in it. The street comes in from the front, and the way to the car park
+    leaves on the right, 4 m behind the middle. Whoever stops does so at the kerb of
+    the terminal, and there is room to pass."""
+    m.slab(rounded(0, 0, 29.4, 22.6, 8.5), 0, 0.03, TAR, TAR)
+    m.slab([(-LANE, -12), (LANE, -12), (LANE + 2.7, -10.6), (-LANE - 2.7, -10.6)], 0, 0.025, TAR, TAR)
+    m.slab(ccw([(13, -0.6), (14.2, 4 - WIDE), (16, 4 - WIDE), (16, 4 + WIDE), (14.2, 4 + WIDE), (13, 8.6)]), 0, 0.028, TAR, TAR)
+    m.slab(rect(0, 11.65, 26, 0.7), 0, 0.12, GRANITE, GRANITE)
+    m.slab(rounded(0, 0, 20.6, 11.4, 5.0), 0.02, 0.22, GRANITE, GRANITE)
+    m.slab(rounded(0, 0, 20.0, 10.8, 4.7), 0.2, 0.3, GRANITE, Finish("grass", 0x6F8F49))
+    m.far.append(("roof", 0, 0, 20, 11, 0, 0.35))
+    m.cylinder(0, 0, 0.3, 0.34, 3.6, GRANITE, 32, top=COOL)
+    for k in range(28):
+        # A ring of flowers about the anchor, and hedges behind it.
+        a = 2 * math.pi * k / 28
+        kind = ("tulips", "daisies")[k % 2]
+        m.plant(kind, 4.1 * math.cos(a), 4.1 * math.sin(a), 0.29, 0.45, 0.4, 40 * k, m.bloom(kind))
     for s in (-1, 1):
-        # Ways on to the car park and to the yard.
-        m.slab(ccw([(s * 13, -4.2), (s * 14.4, -WAY), (s * 16, -WAY), (s * 16, WAY), (s * 14.4, WAY), (s * 13, 4.2)]), 0, 0.028, TAR, TAR)
-    m.slab(rect(0, 7.65, 26, 0.7), 0, 0.12, GRANITE, GRANITE)
-    m.slab(stadium(20.4, 6.2), 0.02, 0.22, GRANITE, GRANITE)
-    m.slab(stadium(19.8, 5.6), 0.2, 0.34, GRANITE, Finish("leaves", 0x7C9A4E))
-    m.far.append(("roof", 0, 0, 20, 5.8, 0, 0.35))
-    for s in (-1, 1):
-        # A line of flowers on both sides, and two trees.
-        for k in range(15):
-            kind = ("tulips", "daisies")[k % 2]
-            m.plant(kind, -7.7 + 1.1 * k, s * 2.1, 0.32, 0.5, 0.5, 40 * k, m.bloom(kind))
-        for k in range(4):
-            m.plant("boxwood", s * (3.0 + 0.9 * k), 0, 0.32, 0.75, 0.6, 70 * k)
-        m.mark("tree 5.4 1.8", s * 7.6, 0, 0.33)
-        lamp(m, s * 9.3, 0, 0.33, 4.6)
+        for y in (-3.2, 3.2):
+            m.mark("tree 6.2 2.1", s * 7.2, y, 0.28)
+            for k in range(3):
+                m.plant("azalea", s * (4.9 + 0.8 * k), y * 1.38, 0.29, 0.6, 0.5, 60 * k, m.bloom("azalea"))
+        for k in range(5):
+            m.plant("boxwood", s * 9.1, -1.7 + 0.85 * k, 0.29, 0.75, 0.6, 70 * k)
+        lamp(m, s * 5.6, 0, 0.3, 4.8)
         # Trees in round beds where the lane bends away.
-        for y in (-6.6, 6.6):
-            m.cylinder(s * 14.4, y, 0, 0.45, 1.25, GREY_STONE, 20, top=Finish("leaves", 0x7C9A4E))
-            m.mark("tree 5.4 1.8", s * 14.4, y, 0.43)
-        for k in range(4):
-            m.cylinder(s * (5.2 + 1.5 * k), -7.75, 0, 0.85, 0.1, INOX, 10)
+        for y in (-10.9, 10.9):
+            m.cylinder(s * 14.9, y, 0, 0.45, 1.1, GREY_STONE, 20, top=Finish("leaves", 0x7C9A4E))
+            m.mark("tree 5.8 1.9", s * 14.9, y, 0.43)
         for a in (0.2, 0.5):
-            m.mark("person stand", s * (4 + 9 * a), 7.5, 0, 90 * s + 60 * a)
-    # Cars that wait at the kerb.
-    for x in (-5.4, 1.2, 7.4):
-        m.mark("car", x, 5.95, 0.04, 90)
+            m.mark("person stand", s * (2.2 + 9 * a), 11.65, 0.12, 90 * s + 60 * a)
+    # The kerb where cars and buses stop: a yellow line.
+    m.box(0, 11.05, 0.03, 15, 0.13, 0.012, SAFETY)
     anchor(m)
 
 
 def anchor(m):
     """An old anchor on a plinth."""
     iron = Finish("smooth", 0x2E3A40)
-    for size, low, high in ((3.2, 0.3, 0.75), (2.7, 0.75, 1.2), (2.1, 1.2, 2.7)):
+    for size, low, high in ((2.9, 0.3, 0.75), (2.45, 0.75, 1.2), (2.0, 1.2, 2.7)):
         m.box(0, 0, low, size, size, high - low, Finish("granite", 0xC9C5BB))
     m.far.append(("wall", 0, 0, 2.3, 2.3, 0.3, 2.7))
-    for f in sides(0, 0, 2.1, 2.1):
+    for f in sides(0, 0, 2.0, 2.0):
         m.bar(f, -0.7, 0.7, 1.6, 2.35, 0, 0.05, BRONZE)
     # The anchor leans a little, as if it had just been set down.
     at = lambda x, z: Vector((x + 0.06 * (z - 2.7), 0, z))
@@ -426,8 +461,10 @@ def anchor(m):
 
 
 # The ways for cars over the quay. A lane is 6 m wide and lies along x in the
-# middle of a piece 16 m deep, so that all pieces fit each other.
+# middle of a piece 16 m deep, so that all pieces fit each other. Before a
+# barrier it is wider.
 WAY = 3.0
+WIDE = 3.7
 KERB = 0.3
 WALK = 0.13
 TURF = Finish("grass", 0x6F8F49)
@@ -491,22 +528,22 @@ def walks(m, path, x0, x1):
 def harbour_lane(m):
     """A lane between pavements and beds, with a crossing for people."""
     m.slab(rect(0, 0, 8, 16), 0, 0.015, FLAGS, FLAGS)
-    m.slab(rect(0, 0, 8, 2 * WAY), 0.01, 0.03, TAR, TAR)
+    m.slab(rect(0, 0, 8, 2 * WIDE), 0.01, 0.03, TAR, TAR)
     m.far.append(("roof", 0, 0, 8, 16, 0, 0.06))
     for s in (-1, 1):
-        walks(m, lambda off: [(-4, s * (WAY + off)), (4, s * (WAY + off))], -4, 4)
+        walks(m, lambda off: [(-4, s * (WIDE + off)), (4, s * (WIDE + off))], -4, 4)
         for x0, x1 in ((-4, -1.5), (1.5, 4)):
-            verge(m, x0, x1, s)
+            verge(m, x0, x1, s, 5.6)
         dashes(m, [s * 2.9])
         # Where people wait, feet feel it.
-        m.box(0, s * (WAY + 0.75), WALK, 2.8, 0.45, 0.014, Finish("cast", 0xDDB445))
-    for k in range(6):
-        m.box(0, -2.5 + k, 0.03, 2.8, 0.5, 0.012, SNOW)
-    m.mark("person stand", 0.5, 4.6, WALK, 160)
+        m.box(0, s * (WIDE + 0.75), WALK, 2.8, 0.45, 0.014, Finish("cast", 0xDDB445))
+    for k in range(7):
+        m.box(0, -3 + k, 0.03, 2.8, 0.5, 0.012, SNOW)
+    m.mark("person stand", 0.5, 5.0, WALK, 160)
     # The sign of the car park, to be read from both sides.
-    m.post(-3.3, 5.1, 0.1, 3.3, 0.09, STEEL)
+    m.post(-3.3, 5.3, 0.1, 3.3, 0.09, STEEL)
     for way in (-90, 90):
-        f = Frame((-3.3, 5.1, 0), way)
+        f = Frame((-3.3, 5.3, 0), way)
         m.bar(f, -0.5, 0.5, 2.3, 3.3, 0.04, 0.09, Finish("smooth", 0x2A62AE), back=True)
         for u0, u1, v0, v1 in ((-0.22, -0.08, 2.45, 3.15), (-0.08, 0.2, 3.02, 3.15), (-0.08, 0.2, 2.74, 2.87), (0.1, 0.24, 2.8, 3.1)):
             m.bar(f, u0, u1, v0, v1, 0.09, 0.11, WHITE)
@@ -515,9 +552,9 @@ def harbour_lane(m):
 @sized(8, 16)
 def harbour_pass(m):
     """The way in and out: a hut on an island between two barriers."""
-    wide = 4.5
+    wide = 4.4
     m.slab(rect(0, 0, 8, 16), 0, 0.015, FLAGS, FLAGS)
-    path = lambda s: lambda off: [(-4, s * (WAY + off)), (-2.9, s * (WAY + off)), (-1.7, s * (wide + off)), (1.7, s * (wide + off)), (2.9, s * (WAY + off)), (4, s * (WAY + off))]
+    path = lambda s: lambda off: [(-4, s * (WAY + off)), (-2.3, s * (wide + off)), (2.3, s * (wide + off)), (4, s * (WIDE + off))]
     m.slab(ccw([*path(-1)(0), *path(1)(0)[::-1]]), 0.01, 0.03, TAR, TAR)
     m.far.append(("roof", 0, 0, 8, 16, 0, 0.06))
     for s in (-1, 1):
@@ -528,27 +565,22 @@ def harbour_pass(m):
         for k in range(9):
             kind = ("boxwood", "azalea", "boxwood")[k % 3]
             m.plant(kind, -3.4 + 0.85 * k, s * 5.45, 0.18, 0.6, 0.46, 50 * k, m.bloom(kind) if kind == "azalea" else None)
-    m.slab(rounded(0, 0, 5.2, 1.7, 0.8), 0.02, 0.17, SAFETY, GRANITE)
-    hut = rect(0, 0, 2.0, 1.3)
+    m.slab(rounded(0, 0, 4.7, 1.5, 0.7), 0.02, 0.17, SAFETY, GRANITE)
+    hut = rect(0, 0, 2.0, 1.2)
     for f in edges(hut):
         with m.facade(f, 0.17, 2.5, Finish("smooth", 0xE9E6DC)) as wall:
             wall.window(0, 1.05, Window(1.5 if f.half > 0.8 else 0.85, 1.0, cols=2 if f.half > 0.8 else 1, frame=DARK, sill=None, inset=0.05))
     m.slab(offset(hut, 0.3), 2.5, 2.66, NAVY, TIN)
     for s in (-1, 1):
-        # Those who come in keep to one side of the hut, and those who leave to the other.
-        x = -1.75 * s
-        m.box(x, s * 0.45, 0.17, 0.32, 0.36, 1.0, RED)
-        lift = math.radians(4 if s < 0 else 62)
-        for k in range(8):
-            a, b = 0.45 * k, 0.45 * (k + 1)
-            at = lambda t: (x, s * (0.55 + t * math.cos(lift)), 1.0 + t * math.sin(lift))
-            beam(m, at(a), at(b), 0.07, 0.11, SNOW if k % 2 else RED)
-        dashes(m, [3.0 * s], 0.0)
+        # The post of a barrier. Its arm moves, so it comes with the traffic.
+        m.box(-1.75 * s, s * 0.42, 0.17, 0.32, 0.36, 1.0, RED)
+        dashes(m, [3.15 * s], 0.0)
 
 
 @sized(16, 16)
 def harbour_bays(m):
-    """Bays on both sides of a lane that runs on, each row with a tree at one end."""
+    """Bays on both sides of a lane that runs on, each row with a tree at one end.
+    Who stands in them is for the client to say."""
     m.slab(rect(0, 0, 16, 16), 0, 0.03, TAR, TAR)
     m.far.append(("roof", 0, 0, 16, 16, 0, 0.06))
     dashes(m, [-6, -2, 2, 6])
@@ -572,8 +604,6 @@ def harbour_bays(m):
                 for line_ in ([at(-0.1, 0.7), at(-0.1, -0.1), at(0.45, -0.1), at(0.7, -0.8)], [at(-0.1, 0.35), at(0.4, 0.35)]):
                     m.tube(line_, 0.07, SNOW, 4)
                 m.cylinder(x - 0.1, s * 5.1 + 1.05, 0.04, 0.052, 0.2, SNOW, 12)
-            elif (k, s) not in ((1, 1), (3, -1)):
-                m.mark("car", x + m.random.uniform(-0.1, 0.1), s * (4.9 + m.random.uniform(-0.1, 0.15)), 0.04, (180 if s > 0 else 0) + (180 if m.random.random() < 0.3 else 0))
         x = s * 6.25
         bed = rounded(x, s * 5.45, 3.3, 3.9, 1.1, corners=(1, 1, 0, 0) if s > 0 else (0, 0, 1, 1))
         turf(m, bed)
@@ -592,14 +622,14 @@ def harbour_fork(m):
     mid, bend = 4.0, 3.2
     left, right = mid - LANE, mid + LANE
     m.slab(rect(0, 0, 24, 16), 0, 0.015, FLAGS, FLAGS)
-    path = lambda s: lambda off: bent([(left - off, s * 8), (left - off, s * (WAY + off)), (-12, s * (WAY + off))], [bend - off])
+    path = lambda s: lambda off: bent([(left - off, s * 8), (left - off, s * (WIDE + off)), (-12, s * (WIDE + off))], [bend - off])
     m.slab(ccw([(right, -8), (right, 8), *path(1)(0), *path(-1)(0)[::-1]]), 0.01, 0.03, TAR, TAR)
     m.far.append(("roof", 0, 0, 24, 16, 0, 0.06))
     for s in (-1, 1):
         walks(m, path(s), -12, left)
         x0, x1 = -12, left - 4.2
-        verge(m, x0, (x0 + x1) / 2 - 0.2, s)
-        verge(m, (x0 + x1) / 2 + 0.2, x1, s)
+        verge(m, x0, (x0 + x1) / 2 - 0.2, s, 5.6)
+        verge(m, (x0 + x1) / 2 + 0.2, x1, s, 5.6)
         lamp(m, left - 1.4, s * 5.6, WALK, 4.6)
         lamp(m, right + 1.2, s * 4, WALK, 4.6)
     dashes(m, [-10.4, -6.8])
@@ -646,55 +676,134 @@ def loop_end(m, long):
             m.plant(kind, -2.6 + 0.85 * k, s * (c + 4.1), 0.18, 0.5, 0.42, 70 * k, m.bloom(kind))
 
 
-@sized(8, 32)
-def harbour_return(m):
-    loop_end(m, 32)
-
-
 @sized(8, 40)
-def harbour_return_long(m):
+def harbour_return(m):
     loop_end(m, 40)
 
 
-@sized(8, 16)
-def harbour_end(m):
-    """Where a single lane ends, with room to turn a car round."""
-    far = 6.2
-    path = lambda off: bent(
-        [(4, -WAY - off), (2.4 + off, -WAY - off), (2.4 + off, -far - off), (-3.2 - off, -far - off), (-3.2 - off, far + off), (2.4 + off, far + off), (2.4 + off, WAY + off), (4, WAY + off)],
-        [1.0 - off, 1.4 + off, 1.4 + off, 1.4 + off, 1.4 + off, 1.0 - off],
-    )
-    far_end(m, 16, path)
-    dashes(m, [3.0])
+# The yard has a way of its own for lorries. Its gate lies at x = 0. They go up to
+# the cranes on one side, along under them, and come back on the other.
+SIDE, HALF_WAY = 23.0, 2.7
+
+
+def yellow(m, line, z=0.032):
+    """A line along the edge of the tar, from its outline."""
+    for a, b in zip(line, line[1:]):
+        a, b = Vector(a), Vector(b)
+        long = (b - a).length
+        if long < 1e-6:
+            continue
+        side = Vector((-(b - a).y, (b - a).x)) / long
+        p, q = side * 0.16, side * 0.3
+        toward(m, [(*(a + p), z), (*(b + p), z), (*(b + q), z), (*(a + q), z)], SAFETY, (0, 0, 1))
+
+
+@sized(54, 24)
+def harbour_yard_entry(m):
+    """Behind the gate for lorries: a hut between two barriers under a roof, a scale
+    in each lane, and the lane that leads to both sides of the yard."""
+    out, inn = SIDE + HALF_WAY, SIDE - HALF_WAY
+    land, sea = -6 + HALF_WAY, -6 - HALF_WAY
+    lane = 5.7
+    right = [(4.6, 12), (4.6, 11.4), *bent([(lane, 8.6), (lane, land), (out, land), (out, -12)], [3.0, 5.4])]
+    inner = bent([(inn, -12), (inn, sea), (-inn, sea), (-inn, -12)], [3.2, 3.2])
+    left = [(-x, y) for x, y in right[::-1]]
+    m.slab(ccw([*right, *inner, *left]), 0, 0.02, TAR, TAR)
+    for line in (right[::-1], inner[::-1], left[::-1]):
+        yellow(m, line)
+    m.far.append(("roof", 0, -6, 2 * out, 2 * HALF_WAY, 0, 0.06))
+    m.far.append(("roof", 0, 4, 2 * lane, 14, 0, 0.06))
+    dashes(m, [x for k in range(5) for x in (-(8.6 + 3 * k), 8.6 + 3 * k) if x < inn - 3], -6, 0.032)
+    # The island with its hut, and a roof over both lanes.
+    m.slab(rounded(0, 4, 2.0, 9.4, 0.9), 0.01, 0.17, SAFETY, GRANITE)
+    hut = rect(0, 4, 1.4, 3.0)
+    for f in edges(hut):
+        with m.facade(f, 0.17, 2.6, Finish("smooth", 0xE9E6DC)) as wall:
+            wall.window(0, 1.05, Window(2.2 if f.half > 1.0 else 0.9, 1.05, cols=2 if f.half > 1.0 else 1, frame=DARK, sill=None, inset=0.05))
+    m.slab(offset(hut, 0.2), 2.6, 2.74, NAVY, TIN)
+    m.slab(rect(0, 4, 14.4, 6.4), 4.95, 5.35, NAVY, TIN, SNOW)
+    m.far.append(("roof", 0, 4, 14.4, 6.4, 4.95, 5.35))
+    m.box(0, 7.22, 5.0, 14.4, 0.04, 0.3, SAFETY)
     for s in (-1, 1):
-        for k in range(8):
-            kind = ("azalea", "tulips")[(k // 2) % 2]
-            m.plant(kind, -3.3 + 0.95 * k, s * 7.3, 0.18, 0.5, 0.42, 70 * k, m.bloom(kind))
+        for y in (1.6, 6.4):
+            m.box(s * 6.6, y, 0, 0.34, 0.34, 4.95, ZINC_STEEL)
+            m.box(s * 6.6, y, 0.02, 0.4, 0.4, 0.9, SAFETY)
+        for y in (0.0, 8.0):
+            m.box(0, y, 0.17, 0.3, 0.3, 4.78, ZINC_STEEL)
+        # The post of a barrier. Its arm moves, so it comes with the traffic.
+        m.box(s * 0.62, 4 - 1.8 * s, 0.17, 0.36, 0.32, 1.0, RED)
+        # The scale: a plate in a frame.
+        m.box(s * 3.3, 4, 0.02, 3.2, 8.4, 0.008, DARK)
+        m.box(s * 3.3, 4, 0.024, 3.0, 8.2, 0.01, ZINC_STEEL)
+        # Lights that say who may go.
+        m.box(s * 1.6, 7.3, 4.5, 0.3, 0.2, 0.45, DARK)
+        m.box(s * 1.6, 7.41, 4.72, 0.16, 0.03, 0.16, Finish("smooth", 0x3FB56B))
 
 
-@sized(47.6, 30)
+@sized(7, 8)
+def harbour_yard_lane(m):
+    """A piece of the lane for lorries beside the containers."""
+    m.slab(rect(0, 0, 2 * HALF_WAY, 8), 0, 0.02, TAR, TAR)
+    m.far.append(("roof", 0, 0, 2 * HALF_WAY, 8, 0, 0.06))
+    yellow(m, [(HALF_WAY, -4), (HALF_WAY, 4)])
+    yellow(m, [(-HALF_WAY, 4), (-HALF_WAY, -4)])
+    for s in (-1, 1):
+        # Bollards that keep lorries off the containers.
+        m.cylinder(s * (HALF_WAY + 0.35), 0, 0, 0.95, 0.12, SAFETY, 10)
+        m.cylinder(s * (HALF_WAY + 0.35), 0, 0.55, 0.72, 0.124, BLACK, 10)
+
+
+@sized(54, 18)
 def harbour_route(m):
-    """The way for lorries through the yard: between the rows of containers, then
-    along the fence to the cranes. The front looks out to sea."""
-    x0, x1, y0, y1 = -23.8, 23.8, 15.0, -15.0
-    wide, narrow = 6.4, 4.2
-    line = lambda off: bent(
-        [(x0, y0 - off), (x1 - off, y0 - off), (x1 - off, y1)],
-        [5.0 - off],
-    )
-    inner = lambda off: bent([(x0, y0 - wide + off), (x1 - narrow + off, y0 - wide + off), (x1 - narrow + off, y1)], [1.6 + off])
-    m.slab(ccw([*line(0), *inner(0)[::-1]]), 0, 0.02, TAR, TAR)
-    m.far.append(("roof", 0, y0 - wide / 2, 47.6, wide, 0, 0.06))
-    m.far.append(("roof", x1 - narrow / 2, -wide / 2, narrow, 30 - wide, 0, 0.06))
-    for path in (line, inner):
-        between(m, path(0.18), path(0.32), 0.015, 0.03, SAFETY, SAFETY)
-    dashes(m, [x0 + 2 + 4 * k for k in range(10)], y0 - wide / 2, 0.032)
-    for y in (4.0, -3.0, -10.0):
-        # One way to the cranes.
-        x = x1 - narrow / 2
-        m.box(x, y + 0.7, 0.02, 0.2, 1.4, 0.012, SNOW)
-        m.face([(x - 0.5, y, 0.032), (x, y - 1.1, 0.032), (x + 0.5, y, 0.032)], SNOW)
-    m.box(x1 - narrow / 2, y1 + 0.3, 0.02, narrow - 0.6, 0.4, 0.012, SNOW)
+    """Where the lanes for lorries come to the cranes, and the two lanes under
+    those, painted on the concrete. The front looks out to sea."""
+    for s in (-1, 1):
+        # The tar ends at the rail of the cranes.
+        m.slab(rect(s * SIDE, 4.8, 2 * HALF_WAY, 8.0), 0, 0.02, TAR, TAR)
+        m.far.append(("roof", s * SIDE, 4.8, 2 * HALF_WAY, 8.0, 0, 0.06))
+        edge_ = [(s * SIDE + HALF_WAY, 0.8), (s * SIDE + HALF_WAY, 8.8)]
+        yellow(m, edge_)
+        yellow(m, [(2 * s * SIDE - x, y) for x, y in edge_[::-1]])
+    # The lanes bend into those under the cranes.
+    line = lambda a, b, r: bent([(-a, -0.8), (-a, b), (a, b), (a, -0.8)], [r, r])
+    yellow(m, line(SIDE + HALF_WAY, -8.96, 6.4), 0.014)
+    for k in range(9):
+        m.box(-14.4 + 3.6 * k, -5.7, 0.013, 1.8, 0.14, 0.012, SAFETY)
+    m.box(0, -2.1, 0.013, 32, 0.14, 0.012, SAFETY)
+
+
+@sized(16, 16)
+def harbour_garden(m):
+    """Four lawns about a round place with benches and a bed of flowers."""
+    m.slab(rect(0, 0, 15.6, 15.6), 0, 0.03, COOL, COOL)
+    m.far.append(("roof", 0, 0, 15.6, 15.6, 0, 0.12))
+    way, ring, end = 1.2, 4.0, 7.7
+    start = math.asin(way / ring)
+    arc = [start + (math.pi / 2 - 2 * start) * k / 8 for k in range(9)]
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            at = lambda x, y: (sx * x, sy * y)
+            lawn = [*(at(ring * math.cos(a), ring * math.sin(a)) for a in arc), at(way, end), at(end, end), at(end, way)]
+            turf(m, lawn)
+            m.mark(("tree 6.4 2.3", "tree 5.4 1.9")[(sx + sy) // 2 % 2], *at(5.7, 5.7), 0.18)
+            m.mark("tree 4.4 1.5", *at(2.6, 6.4), 0.18)
+            for k, a in enumerate(arc[1:-1]):
+                kind = ("tulips", "azalea", "daisies")[k % 3]
+                m.plant(kind, *at((ring + 0.5) * math.cos(a), (ring + 0.5) * math.sin(a)), 0.18, 0.5, 0.42, 50 * k, m.bloom(kind))
+            for k in range(3):
+                kind = ("hydrangea", "boxwood")[k % 2]
+                m.plant(kind, *at(7.0, 2.2 + 0.9 * k), 0.18, 0.7, 0.55, 60 * k, m.bloom(kind) if kind == "hydrangea" else None)
+            a = math.pi / 4
+            bench(m, *at(3.2 * math.cos(a), 3.2 * math.sin(a)), math.degrees(math.atan2(sx, -sy)), 0.03)
+    m.cylinder(0, 0, 0.03, 0.42, 1.3, GREY_STONE, 24, top=Finish("leaves", 0x7C9A4E))
+    for k in range(10):
+        a = 2 * math.pi * k / 10
+        kind = ("tulips", "daisies")[k % 2]
+        m.plant(kind, 0.85 * math.cos(a), 0.85 * math.sin(a), 0.4, 0.45, 0.4, 40 * k, m.bloom(kind))
+    m.plant("boxwood", 0, 0, 0.4, 0.9, 0.8, 0)
+    for x, y in ((-1.5, 7.2), (1.5, -7.2)):
+        lamp(m, x, y, 0.03, 4.2)
+    m.mark("person stand", 0.6, 3.0, 0.03, 200)
 
 
 @sized(16, 8)
@@ -873,128 +982,340 @@ def spot(m, x, y, z, way):
     m.face([f.at(-0.26, z + 0.05), f.at(0.26, z + 0.05), f.at(0.26, z + 0.37), f.at(-0.26, z + 0.37)], Finish("smooth", 0xFBF3D8))
 
 
-@sized(18, 44)
-def harbour_crane(m):
-    """A gantry crane that reaches over the ships. Its rails lie at 0 and 12 m."""
-    paint, white, rung = PAINT, SNOW, SNOW
-    half, sea, land, portal, boom = 6.6, 0.0, 12.0, 11.5, 24.0
-    for y in (sea, land):
+# The boom of a crane and its house are paler than its legs.
+PALE_STEEL = Finish("girder", 0xE9E8E1)
+LIT = Finish("smooth", 0xFBF3D8)
+
+
+def plate(m, shape, way, thick, finish):
+    """A flat piece of steel: a convex shape that is `thick` along `way`."""
+    way = Vector(way).normalized()
+    shape = [Vector(p) for p in shape]
+    middle = sum(shape, Vector((0, 0, 0))) / len(shape)
+    near, far = ([p + way * (s * thick / 2) for p in shape] for s in (-1, 1))
+    toward(m, near, finish, -way)
+    toward(m, far, finish, way)
+    for k in range(len(shape)):
+        j = (k + 1) % len(shape)
+        toward(m, [near[k], near[j], far[j], far[k]], finish, (shape[k] + shape[j]) / 2 - middle)
+
+
+def splice(m, x, y, z, w, d, finish):
+    """Where two lengths of a leg are bolted together."""
+    m.box(x, y, z - 0.11, w + 0.24, d + 0.24, 0.09, finish)
+    m.box(x, y, z - 0.02, w + 0.1, d + 0.1, 0.04, DARK)
+    m.box(x, y, z + 0.02, w + 0.24, d + 0.24, 0.09, finish)
+
+
+def louvre(m, f, u, v, w, h):
+    m.bar(f, u - w / 2, u + w / 2, v, v + h, 0, 0.03, DARK, ends=False)
+    count = round(h / 0.17)
+    for k in range(count):
+        z = v + h * (k + 0.2) / count
+        m.bar(f, u - w / 2, u + w / 2, z, z + 0.09, 0.03, 0.08, ZINC_STEEL, ends=False)
+    for s in (-1, 1):
+        m.bar(f, u + s * w / 2 - 0.05, u + s * w / 2 + 0.05, v - 0.05, v + h + 0.05, 0, 0.1, PALE_STEEL)
+
+
+def crane_foot(m, x, y, out):
+    """What a leg runs on: a beam on two bogies with four wheels, and their motors
+    on the side away from the lanes. `out` is that side."""
+    plate(m, [(x - 1.6, y, 1.2), (x + 1.6, y, 1.2), (x + 0.75, y, 1.8), (x - 0.75, y, 1.8)], (0, 1, 0), 0.72, PAINT)
+    for e in (-1, 1):
+        c = x + e * 1.05
+        plate(m, [(c - 0.88, y, 0.44), (c + 0.88, y, 0.44), (c + 0.88, y, 0.76), (c + 0.34, y, 1.16), (c - 0.34, y, 1.16), (c - 0.88, y, 0.76)], (0, 1, 0), 0.54, PAINT)
+        m.tube([(c, y - 0.4, 1.08), (c, y + 0.4, 1.08)], 0.15, STEEL, 10)
+        for w in (-0.45, 0.45):
+            m.tube([(c + w, y - 0.34, 0.36), (c + w, y + 0.34, 0.36)], 0.35, DARK, 14)
+            m.tube([(c + w, y - 0.38, 0.36), (c + w, y + 0.38, 0.36)], 0.13, STEEL, 8)
+        m.tube([(c, y + out * 0.27, 0.72), (c, y + out * 0.8, 0.72)], 0.17, MACHINE, 10)
+        m.tube([(c, y + out * 0.8, 0.72), (c, y + out * 0.86, 0.72)], 0.12, DARK, 10)
+        # A guard that pushes away what lies on the rail.
+        m.box(c + e * 0.95, y, 0.14, 0.1, 0.66, 0.5, SAFETY)
+    s = 1 if x > 0 else -1
+    m.tube([(x + s * 1.6, y, 0.95), (x + s * 2.0, y, 0.95)], 0.12, STEEL, 8)
+    m.tube([(x + s * 2.0, y, 0.95), (x + s * 2.15, y, 0.95)], 0.2, RUBBER, 10)
+
+
+def crane_legs(m, half, sea, land, portal, boom):
+    """Four legs, the portal that they carry, and the beams that the boom hangs from.
+    Boxes pass between them: no beam across is wider than 1.2 m, or higher than
+    12.95 m until the boom."""
+    head = boom + 1.5
+    for y, out in ((sea, -1), (land, 1)):
         for s in (-1, 1):
-            # Two bogies under each leg, with their wheels and buffers.
-            m.box(s * half, y, 1.15, 2.6, 0.7, 0.45, paint)
-            for e in (-1, 1):
-                x = s * half + e * 1.05
-                m.box(x, y, 0.5, 1.75, 0.62, 0.62, paint)
-                for w in (-0.42, 0.42):
-                    m.tube([(x + w, y - 0.36, 0.36), (x + w, y + 0.36, 0.36)], 0.31, DARK, 14)
-                    m.tube([(x + w, y - 0.39, 0.36), (x + w, y + 0.39, 0.36)], 0.12, STEEL, 8)
-            m.tube([(s * (half + 1.85), y, 0.85), (s * (half + 2.15), y, 0.85)], 0.17, RUBBER, 8)
-            beam(m, (s * half, y, 1.55), (s * half, y, portal), 1.05, 1.05, paint, ends=False)
-            beam(m, (s * half, y, portal + 1.4), (s * half, y, boom - 0.5), 0.9, 0.9, paint, ends=False)
-            # Warning stripes at the foot.
-            for k in range(4):
-                m.box(s * half, y, 1.7 + 0.36 * k, 1.09, 1.09, 0.18, BLACK if k % 2 else SAFETY)
-        beam(m, (-half + 0.5, y, 4.0), (half - 0.5, y, 4.0), 0.8, 1.0, paint, ends=False)
-        beam(m, (-half - 0.7, y, portal + 0.7), (half + 0.7, y, portal + 0.7), 1.15, 1.5, paint)
-        beam(m, (-half - 0.5, y, boom - 0.42), (half + 0.5, y, boom - 0.42), 0.85, 0.82, paint)
+            x = s * half
+            crane_foot(m, x, y, out)
+            beam(m, (x, y, 1.75), (x, y, portal), 1.12, 1.12, PAINT, ends=False)
+            beam(m, (x, y, portal + 1.4), (x, y, head), 0.96, 0.96, PAINT, ends=False)
+            splice(m, x, y, 7.9, 1.12, 1.12, PAINT)
+            splice(m, x, y, 18.0, 0.96, 0.96, PAINT)
+            for k in range(5):
+                m.box(x, y, 2.0 + 0.3 * k, 1.16, 1.16, 0.3, BLACK if k % 2 else SAFETY)
+            # Knees where beams meet a leg, and a brace up to the beam on top.
+            inner = lambda by, x=x, s=s: x - s * by
+            for low, high, long in ((4.9, 4.05, 0.85), (5.9, 6.75, 0.85), (portal, portal - 1.25, 1.4), (portal + 1.45, portal + 2.6, 1.0)):
+                plate(m, [(inner(0.5), y, low), (inner(0.5 + long), y, low), (inner(0.5), y, high)], (0, 1, 0), 0.34, PAINT)
+            m.tube([(inner(0.3), y, 18.7), (inner(2.7), y, head + 0.1)], 0.17, PAINT, 8)
+            # A warning lamp.
+            m.cylinder(x, y + out * 0.72, 3.62, 3.86, 0.11, ORANGE, 8)
+            m.box(x, y + out * 0.64, 3.54, 0.26, 0.3, 0.08, DARK)
+            spot(m, s * 4.6, y + out * 0.45, portal + 1.45, out)
+        # High enough for a lorry with a container.
+        beam(m, (-half + 0.5, y, 5.4), (half - 0.5, y, 5.4), 0.8, 1.0, PAINT, ends=False)
+        beam(m, (-half - 0.72, y, portal + 0.7), (half + 0.72, y, portal + 0.7), 1.12, 1.5, PAINT)
+        beam(m, (-half - 0.65, y, head + 0.47), (half + 0.65, y, head + 0.47), 0.96, 0.95, PAINT)
+        for x in (-4.3, -2.6, 2.6, 4.3):
+            m.box(x, y, portal - 0.06, 0.07, 1.19, 1.5, PAINT)
+            m.box(x, y, head + 0.0, 0.07, 1.04, 0.97, PAINT)
+        for x in (-3.4, -1.15, 1.15, 3.4):
+            m.box(x, y, 4.88, 0.07, 0.88, 1.04, PAINT)
         # The number of the crane.
-        f = Frame((0, y - 0.6, 0), 0)
+        f = Frame((0, y + out * 0.56, 0), 0 if out < 0 else 180)
         for k in range(3):
-            glyph(m, f, -1.5 + 1.5 * k, portal + 0.22, 0.95, SNOW, 0.02)
+            glyph(m, f, -1.35 + 1.35 * k, portal + 0.2, 0.98, SNOW, 0.01)
     for s in (-1, 1):
         x = s * half
-        beam(m, (x, sea + 0.55, portal + 0.7), (x, land - 0.55, portal + 0.7), 0.85, 1.25, paint, ends=False)
-        beam(m, (x, sea + 0.3, portal + 1.5), (x, land - 0.3, boom - 1.2), 0.5, 0.5, paint, ends=False)
-        # The girders of the boom, with a walkway outside each.
-        beam(m, (s * 1.75, -21.9, boom + 0.75), (s * 1.75, 21.9, boom + 0.75), 0.72, 1.5, paint)
-        m.box(s * 2.55, 0, boom + 0.62, 0.86, 43.4, 0.06, ZINC_STEEL)
-        m.railing([(s * 2.95, -21.6 * s), (s * 2.95, 21.6 * s)], boom + 0.68, "bars", rung, 1.05)
-        for k in range(12):
-            y = -20.5 + 3.7 * k
-            m.tube([(s * 2.1, y, boom + 0.1), (s * 2.9, y, boom + 0.6)], 0.05, paint, 4)
-        m.box(s * 1.33, 0, boom + 0.05, 0.12, 43.4, 0.14, STEEL)
+        beam(m, (x, sea + 0.5, portal + 0.7), (x, land - 0.5, portal + 0.7), 0.85, 1.25, PAINT, ends=False)
+        beam(m, (x, sea + 0.4, head - 1.9), (x, land - 0.4, head - 1.9), 0.55, 0.75, PAINT, ends=False)
+        # Two pipes that hold the frame square, with their plates.
+        middle = (sea + land) / 2
+        for y in (sea + 0.45, land - 0.45):
+            m.tube([(x, y, head - 2.5), (x, middle, portal + 1.5)], 0.23, PAINT, 10)
+            way = 1 if y < middle else -1
+            plate(m, [(x, y, head - 2.3), (x, y + way * 1.3, head - 2.3), (x, y + way * 0.75, head - 3.5), (x, y, head - 3.8)], (1, 0, 0), 0.1, PAINT)
+        plate(m, [(x, middle - 1.2, portal + 1.3), (x, middle + 1.2, portal + 1.3), (x, middle + 0.7, portal + 2.3), (x, middle - 0.7, portal + 2.3)], (1, 0, 0), 0.1, PAINT)
+        # A way along the portal.
+        m.box(x, middle, portal + 1.33, 1.1, land - sea - 1.4, 0.05, ZINC_STEEL)
+        for by in (-0.52, 0.52):
+            m.railing([(x + by, sea + 0.75), (x + by, land - 0.75)], portal + 1.38, "bars", SNOW, 1.0)
+
+
+def crane_boom(m, half, boom):
+    """Two girders with the rails of the trolley inside them. The part over the water
+    folds up at a hinge. It hangs under the beams of the legs, so the trolley runs
+    through."""
+    reach, hinge = 21.9, -1.6
+    for s in (-1, 1):
+        x = s * 1.75
+        for a, b in ((-reach, hinge - 0.08), (hinge + 0.08, reach)):
+            beam(m, (x, a, boom + 0.75), (x, b, boom + 0.75), 0.62, 1.42, PALE_STEEL)
+            for z in (boom, boom + 1.44):
+                m.box(x, (a + b) / 2, z, 0.8, b - a, 0.06, PALE_STEEL)
+        for k in range(19):
+            y = -20.7 + 2.3 * k
+            if abs(y - hinge) > 1.1:
+                m.box(x + s * 0.34, y, boom + 0.06, 0.07, 0.08, 1.38, PALE_STEEL)
+        # Bands in the colour of the legs at both ends.
+        for y in (0.45, 1.55):
+            for e in (-1, 1):
+                m.box(x, e * (reach - y), boom + 0.03, 0.68, 0.55, 1.44, PAINT)
+        m.box(s * 1.33, 0, boom + 0.05, 0.12, 2 * reach - 0.6, 0.14, STEEL)
+        # The hinge: a pin through two plates.
+        for by in (-0.37, 0.37):
+            plate(m, [(x + by, hinge + y, boom + z) for y, z in ((-1.05, 0.35), (-0.6, 0.0), (0.6, 0.0), (1.05, 0.35), (0.62, 1.6), (-0.62, 1.6))], (1, 0, 0), 0.07, PAINT)
+        m.tube([(x - 0.48, hinge, boom + 0.95), (x + 0.48, hinge, boom + 0.95)], 0.25, STEEL, 12)
+        # A way beside the girder, under the beams, with a yellow board at its edge.
+        m.box(s * 2.55, 0, boom + 0.06, 0.82, 2 * reach - 0.5, 0.05, ZINC_STEEL)
+        m.box(s * 2.97, 0, boom + 0.06, 0.03, 2 * reach - 0.5, 0.2, SAFETY)
+        m.railing([(s * 2.94, -s * (reach - 0.3)), (s * 2.94, s * (reach - 0.3))], boom + 0.11, "bars", SNOW, 1.05)
+        for y in (-18.0, -12.6, -7.2, 4.4, 9.2, 15.0):
+            # Lights that look down on the work.
+            m.box(s * 3.1, y, boom - 0.2, 0.46, 0.62, 0.24, DARK)
+            toward(m, [(s * 3.1 + a * 0.19, y + b * 0.27, boom - 0.205) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))], LIT, (0, 0, -1))
     for k in range(11):
         y = -21.0 + 4.2 * k
-        beam(m, (-1.4, y, boom + 1.1), (1.4, y, boom + 1.1), 0.34, 0.5, paint, ends=False)
+        beam(m, (-1.45, y, boom + 1.12), (1.45, y, boom + 1.12), 0.3, 0.42, PALE_STEEL, ends=False)
         if k < 10:
-            e = 1 if k % 2 else -1
-            m.tube([(-1.4 * e, y + 0.2, boom + 1.1), (1.4 * e, y + 4.0, boom + 1.1)], 0.08, paint, 5)
-    # The mast and its stays: flat bars with pins.
-    top = 36.0
+            for e in (-1, 1):
+                m.tube([(-1.42 * e, y + 0.15, boom + 1.12), (1.42 * e, y + 4.05, boom + 1.12)], 0.065, PALE_STEEL, 5)
+    for e in (-1, 1):
+        # What stops the trolley, and the wheels for the ropes at the tips.
+        beam(m, (-1.45, e * (reach - 0.2), boom + 0.75), (1.45, e * (reach - 0.2), boom + 0.75), 0.3, 1.3, PAINT, ends=False)
+        for x in (-0.55, 0.55):
+            m.tube([(x - 0.07, e * (reach - 0.75), boom + 1.15), (x + 0.07, e * (reach - 0.75), boom + 1.15)], 0.34, DARK, 14)
+    m.tube([(1.75, -reach + 0.4, boom + 1.5), (1.75, -reach + 0.4, boom + 2.2)], 0.035, STEEL, 5)
+    m.cylinder(1.75, -reach + 0.4, boom + 2.2, boom + 2.42, 0.1, RED, 8)
+    # The cable of the trolley hangs in loops from a rail of its own.
+    m.box(-3.24, 11.3, boom - 0.02, 0.09, 20.4, 0.1, STEEL)
+    for k in range(13):
+        y = 1.4 + 1.5 * k
+        m.tube([(-3.24, y + 1.5 * t, boom - 0.05 - 1.25 * (1 - (2 * t - 1) ** 2)) for t in (0, 0.14, 0.32, 0.5, 0.68, 0.86, 1)], 0.032, BLACK, 4)
+
+
+def crane_mast(m, sea, land, foot, boom):
+    """The frame over the legs, its ropes' wheels, and the stays that hold the boom."""
+    top, lean = 37.2, 1.5
+    leg = lambda s, z: Vector((s * (2.55 - 1.55 * (z - foot) / (top - foot)), sea + lean * (z - foot) / (top - foot), z))
+    back = lambda s, z: Vector((s * (2.55 - 1.55 * (z - foot) / (top - foot)), land + (sea + lean + 0.5 - land) * (z - foot) / (top - foot), z))
     for s in (-1, 1):
-        beam(m, (s * 2.4, sea, boom + 1.5), (s * 0.95, sea + 1.6, top), 0.62, 0.62, paint, ends=False)
-        beam(m, (s * 2.4, land, boom + 1.5), (s * 0.95, sea + 1.9, top), 0.46, 0.46, paint, ends=False)
-        beam(m, (s * 1.62, sea + 0.75, boom + 7.4), (s * 1.62, sea + 6.6, boom + 7.0), 0.2, 0.2, paint, ends=False)
-        for y in (-20.2, -11.0, 20.4):
-            beam(m, (s * 0.95, sea + 1.7, top - 0.2), (s * 1.75, y, boom + 1.6), 0.09, 0.26, white, ends=False)
-            m.box(s * 1.75, y, boom + 1.45, 0.5, 0.7, 0.45, paint)
-    beam(m, (-1.6, sea + 1.7, top + 0.05), (1.6, sea + 1.7, top + 0.05), 1.0, 0.8, paint)
-    beam(m, (-1.55, sea + 0.8, boom + 7.4), (1.55, sea + 0.8, boom + 7.4), 0.34, 0.4, paint, ends=False)
-    m.railing([(1.5, sea + 1.2), (-1.5, sea + 1.2)], top + 0.45, "bars", rung, 0.95)
-    m.tube([(0, sea + 1.7, top + 0.4), (0, sea + 1.7, top + 2.4)], 0.06, white, 6)
-    m.lathe(0, sea + 1.7, [(0, top + 2.35), (0.17, top + 2.45), (0.17, top + 2.7), (0, top + 2.8)], RED, 8)
-    # The machine house over the land side.
+        beam(m, leg(s, foot - 0.1), leg(s, top), 0.62, 0.7, PAINT, ends=False)
+        beam(m, back(s, foot - 0.1), back(s, top - 0.2), 0.48, 0.5, PAINT, ends=False)
+        beam(m, leg(s, 31.4), back(s, 31.4), 0.3, 0.36, PAINT, ends=False)
+        m.tube([leg(s, 31.4), back(s, foot + 0.6)], 0.11, PAINT, 6)
+        for y in (sea, land):
+            plate(m, [(s * 2.55 + a, y, foot + b) for a, b in ((-0.75, 0), (0.75, 0), (0.42, 0.9), (-0.42, 0.9))], (0, 1, 0), 0.84, PAINT)
+        # Flat bars in lengths that fold with the boom, and what they hold.
+        for y in (-20.1, -11.2):
+            a, b = Vector((s * 1.1, sea + lean - 0.2, top - 0.1)), Vector((s * 1.75, y, boom + 2.25))
+            for by in (-0.12, 0.12):
+                beam(m, a + Vector((by, 0, 0)), b + Vector((by, 0, 0)), 0.07, 0.27, SNOW, ends=False)
+            for t in (0.0, 1 / 3, 2 / 3, 1.0):
+                p = a.lerp(b, t)
+                m.tube([p - Vector((0.27, 0, 0)), p + Vector((0.27, 0, 0))], 0.25, PAINT, 8)
+            plate(m, [(s * 1.75, y + a, boom + b) for a, b in ((-0.75, 1.48), (0.75, 1.48), (0.24, 2.5), (-0.24, 2.5))], (1, 0, 0), 0.13, PAINT)
+    for p in (leg, back):
+        for z in (31.4, *((34.4,) if p is leg else ())):
+            beam(m, p(-1, z), p(1, z), 0.3, 0.36, PAINT, ends=False)
+    y = sea + lean + 0.1
+    beam(m, (-1.75, y, top + 0.1), (1.75, y, top + 0.1), 1.05, 0.75, PAINT)
+    # The platform on top, with the wheels that the ropes of the boom run over.
+    m.box(0, y, top + 0.475, 4.0, 2.3, 0.06, ZINC_STEEL)
+    ring = rect(0, y, 3.9, 2.2)
+    m.railing(ring + ring[:1], top + 0.535, "bars", SNOW, 1.0)
+    for x in (-0.9, -0.3, 0.3, 0.9):
+        m.tube([(x - 0.07, y, top + 1.05), (x + 0.07, y, top + 1.05)], 0.5, DARK, 16)
+        m.tube([(x - 0.1, y, top + 1.05), (x + 0.1, y, top + 1.05)], 0.16, STEEL, 8)
+    for x in (-1.2, -0.6, 0.0, 0.6, 1.2):
+        m.box(x, y, top + 0.53, 0.07, 0.5, 0.68, PAINT)
+    m.tube([(1.5, y + 0.7, top + 0.5), (1.5, y + 0.7, top + 3.0)], 0.05, SNOW, 6)
+    m.lathe(1.5, y + 0.7, [(0, top + 2.95), (0.17, top + 3.05), (0.17, top + 3.3), (0, top + 3.4)], RED, 8)
+
+
+def crane_house(m, y, foot):
+    """The machine house over the land side, on a platform of its own."""
     m.cladding = "panel"
-    house = rect(0, 16.6, 5.6, 6.6)
-    m.slab(house, boom + 1.52, boom + 4.5, white)
-    m.slab(offset(house, 0.15), boom + 4.5, boom + 4.66, STEEL, ZINC_STEEL, STEEL)
+    wall, eaves = SNOW, foot + 3.25
+    house, deck = rect(0, y, 5.4, 7.0), rect(0, y, 7.2, 8.5)
+    m.slab(deck, foot, foot + 0.12, PAINT, ZINC_STEEL, PAINT)
+    m.railing(offset(deck, -0.05) + offset(deck, -0.05)[:1], foot + 0.12, "bars", SNOW, 1.05)
+    for by in (-3.4, 0.0, 3.4):
+        beam(m, (-3.5, y + by, foot - 0.15), (3.5, y + by, foot - 0.15), 0.24, 0.3, PAINT)
+    m.slab(house, foot + 0.12, eaves, wall)
+    m.slab(offset(house, 0.05), foot + 0.12, foot + 0.4, DARK)
+    # A low roof with a ridge that lets the warm air out.
+    over = offset(house, 0.28)
+    m.slab(over, eaves, eaves + 0.16, PAINT, ZINC_STEEL, PAINT)
+    for s in (-1, 1):
+        toward(m, [(s * 2.98, y - 3.78, eaves + 0.16), (s * 2.98, y + 3.78, eaves + 0.16), (0, y + 3.78, eaves + 0.62), (0, y - 3.78, eaves + 0.62)], Finish("corrugated", 0xC4CACB), (s, 0, 3))
+        toward(m, [(-2.98, y + s * 3.78, eaves + 0.16), (2.98, y + s * 3.78, eaves + 0.16), (0, y + s * 3.78, eaves + 0.62)], wall, (0, s, 0))
+    m.box(0, y, eaves + 0.5, 0.9, 5.2, 0.5, DARK)
+    m.box(0, y, eaves + 1.0, 1.25, 5.5, 0.08, PAINT)
+    for by in (-2.3, 2.3):
+        m.cylinder(1.9, y + by, eaves + 0.2, eaves + 0.75, 0.3, ZINC_STEEL, 10)
+        m.cylinder(1.9, y + by, eaves + 0.75, eaves + 0.87, 0.42, ZINC_STEEL, 10)
     for f in edges(house):
-        for k, u in enumerate(spread(2, f.half, 0.3)):
-            if k == 0:
-                grille(m, f, u, boom + 2.3, 1.5, 1.2, STEEL)
-            else:
-                m.bar(f, u - 0.45, u + 0.45, boom + 1.6, boom + 3.6, 0, 0.05, NAVY)
-    m.railing(offset(house, -0.1) + offset(house, -0.1)[:1], boom + 4.66, "bars", rung, 1.0)
-    for x in (-1.6, 0.4):
-        m.cooler(x, 17.4, boom + 4.66, 1.3, 1.1, 0.8)
-    # The trolley has a box on its hook, over the yard, and the driver before it.
-    at = 5.6
-    m.box(0, at, boom - 0.32, 3.4, 4.6, 0.3, DARK)
-    for y in (at - 1.7, at + 1.7):
-        m.tube([(-1.5, y, boom + 0.02), (1.5, y, boom + 0.02)], 0.2, STEEL, 10)
-    m.box(1.9, at - 3.4, boom - 0.3, 2.2, 2.4, 0.16, DARK)
-    cab = rect(1.9, at - 3.4, 1.9, 2.1)
-    m.slab(cab, boom - 2.7, boom - 1.9, white, None, STEEL)
-    m.slab(cab, boom - 0.62, boom - 0.3, white)
-    for f in edges(cab):
-        m.glazing(f, -f.half, f.half, boom - 1.9, boom - 0.62, -0.02, 2, 1, DARK, 0.08, 0.05, rooms=1)
-    drop = 10.4
-    for x in (-1.5, 1.5):
-        for y in (at - 0.8, at + 0.8):
-            m.tube([(x * 0.75, y, boom - 0.3), (x, y * 0.4 + at * 0.6, drop + 0.55)], 0.03, DARK, 4)
-    m.box(0, at, drop + 0.3, 3.6, 1.3, 0.3, MACHINE)
-    for y in (at - 0.95, at + 0.95):
-        beam(m, (-3.0, y, drop + 0.16), (3.0, y, drop + 0.16), 0.24, 0.28, MACHINE)
-    for x in (-2.95, 2.95):
-        beam(m, (x, at - 1.2, drop + 0.16), (x, at + 1.2, drop + 0.16), 0.26, 0.3, MACHINE)
-        for y in (at - 1.15, at + 1.15):
-            m.box(x, y, drop - 0.1, 0.16, 0.16, 0.2, STEEL)
-    container(m, 0, at, drop - 2.6, CONTAINERS[1])
-    # Stairs up the leg on the land side, a flight at a time.
-    x = half + 1.25
-    levels = 9
+        m.bar(f, -f.half, f.half, eaves - 0.62, eaves - 0.2, 0, 0.03, PAINT)
+        if f.half > 3:
+            for u in (-2.5, 2.5):
+                louvre(m, f, u, foot + 0.75, 1.3, 1.5)
+            for k in range(3):
+                glyph(m, f, -1.05 + 1.05 * k, foot + 1.1, 0.82, NAVY, 0.0)
+        elif f.n.y > 0:
+            # A gate for spare parts, under a beam with a hoist.
+            m.bar(f, -1.25, 1.25, foot + 0.15, foot + 2.45, 0, 0.05, NAVY)
+            for k in range(6):
+                m.bar(f, -1.2, 1.2, foot + 0.45 + 0.35 * k, foot + 0.49 + 0.35 * k, 0.05, 0.075, STEEL, ends=False)
+        else:
+            m.bar(f, -2.0, -1.1, foot + 0.15, foot + 2.25, 0, 0.05, NAVY)
+            m.bar(f, -1.8, -1.3, foot + 1.35, foot + 2.0, 0.05, 0.07, Finish("smooth", 0x9DB9C4))
+            for u in (0.1, 1.4):
+                m.bar(f, u - 0.55, u + 0.55, foot + 1.2, foot + 2.2, 0, 0.05, DARK)
+                m.bar(f, u - 0.47, u + 0.47, foot + 1.28, foot + 2.12, 0.05, 0.06, Finish("smooth", 0x54707C))
+
+
+def crane_ways(m, half, land, boom):
+    """Stairs up the leg on the land side, a flight at a time, over to the boom, and a
+    ladder at the water. The stairs leave room for the lanes under the crane."""
+    x, rung, levels = half + 1.25, SNOW, 9
     rise = (boom - 1.6) / levels
     for k in range(levels):
         z = 1.5 + rise * k
-        a, b = (land - 2.6, land + 1.2)[:: 1 if k % 2 else -1]
+        a, b = (land - 0.7, land + 3.1)[:: 1 if k % 2 == 0 else -1]
         for q in (-0.34, 0.34):
             beam(m, (x + q, a, z), (x + q, b, z + rise), 0.05, 0.2, rung, ends=False)
             m.tube([(x + q, a, z + 1.0), (x + q, b, z + rise + 1.0)], 0.025, rung, 4)
-        for t in range(8):
-            r = (t + 0.5) / 8
+            m.tube([(x + q, a, z + 0.55), (x + q, b, z + rise + 0.55)], 0.018, rung, 4)
+            for t in (0.02, 0.5, 0.98):
+                m.tube([(x + q, a + (b - a) * t, z + rise * t), (x + q, a + (b - a) * t, z + rise * t + 1.0)], 0.02, rung, 4)
+        for t in range(10):
+            r = (t + 0.5) / 10
             m.box(x, a + (b - a) * r, z + rise * r, 0.62, 0.26, 0.04, ZINC_STEEL)
-        m.box(x, b + (0.45 if b > a else -0.45), z + rise - 0.03, 0.8, 0.9, 0.06, ZINC_STEEL)
-        m.tube([(half + 0.5, b, z + rise - 0.06), (x + 0.3, b, z + rise - 0.06)], 0.05, paint, 4)
-    # The reel for its cable, and lights over the quay.
-    m.tube([(-half + 1.4, land - 0.75, 2.9), (-half + 1.4, land - 0.45, 2.9)], 1.25, MACHINE, 20)
-    m.tube([(-half + 1.4, land - 0.8, 2.9), (-half + 1.4, land - 0.4, 2.9)], 0.95, BLACK, 20)
-    for x in (-4.2, 0.0, 4.2):
-        spot(m, x, sea - 0.75, portal + 1.45, -1)
-        spot(m, x, land + 0.75, portal + 1.45, 1)
-    m.far.append(("wall", 0, 0, 13.6, 0.9, 0, boom))
-    m.far.append(("wall", 0, 12, 13.6, 0.9, 0, boom))
-    m.far.append(("roof", 0, 0, 4.0, 43.8, boom, boom + 1.5))
-    m.far.append(("wall", 0, 1.6, 2.4, 1.4, boom + 1.5, top))
+        end = 0.45 if b > a else -0.45
+        m.box(x, b + end, z + rise - 0.03, 0.8, 0.9, 0.06, ZINC_STEEL)
+        m.railing([(x - 0.38, b + 2 * end), (x + 0.38, b + 2 * end)], z + rise, "bars", rung, 1.0)
+        m.tube([(half + 0.4, land, z + rise - 0.45), (x, b + end, z + rise - 0.06)], 0.05, PAINT, 4)
+    # From the last landing to the way along the boom.
+    y = land + 3.55
+    m.box((3.0 + x - 0.4) / 2, y, boom - 0.03, x - 3.4, 0.86, 0.06, ZINC_STEEL)
+    for by in (-0.4, 0.4):
+        m.railing([(3.05, y + by), (x - 0.4, y + by)], boom + 0.03, "bars", rung, 1.0)
+        m.box((3.0 + x - 0.4) / 2, y + by, boom - 0.16, x - 3.4, 0.06, 0.2, PAINT)
+    # The ladder, in its cage.
+    x = -half - 0.56
+    for q in (-0.24, 0.24):
+        m.tube([(x - 0.2, q, 3.7), (x - 0.2, q, 14.0)], 0.03, rung, 4)
+    for k in range(29):
+        z = 3.9 + 0.35 * k
+        m.tube([(x - 0.2, -0.24, z), (x - 0.2, 0.24, z)], 0.016, rung, 4)
+    for k in range(8):
+        z = 6.0 + 1.1 * k
+        m.tube([(x - 0.2 - 0.62 * math.sin(math.pi * t), -0.34 * math.cos(math.pi * t), z) for t in (0, 0.2, 0.4, 0.6, 0.8, 1)], 0.02, rung, 4)
+    for t in (0.25, 0.5, 0.75):
+        p = (x - 0.2 - 0.62 * math.sin(math.pi * t), -0.34 * math.cos(math.pi * t))
+        m.tube([(*p, 6.0), (*p, 13.7)], 0.016, rung, 4)
+
+
+def crane_power(m, half, land):
+    """The reel for its cable, and the cabinets on a leg."""
+    x, y, z = -half + 1.5, land - 0.62, 2.95
+    m.tube([(x, y - 0.13, z), (x, y + 0.13, z)], 1.1, BLACK, 24)
+    for by in (-0.17, 0.17):
+        points = [(x + r * math.cos(a), y + by, z + r * math.sin(a)) for a in (2 * math.pi * k / 24 for k in range(24)) for r in (1.08, 1.34)]
+        for way in (-1, 1):
+            for k in range(24):
+                q = [points[2 * k], points[2 * k + 1], points[(2 * k + 3) % 48], points[(2 * k + 2) % 48]]
+                toward(m, q, MACHINE, (0, way, 0))
+        for k in range(4):
+            c, s = math.cos(math.pi * k / 4), math.sin(math.pi * k / 4)
+            beam(m, (x - 1.2 * c, y + by * 1.1, z - 1.2 * s), (x + 1.2 * c, y + by * 1.1, z + 1.2 * s), 0.04, 0.09, MACHINE)
+    m.tube([(x, y - 0.34, z), (x, y + 0.6, z)], 0.24, STEEL, 12)
+    beam(m, (x, land, z), (-half + 0.4, land, z), 0.34, 0.4, PAINT)
+    m.tube([(x - 1.1, y, z - 0.1), (x - 1.1, y, 0.12), (x - 1.4, y, 0.05)], 0.04, BLACK, 5)
+    for k, (high, tone) in enumerate(((2.1, PALE_STEEL), (1.6, PALE_STEEL))):
+        q = -half - 0.36 + 0.74 * k
+        m.box(q, land + 0.86, 0.5, 0.7, 0.56, high, tone)
+        m.box(q, land + 0.86, 0.5 + high, 0.78, 0.64, 0.06, STEEL)
+        f = Frame((q, land + 1.14, 0), 180)
+        m.bar(f, -0.29, 0.29, 0.6, 0.42 + high, 0, 0.025, tone)
+        m.bar(f, 0.2, 0.24, 1.2, 1.5, 0.025, 0.06, DARK)
+        toward(m, [f.at(-0.17, 1.62, 0.03), f.at(0.05, 1.62, 0.03), f.at(-0.06, 1.82, 0.03)], SAFETY, (0, 1, 0))
+    m.box(-half, land + 0.84, 0.36, 1.6, 0.66, 0.14, DARK)
+
+
+@sized(18, 44)
+def harbour_crane(m):
+    """A gantry crane that reaches over the ships. Its rails lie at 0 and 12 m. What
+    moves on it are models of tools/vehicles: the trolley, the spreader and its
+    ropes. Their ways are in harbour/crane.rs of the client: keep free what lies
+    within 3.4 m of the middle, up to the girders, but for the beams between legs."""
+    half, sea, land, portal, boom = 6.6, 0.0, 12.0, 11.5, 24.0
+    head = boom + 1.5
+    crane_legs(m, half, sea, land, portal, boom)
+    crane_boom(m, half, boom)
+    crane_mast(m, sea, land, head + 0.95, boom)
+    crane_house(m, 17.05, head)
+    crane_ways(m, half, land, boom)
+    crane_power(m, half, land)
+    for y in (sea, land):
+        for s in (-1, 1):
+            m.far.append(("wall", s * half, y, 1.12, 1.12, 0, head))
+        m.far.append(("wall", 0, y, 14.6, 1.15, portal, portal + 1.45))
+        m.far.append(("wall", 0, y, 14.6, 1.2, head, head + 0.95))
+    for s in (-1, 1):
+        m.far.append(("roof", s * 1.95, 0, 1.3, 43.8, boom, head))
+    m.far.append(("roof", 0, 17.05, 5.6, 7.2, head, head + 3.6))
+    m.far.append(("wall", 0, 1.0, 3.2, 0.8, head, 38.0))
 
 
 def container(m, x, y, z, finish, along="x", long=6.06, doors=True):
@@ -1059,6 +1380,18 @@ def harbour_stack(m):
                     container(m, -3.2 + 6.4 * k + nudge, y + nudge, z, tone())
     m.far.append(("wall", -3.2, 0, 6.1, 7.7, 0, 7.8))
     m.far.append(("wall", 3.2, 0, 6.1, 7.7, 0, 6.9))
+
+
+@sized(8, 8)
+def harbour_pile(m):
+    """Two layers of short containers under the back of the crane. It keeps the
+    places on top of them for those that it moves."""
+    last = None
+    for row in range(3):
+        for level in range(2):
+            last = m.random.choice([c for c in CONTAINERS if c != last])
+            container(m, 0, -2.6 + 2.6 * row, 2.6 * level, last)
+    m.far.append(("wall", 0, 0, 6.1, 7.6, 0, 5.2))
 
 
 @sized(4, 4)
@@ -1130,36 +1463,6 @@ def harbour_stacker(m):
 
 
 @even
-@sized(17, 4)
-def harbour_truck(m):
-    """A yard tractor and its trailer with a long container, bound for +X."""
-    paint = Finish("girder", 0xF0EEE6)
-    turned_wheel = lambda x, y, r=0.5: (m.tube([(x, y - 0.16, r), (x, y + 0.16, r)], r, RUBBER, 14), m.tube([(x, y - 0.18, r), (x, y + 0.18, r)], r * 0.55, ZINC_STEEL, 10))
-    for s in (-1, 1):
-        for x in (-6.6, -5.4, -4.2, 3.3, 4.4):
-            turned_wheel(x, s * 1.0)
-        turned_wheel(7.0, s * 1.05)
-        beam(m, (-7.9, s * 0.5, 1.15), (4.6, s * 0.5, 1.15), 0.16, 0.34, DARK)
-        beam(m, (2.6, s * 0.42, 0.85), (7.9, s * 0.42, 0.85), 0.14, 0.26, STEEL)
-        m.box(1.0, s * 0.95, 0.12, 0.14, 0.14, 1.0, STEEL)
-    for x in (-7.7, -4.6, -1.5, 1.6, 4.4):
-        m.box(x, 0, 1.18, 0.18, 2.44, 0.16, DARK)
-    container(m, -1.65, 0, 1.36, CONTAINERS[4], long=12.19)
-    m.slab(rect(6.75, -0.35, 1.7, 1.5), 0.95, 1.95, paint)
-    m.slab(rect(6.75, -0.35, 1.8, 1.6), 2.85, 3.0, paint, paint, DARK)
-    for f in sides(6.75, -0.35, 1.7, 1.5):
-        m.glazing(f, -f.half, f.half, 1.95, 2.85, -0.02, 1, 1, DARK, 0.1, 0.04)
-    m.box(6.9, 0.75, 0.95, 1.8, 0.7, 0.75, paint)
-    m.box(8.05, 0, 0.5, 0.2, 2.4, 0.5, SAFETY)
-    for y in (-0.85, 0.85):
-        m.box(8.16, y, 0.62, 0.04, 0.3, 0.2, Finish("smooth", 0xFBF3D8))
-        m.box(-7.98, y, 0.95, 0.05, 0.3, 0.16, RED)
-    m.lathe(6.4, -0.35, [(0, 3.0), (0.11, 3.03), (0.11, 3.2), (0, 3.25)], ORANGE, 8)
-    m.tube([(5.75, 0.8, 1.0), (5.75, 0.8, 3.1)], 0.07, INOX, 8)
-    m.far.append(("wall", -1.65, 0, 12.2, 2.4, 0.4, 3.95))
-    m.far.append(("wall", 6.9, 0, 2.0, 2.2, 0.4, 3.0))
-
-
 @sized(30, 16)
 def harbour_shed(m):
     """A godown of red brick under two tiled roofs, with doors to the quay."""
@@ -1499,9 +1802,11 @@ DESIGNS = [
     harbour_pass,
     harbour_bays,
     harbour_return,
-    harbour_return_long,
-    harbour_end,
+    harbour_yard_gate,
+    harbour_yard_entry,
+    harbour_yard_lane,
     harbour_route,
+    harbour_garden,
     harbour_lawn,
     harbour_rail,
     harbour_fence,
@@ -1511,8 +1816,8 @@ DESIGNS = [
     harbour_jetty,
     harbour_crane,
     harbour_stack,
+    harbour_pile,
     harbour_shed,
     harbour_mast,
     harbour_stacker,
-    harbour_truck,
 ]

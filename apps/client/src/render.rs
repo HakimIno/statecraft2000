@@ -1192,7 +1192,13 @@ impl Renderer {
         self.batches = batches;
         self.total = boxes.len() as u32;
         let painted = palette.resolve(VisualKey::Vehicle) != FALLBACK;
-        self.traffic.upload(&scene.traffic, &scene.parked, painted);
+        self.traffic.upload(
+            &scene.traffic,
+            &scene.parked,
+            &scene.callers,
+            &scene.ships,
+            painted,
+        );
         self.ships.upload(&scene.ships, painted);
         let painted = palette.resolve(VisualKey::Walker) != FALLBACK;
         let staying = scene.instances.iter().filter_map(crate::crowd::staying);
@@ -1243,7 +1249,7 @@ impl Renderer {
         self.batches = Batches::default();
         self.solids = Solids::default();
         self.total = 0;
-        self.traffic.upload(&[], &[], true);
+        self.traffic.upload(&[], &[], &[], &[], true);
         self.crowd.upload(&[], std::iter::empty(), true);
         self.ships.upload(&Arc::default(), true);
         texture
@@ -1507,7 +1513,8 @@ impl Renderer {
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         self.shadows.write(queue, &cascades);
-        self.traffic.drive(device, queue, camera, self.clock);
+        self.traffic
+            .drive(device, queue, camera, [self.clock, self.weather]);
         self.crowd.walk(device, queue, camera, self.clock);
         self.timing.begin();
         self.shown.find(&self.solids, camera, &cascades, toward);

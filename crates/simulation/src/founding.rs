@@ -1,7 +1,9 @@
 //! Where a nation begins. Its governor founds the town once, on level ground by
-//! the sea: a harbour, and one road that leaves its gate for the land. Every
-//! later road joins that one. See
-//! [ADR 0053](../../../docs/adr/0053-a-town-begins-at-its-harbour.md).
+//! the sea: a harbour, and one road that leaves its gate for the land. Lorries
+//! have a gate and a road of their own, which joins the first. Every later road
+//! joins one of them. See
+//! [ADR 0053](../../../docs/adr/0053-a-town-begins-at-its-harbour.md) and
+//! [ADR 0058](../../../docs/adr/0058-lorries-have-a-gate-of-their-own.md).
 use crate::{LandUse, Simulation, Snapshot, land_use::boxes_along, relief::Coast};
 use game_core::{
     NationId, Tick,
@@ -24,16 +26,22 @@ pub const QUAY: i64 = 1_200;
 /// To the end of the road, inside the gate.
 const GATE: i64 = QUAY + 200;
 /// To both ends of the harbour, along the shore.
-pub const HALF_QUAY: i64 = 7_200;
+pub const HALF_QUAY: i64 = 10_400;
+/// To the gate for lorries, along the shore. Their yard lies on that side.
+pub const YARD_GATE: i64 = 6_400;
+/// Into the land, to where their road has turned and joins the first one.
+const YARD_ROAD: i64 = 8_000;
+/// And to where it begins to turn.
+const YARD_BEND: i64 = 1_600;
 /// Water before the quay where ships lie.
 pub const BERTH: i64 = 4_000;
 /// How far the harbour may reach from its gate to its quay. The least that ends
 /// in deep water is taken.
-const DEPTHS: [i64; 4] = [5_600, 6_400, 7_200, 8_000];
+const DEPTHS: [i64; 4] = [8_000, 8_800, 9_600, 10_400];
 
 /// From the middle of the first road to each edge of the ground it needs.
 const VERGE: i64 = 600;
-/// A road this close to the middle of the gate goes through it.
+/// A road this close to the middle of a gate goes through it.
 const PASS: i64 = 100;
 /// What a road needs to pass the harbour: more than its tar.
 const KERB: i64 = 60;
@@ -131,6 +139,23 @@ impl Harbour {
         let steps = deep.map_or(&[][..], |k| &own[k].0);
         steps.iter().filter_map(move |&s| moved(at, s))
     }
+
+    /// With its gate before `at`: the first place where a road of this kind would lie
+    /// on it or where its ships lie. Through the gates it may go.
+    pub fn stops(self, at: Cell, kind: RoadKind, line: &game_core::curve::Line) -> Option<Point> {
+        let need = kind.spec().tar + KERB;
+        let beyond = |v: i64, low: i64, high: i64| (low - v).max(v - high).max(0);
+        let on = |p: Point| {
+            let (u, v) = self.facing.measure(middle(at), p);
+            let a = beyond(u, -HALF_QUAY, HALF_QUAY);
+            let b = beyond(v, QUAY, self.edge() + BERTH);
+            let through = |gate: i64| (u - gate).abs() <= PASS;
+            let passes = (through(0) || through(YARD_GATE)) && v <= GATE + PASS;
+            !passes && a * a + b * b < need * need
+        };
+        let mut steps = line.steps(i64::from(CELL_METRES) * 25);
+        steps.find(|&(p, _)| on(p)).map(|(p, _)| p)
+    }
 }
 
 type Step = (i32, i32);
@@ -193,8 +218,9 @@ pub struct FoundingRules {
 
 impl FoundingRules {
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if !(1..=32).contains(&self.exit_cells) {
-            return Err("founding: exit_cells must be 1 to 32".into());
+        // The road for lorries joins the other one before that ends.
+        if !(6..=32).contains(&self.exit_cells) {
+            return Err("founding: exit_cells must be 6 to 32".into());
         }
         Ok(())
     }
@@ -224,8 +250,9 @@ pub struct Survey {
     pub harbour: Option<Harbour>,
     /// The cells of the harbour.
     pub quay: Vec<Cell>,
-    /// The road from its gate into the land.
-    pub road: Option<Course>,
+    /// The road from its gate into the land, and the one for lorries, which joins
+    /// it. None where there is no harbour.
+    pub roads: Vec<Course>,
     /// Land to build on within 640 m, in millionths of all the ground there.
     pub open_ppm: u32,
     /// Whether the town could be founded here now.
@@ -291,7 +318,7 @@ impl Snapshot {
     /// The harbour that a town here would have, of those with room for their road:
     /// the shortest way out to deep water, and where several are as short, the one
     /// most square to the shore.
-    fn harbour(&self, nation: NationId, at: Cell) -> Option<Harbour> {
+    pub fn harbour(&self, nation: NationId, at: Cell) -> Option<Harbour> {
         let map = &self.scenario.map;
         if !map.water_within(at, SHORE) {
             return None;
@@ -306,7 +333,7 @@ impl Snapshot {
                 all(berth, |c| c == Coast::Deep) && all(quay, |c| c != Coast::Inland)
             };
             let k = own.quays.iter().position(fits)?;
-            self.way_in(nation, at, own.facing)?;
+            self.ways_in(nation, at, own.facing)?;
             // How much more land one half of it covers than the other.
             let slant: i64 = (own.quays[k].0.iter())
                 .filter_map(|&s| moved(at, s))
@@ -323,19 +350,38 @@ impl Snapshot {
         best.map(|(_, _, harbour)| harbour)
     }
 
-    /// The road from the gate of a harbour straight into the land, if the ground
-    /// takes it and goes on behind it.
-    fn way_in(&self, nation: NationId, at: Cell, facing: Facing) -> Option<Course> {
+    /// The roads from both gates of a harbour into the land, if the ground takes
+    /// them and goes on behind the first.
+    fn ways_in(&self, nation: NationId, at: Cell, facing: Facing) -> Option<[Course; 2]> {
         const STEP: i64 = 400;
         let cell = i64::from(CELL_METRES) * 100;
         let long = i64::from(self.scenario.founding.as_ref()?.exit_cells) * cell;
         let place = |u, v| facing.place(middle(at), (u, v));
         let open = |u, v| cell_of(place(u, v)).is_some_and(|c| self.is_open(nation, c));
+        let wide = |u, v| [0, -VERGE, VERGE].into_iter().all(|by| open(u + by, v));
         let mut steps = (0..=(QUAY + long + cell) / STEP).map(|k| QUAY - k * STEP);
-        if !steps.all(|v| [0, -VERGE, VERGE].into_iter().all(|u| open(u, v))) {
+        if !steps.all(|v| wide(0, v)) {
             return None;
         }
-        Course::straight(place(0, GATE), place(0, -long))
+        let [gate, bend] = [GATE, -YARD_BEND].map(|v| place(YARD_GATE, v));
+        let legs = [
+            [gate.middle(bend), bend],
+            [place(YARD_GATE, -YARD_ROAD), place(0, -YARD_ROAD)],
+        ];
+        // Where it turns, both edges are looked for along the shore and across it.
+        let yard = Course::new(gate, &legs, [0, 0])?;
+        let mut all = yard.curves().flat_map(|c| {
+            let line = c.line();
+            line.steps(STEP).map(|(p, _)| p).collect::<Vec<_>>()
+        });
+        let fits = all.all(|p| {
+            let (u, v) = facing.measure(middle(at), p);
+            v > QUAY || (wide(u, v) && open(u, v - VERGE) && open(u, (v + VERGE).min(QUAY)))
+        });
+        // The first road is in two parts, so that the other joins it where they meet.
+        let [a, b, c] = [GATE, -YARD_ROAD, -long].map(|v| place(0, v));
+        let main = Course::new(a, &[[a.middle(b), b], [b.middle(c), c]], [0, 0])?;
+        fits.then_some([main, yard])
     }
 
     /// What founding the town here would do now.
@@ -353,7 +399,9 @@ impl Snapshot {
         Some(Survey {
             harbour,
             quay: harbour.map_or(Vec::new(), |h| h.cells(at).collect()),
-            road: harbour.and_then(|h| self.way_in(nation, at, h.facing)),
+            roads: harbour
+                .and_then(|h| self.ways_in(nation, at, h.facing))
+                .map_or(Vec::new(), Vec::from),
             open_ppm: (open * PPM / near.cells_len()) as u32,
             outcome: if self.nation(nation)?.founded.is_some() {
                 Err(Rejection::Unchanged)
@@ -468,7 +516,7 @@ impl Snapshot {
 }
 
 impl Snapshot {
-    /// Whether a road leads into the harbour of its nation.
+    /// Whether a road leads into the harbour of its nation, through either gate.
     pub(crate) fn is_way_in(&self, road: &Segment) -> bool {
         let founded = self.nation(road.owner).and_then(|n| n.founded);
         let ends = [road.curve.a, road.curve.c];
@@ -476,40 +524,30 @@ impl Snapshot {
     }
 
     /// The first place where a road of this kind would lie on a town's harbour or
-    /// where its ships lie. Through the gate it may go.
+    /// where its ships lie. Through the gates it may go.
     pub(crate) fn on_harbour(
         &self,
         kind: RoadKind,
         line: &game_core::curve::Line,
     ) -> Option<Point> {
-        let towns: Vec<Founding> = self.nations.iter().filter_map(|n| n.founded).collect();
-        let need = kind.spec().tar + KERB;
-        let beyond = |v: i64, low: i64, high: i64| (low - v).max(v - high).max(0);
-        let on = |p: Point| {
-            towns.iter().any(|town| {
-                let (u, v) = town.measure(p);
-                let a = beyond(u, -HALF_QUAY, HALF_QUAY);
-                let b = beyond(v, QUAY, town.harbour.edge() + BERTH);
-                let passes = u.abs() <= PASS && v <= GATE + PASS;
-                !passes && a * a + b * b < need * need
-            })
-        };
-        let mut steps = line.steps(i64::from(CELL_METRES) * 25);
-        steps.find(|&(p, _)| on(p)).map(|(p, _)| p)
+        let mut towns = self.nations.iter().filter_map(|n| n.founded);
+        towns.find_map(|t| t.harbour.stops(t.at, kind, line))
     }
 }
 
 impl LandUse {
-    /// Lay a town's harbour and its road on open land.
+    /// Lay a town's harbour and its roads on open land.
     pub fn found(&mut self, map: &crate::WorldMap, nation: NationId, survey: &Survey) {
         for &cell in &survey.quay {
             self.set(cell, CellUse::Square);
         }
         let mut net = self.net().clone();
-        let road = survey.road.as_ref();
-        let trace = road.map(|course| net.trace(course, RoadKind::Street));
-        let new = trace.map(|t| net.lay(&t, nation, RoadKind::Street));
-        let boxes = boxes_along(&net, new.into_iter().flatten());
+        let mut new = Vec::new();
+        for course in &survey.roads {
+            let trace = net.trace(course, RoadKind::Street);
+            new.extend(net.lay(&trace, nation, RoadKind::Street));
+        }
+        let boxes = boxes_along(&net, new);
         self.set_net(map, net, boxes, |_| false);
     }
 }

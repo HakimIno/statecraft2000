@@ -27,7 +27,7 @@ A `[zoning]` table enables the layer. At load:
   where a road already runs.
 
 With a `[founding]` table there is no opening town. Each governor [founds one](founding.md): a harbour,
-which is public land that no command here changes, and the first road.
+which is public land that no command here changes, and the first two roads.
 
 ## Squares and lots
 

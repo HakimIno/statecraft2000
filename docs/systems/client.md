@@ -241,6 +241,12 @@ at the water's level, which the ground hides where it is higher. What lies deep 
 water is not drawn as land. The [shader](../../apps/client/src/boxes.wgsl) tints land by
 nation, lays sand by the water, bare rock where it is steep and snow on the peaks. It
 draws open sea outside the map.
+
+The map knows the level of water only up to 7 cells away from it. `inland` in
+[Terrain](../../apps/client/src/terrain.rs) lets the ground gain on the water with each cell from there on instead, so
+that a flat beach ends in tongues of sand and tufts of grass and not along the lines of the grid. The land and the
+waterline stay as the rules have them.
+
 Colours have no authority. Only the snapshot decides whether the player can build, and
 the inspector says when a lot is water or too steep.
 
@@ -351,7 +357,7 @@ a late morning, as `Look::studio` gives it.
 
 ## Plants
 
-[36 plants](../../apps/client/src/plants.rs) are our own [models](../../assets/README.md#plants)
+[35 plants](../../apps/client/src/plants.rs) are our own [models](../../assets/README.md#plants)
 ([ADR 0045](../adr/0045-plants-of-our-own.md)). [Flora](../../apps/client/src/flora.rs) lists what
 grows in each country, how large, and in which colours of leaf and petal. The colours are those of
 summer, and the shader turns them in autumn as `Plant::autumn` says.
@@ -377,7 +383,7 @@ its stream crosses the cell and its place in the stream, so one cell hands each
 mover on to the next. Streets get busier with the number of structures in the
 chunk. Where a stream ends, movers shrink out of sight.
 
-There are 36 [vehicle models](../../assets/README.md#vehicles)
+There are 37 [vehicle models](../../assets/README.md#vehicles)
 ([ADR 0032](../adr/0032-traffic-of-own-vehicles.md)). The owner of the land decides
 what drives there: each country has its own mix, colours, taxis and buses, and Japan
 and Singapore keep to the left. [Traffic](../../apps/client/src/traffic.rs) picks a
@@ -391,6 +397,34 @@ picks a person, their size and their colours from a stream and a place in it, as
 does, and works out how their joints bend. A foot on the ground stays where it is. The
 [renderer](../../apps/client/src/render/crowd.rs) puts those in view on the sidewalk, and the
 shader bends the limbs. Beyond 0.22 m per pixel nobody is drawn.
+
+### Callers at a harbour
+
+Cars, taxis, buses and lorries [call](../../apps/client/src/calls.rs) at a harbour. For each gate a timetable of 150 s gives
+12 callers for the terminal and 6 for the yard their second of coming and of leaving, and what they come for. Who
+each of them is follows from the nation and a number. Some of those for the terminal never come.
+
+- On the street, `Port` puts them into the [streams](../../apps/client/src/roads/streams.rs) that begin or end at a gate, in
+  place of other traffic.
+- On the quay, [`Rounds`](../../apps/client/src/harbour/rounds.rs) has the way for each: to a bay and out of it again, round the
+  loop, or through the yard. [`Leg`](../../apps/client/src/harbour/line.rs) gives the speed along it, slower in bends, with stops
+  at barriers. The arms open for whoever comes.
+- Both sides use the same seconds and the same speed at the gate, so nobody jumps there.
+- The ways are drawn for traffic on the right. Japan and Singapore drive them the other way round.
+- Tests look at all of it every 0.1 s, for every depth and both sides of driving: nobody meets anybody, drives over a
+  kerb, or runs into what stands there or a parked car.
+
+[`Cargo`](../../apps/client/src/harbour/crane.rs) is what the first crane does
+([ADR 0059](../adr/0059-the-crane-really-moves-containers.md)). In every turn of 50 s it loads one lorry and unloads one.
+
+- `Cargo::new` lists the 72 turns until the clock starts again: at which ship or at the pile each is, and the colours of the
+  two containers. It is made again only when callers or ships change.
+- `at` gives the trolleys, spreaders, ropes and containers at a moment, `afloat` the containers on freighters under way, and
+  `stands` and `passes` those on lorries in the yard and on the street. All of them read the same list.
+- `Gait` moves the hook: up, along and down, each as soon as nothing is in the way.
+- `Frame` in [ships.rs](../../apps/client/src/ships.rs) lifts and tilts containers as the shader does the ship.
+- Tests follow all containers every 0.1 s through every ship and over the start of the clock: none appears, goes, jumps or
+  changes its colour, except at the gate and out at sea. The hook finds every lorry within 5 cm.
 
 ### Ships
 
@@ -517,18 +551,20 @@ stopped ([ADR 0051](../adr/0051-the-player-founds-the-town.md),
 
 [The harbour](../../apps/client/src/harbour.rs) is drawn from the snapshot, in a frame of its own: along the shore and
 out to sea from the cell before the gate. The quay consists of pieces of 16 by 8 m at one level, at least 2.2 m above
-the sea and above all ground that it covers. The road comes in through
-the gate and ends in a loop around an old anchor, before the terminal. Every way for cars leads on from there: from
-the loop one goes between barriers to a car park and one to the yard, along the containers and up to the cranes. On
-a quay of 72 m and more a second lane with bays leaves the street itself, and the two meet at the far end. On a
-shorter one cars turn round there. The pieces of these ways are 16 m deep with the lane in the middle, so they fit
-each other, and tests follow them from the gate to every bay at all four depths. A shed, the first crane and
+the sea and above all ground that it covers. The street comes in through the first gate and ends in a loop around a
+garden with an old anchor, before the terminal. A way leads from the loop between barriers past the bays of a car
+park, another one leaves the street itself, and the two meet at the far end. Lorries have the other gate
+([ADR 0058](../adr/0058-lorries-have-a-gate-of-their-own.md)): past a hut, up one side of the containers, along under
+the cranes and back on the other side. Tests follow the pieces of these ways from each gate to every bay and to
+the cranes at all four depths. A shed, the first crane and
 containers stand beside them, on rails that run along the quay. Slabs in two tones between darker bands cover the
-ground for people, with boards along the water. Lawns lie toward the land, and a railing and a fence at the edges.
-Trees at a harbour are of kinds that stay green (`Site::Shore`), since a game begins there in January. A breakwater
+ground for people, with boards along the water. Gardens and lawns lie toward the land and between the car parks, and a
+railing and a fence at the edges.
+Trees at a harbour and along the streets within 160 m of it are of kinds that stay green (`Site::Shore`), since a game
+begins there in January. A breakwater
 with a lighthouse shelters the jetty for small boats, and [ships](#ships) call at the quay. Each milestone adds more.
 From where trees grow sparse plain blocks stand for all of it. A click on any of it
-selects the harbour, and a line goes around the quay. Until the town is a village the goals card shows the first steps: homes
+selects the harbour, and a line goes around the quay, open at the gates. Until the town is a village the goals card shows the first steps: homes
 for every family, the first shop, 400 residents.
 
 `--found X Z` founds the town at the start of a live capture, before its `--order`s. `--site X Z` shows the search
@@ -729,7 +765,7 @@ stay free, and a filling goes when its lot is built on, zoned or selected.
 | Where | China | Elsewhere |
 | --- | --- | --- |
 | On a street | Garden with a pavilion, dancing square, market, ball court, playground, car park, building plot | Car park, playground, ball court, shared garden |
-| Behind low houses | Shared garden, vegetable beds, playground | The same |
+| Behind low houses | Shared garden, playground, mostly trees | The same |
 | Between towers | Shared garden, dancing square, playground, garden with a pavilion, ball court | Shared garden, playground, ball court |
 | Zoned, on a street | Building plot on one lot in five | The same |
 
@@ -770,7 +806,7 @@ the first time, which the views that stand still cannot.
 where they are, and the end of a fast pan to look for trails. It keeps the first `--sky` too.
 
 The profile renders offscreen with the interface and its longest page at 60 frames per second, so it
-covers 200 ticks in eight views. Three show nation 1 of `term_2000.toml`: its town twice, and its coast. It times the host step (played and baseline
+covers 200 ticks in nine views. One is a town that has just been founded, seen from the gate of its harbour. Three show nation 1 of `term_2000.toml`: its town twice, and its coast. It times the host step (played and baseline
 sessions), scene rebuild and render with the interface, waiting for the GPU each
 frame. It measures the small policy fixture, not the loaded
 [headless benchmark](../PHASE_6_5.md).
@@ -806,6 +842,18 @@ turn, ms at p50 with the interface:
 | Term town | 6.0, 6.0 | 7.7, 7.6 |
 
 It costs 1 to 4 ms in the opening city. `Light` was not measured with it.
+
+On 24 December 2026 the harbour got its [callers](#callers-at-a-harbour) and a crane that works. Three runs with them
+and three of the commit before, `1d47c65`, in turn, at 1920 × 1080 and `High` on the RTX 5060, while another program used
+the same card:
+
+| View | Draws before / after | Before, p50 of each run (ms) | After, p50 of each run (ms) |
+| --- | ---: | ---: | ---: |
+| Harbour | 269 / 319 | 5.9, 6.7, 5.5 | 6.6, 5.8, 6.5 |
+| Coast | 21 / 23 | 5.2, 4.8, 4.8 | 5.4, 5.9, 5.4 |
+
+Two hours earlier, with nothing else running, the callers alone had taken the harbour from 5.5 to 5.9.
+The crane got its present model after these runs.
 
 ### Hours and weather, measured
 

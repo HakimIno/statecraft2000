@@ -12,7 +12,8 @@ left. The owner had that taken out too: one road leaves the harbour, and the pla
 
 1. **The harbour is where people arrive.** `FoundTown` lays a harbour of 144 m along the shore and one street
    from its gate, 128 m into the land. There is no square and no hall. The plan of the town is the player's from
-   the first corner on.
+   the first corner on. *It is larger and has a second street for lorries since
+   [0058](0058-lorries-have-a-gate-of-their-own.md).*
 2. **It lies the way the shore lies.** A harbour may face any of sixteen directions, and its road leaves straight
    behind it. With four directions alone few shores took one. Its depth goes from 56 to 80 m, and the shortest
    that ends in deep water is taken. The nation chooses only the cell: the

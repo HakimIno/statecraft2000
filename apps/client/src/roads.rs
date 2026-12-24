@@ -9,6 +9,8 @@ mod streams;
 mod surface;
 
 use crate::{
+    calls::Gate,
+    harbour::Harbour,
     land::{self, Around},
     models::Country,
     scene::cell_at,
@@ -254,6 +256,13 @@ impl Plot {
     pub fn place(&self, [x, z]: V2) -> V2 {
         let (s, c) = self.turn.sin_cos();
         [self.at[0] + x * c + z * s, self.at[1] - x * s + z * c]
+    }
+
+    /// The same point as [`Self::place`] would be given for it.
+    pub fn within(&self, [x, z]: V2) -> V2 {
+        let (s, c) = self.turn.sin_cos();
+        let [x, z] = [x - self.at[0], z - self.at[1]];
+        [x * c - z * s, x * s + z * c]
     }
 
     /// Whether what stands on both lots would run into each other. Rows of
@@ -637,6 +646,7 @@ impl Roads {
                 ends: [piece.curve.a, piece.curve.c],
                 rise: piece.rise.map(f32::from),
                 left: false,
+                gates: [None; 2],
             })
             .collect();
         // The roads that they meet shape the junctions.
@@ -700,6 +710,23 @@ impl Roads {
     }
 }
 
+/// The lanes of the streets that lead into the gate of a harbour and out of
+/// it, in metres from the middle, as far as the callers there use them.
+pub fn lanes_at(around: &Around<Local>, gate: Gate) -> [Option<f32>; 2] {
+    let near = around.iter().flatten().flat_map(|l| &l.passages);
+    let hops = near.map(|(_, p)| p.hop);
+    let mut hops = hops.filter(|h| h.port.is_some_and(|p| p.gate == gate));
+    let mut out = [None; 2];
+    for hop in &mut hops {
+        match hop.port {
+            Some(p) if p.leaves && hop.starts => out[1] = Some(hop.row(0.0).at[0]),
+            Some(p) if !p.leaves && hop.ends => out[0] = Some(hop.row(1.0).at[0]),
+            _ => {}
+        }
+    }
+    out
+}
+
 fn row_first(cell: Cell) -> (u32, u32) {
     let (x, z) = cell.coordinates();
     (z, x)
@@ -709,11 +736,18 @@ fn row_first(cell: Cell) -> (u32, u32) {
 fn classify(snapshot: &Snapshot) -> Vec<Road> {
     let net = snapshot.land_use().net();
     let map = snapshot.map();
+    let harbours = Harbour::all(snapshot);
+    let gates: Vec<(Gate, V2)> = harbours.iter().flat_map(Harbour::ways_in).collect();
+    let gate = |at: V2| {
+        let mut near = gates.iter().filter(|g| distance(g.1, at) < 2.0);
+        near.next().map(|g| g.0)
+    };
     let mut roads: Vec<(Road, Option<bool>)> = net
         .iter()
         .map(|(id, own)| {
             let left = Country::of(own.owner).keeps_left();
-            let road = Road::new(id, own, Class::town(own.kind), left);
+            let mut road = Road::new(id, own, Class::town(own.kind), left);
+            road.gates = road.ends.map(|end| gate(metres(end)));
             // Nobody lives on a bridge, so it is as the roads that it joins.
             let ([x, z], _) = (net::point(road.curve, 0.5), ());
             let wet = cell_at(x, z).is_some_and(|c| map.is_water(c));

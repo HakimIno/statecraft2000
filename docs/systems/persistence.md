@@ -31,7 +31,8 @@ submits a gameplay command or emits a gameplay event.
   ([ADR 0050](../adr/0050-free-roads.md)), and ruleset 8 zones on squares of 8 m and lots of many sizes
   ([ADR 0052](../adr/0052-fine-zoning-squares.md)). Ruleset 9 has harbours
   ([ADR 0053](../adr/0053-a-town-begins-at-its-harbour.md)), and ruleset 10 one to four nations and maps of their own
-  ([ADR 0055](../adr/0055-maps-made-for-a-new-game.md)). Older saves are refused.
+  ([ADR 0055](../adr/0055-maps-made-for-a-new-game.md)). Ruleset 11 has larger harbours with a second road
+  ([ADR 0058](../adr/0058-lorries-have-a-gate-of-their-own.md)). Older saves are refused.
 - A made map is text of 1.4 to 1.6 MB: differences between neighbours, packed. One that is damaged or of the wrong size is
   refused.
 

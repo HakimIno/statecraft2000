@@ -6,6 +6,7 @@ mod app;
 mod atlas;
 mod bridgework;
 mod buildings;
+mod calls;
 mod camera;
 mod capture;
 mod city;

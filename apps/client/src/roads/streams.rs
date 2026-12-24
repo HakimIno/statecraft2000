@@ -5,6 +5,7 @@ use super::{
     bridges::Decks,
     net::{self, Arc3, Arm, Bit, Net, point},
 };
+use crate::calls::{Gate, Port};
 use game_core::road::RoadKind;
 
 /// Where vehicles run and people walk on one side of a road, in metres to the
@@ -92,6 +93,8 @@ pub struct Hop {
     pub rows: [Rows; 2],
     /// On a bridge, the heights of the three points of the line.
     pub deck: Option<[f32; 3]>,
+    /// The harbour where the stream begins or ends.
+    pub port: Option<Port>,
 }
 
 impl Hop {
@@ -113,6 +116,7 @@ impl Hop {
             fast: false,
             rows: [Rows::new(class); 2],
             deck: None,
+            port: None,
         }
     }
 
@@ -203,9 +207,20 @@ fn before(net: &Net, own: Arm) -> Option<Arm> {
     after(net, turned(own)).map(turned)
 }
 
+/// The harbour at whose gate an arm begins, if no other road does.
+fn gate(net: &Net, own: Arm) -> Option<Gate> {
+    let strand = &net.strands[own.strand as usize];
+    let node = &net.nodes[*strand.ends.get(usize::from(own.back))? as usize];
+    let (road, back) = net.road_of(own);
+    let alone = !strand.ring && node.arms.len() == 1;
+    road.gates[usize::from(back)].filter(|_| alone)
+}
+
 /// Follow one stream from the strand where it begins.
 fn stream(net: &Net, decks: &Decks, first: Arm, done: &mut [[bool; 2]], out: &mut Vec<Passage>) {
     let mut legs: Vec<Leg> = Vec::new();
+    let leaves = gate(net, first);
+    let mut comes = None;
     let mut own = first;
     let mut from = 0.0;
     loop {
@@ -226,6 +241,8 @@ fn stream(net: &Net, decks: &Decks, first: Arm, done: &mut [[bool; 2]], out: &mu
             &mut legs,
         );
         let Some((next, turn)) = next.zip(turn) else {
+            let back = !own.back;
+            comes = gate(net, Arm { back, ..own });
             break;
         };
         legs.push(across(net, own, next, turn));
@@ -273,6 +290,13 @@ fn stream(net: &Net, decks: &Decks, first: Arm, done: &mut [[bool; 2]], out: &mu
             Rows::new(a).mix(&Rows::new(b), t)
         });
         hop.fast = fast;
+        let port = |gate, leaves, far| Port { gate, leaves, far };
+        hop.port = match (leaves, comes) {
+            _ if fast => None,
+            (Some(gate), _) => Some(port(gate, true, hop.start)),
+            (_, Some(gate)) => Some(port(gate, false, start - hop.start)),
+            _ => None,
+        };
     }
     if let Some((first, _)) = hops.first_mut() {
         first.starts = true;

@@ -19,7 +19,8 @@ const CELL: f32 = CELL_METRES as f32;
 struct Terrain {
     relief: Arc<Relief>,
     /// At each corner of a cell the ground, and the level at which water stands or
-    /// would stand. The ground is the bottom where it is lower than the water.
+    /// would stand. The ground is the bottom where it is lower than the water. Away
+    /// from the water its level sinks into the ground, as [`inland`] tells.
     grid: Vec<[f32; 2]>,
     ways: OnceLock<Vec<[f32; 2]>>,
     ranges: OnceLock<Vec<Range>>,
@@ -27,23 +28,121 @@ struct Terrain {
 
 impl Terrain {
     fn of(relief: &Arc<Relief>) -> Arc<Self> {
-        let both = relief.heights().iter().zip(relief.water());
         Arc::new(Self {
             relief: relief.clone(),
-            grid: both
-                .map(|(&h, &w)| [h, w].map(|v| f32::from(v) * 0.1))
-                .collect(),
+            grid: inland(&known(relief)),
             ways: OnceLock::new(),
             ranges: OnceLock::new(),
         })
     }
 
     fn ways(&self) -> &[[f32; 2]] {
-        self.ways.get_or_init(|| ways(&self.grid))
+        self.ways.get_or_init(|| ways(&known(&self.relief)))
     }
 
     fn ranges(&self) -> &[Range] {
         self.ranges.get_or_init(|| ranges(&self.grid))
+    }
+}
+
+/// The ground and the water at each corner of a cell, as the map has them.
+fn known(relief: &Relief) -> Vec<[f32; 2]> {
+    let both = relief.heights().iter().zip(relief.water());
+    both.map(|(&h, &w)| [h, w].map(|v| f32::from(v) * 0.1))
+        .collect()
+}
+
+/// The map knows the level of the water only close to it. A few cells away it ends
+/// all at once, and so would the sand of a flat beach, along the lines of the grid.
+/// Here the ground gains on the water with each step away from it instead, first
+/// slowly and then faster, until no water is near. Nothing changes at the waterline.
+fn inland(known: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    /// Metres above the water at which the map says that there is none.
+    const DRY: f32 = 12.0;
+    /// Cells from the waterline in which the map alone counts.
+    const BEACH: f32 = 1.5;
+    let gain = |far: f32| {
+        let past = (far - BEACH).max(0.0);
+        0.3 * past + 0.06 * past * past
+    };
+    // Cells to the waterline, and the level of the water there. Beside the water it
+    // is where the ground between two points comes out of it.
+    let mut near = vec![(f32::INFINITY, 0.0_f32); known.len()];
+    let beside = |i: usize| {
+        let (x, z) = (i % SIDE, i / SIDE);
+        let sides = [
+            (x > 0).then(|| i - 1),
+            (x + 1 < SIDE).then(|| i + 1),
+            (z > 0).then(|| i - SIDE),
+            (z + 1 < SIDE).then(|| i + SIDE),
+        ];
+        sides.into_iter().flatten()
+    };
+    for (i, &[ground, water]) in known.iter().enumerate() {
+        if water > ground {
+            near[i] = (0.0, water);
+            continue;
+        }
+        for [bottom, level] in beside(i).map(|k| known[k]) {
+            if level > bottom {
+                let (up, down) = ((ground - level).max(0.0), level - bottom);
+                let far = up / (up + down);
+                if far < near[i].0 {
+                    near[i] = (far, level);
+                }
+            }
+        }
+    }
+    // Twice over the map, from one corner and from the other.
+    let slant = std::f32::consts::SQRT_2;
+    let last = SIDE - 1;
+    for z in 0..SIDE {
+        for x in 0..SIDE {
+            let i = z * SIDE + x;
+            let from = [
+                (x > 0).then(|| (i - 1, 1.0)),
+                (z > 0).then(|| (i - SIDE, 1.0)),
+                (x > 0 && z > 0).then(|| (i - SIDE - 1, slant)),
+                (x < last && z > 0).then(|| (i - SIDE + 1, slant)),
+            ];
+            nearer(&mut near, i, from);
+        }
+    }
+    for z in (0..SIDE).rev() {
+        for x in (0..SIDE).rev() {
+            let i = z * SIDE + x;
+            let from = [
+                (x < last).then(|| (i + 1, 1.0)),
+                (z < last).then(|| (i + SIDE, 1.0)),
+                (x < last && z < last).then(|| (i + SIDE + 1, slant)),
+                (x > 0 && z < last).then(|| (i + SIDE - 1, slant)),
+            ];
+            nearer(&mut near, i, from);
+        }
+    }
+    let level = |(&[ground, water], &(far, level)): (&[f32; 2], &(f32, f32))| {
+        if water > ground {
+            return [ground, water];
+        }
+        let own = ground - water;
+        // Beyond its bank a river may lie higher than the ground.
+        let above = if own < DRY - 0.05 {
+            own
+        } else {
+            (ground - level).max(1.0)
+        };
+        [ground, ground - (above + gain(far)).min(DRY.max(own))]
+    };
+    known.iter().zip(&near).map(level).collect()
+}
+
+/// Take over from the points around `i` where that is a shorter way to the water.
+fn nearer(near: &mut [(f32, f32)], i: usize, from: [Option<(usize, f32)>; 4]) {
+    for (k, step) in from.into_iter().flatten() {
+        let (far, level) = near[k];
+        if far + step < near[i].0 {
+            near[i] = (far + step, level);
+        }
     }
 }
 
@@ -434,6 +533,33 @@ mod tests {
         assert_eq!(height(-50.0, 8000.0), 0.0);
         assert!(freeboard(13_000.0, 15_000.0) < -20.0);
         assert!(wet(624) && !MAP.ranges().iter().all(|r| r.wet));
+    }
+
+    #[test]
+    fn a_beach_rises_evenly_until_no_water_is_near() {
+        let raw = known(&MAP.relief);
+        let above = |[ground, water]: [f32; 2]| ground - water;
+        let (mut jumps, mut edges) = (0, 0);
+        for (i, own) in MAP.grid.iter().enumerate() {
+            // The land and the waterline are where the map has them.
+            assert_eq!(own[0], raw[i][0], "{i}");
+            assert_eq!(above(*own) < 0.0, above(raw[i]) < 0.0, "{i}");
+            for k in [(i % SIDE != 0).then(|| i - 1), i.checked_sub(SIDE)] {
+                let Some(k) = k else { continue };
+                let flat = (own[0] - MAP.grid[k][0]).abs() < 1.0;
+                if !flat || above(raw[i]) <= 0.0 || above(raw[k]) <= 0.0 {
+                    continue;
+                }
+                let step = |grid: &[[f32; 2]]| (above(grid[i]) - above(grid[k])).abs();
+                edges += usize::from(step(&raw) > 5.0);
+                // Higher up nothing shows how far the water is.
+                let low = above(*own).min(above(MAP.grid[k])) < 4.0;
+                jumps += usize::from(low && step(&MAP.grid) > 3.0);
+            }
+        }
+        assert!(edges > 1000, "the map has {edges} edges to even out");
+        // A few are left where two waters of different heights are close together.
+        assert!(jumps < 20, "{jumps} of {edges}");
     }
 
     #[test]

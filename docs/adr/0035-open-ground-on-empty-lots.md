@@ -8,7 +8,7 @@ project owner found the game empty and approved filling them, China first.
 
 1. **The client fills empty town lots**
    ([grounds.rs](../../apps/client/src/grounds.rs)) with gardens, squares, markets,
-   playgrounds, ball courts, car parks and vegetable beds. A lot counts as town
+   playgrounds, ball courts and car parks. A lot counts as town
    if a building stands next to it in the same chunk.
 2. **It is presentation only.** A filled lot stays free. It cannot be picked as a building,
    costs nothing, gives nothing and is in no save or view. The filling
@@ -16,7 +16,7 @@ project owner found the game empty and approved filling them, China first.
 3. **Zoned lots stay bare**, so that a player sees where they zoned. One in five
    of those on a street shows a hoarding: this lot waits for a builder.
 4. **Surroundings decide the kind.** Streets get squares, markets and car parks, the land
-   behind houses gets shared gardens and vegetables, and the land between towers
+   behind houses gets shared gardens and trees, and the land between towers
    gets squares and courts. Kinds follow each other in a fixed order, so
    lots side by side differ. Some always stay green.
 5. **They are designs of the same kind as buildings**
@@ -31,6 +31,8 @@ project owner found the game empty and approved filling them, China first.
 
 ## Rejected
 
+- **Vegetable beds behind houses.** They were built, and the project owner had them
+  taken out on 24 December 2026. Trees stand there now.
 - **Parks as a thing to build**, with a cost and an effect. That is a rule of the game
   and needs its own decision. These models could serve it.
 - **Trees, cars and people inside the models.** They would not match those of the

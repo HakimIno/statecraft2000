@@ -70,9 +70,10 @@ The example prints a yearly report of a term with four AI nations. In live
 play nations 2–4 are AI governed, in the played session and in its baseline.
 `--spectate` adds nation 1 and `--no-ai` removes them all.
 
-With `new_city.toml` all four nations found a town at a harbour, grow from 120 residents to between 8,900 and
-9,600, and end between 64 and 68 points, with no order refused. In eight runs the slowest monthly decision for all
-four took 98 to 253 ms. On squares of 8 m but without harbours, two runs took 147 and 239 ms and ended between
+With `new_city.toml` all four nations found a town at a harbour, grow from 120 residents to between 9,300 and
+10,300, and end between 61 and 65 points, with no order refused. In one run the slowest monthly decision for all
+four took 53 ms. Before the [larger harbours](../adr/0058-lorries-have-a-gate-of-their-own.md) they ended between 8,900
+and 9,600, and eight runs took 98 to 253 ms. On squares of 8 m but without harbours, two runs took 147 and 239 ms and ended between
 8,700 and 9,500 residents.
 
 With `term_2000.toml` all four nations finish the term with no crisis. They

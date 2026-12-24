@@ -3,17 +3,21 @@
 use super::lamps::Lamp;
 use crate::{
     camera::Camera,
+    harbour::{self, Cargo, Rounds},
+    ships::{Line, Sailing},
     traffic::{Driven, Slot},
     vehicles::{FLEET, Fleet, Part, Vehicle, VehicleVertex},
 };
 use bytemuck::{Pod, Zeroable};
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 use wgpu::util::DeviceExt;
 
 /// Metres per pixel beyond which the plain model is enough.
 const FAR_SCALE: f32 = 0.075;
 /// Metres around a vehicle that its shadow may reach into view from.
 const MARGIN: f32 = 14.0;
+/// Metres per pixel beyond which nobody sees a single container.
+const LOST_SCALE: f32 = 2.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -35,6 +39,9 @@ pub(super) struct Traffic {
     capacity: usize,
     slots: Vec<Slot>,
     parked: Vec<Driven>,
+    callers: Vec<Arc<Rounds>>,
+    /// What the cranes move, for each harbour in view.
+    cargo: Vec<Cargo>,
     painted: bool,
     /// What the last frame drew: a mesh and its instances.
     draws: Draws,
@@ -72,6 +79,8 @@ impl Traffic {
             capacity,
             slots: Vec::new(),
             parked: Vec::new(),
+            callers: Vec::new(),
+            cargo: Vec::new(),
             painted: true,
             draws: Vec::new(),
             lamps: Vec::new(),
@@ -87,28 +96,38 @@ impl Traffic {
         })
     }
 
-    pub(super) fn upload(&mut self, slots: &[Slot], parked: &[Driven], painted: bool) {
+    pub(super) fn upload(
+        &mut self,
+        slots: &[Slot],
+        parked: &[Driven],
+        callers: &[Arc<Rounds>],
+        ships: &[Line],
+        painted: bool,
+    ) {
         self.slots.clear();
         self.slots.extend_from_slice(slots);
         self.parked.clear();
         self.parked.extend_from_slice(parked);
+        self.callers.clear();
+        self.callers.extend_from_slice(callers);
+        let cranes = callers.iter().filter_map(|rounds| rounds.crane());
+        self.cargo = cranes.map(|crane| Cargo::new(crane, ships)).collect();
         self.painted = painted;
     }
 
-    /// Place everyone for one frame.
+    /// Place everyone for one frame. The second clock is that of the water.
     pub(super) fn drive(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         camera: &Camera,
-        clock: f32,
+        clocks: [f32; 2],
     ) {
         let (placed, draws, lamps) = place(
             &FLEET,
-            &self.slots,
-            &self.parked,
+            (&self.slots, &self.parked, &self.callers, &self.cargo),
             camera,
-            clock,
+            clocks,
             self.painted,
         );
         (self.draws, self.lamps) = (draws, lamps);
@@ -157,18 +176,54 @@ impl Traffic {
 /// What to draw of each mesh.
 type Draws = Vec<(Part, Range<u32>)>;
 
+/// Who drives in a stream, who is parked, who calls at a harbour, and what the cranes
+/// there move.
+type Everyone<'a> = (&'a [Slot], &'a [Driven], &'a [Arc<Rounds>], &'a [Cargo]);
+
 /// Everyone in view, grouped by mesh, and the lamps of those that drive.
 fn place(
     fleet: &Fleet,
-    slots: &[Slot],
-    parked: &[Driven],
+    (slots, parked, callers, cargo): Everyone,
     camera: &Camera,
-    clock: f32,
+    [clock, waves]: [f32; 2],
     painted: bool,
 ) -> (Vec<GpuVehicle>, Draws, Vec<Lamp>) {
     let frustum = camera.frustum();
     let mut lamps = Vec::new();
-    let mut seen: Vec<(Vehicle, bool, GpuVehicle)> = slots
+    let nose = |v| fleet.design(v).reach[2];
+    let mut called = Vec::new();
+    let loads = |nation| cargo.iter().find(|c| c.crane.nation == nation);
+    for rounds in callers {
+        let (min, max) = rounds.bounds();
+        if !frustum.intersects(min, max) {
+            continue;
+        }
+        for (driven, lit) in rounds.at(clock, loads(rounds.gate().nation), nose) {
+            if lit {
+                let half = nose(driven.vehicle) * driven.size;
+                lamps.extend(Lamp::vehicle(driven.position, driven.forward, half));
+            }
+            called.push(driven);
+        }
+    }
+    // What a crane lifts throws its shadow far, so all of it is there or nothing.
+    let mut lifted = Vec::new();
+    for own in cargo {
+        let (min, max) = own.crane.bounds();
+        if frustum.intersects(min, max) {
+            lifted.extend(own.at(clock, waves));
+        }
+        let seen = |ship: &Sailing| {
+            let [x, z] = ship.at;
+            let away = crate::camera::sub([x, 0.0, z], camera.eye());
+            let far = crate::camera::dot(away, away).sqrt() * camera.pixel_angle();
+            let (min, max) = ([x - 30.0, 0.0, z - 30.0], [x + 30.0, 20.0, z + 30.0]);
+            far < LOST_SCALE && frustum.intersects(min, max)
+        };
+        own.afloat(clock, waves, seen, &mut lifted);
+    }
+    let mut hauled = Vec::new();
+    let driving: Vec<Driven> = slots
         .iter()
         .filter_map(|slot| {
             // The cell and everything that a vehicle in it can reach.
@@ -182,12 +237,24 @@ fn place(
             if !frustum.intersects(min, max) {
                 return None;
             }
-            let driven = slot.at(clock, |v| fleet.design(v).reach[2])?;
+            let driven = slot.at(clock, nose)?;
             let half = fleet.design(driven.vehicle).reach[2] * driven.size;
             lamps.extend(Lamp::vehicle(driven.position, driven.forward, half));
+            if let Some((nation, number, leaves)) = slot.hauls(clock) {
+                let load = match loads(nation) {
+                    Some(own) => own.passes(number, leaves),
+                    None => harbour::unknown(nation, number, leaves),
+                };
+                hauled.extend(load.map(|colour| harbour::on(&driven, colour)));
+            }
             Some(driven)
         })
-        .chain(parked.iter().copied().filter(|d| {
+        .collect();
+    let mut seen: Vec<(Vehicle, bool, GpuVehicle)> = driving
+        .into_iter()
+        .chain(hauled)
+        .chain(lifted)
+        .chain(parked.iter().copied().chain(called).filter(|d| {
             let [x, y, z] = d.position;
             let (min, max) = (
                 [x - MARGIN, y - 1.0, z - MARGIN],
@@ -245,7 +312,7 @@ mod tests {
         let look = |half_height: f32| {
             let focus = terrain::point(1480.0, 1400.0);
             let camera = Camera::new(focus, half_height, 1600, 900);
-            place(&FLEET, &slots, &[], &camera, 5.0, true)
+            place(&FLEET, (&slots, &[], &[], &[]), &camera, [5.0; 2], true)
         };
         let near_parts = |draws: &[(Part, Range<u32>)]| {
             let near = |p: &Part| Vehicle::ALL.iter().any(|&v| FLEET.design(v).near == *p);
@@ -265,7 +332,7 @@ mod tests {
         assert!(near_parts(&draws) > 0);
         assert_eq!(lamps.len(), 2 * close.len(), "before and behind each");
         let camera = Camera::new(terrain::point(1480.0, 1400.0), 300.0, 1600, 900);
-        let (bare, _, _) = place(&FLEET, &slots, &[], &camera, 5.0, false);
+        let (bare, _, _) = place(&FLEET, (&slots, &[], &[], &[]), &camera, [5.0; 2], false);
         assert_eq!(bare.len(), wide.len(), "missing colours hide nothing");
         assert!(bare.iter().all(|v| v.paint < 0.0 && v.band < 0.0));
     }

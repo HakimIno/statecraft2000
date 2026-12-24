@@ -40,7 +40,7 @@ Use [shared contracts](../../crates/game-core/src/commands.rs) and the
 | --- | --- | --- |
 | Change housing permit fee | Governor with policy permission for the target nation. Fee within bounds, no pending change, cooldown met, treasury covers administration. | Transfer administration cost to the service account and schedule the new rate after a positive delay. Only subsequent approvals use the new rate once active. |
 | Propose housing | Authorized developer controls the account and has development rights. Check nation, buildable vacant parcel, demand, margin, fee, materials, workers and capital. With zoning, the parcel must be the first reachable candidate of its zone, and its land worth enough for a building of that density. | Reserve parcel and workers, transfer funds and inputs, create a timed project with locked terms. |
-| Found town | Governor of the target nation and `[founding]` rules. No town yet. A low shore of its own for the [harbour](../systems/founding.md) with deep sea before it, and owned, buildable cells for the road that leaves it. | The harbour becomes public land and its road opens at once, free of charge. |
+| Found town | Governor of the target nation and `[founding]` rules. No town yet. A low shore of its own for the [harbour](../systems/founding.md) with deep sea before it, and owned, buildable cells for the two roads that leave it. | The harbour becomes public land and its road opens at once, free of charge. |
 | Build road | Governor of the target nation and `[zoning]` rules. A path of at most 256 cells that share sides, and a width. New cells owned, vacant and buildable, or a bridge from shore to shore. At least one cell new or wider, touches a road of the nation, keeps its distance from other roads, treasury covers the cost. | New cells become road. The cost moves from the treasury to administration spending. With `[public_works]` there is no administration cost. The road crew takes the order instead, and new cells are reserved as road works until it finishes. |
 | Remove road | Governor of the target nation and `[zoning]` rules. A path with at least one road of the nation. No building, site or other road loses its way to the town, no bridge its landing or a part, no crew is at work there, treasury covers the fixed cost. | The roads along the path are gone at once. |
 | Set zone | Governor of the target nation and `[zoning]` rules. Cells or tiles of 4 m within a square of 32 by 32, all owned and buildable, at least one tile that is neither road nor built changes, the zone's [milestone](../systems/goals.md) is reached, treasury covers the fixed cost. | The tiles become homes of one density, mixed, shops, offices, industry, park or unzoned, and the free [squares](../systems/land-use.md#squares-and-lots) there are cut into lots again. Buildings and live projects stay. |
@@ -60,7 +60,7 @@ and [firms](../systems/business.md) the workplace proposals. With
 stock is checked and taken in the same commit. After a nation's term ends,
 its governor's commands are refused as `TermEnded`. A hospital, grant or zone before
 its milestone is refused as `Locked`. A town without the sea near it is refused as `NoCoast`, and
-one without room for its harbour and road as `Cramped`.
+one without room for its harbour and roads as `Cramped`.
 
 Only the internal developer may enqueue `ProposeHousing`. Even a host request
 that supplies its actor ID is rejected. The developer uses the evaluation

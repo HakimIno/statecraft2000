@@ -133,7 +133,7 @@ impl Review {
                 Shown::Town {
                     at,
                     harbour: harbour.map(|h| Harbour::new(nation, at, h)),
-                    road: survey.and_then(|s| s.road),
+                    roads: survey.map_or(Vec::new(), |s| s.roads.clone()),
                     fits: survey.is_some_and(|s| s.outcome.is_ok()),
                 }
             }

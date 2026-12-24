@@ -496,7 +496,10 @@ def material(kind):
     mix = nodes.new("ShaderNodeMix")
     mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
     mix.inputs["Factor"].default_value = 1
-    mix.inputs["B"].default_value = (*linear(SAMPLE.get(kind, 0xFFFFFF)), 1)
+    sample = (*linear(SAMPLE.get(kind, 0xFFFFFF)), 1)
+    mix.inputs["B"].default_value = sample
+    # The exporter writes this one down, so viewers of the file show it too.
+    shader.inputs["Base Color"].default_value = sample
     links.new(own.outputs["Color"], mix.inputs["A"])
     links.new(mix.outputs["Result"], shader.inputs["Base Color"])
     rough = {"paint": 0.28, "band": 0.28, "glass": 0.06, "chrome": 0.25, "lamp": 0.15}

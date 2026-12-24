@@ -139,8 +139,11 @@ fn swash(p: vec2<f32>, above: f32, way: vec2<f32>, scale: f32) -> vec2<f32> {
     let phase = breaking(p, 0.);
     let into = fract(phase);
     let reach = smoothstep(0., 0.20, into)*(1. - smoothstep(0.26, 0.95, into));
-    let uneven = 0.6*noise(p*0.085 + 5.*floor(phase)) + 0.4*noise(p*0.31);
-    let top = swell(p, 0.) + 0.03 + 0.10*uneven + reach*0.42*uneven;
+    let own = noise(p*0.31);
+    // Each breaker reaches elsewhere. Between two of them, where one line of surf
+    // gives way to the next, only what they have in common may be left.
+    let uneven = 0.6*noise(p*0.085 + 5.*floor(phase)) + 0.4*own;
+    let top = swell(p, 0.) + 0.03 + 0.10*own + reach*0.42*uneven;
     let film = 1. - smoothstep(top - 0.012 - 0.03*scale, top + 0.004, above);
     let rim = film*smoothstep(0.02 + 0.13*reach, 0., top - above);
     let net = lace(p, 0.5*reach, scale)*film;

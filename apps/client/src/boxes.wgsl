@@ -1647,11 +1647,30 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
     // Grass fades in the cold months, and the ground is darker in the rain.
     c = mix(c, vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.42,1.10,0.62), 0.62*g.season.z*(1. - 0.5*rock));
     c *= 1. - 0.26*g.fall.x;
-    // Sand by the water, dark where it is wet.
+    // Sand by the water, dark where it is wet. The beach ends in tongues and bays,
+    // and grass stands in it in tufts before it closes.
     let above = i.local.x;
-    let sandy = (1. - smoothstep(1.0, 2.5, above + 1.5*(clumps - 0.5) + 0.4*grain + 1.6*smoothstep(4., 14., i.world.y)))*(1. - 0.8*rock);
+    var sandy = 0.;
+    let ashore = above + 1.6*smoothstep(4., 14., i.world.y) - 1.75;
+    if ashore < 2.6 {
+        let tongues = 1.5*(noise(p*0.017 + 2.*grove) - 0.5) + 0.8*(noise(mat2x2<f32>(0.8,0.6,-0.6,0.8)*p*0.052) - 0.5);
+        let tufts = (noise(p*0.21 + 3.*clumps) - 0.5)*(1. - smoothstep(2., 7., scale))
+            + 0.7*(noise(mat2x2<f32>(0.6,0.8,-0.8,0.6)*p*0.83) - 0.5)*(1. - smoothstep(0.5, 1.8, scale));
+        let into = ashore + tongues;
+        sandy = (1. - smoothstep(-0.26, 0.30, into + 0.75*tufts))*(1. - 0.8*rock);
+        // Behind the beach the grass is thin and pale, and sand shows through it.
+        let thin = 1. - smoothstep(0.1, 1.5, into + 0.4*tufts);
+        let pale = vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.34,1.18,0.70);
+        c = mix(c, mix(pale, vec3(0.40,0.345,0.215), 0.30), 0.55*thin*(1. - rock)*(1. - 0.7*forest));
+    }
     if sandy > 0. {
         var sand = mix(vec3(0.43,0.36,0.235), vec3(0.54,0.47,0.33), noise(p*0.06))*(0.95 + 0.25*grain);
+        // The wind leaves ripples where it is dry.
+        if scale < 0.35 {
+            let blown = noise(p*0.11)*5.;
+            let ripple = sin(dot(p, vec2(5.2, 3.1)) + blown*2.4 + 2.*noise(p*0.9));
+            sand *= 1. + 0.045*ripple*(1. - smoothstep(0.12, 0.35, scale))*smoothstep(0.7, 1.2, above)*smoothstep(0.40, 0.62, noise(p*0.09 + 7.));
+        }
         sand *= mix(0.60, 1., smoothstep(0.05, 0.55, above + 0.3*(clumps - 0.5)));
         c = mix(c, sand, sandy);
     }

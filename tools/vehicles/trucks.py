@@ -5,13 +5,17 @@ import math
 from cars import arch_stops, beacon, hull, mirrors, onebox, panes, small_face
 from shell import (
     ALLOY, AMBER, BAND, BLACK, CHROME, GLASS, GREY, HEAD, PAINT, PLATE, RUBBER, SEAM, SHADE, STEEL, TAIL, TRIM, WHITE,
-    Finish, Wheel, outline,
+    Finish, Wheel, outline, spline,
 )
 
 TIMBER = Finish("matte", 0x8A6B47)
 CANVAS = Finish("matte", 0x4C5A48)
 SIGN = Finish("lamp", 0xF0A53A)
 DARK_SIGN = Finish("matte", 0x101214)
+# A darker shade of the second colour.
+BAND_DEEP = Finish("band", 0xB4B4B4)
+SLAT = Finish("matte", 0x43484C)
+WARNING = Finish("matte", 0xB3261E)
 
 FLAT_NOSE = [(0, 0.03), (0.12, 0.0), (0.45, 0.02), (0.55, 0.06), (0.92, 0.22), (0.97, 0.28), (1, 0.42)]
 
@@ -255,6 +259,443 @@ def mixer(m):
         m.box(0, a + 7.05, 2.6, 0.95, 0.7, 0.9, PAINT)
 
 
+# A short sea container: half of its length and width, and its height.
+SEA_BOX = (3.03, 1.22, 2.59)
+
+
+def slanted(m, shell, a, b, low, high, finish, lift):
+    """A panel on the side of a shell from `a` to `b`, with a pair of heights for
+    its lower and its upper edge. Both stay straight wherever the stations are."""
+    u0, u1 = shell.side(a), shell.side(b)
+    cuts = [u0, *(float(k) for k in range(math.floor(u0) + 1, math.ceil(u1)) if u0 + 1e-3 < k < u1 - 1e-3), u1]
+    along = [(shell.at(u, shell.levels // 2).y - a) / (b - a) for u in cuts]
+    rise = lambda pair, t: pair[0] + (pair[1] - pair[0]) * t
+    for u, v, s, t in zip(cuts, cuts[1:], along, along[1:]):
+        m.patch(shell, (u, v), ((rise(low, s), rise(low, t)), (rise(high, s), rise(high, t))), finish, lift)
+
+
+def long_cab(m, y0, depth, half, wheel):
+    """The tall cab of a long-distance lorry. Its roof climbs to the height of
+    the load, its windscreen goes round the corners and its lamps lie in a
+    bumper that stands out. `y0` is its front."""
+    at = lambda y: y0 + y
+    sill = 0.36
+    roof = [(0, 2.96), (0.45, 3.06), (0.95, 3.32), (1.45, 3.54), (depth, 3.63)]
+    top = spline([(at(y), z) for y, z in roof])
+    nose = [(0, 0.09), (0.05, 0.015), (0.10, 0.0), (0.185, 0.0), (0.20, 0.055), (0.48, 0.075), (0.68, 0.15), (0.86, 0.25), (0.94, 0.38), (1, 0.66)]
+    side = [(0, 0.035), (0.05, 0.0), (0.5, 0.0), (0.86, 0.035), (0.94, 0.085), (1, 0.20)]
+    stops = [at(y) for y, _ in roof[1:-1]]
+    plan = outline(at(0), at(depth), half, (0.09, 0.30, 0.26), (0.0, 0.32, 0.08), [*arch_stops([wheel], 1.15, m.fine), *stops, at(1.62)], fine=m.fine)
+    levels = hull.levels
+    hull.levels = tuple(f for f, _ in nose)
+    shell = hull(m, plan, sill, top, side, nose, [(0, 0), (0.95, 0), (1, 0.08)], [wheel], 1.15, hinge=at(0.95))
+    hull.levels = levels
+    n, on = shell.nose, lambda y: shell.side(at(y))
+
+    # The windscreen in its black frame, and a dark visor over it.
+    if m.fine:
+        m.patch(shell, (0, n(half * 0.985)), (1.60, 2.70), BLACK, 0.004)
+    m.patch(shell, (0, n(half * 0.94)), (1.67, 2.62), GLASS, 0.009)
+    if m.fine:
+        ends = [n(half * 0.96) * k / 6 for k in range(7)]
+        rows = []
+        for u in ends:
+            p, way = shell.at(u, shell.level(u, 2.76)), shell.normal(u, shell.level(u, 2.5))
+            flat = math.hypot(way.x, way.y)
+            x, y = way.x / flat, way.y / flat
+            rows.append([(p.x + x * out, p.y + y * out, z) for out, z in ((0.0, 2.77), (0.19, 2.63), (0.18, 2.605), (0.0, 2.73))])
+        for s in (1, -1):
+            points = [(s * x, y, z) for row in rows for x, y, z in row]
+            faces = [(4 * k + j, 4 * k + 4 + j, 4 * k + 5 + j, 4 * k + 1 + j) for k in range(6) for j in range(3)]
+            faces = [f[::-1] for f in faces] if s > 0 else faces
+            m.mesh(points, [*faces, (24, 25, 26, 27)], Finish("glass", 0x1B2024))
+        # Two wipers, and marker lamps on the brow.
+        for x in (-0.72, 0.10):
+            foot, tip = (shell.at(n(abs(q)), shell.level(n(abs(q)), z)).y - 0.03 for q, z in ((x, 1.66), (x + 0.62, 1.86)))
+            m.tube([(x, foot, 1.65), (x + 0.62, tip, 1.86)], 0.011, BLACK, 3)
+        for x in (-0.80, -0.40, 0.0, 0.40, 0.80):
+            u = n(abs(x))
+            m.box(x, shell.at(u, shell.level(u, 2.86)).y - 0.005, 2.835, 0.13, 0.05, 0.045, AMBER)
+
+    # The grille: a black field with slats, under a bright bar.
+    m.patch(shell, (0, n(half * 0.80)), ((0.95, 1.04), (1.50, 1.50)), BLACK)
+    if m.fine:
+        for k in range(4):
+            z = 1.03 + 0.105 * k
+            m.patch(shell, (0, n(half * (0.70 + 0.02 * k))), (z, z + 0.05), SLAT, 0.026)
+        m.patch(shell, (0, n(half * 0.80)), (1.475, 1.515), CHROME, 0.022)
+        y = shell.at(0, shell.level(0, 1.25)).y
+        m.lathe((0, y, 1.255), (0, -1, 0), [(0.12, 0.0), (0.12, 0.045), (0.095, 0.055)], CHROME, 14)
+        m.disc((0, y - 0.052, 1.255), (0, -1, 0), 0.095, BAND, 14)
+
+    # The bumper: lamps that go round the corners and an intake between them.
+    m.patch(shell, (n(half * 0.56), on(0.52)), ((0.53, 0.61), (0.80, 0.80)), BLACK if m.fine else HEAD)
+    m.patch(shell, (0, n(half * 0.50)), (0.47, 0.70), BLACK)
+    if m.fine:
+        m.patch(shell, (n(half * 0.60), n(half * 0.93)), ((0.60, 0.64), (0.735, 0.735)), HEAD, 0.014)
+        m.patch(shell, (n(half * 0.60), on(0.42)), (0.755, 0.785), HEAD, 0.014)
+        m.patch(shell, (n(half * 0.95), on(0.44)), ((0.64, 0.66), (0.735, 0.735)), AMBER, 0.014)
+        m.patch(shell, (n(half * 0.62), n(half * 0.80)), (0.44, 0.50), HEAD, 0.010)
+        for z in (0.51, 0.58):
+            m.patch(shell, (0, n(half * 0.48)), (z, z + 0.03), SLAT, 0.018)
+        m.patch(shell, (0, n(0.27)), (0.60, 0.715), PLATE, 0.024)
+        m.patch(shell, (0, on(0.80)), (0.365, 0.42), TRIM, 0.008)
+
+    # The doors, with a stripe in the second colour.
+    slanted(m, shell, at(0.60), at(depth - 0.10), (1.13, 1.13), (1.20, 1.50), BAND, 0.006)
+    if m.fine:
+        slanted(m, shell, at(0.58), at(1.52), (1.61, 1.71), (2.56, 2.60), BLACK, 0.007)
+    slanted(m, shell, at(0.62), at(1.48), (1.65, 1.75), (2.51, 2.55), GLASS, 0.012)
+    if m.fine:
+        for y, low in ((0.53, 0.97), (1.60, 1.42)):
+            m.seam(shell, at(y), (low, 2.72))
+        m.seam(shell, at(1.98), (0.98, 3.30))
+        m.patch(shell, (on(0.53), on(1.60)), (2.71, 2.724), SEAM, 0.004)
+        m.patch(shell, (on(1.30), on(1.50)), (1.50, 1.545), CHROME, 0.022)
+        # Two steps in a dark well behind the bumper.
+        m.patch(shell, (on(0.56), on(0.82)), (0.44, 0.93), SHADE, 0.007)
+        for s in (1, -1):
+            for z in (0.47, 0.70):
+                m.box(s * (half - 0.005), at(0.69), z, 0.07, 0.25, 0.035, STEEL)
+        # Mirrors: a long one over a wide one.
+        for s in (1, -1):
+            x, y = s * (half + 0.11), at(0.33)
+            for z in (2.44, 1.94):
+                m.tube([(s * (half - 0.09), at(0.50), z), (x, y + 0.02, z)], 0.018, BLACK, 4)
+            m.box(x, y, 2.10, 0.16, 0.10, 0.38, BLACK, taper=0.015)
+            m.box(x, y, 1.88, 0.15, 0.09, 0.19, BLACK, taper=0.01)
+            m.quad([(x - 0.062, y + 0.054, 2.13), (x + 0.062, y + 0.054, 2.13), (x + 0.055, y + 0.044, 2.45), (x - 0.055, y + 0.044, 2.45)][::-1], CHROME)
+        # Flaps that lead the air past the gap to the load.
+        for s in (1, -1):
+            m.box(s * (half - 0.055), at(depth + 0.04), 0.98, 0.04, 0.30, 2.26, PAINT)
+    return shell, at
+
+
+def folds(a, b, count, out, deep):
+    """The line of folded steel between two places, as `(along, height)`."""
+    pitch = (b - a) / count
+    line = [(a + pitch * (k + t), h) for k in range(count) for t, h in ((0.14, out), (0.36, deep), (0.64, deep), (0.86, out))]
+    return [(a, out), *line, (b, out)]
+
+
+def sheet(m, line, place, finish, flip=False):
+    """Folded steel. `place` gives both ends of a fold from a point of its line."""
+    points = [p for q in line for p in place(*q)]
+    faces = [(2 * k, 2 * k + 2, 2 * k + 3, 2 * k + 1) for k in range(len(line) - 1)]
+    m.mesh(points, [f[::-1] for f in faces] if flip else faces, finish)
+
+
+def painted(m, line, shape, finish, lift=0.006):
+    """Paint a convex shape, as `(y, z)`, on the folds of both sides."""
+    def cut(shape, at, keep):
+        out = []
+        for (y, z), (p, q) in zip(shape, shape[1:] + shape[:1]):
+            if keep * (y - at) >= 0:
+                out.append((y, z))
+            if (y - at) * (p - at) < 0:
+                out.append((at, z + (q - z) * (at - y) / (p - y)))
+        return out
+
+    for (a, x0), (b, x1) in zip(line, line[1:]):
+        part = cut(cut(shape, a, 1), b, -1) if shape[0] else []
+        if len(part) < 3 or max(y for y, _ in part) - min(y for y, _ in part) < 1e-4:
+            continue
+        for s in (1, -1):
+            points = [(s * (x0 + (x1 - x0) * (y - a) / (b - a) + lift), y, z) for y, z in part]
+            m.quad(points if s > 0 else points[::-1], finish)
+
+
+def container_lorry(m):
+    """A long-distance lorry with a bare frame for a short sea container. What it
+    carries is a `container` of its own. The lanes and the cranes of the harbour know
+    its length and where its load lies, see `half` and `LOAD` in harbour/rounds.rs."""
+    a, half = -4.25, 1.24
+    at = lambda y: a + y
+    front = Wheel(at(1.42), 0.50, 1.07, 0.29, "truck")
+    rear = [Wheel(at(y), 0.50, 1.05, 0.25, "truck", True) for y in (5.72, 6.98)]
+    long_cab(m, a, 2.12, half, front)
+    for w in (front, *rear):
+        m.wheel(w)
+    m.footing(at(0.35), at(8.2), 1.05)
+
+    # The frame, and between the axles a tank and a skirt in the cab's colour.
+    end = at(8.40)
+    for x in (0.40, -0.40) if m.fine else (0.0,):
+        m.box(x, at(5.22), 0.84, 0.13 if m.fine else 0.94, 6.3, 0.29, TRIM)
+    for s in (1, -1):
+        m.box(s * 1.195, at(4.22), 0.50, 0.04, 1.60, 0.56, PAINT)
+        m.box(s * 1.195, at(4.22), 0.42, 0.045, 1.60, 0.085, TRIM)
+        if not m.fine:
+            m.box(s * 0.92, at(2.72), 0.44, 0.5, 1.16, 0.52, STEEL)
+    m.box(0, end - 0.02, 0.60, 2.36, 0.07, 0.17, TRIM)
+    if not m.fine:
+        m.pair(0.98, end + 0.02, 0.62, 0.34, 0.03, 0.13, TAIL)
+        return
+    # Beams across, and at the corners of the load what locks it.
+    for y in (2.48, 3.98, 5.41, 6.84, 8.34):
+        ends = y in (2.48, 8.34)
+        m.box(0, at(y), 1.0, 2.40 if ends else 2.1, 0.20 if ends else 0.10, 0.15, PAINT if ends else TRIM)
+        if ends:
+            for s in (1, -1):
+                m.box(s * 1.1, at(y), 1.15, 0.12, 0.10, 0.07, STEEL)
+    m.pair(1.16, at(5.41), 1.0, 0.07, 5.8, 0.13, TRIM)
+    for w in (front, *rear):
+        m.tube([(-0.95, w.y, w.radius), (0.95, w.y, w.radius)], 0.07, BLACK, 6)
+    for s in (1, -1):
+        tank = [(0.20, 0.0), (0.285, 0.035), (0.285, 1.125), (0.20, 1.16)]
+        m.lathe((s * 0.915, at(2.17), 0.72), (0, 1, 0), tank, ALLOY, 16)
+        for y in (2.17, 3.33):
+            m.disc((s * 0.915, at(y), 0.72), (0, -1 if y < 3 else 1, 0), 0.20, ALLOY, 16)
+        for y in (2.46, 3.02):
+            m.lathe((s * 0.915, at(y), 0.72), (0, 1, 0), [(0.292, 0.0), (0.292, 0.05)], BLACK, 16)
+        m.box(s * 1.05, at(2.75), 1.005, 0.30, 1.16, 0.03, TRIM)
+        # Skirt: joints, a stripe in the second colour, and side markers.
+        x = s * 1.2165
+        def flat(y, z, long, tall, finish, x=x, s=s):
+            ring = [(x, at(y), z), (x, at(y + long), z), (x, at(y + long), z + tall), (x, at(y), z + tall)]
+            m.quad(ring if s > 0 else ring[::-1], finish)
+        flat(3.42, 0.92, 1.60, 0.07, BAND)
+        flat(4.21, 0.50, 0.014, 0.56, SEAM)
+        for y in (3.50, 4.86):
+            flat(y, 0.70, 0.10, 0.045, AMBER)
+        # Guards over the rear wheels, with a flap behind them.
+        arc = [(math.radians(d)) for d in range(-4, 185, 21)]
+        for w in rear:
+            ring = [(w.y + 0.575 * math.cos(t), w.radius + 0.545 * math.sin(t)) for t in arc]
+            points = [(s * x, y, z) for y, z in ring for x in (0.66, 1.21)] + [(s * 1.21, w.y + (y - w.y) * 0.93, w.radius + (z - w.radius) * 0.93) for y, z in ring]
+            count = len(ring)
+            faces = [(2 * k, 2 * k + 1, 2 * k + 3, 2 * k + 2) for k in range(count - 1)]
+            faces += [(2 * k + 1, 2 * count + k, 2 * count + k + 1, 2 * k + 3) for k in range(count - 1)]
+            m.mesh(points, faces if s > 0 else [f[::-1] for f in faces], BLACK)
+        y = rear[-1].y + 0.60
+        m.box(s * 0.935, y, 0.17, 0.53, 0.018, 0.55, BLACK)
+        m.box(s * 0.935, y + 0.012, 0.21, 0.34, 0.006, 0.07, WHITE)
+        # Round lamps at the back, and a striped board beside the plate.
+        for x, finish in ((1.08, TAIL), (0.92, AMBER), (0.76, TAIL)):
+            m.lathe((s * x, end + 0.012, 0.685), (0, 1, 0), [(0.074, 0.0), (0.074, 0.022)], STEEL, 10)
+            m.disc((s * x, end + 0.036, 0.685), (0, 1, 0), 0.066, finish, 10)
+        for k in range(4):
+            q = s * (0.30 + 0.09 * k)
+            ring = [(q, end + 0.018, 0.61), (q + s * 0.09, end + 0.018, 0.61), (q + s * 0.09, end + 0.018, 0.76), (q, end + 0.018, 0.76)]
+            m.quad(ring[::-1] if s > 0 else ring, WHITE if k % 2 else WARNING)
+    m.box(0, end + 0.015, 0.625, 0.46, 0.012, 0.12, PLATE)
+
+
+def container(m):
+    """A short sea container, no vehicle. The band paints it."""
+    long, half, high = SEA_BOX
+    y0, y1 = -long, long
+    # The mark of a line: three bars that lean toward the nose, and a long one.
+    marks = [[(y0 + y, 0.72), (y0 + y + 0.40, 0.72), (y0 + y - 0.02, 1.67), (y0 + y - 0.42, 1.67)] for y in (1.05, 1.67, 2.29)]
+    marks.append([(y0 + 2.86, 0.72), (y1 - 0.62, 0.72), (y1 - 0.62, 0.86), (y0 + 2.80, 0.86)])
+    if not m.fine:
+        inner = half - 0.075
+        m.box(0, (y0 + y1) / 2, 0.02, 2 * inner, y1 - y0 - 0.12, high - 0.06, BAND)
+        for shape in marks:
+            painted(m, [(y0, inner), (y1, inner)], shape, WHITE)
+        return
+    sides = folds(y0 + 0.15, y1 - 0.15, 20, half - 0.014, half - 0.050)
+    for s in (1, -1):
+        sheet(m, sides, lambda y, x: ((s * x, y, 0.12), (s * x, y, high - 0.07)), BAND, s < 0)
+        # Posts and rails, with a casting at every corner.
+        for y in (y0 + 0.08, y1 - 0.08):
+            m.box(s * (half - 0.08), y, 0, 0.16, 0.16, high - 0.01, BAND)
+            for z in (0.0, high - 0.115):
+                m.box(s * (half - 0.085), y, z, 0.182, 0.182, 0.12, BAND_DEEP)
+        for z, tall in ((0.01, 0.14), (high - 0.085, 0.07)):
+            m.box(s * (half - 0.045), (y0 + y1) / 2, z, 0.09, y1 - y0 - 0.3, tall, BAND)
+    for shape in marks:
+        painted(m, sides, shape, WHITE)
+    # Where its number is written, too far away to read.
+    for y, z, wide in ((0.42, high - 0.36, 1.15), (0.42, high - 0.50, 0.58)):
+        painted(m, sides, [(y1 - y - wide, z), (y1 - y, z), (y1 - y, z + 0.085), (y1 - y - wide, z + 0.085)], WHITE)
+    sheet(m, folds(y0 + 0.12, y1 - 0.12, 13, high - 0.022, high - 0.044), lambda y, z: ((half - 0.07, y, z), (-half + 0.07, y, z)), BAND)
+    sheet(m, folds(-half + 0.15, half - 0.15, 8, y0 + 0.02, y0 + 0.06), lambda x, y: ((x, y, 0.12), (x, y, high - 0.07)), BAND)
+    for y in (y0 + 0.05, y1 - 0.05):
+        for z, tall in ((0.01, 0.14), (high - 0.10, 0.085)):
+            m.box(0, y, z, 2 * half - 0.3, 0.1, tall, BAND)
+    # Two leaves, each with two bars, their handles and hinges.
+    m.box(0, y1 - 0.07, 0.14, 2 * half - 0.3, 0.05, high - 0.22, BAND)
+    m.box(0, y1 - 0.045, 0.15, 0.025, 0.012, high - 0.24, SEAM)
+    for s in (1, -1):
+        for z in (0.42, 1.02, 1.62, 2.16):
+            m.box(s * 0.545, y1 - 0.045, z, 0.86, 0.022, 0.07, BAND_DEEP)
+            m.box(s * 1.05, y1 - 0.01, z - 0.03, 0.09, 0.05, 0.13, BAND_DEEP)
+        for x in (0.26, 0.76):
+            m.tube([(s * x, y1 - 0.012, 0.04), (s * x, y1 - 0.012, high - 0.03)], 0.021, STEEL, 5)
+            m.box(s * (x + 0.10), y1 + 0.004, 0.88, 0.25, 0.02, 0.045, STEEL)
+    m.quad([(0.92, y1 - 0.03, 1.80), (0.48, y1 - 0.03, 1.80), (0.48, y1 - 0.03, 2.08), (0.92, y1 - 0.03, 2.08)], WHITE)
+
+
+def crane_trolley(m):
+    """What runs along the boom of a crane, no vehicle: a frame that hangs from wheels
+    on the rails inside the girders, the wheels over which the ropes run, and before it
+    the cab of the driver, which hangs lowest. The girders begin at `up`."""
+    up, x, front = 2.7, 1.9, -4.5
+    side = [(-2.4, 0.05), (-3.85, 0.05), (-4.32, 0.55), (front, 1.95), (-2.4, 1.95)]
+    if not m.fine:
+        m.box(0, 0, up - 0.36, 3.0, 4.6, 0.32, PAINT)
+        m.box(x, -3.3, up - 0.34, 2.1, 1.9, 0.2, PAINT)
+        m.box(x, -3.4, 1.95, 1.94, 2.2, 0.16, BAND)
+        m.box(x, -3.35, 0.0, 1.84, 1.9, 0.5, BAND)
+        m.box(x, -3.4, 0.5, 1.8, 2.1, 1.45, GLASS)
+        return
+    # The frame, and the wheels that it hangs from.
+    m.pair(1.32, 0, up - 0.38, 0.28, 4.7, 0.34, PAINT)
+    for y in (-2.2, -0.42, 0.42, 2.2):
+        m.box(0, y, up - 0.36, 2.4, 0.24, 0.28, PAINT)
+    for y in (-1.65, 1.65):
+        m.pair(1.19, y, up - 0.1, 0.08, 0.9, 0.55, PAINT)
+        for s in (1, -1):
+            for w in (-0.27, 0.27):
+                m.tube([(s * 1.24, y + w, up + 0.35), (s * 1.38, y + w, up + 0.35)], 0.15, STEEL, 12)
+            m.box(s * 1.05, y, up + 0.1, 0.2, 0.42, 0.26, GREY)
+    m.box(0, 0, up - 0.38, 0.7, 4.2, 0.04, STEEL)
+    # Wheels for the ropes, where these end.
+    for sx in (-0.55, 0.55):
+        for y in (-1.0, 1.0):
+            m.tube([(sx - 0.07, y, up - 0.24), (sx + 0.07, y, up - 0.24)], 0.25, STEEL, 14)
+            m.tube([(sx - 0.1, y, up - 0.24), (sx + 0.1, y, up - 0.24)], 0.08, BLACK, 8)
+            for s in (-0.12, 0.12):
+                m.box(sx + s, y, up - 0.42, 0.03, 0.42, 0.36, PAINT)
+    # Lamps that shine on the load.
+    for y in (-2.45, 2.45):
+        for sx in (-0.9, 0.9):
+            m.box(sx, y, up - 0.62, 0.46, 0.16, 0.24, TRIM)
+            m.quad([(sx - 0.19, y + 0.05, up - 0.63), (sx + 0.19, y + 0.05, up - 0.63), (sx + 0.19, y - 0.05, up - 0.63), (sx - 0.19, y - 0.05, up - 0.63)][::-1], HEAD)
+
+    # The cab, on an arm beside the load.
+    m.box(1.75, -2.75, up - 0.34, 2.2, 0.24, 0.24, PAINT)
+    m.box(1.75, -3.85, up - 0.34, 2.2, 0.24, 0.24, PAINT)
+    m.box(0.78, -3.1, up - 0.32, 0.22, 1.7, 0.2, PAINT)
+    for sx in (-0.75, 0.75):
+        for y in (-2.75, -3.85):
+            m.box(x + sx, y, 2.08, 0.1, 0.1, 0.3, TRIM)
+    m.box(x, -3.44, 1.95, 2.0, 2.3, 0.14, BAND)
+    m.box(x, front - 0.12, 1.98, 1.9, 0.24, 0.07, TRIM)
+    half = 0.92
+    for s in (1, -1):
+        wall = lambda points: [(x + s * half, y, z) for y, z in points][:: 1 if s < 0 else -1]
+        # A solid wall below and behind, and glass before the driver.
+        m.quad(wall([(-2.4, 0.05), (-2.4, 0.62), (-4.335, 0.62), (-4.32, 0.55), (-3.85, 0.05)]), BAND, True)
+        m.quad(wall([(-2.4, 0.62), (-2.4, 1.95), (-2.95, 1.95), (-2.95, 0.62)]), BAND, True)
+        m.quad(wall([(-2.95, 0.62), (-2.95, 1.95), (front, 1.95), (-4.335, 0.62)]), GLASS, True)
+        ring = [(x + s * half, y, z) for y, z in side]
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            m.tube([a, b], 0.045, BAND, 4)
+        m.tube([(x + s * half, -2.95, 0.62), (x + s * half, -2.95, 1.95)], 0.035, BAND, 4)
+        m.quad([(x + s * (half + 0.004), y, z) for y, z in ((-2.4, 0.3), (-2.4, 0.44), (-4.2, 0.44), (-4.09, 0.3))][:: 1 if s < 0 else -1], PAINT)
+    back = [(x - half, -2.4, 0.0), (x + half, -2.4, 0.0), (x + half, -2.4, 1.95), (x - half, -2.4, 1.95)]
+    m.quad(back[::-1], BAND, True)
+    m.quad([(px, py - 0.02, pz) for px, py, pz in back], TRIM, True)
+    m.quad([(x - 0.4, -2.39, 0.1), (x + 0.4, -2.39, 0.1), (x + 0.4, -2.39, 1.8), (x - 0.4, -2.39, 1.8)][::-1], PAINT)
+    m.box(x, -2.85, 0.0, 1.84, 0.9, 0.06, TRIM)
+    # The windows in front are open to the eye: bars, and behind them who drives.
+    for sx in (-0.31, 0.31):
+        path = [(x + sx, y, z) for y, z in side[1:4]]
+        m.tube(path, 0.022, BAND, 4)
+    for y, z in ((-3.35, 0.05), side[1], side[2], side[3]):
+        m.tube([(x - half, y, z), (x + half, y, z)], 0.04, BAND, 4)
+    seat, vest, skin = Finish("matte", 0x23364C), Finish("matte", 0xE8702A), Finish("matte", 0xC99A78)
+    m.box(x, -3.2, 0.06, 0.2, 0.2, 0.34, TRIM)
+    m.box(x, -3.22, 0.4, 0.54, 0.54, 0.13, seat)
+    m.box(x, -2.94, 0.5, 0.5, 0.12, 0.72, seat)
+    for s in (1, -1):
+        m.box(x + s * 0.43, -3.42, 0.3, 0.2, 0.72, 0.42, GREY)
+        m.tube([(x + s * 0.43, -3.62, 0.7), (x + s * 0.43, -3.66, 0.86)], 0.022, BLACK, 4)
+        m.tube([(x + s * 0.2, -3.12, 0.98), (x + s * 0.34, -3.3, 0.78), (x + s * 0.42, -3.58, 0.84)], 0.055, vest, 5)
+        m.tube([(x + s * 0.12, -3.2, 0.56), (x + s * 0.13, -3.62, 0.56), (x + s * 0.13, -3.7, 0.12)], 0.075, seat, 5)
+    m.box(x, -3.12, 0.52, 0.42, 0.25, 0.56, vest, taper=0.03)
+    m.ball((x, -3.17, 1.24), (0.1, 0.11, 0.13), skin)
+    m.ball((x, -3.15, 1.31), (0.13, 0.15, 0.1), WHITE)
+    # A step behind the door, and a lamp on the roof.
+    m.box(x, -2.1, 0.0, 1.8, 0.56, 0.05, STEEL)
+    for s in (1, -1):
+        m.tube([(x + s * 0.88, -1.84, 0.03), (x + s * 0.88, -1.84, 1.0), (x + s * 0.88, -2.38, 1.0)], 0.022, BAND, 4)
+        m.tube([(x + s * 0.88, -1.84, 0.03), (x + s * 0.88, -1.84, up - 0.3)], 0.02, STEEL, 4)
+    m.tube([(x - 0.88, -1.84, 1.0), (x + 0.88, -1.84, 1.0)], 0.022, BAND, 4)
+    m.box(x + 0.7, -4.2, 2.09, 0.14, 0.14, 0.12, AMBER)
+
+
+def crane_spreader(m):
+    """The frame that takes hold of a container, no vehicle. It rests on the four
+    corners of one and hangs from `crane_ropes`, which end at its wheels."""
+    long, half, _ = SEA_BOX
+    if not m.fine:
+        m.box(0, 0, 0.1, 1.2, 2.5, 0.36, PAINT)
+        m.pair(0.36, 0, 0.14, 0.26, 2 * long - 0.2, 0.22, PAINT)
+        for y in (0.15 - long, long - 0.15):
+            m.box(0, y, 0.1, 2 * half, 0.28, 0.28, PAINT)
+        return
+    # A frame, and beams that slide out of it for longer boxes.
+    m.pair(0.42, 0, 0.12, 0.34, 3.3, 0.34, PAINT)
+    m.pair(0.42, 0, 0.17, 0.22, 2 * long - 0.4, 0.23, BAND)
+    for y in (-1.62, 1.62):
+        m.pair(0.42, y, 0.09, 0.4, 0.1, 0.4, PAINT)
+    for y in (-1.45, -0.5, 0.5, 1.45):
+        m.box(0, y, 0.14, 0.6, 0.18, 0.28, PAINT)
+    for t in (1, -1):
+        y = t * (long - 0.15)
+        m.box(0, y, 0.12, 2 * half - 0.4, 0.28, 0.3, PAINT)
+        # Braces to the corners.
+        for s in (1, -1):
+            m.tube([(s * 0.5, t * (long - 0.95), 0.28), (s * (half - 0.22), y, 0.28)], 0.06, PAINT, 5)
+            x = s * (half - 0.13)
+            m.box(x, y, 0.06, 0.26, 0.3, 0.38, TRIM)
+            m.box(x, y, 0.0, 0.14, 0.16, 0.07, STEEL)
+            m.tube([(x, y, 0.44), (x, y, 0.56)], 0.06, STEEL, 8)
+            # Flaps that find the corner, folded up.
+            for a, b in (((half, y - 0.13), (half, y + 0.13)), ((x - 0.12, t * long), (x + 0.12, t * long))):
+                way = (s * 0.07, 0.0) if a[0] == b[0] else (0.0, t * 0.04)
+                low = [(*a, 0.12), (*b, 0.12)]
+                high = [(b[0] + way[0], b[1] + way[1], 0.62), (a[0] + way[0], a[1] + way[1], 0.62)]
+                m.quad([*low, *high], BAND, True)
+                m.quad([*low, *high][::-1], BAND, True)
+            for k in range(3):
+                m.box(s * (0.32 + 0.24 * k), y, 0.115, 0.11, 0.29, 0.31, BLACK)
+        m.box(0, y, 0.42, 0.16, 0.12, 0.09, AMBER)
+    # The block that the ropes hold: four wheels between plates.
+    m.box(0, 0, 0.46, 1.5, 2.5, 0.08, TRIM)
+    for y in (-1.0, 1.0):
+        for x in (-0.55, 0.55):
+            m.tube([(x - 0.06, y, 0.7), (x + 0.06, y, 0.7)], 0.22, STEEL, 14)
+            m.tube([(x - 0.15, y, 0.7), (x + 0.15, y, 0.7)], 0.06, BLACK, 8)
+            for s in (-0.11, 0.11):
+                m.box(x + s, y, 0.52, 0.035, 0.42, 0.32, PAINT, taper=0.0)
+        m.box(0, y, 0.54, 0.86, 0.12, 0.14, PAINT)
+    # The basket in which its cable coils up, the pump and its hoses.
+    m.lathe((0, 0, 0.54), (0, 0, 1), [(0.3, 0.0), (0.4, 0.42), (0.37, 0.42), (0.28, 0.06)], STEEL, 14)
+    m.disc((0, 0, 0.68), (0, 0, 1), 0.3, BLACK, 14)
+    m.box(0, -1.9, 0.38, 0.5, 0.42, 0.26, GREY)
+    m.tube([(0.2, -1.7, 0.5), (0.24, -0.9, 0.46), (0.24, 1.2, 0.46), (0.3, 2.3, 0.44)], 0.022, BLACK, 4)
+    m.tube([(-0.2, -1.7, 0.5), (-0.24, -2.3, 0.46), (-0.3, -2.75, 0.45)], 0.022, BLACK, 4)
+
+
+def crane_ropes(m):
+    """Three metres of the four ropes of a crane, no vehicle. As many as it takes
+    hang one over another."""
+    for x in (-0.55, 0.55):
+        for y in (-1.0, 1.0):
+            if m.fine:
+                m.tube([(x, y, 0.0), (x, y, 3.0)], 0.03, BLACK, 5)
+            else:
+                m.box(x, y, 0.0, 0.06, 0.06, 3.0, BLACK)
+
+
+def barrier_arm(m):
+    """The arm of a barrier, no vehicle. It is hung near the middle, points
+    forward and has a weight behind. What drives lifts it."""
+    m.box(0, 0.24, 0.0, 0.13, 0.5, 0.2, TRIM)
+    count = 8 if m.fine else 4
+    long = 3.6 / count
+    for k in range(count):
+        m.box(0, -long * (k + 0.5), 0.035, 0.075, long, 0.11, PAINT if k % 2 else BAND)
+    if m.fine:
+        m.tube([(-0.09, 0, 0.1), (0.09, 0, 0.1)], 0.1, STEEL, 10)
+        for y in (-1.2, -2.4, -3.5):
+            m.box(0, y, 0.145, 0.05, 0.08, 0.05, SIGN)
+
+
 def fire_engine(m):
     """A pumper with lockers, hoses and a ladder on its roof."""
     a = -3.75
@@ -439,6 +880,6 @@ def double_decker(m):
 
 
 DESIGNS = [
-    kei_truck, flatbed, lorry, box_truck, dump, mixer, fire_engine, garbage,
-    bus_japan, bus_korea, bus_china, double_decker,
+    kei_truck, flatbed, lorry, box_truck, dump, mixer, container_lorry, fire_engine, garbage,
+    bus_japan, bus_korea, bus_china, double_decker, barrier_arm, container, crane_trolley, crane_spreader, crane_ropes,
 ]

@@ -176,6 +176,7 @@ impl Picture {
             walkers: Vec::new(),
             traffic,
             parked: Vec::new(),
+            callers: Vec::new(),
             ships: Default::default(),
             pickables: Vec::new(),
             chart: None,

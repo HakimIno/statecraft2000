@@ -70,7 +70,7 @@ impl Yard {
     fn models(&self) -> &'static [Option<Model>] {
         use Model::*;
         match self.kind {
-            Kind::House => &[Some(CourtGarden), None, Some(Allotments), None],
+            Kind::House => &[Some(CourtGarden), None, None, None],
             Kind::Flats => &[Some(CourtGarden), Some(Playground), None, Some(CarPark)],
             Kind::Work => &[Some(CarPark), Some(CarPark), None],
         }
