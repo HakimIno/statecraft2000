@@ -3,9 +3,14 @@
 use super::{
     Bed, Class, Setting, V2,
     bridges::Decks,
+    lights::{Approach, Light},
     net::{self, Arc3, Arm, Bit, Net, point},
 };
-use crate::calls::{Gate, Port};
+use crate::{
+    calls::{Gate, Port, Side},
+    models::Country,
+    scene::cell_at,
+};
 use game_core::road::RoadKind;
 
 /// Where vehicles run and people walk on one side of a road, in metres to the
@@ -95,6 +100,8 @@ pub struct Hop {
     pub deck: Option<[f32; 3]>,
     /// The harbour where the stream begins or ends.
     pub port: Option<Port>,
+    /// The [`Flow`] that it belongs to, if it meets anyone on its way.
+    pub flow: Option<u64>,
 }
 
 impl Hop {
@@ -117,6 +124,7 @@ impl Hop {
             rows: [Rows::new(class); 2],
             deck: None,
             port: None,
+            flow: None,
         }
     }
 
@@ -149,6 +157,71 @@ pub struct Passage {
     pub sidewalk: bool,
 }
 
+/// Metres from the edge of a junction to where the front of the first one waits,
+/// behind the line that `paint_on` in `boxes.wgsl` draws, and to where people cross.
+const LINE: f32 = 5.3;
+const ZEBRA: f32 = 1.9;
+/// Metres from the tar to the feet of those who wait to cross it.
+const KERB: f32 = 0.55;
+
+/// Where a stream has to wait for a light.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stop {
+    /// Metres along the stream that nobody passes on red.
+    pub line: f32,
+    pub light: Light,
+}
+
+/// Where those who walk beside a stream cross another road.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crossing {
+    /// Metres along the stream at both of its kerbs.
+    pub kerbs: [f32; 2],
+    /// How far the stripes lie from the middle of the road that people come along.
+    pub aside: Option<f32>,
+    pub light: Option<Light>,
+}
+
+/// What a whole stream meets on its way.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flow {
+    pub key: u64,
+    /// As in [`Hop::stream`].
+    pub stream: u16,
+    pub country: Country,
+    pub length: f32,
+    pub stops: Vec<Stop>,
+    pub crossings: Vec<Crossing>,
+    /// Metres of its ends that lie in a junction, where nobody walks.
+    pub mouths: [f32; 2],
+    pub bus: Option<u8>,
+    /// The harbour that it comes from or leads to.
+    pub port: Option<(Gate, bool)>,
+    /// The chunks that it goes through, and how many metres of it lie there.
+    pub chunks: Vec<(usize, f32)>,
+}
+
+impl Flow {
+    pub fn has_lights(&self) -> bool {
+        !self.stops.is_empty()
+    }
+
+    /// How far people leave their way at a place to cross on the stripes, which lie
+    /// behind the corner. `walk` is where they walk otherwise.
+    pub fn detour(&self, at: f32, walk: f32) -> f32 {
+        let turns = self.crossings.iter().filter_map(|c| {
+            let far = c.aside? - walk;
+            let long = 1.15 * far.abs().max(1.0);
+            let [from, to] = c.kerbs;
+            let before = (from - at).max(at - to).max(0.0) / long;
+            Some(far * crate::traffic::smooth(1.0 - before))
+        });
+        turns
+            .reduce(|a, b| if b.abs() > a.abs() { b } else { a })
+            .unwrap_or(0.0)
+    }
+}
+
 /// A piece of a stream before its places are known.
 struct Leg {
     line: Arc3,
@@ -164,9 +237,9 @@ enum Place {
     Across([(u32, f32); 2], V2, f32),
 }
 
-/// Every stream, piece by piece.
-pub fn trace(net: &Net, decks: &Decks) -> Vec<Passage> {
-    let mut out = Vec::new();
+/// Every stream, piece by piece, and what the streams meet.
+pub fn trace(net: &Net, decks: &Decks, meets: &[Approach]) -> (Vec<Passage>, Vec<Flow>) {
+    let mut out = (Vec::new(), Vec::new());
     let mut done = vec![[false; 2]; net.strands.len()];
     // First the streams with a beginning, then the rings that are left.
     for rings in [false, true] {
@@ -181,7 +254,7 @@ pub fn trace(net: &Net, decks: &Decks) -> Vec<Passage> {
                 if done[start as usize][usize::from(back)] || (!rings && !begins) {
                     continue;
                 }
-                stream(net, decks, own, &mut done, &mut out);
+                stream(net, decks, meets, own, &mut done, &mut out);
             }
         }
     }
@@ -207,18 +280,110 @@ fn before(net: &Net, own: Arm) -> Option<Arm> {
     after(net, turned(own)).map(turned)
 }
 
+/// The junctions that the lorries of a harbour come through. They go by its work, and
+/// wait for nobody on their way.
+pub fn yards(net: &Net) -> Vec<bool> {
+    let mut out = vec![false; net.nodes.len()];
+    for start in 0..net.strands.len() as u32 {
+        for back in [false, true] {
+            let mut own = Arm {
+                strand: start,
+                back,
+            };
+            if gate(net, own).is_none_or(|g| g.side != Side::Yard) {
+                continue;
+            }
+            for _ in 0..net.strands.len() {
+                let far = net.strands[own.strand as usize].ends[usize::from(!own.back)];
+                out[far as usize] = true;
+                match after(net, own) {
+                    Some(next) => own = next,
+                    None => break,
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The harbour at whose gate an arm begins, if no other road does.
 fn gate(net: &Net, own: Arm) -> Option<Gate> {
     let strand = &net.strands[own.strand as usize];
-    let node = &net.nodes[*strand.ends.get(usize::from(own.back))? as usize];
+    // A ring has no ends.
+    let node = net.nodes.get(strand.ends[usize::from(own.back)] as usize)?;
     let (road, back) = net.road_of(own);
     let alone = !strand.ring && node.arms.len() == 1;
     road.gates[usize::from(back)].filter(|_| alone)
 }
 
+/// Where people cross who walk along one strand and on along another.
+fn crossing(net: &Net, meets: &[Approach], [own, next]: [Arm; 2]) -> Option<Crossing> {
+    let long = |arm: Arm| net.strands[arm.strand as usize].length();
+    let come = Arm {
+        back: !own.back,
+        ..own
+    };
+    let near = |arm: Arm| heading(net, arm, (long(arm) * 0.4).min(6.0)).1;
+    let (from, to) = (near(come), near(next));
+    let way = [to[0] - from[0], to[1] - from[1]];
+    let length = way[0].hypot(way[1]);
+    if length < 1.0 {
+        return None;
+    }
+    let way = way.map(|v| v / length);
+    let meeting = |arm: Arm| meets[arm.strand as usize].ends[usize::from(arm.back)];
+    let node = &net.nodes[net.strands[next.strand as usize].ends[usize::from(next.back)] as usize];
+    // Whoever walks keeps to the right of the way, so only roads there are crossed.
+    let mut beside = node.arms.iter().filter_map(|&arm| {
+        let [x, z] = near(arm);
+        let aside = way[0] * z - way[1] * x;
+        let other = arm != come && arm != next && aside > 0.3;
+        other.then_some((arm, aside, way[0] * x + way[1] * z))
+    });
+    let (arm, aside, ahead) = beside.next()?;
+    let light = meeting(come).light;
+    let mouth = meeting(come).mouth?;
+    let class = net.road_of(arm).0.class;
+    let striped = class.has_crossings() && meets[arm.strand as usize].room;
+    let over = meeting(arm).mouth.filter(|_| striped && aside > 0.76);
+    Some(match over.filter(|_| beside.next().is_none()) {
+        Some(over) => {
+            let half = class.tar() / aside + KERB;
+            let middle = (over + ZEBRA) * ahead;
+            Crossing {
+                kerbs: [middle - half, middle + half],
+                aside: Some((over + ZEBRA) * aside),
+                light,
+            }
+        }
+        None => Crossing {
+            kerbs: [-mouth, meeting(next).mouth.unwrap_or(mouth)],
+            aside: None,
+            light,
+        },
+    })
+}
+
 /// Follow one stream from the strand where it begins.
-fn stream(net: &Net, decks: &Decks, first: Arm, done: &mut [[bool; 2]], out: &mut Vec<Passage>) {
+fn stream(
+    net: &Net,
+    decks: &Decks,
+    meets: &[Approach],
+    first: Arm,
+    done: &mut [[bool; 2]],
+    (out, flows): &mut (Vec<Passage>, Vec<Flow>),
+) {
     let mut legs: Vec<Leg> = Vec::new();
+    // What it meets, as metres from the beginning of a leg.
+    let mut stops: Vec<(usize, Stop)> = Vec::new();
+    let mut crossings: Vec<(usize, Crossing)> = Vec::new();
+    let meeting = |arm: Arm| meets[arm.strand as usize].ends[usize::from(arm.back)];
+    let mouth = |arm: Arm| meeting(arm).mouth.unwrap_or(0.0);
+    let mut mouths = [mouth(first), 0.0];
+    // From the middle of a junction nobody comes on red.
+    if let Some(light) = meeting(first).light {
+        stops.push((0, Stop { line: 0.0, light }));
+    }
     let leaves = gate(net, first);
     let mut comes = None;
     let mut own = first;
@@ -240,11 +405,23 @@ fn stream(net: &Net, decks: &Decks, first: Arm, done: &mut [[bool; 2]], out: &mu
             [from, long - turn.unwrap_or(0.0)],
             &mut legs,
         );
+        let come = Arm {
+            back: !own.back,
+            ..own
+        };
+        if let Some((light, mouth)) = meeting(come).light.zip(meeting(come).mouth) {
+            let line = turn.unwrap_or(0.0) - mouth - LINE;
+            stops.push((legs.len(), Stop { line, light }));
+        }
         let Some((next, turn)) = next.zip(turn) else {
-            let back = !own.back;
-            comes = gate(net, Arm { back, ..own });
+            mouths[1] = mouth(come);
+            comes = gate(net, come);
             break;
         };
+        if let Some(mut over) = crossing(net, meets, [own, next]) {
+            over.kerbs = over.kerbs.map(|k| k + turn);
+            crossings.push((legs.len(), over));
+        }
         legs.push(across(net, own, next, turn));
         from = turn;
         if done[next.strand as usize][usize::from(next.back)] {
@@ -257,8 +434,10 @@ fn stream(net: &Net, decks: &Decks, first: Arm, done: &mut [[bool; 2]], out: &mu
     let id = road.id.wrapping_mul(0x9e37_79b9) ^ u32::from(back) << 11;
     let id = (id ^ id >> 15).wrapping_mul(0x2c1b_3c6d) >> 16;
     let mut start = 0.0;
+    let mut begins: Vec<f32> = Vec::new();
     let mut hops: Vec<(Hop, Class)> = Vec::new();
     for leg in &legs {
+        begins.push(start);
         let mut hop = Hop::new(leg.line, start, id as u16, leg.class);
         if hop.length < 0.05 {
             continue;
@@ -281,6 +460,15 @@ fn stream(net: &Net, decks: &Decks, first: Arm, done: &mut [[bool; 2]], out: &mu
         start += hop.length;
         hops.push((hop, leg.class));
     }
+    begins.push(start);
+    for (leg, stop) in &mut stops {
+        stop.line += begins[*leg];
+    }
+    for (leg, over) in &mut crossings {
+        over.kerbs = over.kerbs.map(|k| k + begins[*leg]);
+    }
+    let meets_any = !(stops.is_empty() && crossings.is_empty() && mouths == [0.0; 2]);
+    let key = u64::from(road.id) << 32 | u64::from(first.strand) << 1 | u64::from(first.back);
     let marks: Vec<f32> = hops.iter().map(|h| h.0.start).chain([start]).collect();
     let classes: Vec<Class> = hops.iter().map(|h| h.1).collect();
     let fast = classes.iter().all(|c| c.is_fast());
@@ -290,6 +478,7 @@ fn stream(net: &Net, decks: &Decks, first: Arm, done: &mut [[bool; 2]], out: &mu
             Rows::new(a).mix(&Rows::new(b), t)
         });
         hop.fast = fast;
+        hop.flow = meets_any.then_some(key);
         let port = |gate, leaves, far| Port { gate, leaves, far };
         hop.port = match (leaves, comes) {
             _ if fast => None,
@@ -297,6 +486,33 @@ fn stream(net: &Net, decks: &Decks, first: Arm, done: &mut [[bool; 2]], out: &mu
             (_, Some(gate)) => Some(port(gate, false, start - hop.start)),
             _ => None,
         };
+    }
+    if meets_any {
+        let mut chunks: Vec<(usize, f32)> = Vec::new();
+        for (hop, _) in &hops {
+            let ([x, z], _) = hop.course(0.5);
+            let Some(cell) = cell_at(x, z) else { continue };
+            let chunk = cell.chunk_address().0;
+            match chunks.iter_mut().find(|c| c.0 == chunk) {
+                Some(own) => own.1 += hop.length,
+                None => chunks.push((chunk, hop.length)),
+            }
+        }
+        flows.push(Flow {
+            key,
+            stream: id as u16,
+            country: road.country,
+            length: start,
+            stops: stops.into_iter().map(|s| s.1).collect(),
+            crossings: crossings.into_iter().map(|c| c.1).collect(),
+            mouths,
+            bus: hops.iter().find_map(|h| h.0.bus),
+            port: hops
+                .first()
+                .and_then(|h| h.0.port)
+                .map(|p| (p.gate, p.leaves)),
+            chunks,
+        });
     }
     if let Some((first, _)) = hops.first_mut() {
         first.starts = true;
@@ -360,25 +576,29 @@ fn along(net: &Net, decks: &Decks, own: Arm, [from, to]: [f32; 2], legs: &mut Ve
     }));
 }
 
+/// Where an arm lies some metres from where it begins, the way it goes there, and
+/// how far along its strand that is.
+fn heading(net: &Net, arm: Arm, along: f32) -> (V2, V2, f32) {
+    let strand = &net.strands[arm.strand as usize];
+    let along = if arm.back {
+        strand.length() - along
+    } else {
+        along
+    };
+    let near = strand.bits.iter();
+    let bit = near
+        .rev()
+        .find(|b| b.along <= along)
+        .unwrap_or(&strand.bits[0]);
+    let t = net::share(bit.line, along - bit.along);
+    let way = net::way(bit.line, t);
+    let way = if arm.back { way.map(|v| -v) } else { way };
+    (point(bit.line, t), way, along)
+}
+
 /// The way through a junction from the end of one strand to another.
 fn across(net: &Net, own: Arm, next: Arm, turn: f32) -> Leg {
-    let end = |arm: Arm, along: f32| {
-        let strand = &net.strands[arm.strand as usize];
-        let along = if arm.back {
-            strand.length() - along
-        } else {
-            along
-        };
-        let near = strand.bits.iter();
-        let bit = near
-            .rev()
-            .find(|b| b.along <= along)
-            .unwrap_or(&strand.bits[0]);
-        let t = net::share(bit.line, along - bit.along);
-        let way = net::way(bit.line, t);
-        let way = if arm.back { way.map(|v| -v) } else { way };
-        (point(bit.line, t), way, along)
-    };
+    let end = |arm, along| heading(net, arm, along);
     let long = net.strands[own.strand as usize].length();
     let (a, u, from) = end(own, long - turn);
     let (b, v, to) = end(next, turn);

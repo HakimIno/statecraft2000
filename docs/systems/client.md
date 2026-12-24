@@ -270,7 +270,9 @@ cells are road. The client works out the rest in this order:
 | --- | --- |
 | [net](../../apps/client/src/roads/net.rs) | Middle lines. Each cell moves its middle until the line through many cells is smooth |
 | [surface](../../apps/client/src/roads/surface.rs) | Legs, rounded kerbs and turning places, listed for every cell they touch |
-| [streams](../../apps/client/src/roads/streams.rs) | Who follows whom, for cars and walkers |
+| [lights](../../apps/client/src/roads/lights.rs) | Which junctions have traffic lights, and who waits at the others |
+| [posts](../../apps/client/src/roads/posts.rs) | Where lamps, signs, trees and benches stand |
+| [streams](../../apps/client/src/roads/streams.rs) | Who follows whom, for cars and walkers, and where they stop and cross |
 | [plots](../../apps/client/src/roads.rs) | Where the lots of the [simulation](land-use.md#squares-and-lots) lie and which way they face |
 | [bridges](../../apps/client/src/roads/bridges.rs) | How high a road over water lies, from shore to shore |
 
@@ -284,10 +286,31 @@ paint also goes on over the ground, because a bank slopes and a bridge is level 
 steel arches from 90 m of water. Cars and walkers take their height from the bridge.
 
 Each cell that a road touches is one small draped patch. The shader paints tar, sidewalk,
-kerb, lanes, crossings and stop lines on it from the listed shapes. A road
+kerb, lanes, crossings and stop lines on it from the listed shapes, as the [country](#streets) has them. A road
 between places, with no town nearby, has gravel shoulders and edge lines instead
 of sidewalks. Roads near each other form a group. When a road changes, only its group is
 worked out again, and chunks that come out the same keep what they had.
+
+### Streets
+
+Every country has [lamps, traffic lights, signs, boards, bus stops, benches and bins](../../apps/client/src/street.rs) of its own
+([ADR 0062](../adr/0062-streets-with-lights-and-kerbs.md)). Without models a lamp is a plain pole and the rest is missing.
+
+| | China | Japan | South Korea | Singapore |
+| --- | --- | --- | --- | --- |
+| Paving | Granite flags | Herringbone blocks | Blocks in three greys | Washed pebbles in bands |
+| Between the two ways | Yellow | White | Yellow | White |
+| Along the kerb | White line on wide roads | White line, broad gutter | Yellow line | Two yellow lines |
+| Ribs for the blind | Yellow | Yellow | Yellow | Grey, only at crossings |
+
+The sidewalk looks 14 cm high, though the ground below it is flat: `road` in `boxes.wgsl` shifts its edge by the way that height would look
+from the eye. The kerb goes down where people cross. Tar has drains, covers, closed trenches and
+marks of tyres up to 0.2 m per pixel, and plain colours from afar.
+
+**Traffic lights** stand at junctions where at least three streets with room for a queue meet, 72 m or more apart. A
+cycle takes 45 s: 16.5 s of green, amber up to 19 s, and red. The other way starts half a cycle later, so everyone waits for
+3.5 s between them. People may start to cross in the first 8 s. The junctions that harbour lorries pass have none. At
+the others the smaller road gets a stop sign, which nobody obeys yet.
 
 **Lots.** A lot beside a road turns to face it, and takes as many squares as the
 [rules](land-use.md#squares-and-lots) give it. A house, a pair or a terrace
@@ -382,6 +405,12 @@ stays on its road. A slot carries how
 its stream crosses the cell and its place in the stream, so one cell hands each
 mover on to the next. Streets get busier with the number of structures in the
 chunk. Where a stream ends, movers shrink out of sight.
+
+In a stream with [traffic lights](#streets) they wait at red. [Queues](../../apps/client/src/queues.rs) work out for 30 s at a
+time where each of them stands and when, from the clock alone. Vehicles stop behind the line, 2.2 m from
+each other, and start one after another. People stand at the kerb, and walk round the corner to cross on the stripes.
+How busy such a stream is follows from the structures along all of it. Callers at a harbour set out early enough to reach its gate in
+their second.
 
 There are 37 [vehicle models](../../assets/README.md#vehicles)
 ([ADR 0032](../adr/0032-traffic-of-own-vehicles.md)). The owner of the land decides
@@ -1027,6 +1056,19 @@ for 10,000 buildings and from 443 to 889 MiB for 100,000, and took up to twice a
 The district of 10,000 took 8.5 ms at p50 instead of 6.8. The most similar neighbours are less alike:
 0.42 to 0.51 at most instead of 0.50 to 0.54. `Light` was not measured.
 
+On 25 December 2026 one run each before and after [streets](#streets) got their models, kerbs and lights, on the same
+machine at `High`. p50 / p95 frame in ms with the interface:
+
+| View | Draws before / after | Before | After |
+| --- | ---: | ---: | ---: |
+| Town | 884 / 926 | 8.0 / 9.1 | 8.5 / 9.8 |
+| Term centre | 1,006 / 1,093 | 9.4 / 11.3 | 10.8 / 12.8 |
+| Term town | 836 / 836 | 8.3 / 11.7 | 8.5 / 10.8 |
+| Harbour | 315 / 333 | 4.8 / 5.9 | 4.9 / 5.9 |
+
+The other views changed by less than one run differs from the next. GPU memory rose by 13 MiB. `--profile --pan` had no halt over 50 ms.
+`Light` was not measured.
+
 ### How still the picture is
 
 `--profile --steady` moves the camera by a sixteenth of a pixel in each of 32 frames, while
@@ -1372,7 +1414,10 @@ releasing without a window. [Bridge tests](../../apps/client/src/roads/bridges.r
 meet the ground, that the road clears the water, that no car jumps between two cells and
 that every point is painted once. The
 [traffic tests](../../apps/client/src/traffic.rs) follow every vehicle on the roads of
-`term_2000.toml` from one frame to the next.
+`term_2000.toml` from one frame to the next. The
+[queue tests](../../apps/client/src/queues.rs) follow everyone in its streams with lights for half a minute: nobody passes a line on red, touches
+whoever is ahead or jumps between two calculations, and callers reach the gate of a harbour on time. Others
+compare the lights in the shader with those of the vehicles, and look for a light beside every line.
 For step 15B the [menu tests](../../apps/client/src/menu.rs) list the empty slots, keep the menu usable after a bad slot, and play a whole
 term through the start screen: nation 3 at 2×, a save, a load and 4× to the
 report. Host tests cover the chosen nation, speed and saves. The [tests of a new game](../../apps/client/src/newgame.rs) cover its

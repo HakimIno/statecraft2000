@@ -4,8 +4,10 @@ use super::{
     Bed, Bridge, Class, V2,
     bridges::{self, End, LIFTED, Leg, Reach},
     distance,
+    lights::{self, Approach},
     net::{Arm as Way, Net, Strand},
     posts::Posts,
+    streams,
 };
 use crate::terrain;
 use bytemuck::{Pod, Zeroable};
@@ -61,8 +63,9 @@ pub struct Shape {
     /// covers.
     pub more: [f32; 4],
     /// The kind of shape, the class of road, whether there is room for a
-    /// crossing, and one where traffic keeps to the left with two more where
-    /// the leg goes against the way of the road.
+    /// crossing, and a number: one where traffic keeps to the left, two more
+    /// where the leg goes against the way of the road, and four times the place
+    /// of its [country](crate::models::Country).
     pub look: [f32; 4],
     /// Half of the tar where a leg begins and where it ends, and the width of
     /// what lies beside it at both.
@@ -212,6 +215,8 @@ pub struct Painted {
     pub bridges: Vec<Bridge>,
     pub reaches: Vec<Reach>,
     pub posts: Posts,
+    /// How every strand meets the junctions at its ends.
+    pub approaches: Vec<Approach>,
 }
 
 /// Paint all roads, and find those that hang.
@@ -223,7 +228,7 @@ pub fn paint(net: &Net) -> Painted {
     // Roads that a pier may not stand on.
     let mut ground: Vec<Shape> = Vec::new();
     // Metres from each end of a strand to the edge of its junction.
-    let mut mouths = vec![[None::<f32>; 2]; net.strands.len()];
+    let mut approaches = vec![Approach::default(); net.strands.len()];
     // The corners of junctions above the ground.
     let mut raised: Vec<(V2, Vec<Shape>)> = Vec::new();
     for node in net.nodes.iter().filter(|n| n.arms.len() > 2) {
@@ -276,7 +281,7 @@ pub fn paint(net: &Net) -> Painted {
             let shape = Shape {
                 ends: [c[0], c[1], ua[0], ua[1]],
                 more: [ub[0], ub[1], radius, a.class.tar().min(b.class.tar())],
-                look: [CORNER, class.number(), 0.0, 0.0],
+                look: [CORNER, class.number(), 0.0, nation(net, node.arms[0])],
                 bed: [0.0, 0.0, class.border(), class.border()],
             };
             if class.bridge {
@@ -293,18 +298,24 @@ pub fn paint(net: &Net) -> Painted {
         }
         for (arm, far) in arms.iter().zip(out_to) {
             if !goes_on(arm.way) {
-                mouths[arm.way.strand as usize][usize::from(arm.way.back)] = Some(far);
+                let own = &mut approaches[arm.way.strand as usize];
+                own.ends[usize::from(arm.way.back)].mouth = Some(far);
             }
         }
         if node.level > LIFTED {
             raised.push((hub, corners));
         }
     }
-    for (i, (strand, mouths)) in net.strands.iter().zip(&mouths).enumerate() {
-        let long = strand.length();
-        let room = long - mouths[0].unwrap_or(0.0) - mouths[1].unwrap_or(0.0) > ROOM;
+    for (strand, own) in net.strands.iter().zip(&mut approaches) {
+        let taken: f32 = own.ends.iter().filter_map(|e| e.mouth).sum();
+        own.ring = is_round(net, strand);
         // Nobody walks across the ring of a roundabout.
-        let room = room && !is_round(net, strand);
+        own.room = strand.length() - taken > ROOM && !own.ring;
+    }
+    lights::place(net, &mut approaches, &streams::yards(net));
+    for (i, (strand, own)) in net.strands.iter().zip(&approaches).enumerate() {
+        let long = strand.length();
+        let (mouths, room) = (own.ends.map(|e| e.mouth), own.room);
         // Metres from the junction ahead or behind, whichever is nearer.
         let gap = |along: f32| {
             let start = mouths[0].map_or(NOWHERE, |m| along - m);
@@ -367,7 +378,6 @@ pub fn paint(net: &Net) -> Painted {
                 bridge: hangs,
                 ..bed.class
             };
-            let left = u8::from(own.left) + 2 * u8::from(leg[1].back);
             let shape = Shape {
                 ends: [a[0], a[1], b[0], b[1]],
                 more: [leg[0].along, start, slope, 0.0],
@@ -375,7 +385,7 @@ pub fn paint(net: &Net) -> Painted {
                     LEG,
                     class.number(),
                     f32::from(u8::from(room && class.has_crossings())),
-                    f32::from(left),
+                    own.nation() + 2.0 * f32::from(u8::from(leg[1].back)),
                 ],
                 bed: [bed.tar[0], bed.tar[1], bed.border[0], bed.border[1]],
             };
@@ -396,10 +406,12 @@ pub fn paint(net: &Net) -> Painted {
         }
         let last = if strand.ring { End::Joint } else { end(1) };
         land(&mut sheet, &mut over, [first, last]);
-        out.posts.stand(net, strand, &legs, |along| gap(along).0);
+        out.posts
+            .stand(net, strand, &legs, own, |along| gap(along).0);
     }
     for node in net.nodes.iter().filter(|n| n.arms.len() == 1) {
         let class = net.road_of(node.arms[0]).0.class;
+        let nation = nation(net, node.arms[0]);
         let [x, z] = node.at;
         if node.level > LIFTED || terrain::freeboard(x, z) < 0.0 {
             continue;
@@ -408,7 +420,7 @@ pub fn paint(net: &Net) -> Painted {
         let shape = Shape {
             ends: [x, z, x, z],
             more: [0.0, NOWHERE, 0.0, 0.0],
-            look: [TURNING, class.number(), 0.0, 0.0],
+            look: [TURNING, class.number(), 0.0, nation],
             bed: [radius, radius, class.border(), class.border()],
         };
         sheet.lay([x, z], [x, z], radius + class.border() + SOFT, shape);
@@ -417,7 +429,13 @@ pub fn paint(net: &Net) -> Painted {
     for bridge in &mut out.bridges {
         bridge.step_aside(&ground);
     }
+    out.approaches = approaches;
     out
+}
+
+/// What the shader knows of the country that a road lies in.
+fn nation(net: &Net, arm: Way) -> f32 {
+    net.road_of(arm).0.nation()
 }
 
 /// The ring of a roundabout, or a part of it.
@@ -549,8 +567,8 @@ impl Shape {
             let inside =
                 c * v[1] - d * v[0] >= 0.0 && v[0] * self.more[1] - v[1] * self.more[0] >= 0.0;
             let s = self.more[2] - v[0].hypot(v[1]);
-            return if inside && s >= -self.more[3] {
-                s
+            return if inside && s >= -1.5 * self.more[3] {
+                s.max(-self.more[3])
             } else {
                 f32::INFINITY
             };

@@ -382,6 +382,42 @@ pub fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Which places of a lane lie where: a number that stays with whoever has a place,
+/// and the metres that it is ahead of an even row.
+fn place(stream: u64, k: i64) -> (u64, f64) {
+    let own = scramble(stream << 40 ^ k as u64);
+    (own, (own >> 48) as f64 / 65536.0 * SHIFT)
+}
+
+/// The number of a lane, and how far its first place is into the stream at zero.
+fn numbered(stream: u16, row: u8) -> (u64, f64) {
+    let stream = u64::from(stream) + 1 + (u64::from(row) << 20);
+    (stream, (scramble(stream) % 1024) as f64 / 1024.0 * GAP)
+}
+
+/// Everyone who comes to the beginning of a lane between two moments if nothing holds
+/// them up: the second, and the number of the one that has the place.
+pub fn places(stream: u16, row: u8, [from, to]: [f64; 2]) -> impl Iterator<Item = (f64, u64)> {
+    let (stream, start) = numbered(stream, row);
+    let first = ((-from * SPEED - start) / GAP).ceil() as i64;
+    let last = ((-to * SPEED - start - SHIFT) / GAP).floor() as i64;
+    (last..=first).rev().filter_map(move |k| {
+        let (own, shift) = place(stream, k);
+        let moment = -(k as f64 * GAP + shift + start) / SPEED;
+        (from..to).contains(&moment).then_some((moment, own))
+    })
+}
+
+/// Who has a place in a lane, which may be one for buses.
+pub fn own(country: Country, bus: bool, number: u64) -> (Vehicle, Livery) {
+    let kinds = if bus {
+        country.buses()
+    } else {
+        country.vehicles()
+    };
+    pick(country, kinds.iter(), number >> 8)
+}
+
 impl Slot {
     /// The place in the stream that is in this cell now: a number that stays
     /// with the vehicle, and how many metres it is into the cell.
@@ -391,15 +427,13 @@ impl Slot {
             let (number, into) = port.passing(clock, hop.length)?;
             return Some((number as u64, into));
         }
-        let stream = u64::from(hop.stream) + 1 + (u64::from(self.row) << 20);
-        let start = (scramble(stream) % 1024) as f64 / 1024.0 * GAP;
+        let (stream, start) = numbered(hop.stream, self.row);
         let speed = if hop.fast { FAST } else { SPEED };
         let travelled = f64::from(clock) * speed + start;
         let behind = f64::from(hop.start) - travelled;
         let first = (behind / GAP).floor() as i64;
         (first..=first + 1).find_map(|k| {
-            let own = scramble(stream << 40 ^ k as u64);
-            let shift = (own >> 48) as f64 / 65536.0 * SHIFT;
+            let (own, shift) = place(stream, k);
             let into = k as f64 * GAP + shift - behind;
             (0.0..f64::from(hop.length))
                 .contains(&into)
@@ -458,13 +492,9 @@ impl Slot {
         if port.is_none() && own % 256 >= u64::from(self.busy) {
             return None;
         }
-        let kinds = match hop.bus {
-            Some(row) if row == self.row => self.country.buses(),
-            _ => self.country.vehicles(),
-        };
         let who = match port {
             Some(port) => port.gate.caller(own as i64)?,
-            None => pick(self.country, kinds.iter(), own >> 8),
+            None => self::own(self.country, hop.bus == Some(self.row), own),
         };
         self.drives(who, into, nose)
     }

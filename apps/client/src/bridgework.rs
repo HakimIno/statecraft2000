@@ -1,7 +1,7 @@
 //! What stands below and beside a road that hangs: its slab, piers, rails, lamps
 //! and, over wide water, two arches that carry it. Presentation only.
 use crate::{
-    city::street_light,
+    models::{Catalog, Country},
     roads::{Bridge, End, FOOT, V2, nearest},
     scene::{Detail, Instance, Layer, VisualKey as K},
     terrain,
@@ -30,6 +30,9 @@ pub fn part(steel: bool, slope: f32) -> K {
 struct Yard<'a, F> {
     out: &'a mut Vec<Instance>,
     bridge: &'a Bridge,
+    /// Whose lamps stand on it.
+    catalog: Option<&'a Catalog>,
+    country: Country,
     /// Tells one chunk from another.
     here: F,
 }
@@ -214,16 +217,29 @@ impl<F: Fn(V2) -> bool> Yard<'_, F> {
             }
             if (self.here)(at) {
                 let turn = turn - side * std::f32::consts::FRAC_PI_2;
-                street_light(self.out, [at[0], y, at[1]], turn);
+                let place = ([at[0], y, at[1]], turn);
+                crate::street::lamp(self.out, self.catalog, self.country, place);
             }
         }
     }
 }
 
 /// Everything of a bridge that lies `here`.
-pub fn build(out: &mut Vec<Instance>, bridge: &Bridge, detail: Detail, here: impl Fn(V2) -> bool) {
+pub fn build(
+    out: &mut Vec<Instance>,
+    bridge: &Bridge,
+    (catalog, country): (Option<&Catalog>, Country),
+    detail: Detail,
+    here: impl Fn(V2) -> bool,
+) {
     let near = detail == Detail::Near;
-    let mut yard = Yard { out, bridge, here };
+    let mut yard = Yard {
+        out,
+        bridge,
+        catalog,
+        country,
+        here,
+    };
     yard.deck(near);
     yard.piers();
     if bridge.is_arched() {

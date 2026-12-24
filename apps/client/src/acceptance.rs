@@ -277,7 +277,7 @@ fn a_growing_town_can_be_drawn_at_every_stage() {
                 assert!(i.half.iter().all(|&h| h >= 0.0), "{tick}: {i:?}");
             }
             let nets = |i: &&scene::Instance| match i.key {
-                VisualKey::Building { model, .. } => model >= crate::models::Model::ChinaDig,
+                VisualKey::Building { model, .. } => model.is_works(),
                 _ => false,
             };
             tallest = tallest.max(scene.instances.iter().filter(nets).count());

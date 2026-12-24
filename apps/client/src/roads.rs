@@ -3,6 +3,7 @@
 //! stands along them. [ADR 0050](../../../docs/adr/0050-free-roads.md) tells
 //! what the rules know.
 mod bridges;
+pub mod lights;
 mod net;
 mod posts;
 mod streams;
@@ -33,7 +34,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-pub use streams::{Hop, Passage};
+pub use streams::{Flow, Hop, Passage};
 pub use surface::{Patch, Shape, nearest};
 
 /// East and south in metres.
@@ -328,6 +329,7 @@ struct Group {
     roads: Vec<Road>,
     surface: Vec<(Cell, Vec<Shape>)>,
     passages: Vec<(Cell, Passage)>,
+    flows: Vec<Arc<Flow>>,
     posts: Vec<(Cell, Post)>,
     bridges: Vec<Arc<Bridge>>,
 }
@@ -341,8 +343,8 @@ impl Group {
             (cell, shapes)
         });
         let decks = Decks::new(&painted.bridges, &painted.reaches);
-        let passages = streams::trace(&net, &decks).into_iter();
-        let passages = passages.filter_map(|p| {
+        let (passages, flows) = streams::trace(&net, &decks, &painted.approaches);
+        let passages = passages.into_iter().filter_map(|p| {
             let ([x, z], _) = p.hop.course(0.5);
             Some((cell_at(x, z)?, p))
         });
@@ -351,6 +353,7 @@ impl Group {
         Self {
             surface: surface.collect(),
             passages: passages.collect(),
+            flows: flows.into_iter().map(Arc::new).collect(),
             posts: posts.collect(),
             bridges: painted.bridges.into_iter().map(Arc::new).collect(),
             roads: net.roads,
@@ -449,6 +452,11 @@ impl Roads {
         pairs.into_iter().any(|(a, b)| !Arc::ptr_eq(a, b))
     }
 
+    /// What every stream meets that meets anything.
+    pub fn flows(&self) -> impl Iterator<Item = &Arc<Flow>> {
+        self.groups.iter().flat_map(|g| &g.flows)
+    }
+
     /// All that the lots along the roads need to know, to be read by another
     /// thread.
     pub fn lots(&self) -> Self {
@@ -525,7 +533,7 @@ impl Roads {
             for &(cell, post) in &group.posts {
                 // Where a lot has little room, its walls come close to the kerb.
                 let mut near = self.lots_near(post.at, 0.0);
-                if post.what == Furniture::Barrier || !near.any(|(_, p)| p.covers(post.at, -1.0)) {
+                if post.middle || !near.any(|(_, p)| p.covers(post.at, -1.0)) {
                     locals[chunk(cell)].posts.push(post);
                 }
             }
@@ -546,7 +554,7 @@ impl Roads {
         let on_road = |p: &Post| {
             let edge = |c: Cell| Self::edge_in(&locals[chunk(c)], c, p.at);
             let deep = cell_at(p.at[0], p.at[1]).and_then(edge);
-            p.what != Furniture::Barrier && deep.is_some_and(|d| d < -1.6)
+            !p.middle && deep.is_some_and(|d| d < -1.6)
         };
         let kept: Vec<Vec<Post>> = (locals.iter())
             .map(|l| l.posts.iter().filter(|p| !on_road(p)).copied().collect())
@@ -633,6 +641,15 @@ impl Roads {
         &self,
         marks: &[(Piece, RoadKind, Look)],
     ) -> (Vec<Patch>, Vec<Span>, Vec<Shape>) {
+        // The roads that they meet shape the junctions, and tell the country.
+        let ends = |piece: &Piece| [piece.curve.a, piece.curve.c];
+        let near: BTreeSet<u32> = marks
+            .iter()
+            .flat_map(|(piece, ..)| ends(piece))
+            .flat_map(|at| self.net.at_node(at).iter().copied())
+            .collect();
+        let first = near.first().and_then(|&id| self.net.get(id));
+        let country = first.map_or(Country::China, |road| Country::of(road.owner));
         let mut own: Vec<Road> = marks
             .iter()
             .map(|&(piece, kind, look)| Road {
@@ -645,20 +662,14 @@ impl Roads {
                 curve: [piece.curve.a, piece.curve.b, piece.curve.c].map(metres),
                 ends: [piece.curve.a, piece.curve.c],
                 rise: piece.rise.map(f32::from),
-                left: false,
+                country,
                 gates: [None; 2],
             })
             .collect();
-        // The roads that they meet shape the junctions.
-        let ends: BTreeSet<Point> = own.iter().flat_map(|r| r.ends).collect();
         let covered: BTreeSet<[Point; 2]> = own.iter().map(|r| r.ends).collect();
-        let near: BTreeSet<u32> = ends
-            .iter()
-            .flat_map(|&at| self.net.at_node(at).iter().copied())
-            .collect();
         own.extend(near.into_iter().filter_map(|id| {
             let road = self.net.get(id)?;
-            let there = Road::new(id, road, Class::town(road.kind), false);
+            let there = Road::new(id, road, Class::town(road.kind), Country::of(road.owner));
             (!covered.contains(&there.ends)).then_some(there)
         }));
         let painted = surface::paint(&Net::new(own));
@@ -745,8 +756,8 @@ fn classify(snapshot: &Snapshot) -> Vec<Road> {
     let mut roads: Vec<(Road, Option<bool>)> = net
         .iter()
         .map(|(id, own)| {
-            let left = Country::of(own.owner).keeps_left();
-            let mut road = Road::new(id, own, Class::town(own.kind), left);
+            let country = Country::of(own.owner);
+            let mut road = Road::new(id, own, Class::town(own.kind), country);
             road.gates = road.ends.map(|end| gate(metres(end)));
             // Nobody lives on a bridge, so it is as the roads that it joins.
             let ([x, z], _) = (net::point(road.curve, 0.5), ());
@@ -805,6 +816,7 @@ fn is_town(snapshot: &Snapshot, id: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::Street;
     use game_core::{
         NationId,
         curve::Curve,
@@ -832,7 +844,7 @@ mod tests {
             rise,
             laid: 0,
         };
-        Road::new(id, &own, class, false)
+        Road::new(id, &own, class, Country::China)
     }
 
     const STREET: Class = Class::town(RoadKind::Street);
@@ -848,6 +860,65 @@ mod tests {
             .iter()
             .map(|s| s.edge(p))
             .fold(f32::INFINITY, f32::min)
+    }
+
+    /// Everything of a kind that stands beside the roads.
+    fn furniture(roads: &Roads, what: Furniture) -> Vec<Post> {
+        let all = (0..CHUNK_COUNT).flat_map(|c| roads.local(c).posts.clone());
+        all.filter(|p| p.what == what).collect()
+    }
+
+    #[test]
+    fn large_junctions_have_lights_and_the_others_signs() {
+        let snapshot = town();
+        let mut roads = Roads::default();
+        roads.refresh(&snapshot);
+        let of = |what| furniture(&roads, Furniture::Street(what));
+        for (what, least) in [
+            (Street::Signal, 100),
+            (Street::Stop, 100),
+            (Street::Crossing, 100),
+            (Street::Limit, 100),
+            (Street::Shelter, 50),
+            (Street::Lamp, 1_000),
+            (Street::Bench, 200),
+            (Street::Bin, 100),
+        ] {
+            let count = of(what).len();
+            assert!(count >= least, "{what:?} {count}");
+        }
+        // Whoever waits at a line has a light beside it, on their own side of the road,
+        // that shows what they wait for.
+        let signals = of(Street::Signal);
+        let passages = || (0..CHUNK_COUNT).flat_map(|i| &roads.local(i).passages);
+        let mut lines = 0;
+        for flow in roads.flows() {
+            let side = if flow.country.keeps_left() { -1.0 } else { 1.0 };
+            for stop in flow.stops.iter().filter(|s| s.line > 0.0) {
+                let on = |h: &Hop| (h.start..h.start + h.length).contains(&stop.line);
+                let mut own = passages().map(|(_, p)| p.hop);
+                let hop = own.find(|h| h.flow == Some(flow.key) && on(h)).unwrap();
+                let t = (stop.line - hop.start) / hop.length;
+                let ([x, z], way) = hop.course(t);
+                let aside = side * (hop.row(t).cycle + 1.5);
+                let beside = [x - way[1] * aside, z + way[0] * aside];
+                let near = signals.iter().filter(|s| distance(s.at, beside) < 2.5);
+                let lights: Vec<u32> = near.map(|s| s.own).collect();
+                assert_eq!(lights, [u32::from(stop.light.0)], "{beside:?}");
+                lines += 1;
+            }
+        }
+        assert_eq!(lines, signals.len());
+    }
+
+    #[test]
+    fn trees_grow_between_the_ways_of_a_park_avenue() {
+        let park = Class::town(RoadKind::ParkAvenue);
+        let roads = Roads::of(vec![road(0, park, (100, 100), (130, 100), [0; 2])]);
+        let trees = furniture(&roads, Furniture::Tree);
+        let middle = trees.iter().filter(|t| t.middle).count();
+        assert!(middle > 10 && trees.len() > 2 * middle, "{middle}");
+        assert!(!furniture(&roads, Furniture::Street(Street::LampTall)).is_empty());
     }
 
     #[test]

@@ -13,6 +13,7 @@ use crate::{
     land::{self, LandCache, Neighbourhood},
     models::{CATALOG, Catalog, Country, Item, Model, Part, Pose, Use},
     plants::Plant,
+    queues::Stream,
     roads::{self, Hop, Local, Patch, Plot, Shape, Span},
     ships::Line,
     terrain,
@@ -28,7 +29,7 @@ use game_core::{
     road::{Course, RoadKind},
 };
 use simulation::{Snapshot, Structure, StructureState};
-use std::{ops::Range, sync::Arc};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 /// Asset key. Independent of entity, nation and definition IDs.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -435,6 +436,8 @@ pub struct Scene {
     pub walkers: Vec<Walker>,
     /// Where vehicles may be.
     pub traffic: Vec<Slot>,
+    /// The streams of all roads that meet others.
+    pub streams: Arc<Vec<Stream>>,
     /// Cars that stand still.
     pub parked: Vec<Driven>,
     /// Those who call at a harbour, one for each in view.
@@ -463,6 +466,7 @@ impl Scene {
             shapes: Vec::new(),
             walkers: Vec::new(),
             traffic: Vec::new(),
+            streams: Arc::default(),
             parked: Vec::new(),
             callers: Vec::new(),
             ships: Arc::default(),
@@ -1029,7 +1033,7 @@ fn piece(
             (open, woods) = (Some(p.open), Some(p.woods));
         }
     }
-    let streets = streets.unwrap_or_else(|| ground(snapshot, land, &made_from));
+    let streets = streets.unwrap_or_else(|| ground(snapshot, land, &made_from, catalog));
     let roads = &land.roads;
     let buildings = buildings.unwrap_or_else(|| {
         let mut out = Drawing::default();
@@ -1082,7 +1086,12 @@ fn piece(
 }
 
 /// Land, zones, streets and bridges of a chunk.
-fn ground(snapshot: &Snapshot, land: &mut LandCache, made_from: &Inputs) -> Drawing {
+fn ground(
+    snapshot: &Snapshot,
+    land: &mut LandCache,
+    made_from: &Inputs,
+    catalog: Option<&Catalog>,
+) -> Drawing {
     let ChunkView { index, detail, .. } = made_from.view;
     let mut out = Drawing {
         instances: land
@@ -1095,15 +1104,49 @@ fn ground(snapshot: &Snapshot, land: &mut LandCache, made_from: &Inputs) -> Draw
         out.instances.extend(squares);
     }
     out.instances.extend(made_from.value.iter().flatten());
+    let country = |cell| Country::of(snapshot.map().land(cell).owner);
     if detail == Detail::Near {
-        let country = |cell| Country::of(snapshot.map().land(cell).owner);
-        crate::city::streets(&mut out, &land.roads, made_from, country);
+        crate::city::streets(&mut out, catalog, &land.roads, made_from, country);
     }
     for bridge in &land.roads.local(index).bridges {
         let here = |[x, z]: [f32; 2]| cell_at(x, z).is_some_and(|c| c.chunk_address().0 == index);
-        crate::bridgework::build(&mut out.instances, bridge, detail, here);
+        let [x, z] = bridge.line[0].at;
+        let own = cell_at(x, z).map_or(Country::China, country);
+        crate::bridgework::build(&mut out.instances, bridge, (catalog, own), detail, here);
     }
     out
+}
+
+/// How much goes on along every stream that meets others. Returns whether it is
+/// something else than before.
+fn listen(snapshot: &Snapshot, land: &mut LandCache) -> bool {
+    let world = snapshot.world_view();
+    let mut known: HashMap<usize, usize> = HashMap::new();
+    let mut around = |chunk| {
+        let count = || world.structures_in_chunk(chunk).count();
+        *known.entry(chunk).or_insert_with(count) as f32
+    };
+    let all = land.roads.flows().map(|flow| {
+        let long: f32 = flow.chunks.iter().map(|c| c.1).sum();
+        let own = flow
+            .chunks
+            .iter()
+            .map(|&(chunk, metres)| around(chunk) * metres);
+        let mean = own.sum::<f32>() / long.max(1.0);
+        Stream {
+            flow: flow.clone(),
+            // In steps, so that not every new house changes who drives.
+            activity: mean as u16 & !7,
+        }
+    });
+    let all: Vec<Stream> = all.collect();
+    let same =
+        |(a, b): (&Stream, &Stream)| a.activity == b.activity && Arc::ptr_eq(&a.flow, &b.flow);
+    if land.streams.len() == all.len() && land.streams.iter().zip(&all).all(same) {
+        return false;
+    }
+    land.streams = Arc::new(all);
+    true
 }
 
 /// Make the pieces in view that are missing or out of date. Returns whether
@@ -1121,6 +1164,7 @@ pub fn gather(
     land.sites.receive();
     let mut changed = land.ships.refresh(snapshot, &land.roads, paved);
     changed |= land.yards.refresh(snapshot, &land.roads, paved);
+    changed |= listen(snapshot, land);
     for &view in &params.chunks {
         let chunk = view.index;
         let roads = land.roads.around(chunk);
@@ -1197,6 +1241,7 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         shapes: Vec::new(),
         walkers: Vec::new(),
         traffic: Vec::new(),
+        streams: land.streams.clone(),
         parked: Vec::new(),
         callers: Vec::new(),
         ships: land.ships.lines().clone(),

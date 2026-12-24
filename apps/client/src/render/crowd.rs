@@ -4,6 +4,7 @@ use crate::{
     camera::{Camera, dot, sub},
     crowd::{Someone, Staying},
     people::{PEOPLE, People, Person},
+    queues::{self, Pedestrian, Queues, Stream},
     scene::Walker,
     vehicles::{Part, VehicleVertex},
 };
@@ -46,6 +47,7 @@ pub(super) struct Crowd {
     instances: wgpu::Buffer,
     capacity: usize,
     walkers: Vec<Walker>,
+    queues: Queues<Pedestrian>,
     staying: Vec<Staying>,
     painted: bool,
     /// What the last frame drew: a mesh and its instances.
@@ -89,6 +91,7 @@ impl Crowd {
             instances: Self::buffer(device, capacity),
             capacity,
             walkers: Vec::new(),
+            queues: Queues::default(),
             staying: Vec::new(),
             painted: true,
             draws: Vec::new(),
@@ -107,11 +110,13 @@ impl Crowd {
     pub(super) fn upload(
         &mut self,
         walkers: &[Walker],
+        streams: &[Stream],
         staying: impl Iterator<Item = Staying>,
         painted: bool,
     ) {
         self.walkers.clear();
         self.walkers.extend_from_slice(walkers);
+        self.queues.hear(streams);
         self.staying.clear();
         self.staying.extend(staying);
         self.painted = painted;
@@ -127,7 +132,7 @@ impl Crowd {
     ) {
         let (placed, draws) = place(
             &PEOPLE,
-            &self.walkers,
+            (&self.walkers, &mut self.queues),
             &self.staying,
             camera,
             clock,
@@ -167,10 +172,13 @@ impl Crowd {
     }
 }
 
+/// The row of those who walk, beside those of all lanes.
+const SIDEWALK: u8 = u8::MAX;
+
 /// Everyone in view, grouped by mesh.
 fn place(
     people: &People,
-    walkers: &[Walker],
+    (walkers, queues): (&[Walker], &mut Queues<Pedestrian>),
     staying: &[Staying],
     camera: &Camera,
     clock: f32,
@@ -212,9 +220,27 @@ fn place(
         let y = ground.unwrap_or_else(|| crate::terrain::height(x, z));
         near([x, y, z], 26.0)
     });
-    let walking = walking.flat_map(|w| w.at(clock, joints));
+    let mut on_foot: Vec<Someone> = Vec::new();
+    for walker in walking {
+        let hop = &walker.hop;
+        let flow = queues.flow(hop.flow).cloned();
+        let flow = flow.as_deref();
+        let Some(flow) = flow.filter(|f| f.crossings.iter().any(|c| c.light.is_some())) else {
+            on_foot.extend(walker.at(clock, flow, joints));
+            continue;
+        };
+        let now = f64::from(clock);
+        let all = queues.row((flow.key, SIDEWALK), now, queues::sidewalk);
+        let [from, to] = [hop.start, hop.start + hop.length].map(f64::from);
+        for (one, at) in queues::between(all, [from, to], |p| p.at(now)) {
+            let into = (at - from) as f32;
+            let gone = (at, one.pace(now));
+            on_foot.extend(walker.walks(one.own, into, gone, clock, Some(flow), joints));
+        }
+    }
     let staying = staying.iter().map(|s| s.at(clock, joints));
-    let mut seen: Vec<(Person, bool, GpuPerson)> = walking
+    let mut seen: Vec<(Person, bool, GpuPerson)> = on_foot
+        .into_iter()
         .chain(staying)
         .filter(|s| near(s.position, MARGIN))
         .filter_map(gpu)
@@ -251,7 +277,14 @@ mod tests {
         let look = |half_height: f32, painted: bool| {
             let focus = terrain::point(1462.0, 1404.0);
             let camera = Camera::new(focus, half_height, 1600, 900);
-            place(&PEOPLE, &walkers, &[], &camera, 5.0, painted)
+            place(
+                &PEOPLE,
+                (&walkers, &mut Queues::default()),
+                &[],
+                &camera,
+                5.0,
+                painted,
+            )
         };
         let near_parts = |draws: &[(Part, Range<u32>)]| {
             let near = |p: &Part| Person::ALL.iter().any(|&v| PEOPLE.design(v).near == *p);

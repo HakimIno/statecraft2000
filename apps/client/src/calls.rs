@@ -173,6 +173,16 @@ fn far(seconds: f64) -> f64 {
     AT_GATE * ramp + push * ramp * ramp / 2.0 + (seconds - ramp) * traffic::SPEED
 }
 
+/// Metres that someone who leaves is behind one who passed the gate as fast as
+/// everyone goes on the street.
+pub const LOST: f64 = (traffic::SPEED - AT_GATE) * RAMP / 2.0;
+
+/// What is still missing of that some seconds after passing it.
+pub fn ahead(seconds: f64) -> f64 {
+    let seconds = seconds.clamp(0.0, RAMP);
+    far(seconds) + LOST - traffic::SPEED * seconds
+}
+
 /// The seconds for so many metres.
 fn seconds(metres: f64) -> f64 {
     let push = (traffic::SPEED - AT_GATE) / RAMP;

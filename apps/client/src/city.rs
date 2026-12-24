@@ -1,10 +1,10 @@
 //! Street-scale details. Only the underlying structure has a parcel identity.
 use crate::{
-    bridgework, flora,
-    models::Country,
-    roads::{self, Furniture, Hop, Plot, Roads},
+    flora,
+    models::{Catalog, Country},
+    roads::{Furniture, Hop, Plot, Roads},
     scene::{Drawing, Inputs, Instance, Layer, VisualKey as K, Walker, cell_at},
-    terrain, traffic, woods,
+    street, terrain, traffic, woods,
 };
 use game_core::grid::Cell;
 
@@ -109,15 +109,6 @@ pub fn lot(out: &mut Vec<Instance>, plot: Plot, lawn: bool) {
     crate::scene::drape(out, (plot, [0.0, y]), low, high, key);
 }
 
-/// A street light at a point, reaching over the road: `turn` is the way there.
-pub fn street_light(out: &mut Vec<Instance>, [x, y, z]: [f32; 3], turn: f32) {
-    let start = out.len();
-    block(out, [x, y + 2.85, z], [0.073, 2.85, 0.073], K::Steel);
-    block(out, [x, y + 5.7, z + 0.74], [0.08, 0.07, 0.82], K::Steel);
-    block(out, [x, y + 5.62, z + 1.48], [0.17, 0.10, 0.42], K::Lamp);
-    crate::scene::turn(&mut out[start..], Plot::pad([x, z], turn));
-}
-
 /// Metres from one walker in a stream to the next, on average. Busier chunks are
 /// denser.
 pub fn spacing(activity: usize) -> u8 {
@@ -134,6 +125,7 @@ pub fn bustle(structures: usize) -> (u8, u16) {
 /// drives there.
 pub fn streets(
     out: &mut Drawing,
+    catalog: Option<&Catalog>,
     roads: &Roads,
     place: &Inputs,
     country: impl Fn(Cell) -> Country,
@@ -159,47 +151,32 @@ pub fn streets(
         }
     }
     for post in &local.posts {
-        match post.what {
-            Furniture::Light => {
-                let at = terrain::point(post.at[0], post.at[1]);
-                street_light(&mut out.instances, at, post.turn);
-            }
-            Furniture::Barrier => {
-                let [x, z] = post.at;
-                let half = roads::Posts::BARRIER * 0.5;
-                let (s, c) = post.turn.sin_cos();
-                let [a, b] = [-half, half].map(|d| terrain::height(x + s * d, z + c * d));
-                out.instances.push(Instance {
-                    center: [x, (a + b) * 0.5 + 0.42, z],
-                    half: [0.16, 0.42, half + 0.02],
-                    turn: post.turn,
-                    key: bridgework::part(false, (b - a) / (2.0 * half)),
-                    layer: Layer::Opaque,
-                });
-            }
-            Furniture::Tree => {
-                let h = 5.2 + (post.own % 7) as f32 * 0.25;
-                // Large buildings may reach to the edge of the sidewalk.
-                if sites.iter().any(|s| s.ground.covers(post.at, h * 0.2)) {
-                    continue;
-                }
-                let [x, z] = post.at;
-                let Some(cell) = cell_at(x, z) else { continue };
-                // One kind lines the streets of a quarter.
-                let (cx, cz) = cell.coordinates();
-                let grove = woods::waves(cx + 300, cz + 700, 14);
-                // The first streets of a town are green in its first winter.
-                let (site, own) = if place.harbours().iter().any(|h| h.is_near(post.at)) {
-                    (flora::Site::Shore, 0)
-                } else {
-                    (flora::Site::Street, post.own)
-                };
-                let plant = flora::tree(country(cell), site, grove, own);
-                // Trimmed, so that it stays off the walls and the road.
-                let r = flora::radius(plant, h).min(h * 0.33);
-                let at = terrain::point(x, z);
-                out.instances.push(flora::stand(plant, at, h, r));
-            }
+        let [x, z] = post.at;
+        let Some(cell) = cell_at(x, z) else { continue };
+        let country = country(cell);
+        if post.what != Furniture::Tree {
+            street::furnish(&mut out.instances, catalog, country, post);
+            continue;
         }
+        let h = 5.2 + (post.own % 7) as f32 * 0.25;
+        // Large buildings may reach to the edge of the sidewalk.
+        if sites.iter().any(|s| s.ground.covers(post.at, h * 0.2)) {
+            continue;
+        }
+        // One kind lines the streets of a quarter.
+        let (cx, cz) = cell.coordinates();
+        let grove = woods::waves(cx + 300, cz + 700, 14);
+        // The first streets of a town are green in its first winter.
+        let (site, own) = if place.harbours().iter().any(|h| h.is_near(post.at)) {
+            (flora::Site::Shore, 0)
+        } else {
+            (flora::Site::Street, post.own)
+        };
+        let plant = flora::tree(country, site, grove, own);
+        // Trimmed, so that it stays off the walls and the road.
+        let r = flora::radius(plant, h).min(h * 0.33);
+        let at = terrain::point(x, z);
+        out.instances.push(flora::stand(plant, at, h, r));
+        street::furnish(&mut out.instances, catalog, country, post);
     }
 }

@@ -35,9 +35,10 @@ def designs(spare=False):
     import ships
     import singapore
     import skyline
+    import streets
     import works
 
-    modules = (china, japan, korea, singapore, homes, blocks, skyline, works, grounds, harbour, ships, construction)
+    modules = (china, japan, korea, singapore, homes, blocks, skyline, works, grounds, harbour, ships, construction, streets)
     return {f.__name__: f for m in modules for f in (getattr(m, "SPARE", []) if spare else [*m.DESIGNS, *stacks(m)])}
 
 

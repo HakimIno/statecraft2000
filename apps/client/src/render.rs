@@ -1192,7 +1192,7 @@ impl Renderer {
         self.total = boxes.len() as u32;
         let painted = palette.resolve(VisualKey::Vehicle) != FALLBACK;
         self.traffic.upload(
-            &scene.traffic,
+            (&scene.traffic, &scene.streams),
             &scene.parked,
             &scene.callers,
             (&scene.yards, &scene.ships, self.clock),
@@ -1202,7 +1202,8 @@ impl Renderer {
         self.ships.upload(&scene.ships, painted);
         let painted = palette.resolve(VisualKey::Walker) != FALLBACK;
         let staying = scene.instances.iter().filter_map(crate::crowd::staying);
-        self.crowd.upload(&scene.walkers, staying, painted);
+        self.crowd
+            .upload(&scene.walkers, &scene.streams, staying, painted);
     }
 
     /// Send what the ground is coloured for, if it is something else than before.
@@ -1250,8 +1251,8 @@ impl Renderer {
         self.solids = Solids::default();
         self.total = 0;
         self.traffic
-            .upload(&[], &[], &[], (&[], &[], 0.0), &[], true);
-        self.crowd.upload(&[], std::iter::empty(), true);
+            .upload((&[], &[]), &[], &[], (&[], &[], 0.0), &[], true);
+        self.crowd.upload(&[], &[], std::iter::empty(), true);
         self.ships.upload(&Arc::default(), true);
         texture
     }

@@ -5,6 +5,7 @@ use crate::{
     camera::Camera,
     construction::Tower,
     harbour::{self, Lorries, Rounds, Work},
+    queues::{self, Car, Queues, Stream},
     ships::{Line, Sailing},
     traffic::{Driven, Slot},
     vehicles::{FLEET, Fleet, Part, Vehicle, VehicleVertex},
@@ -39,6 +40,8 @@ pub(super) struct Traffic {
     instances: wgpu::Buffer,
     capacity: usize,
     slots: Vec<Slot>,
+    /// Who waits at lights.
+    queues: Queues<Car>,
     parked: Vec<Driven>,
     callers: Vec<Arc<Rounds>>,
     /// What goes on in the yard of every harbour, in view or not. It goes on through
@@ -83,6 +86,7 @@ impl Traffic {
             instances: Self::buffer(device, capacity),
             capacity,
             slots: Vec::new(),
+            queues: Queues::default(),
             parked: Vec::new(),
             callers: Vec::new(),
             works: Vec::new(),
@@ -105,7 +109,7 @@ impl Traffic {
 
     pub(super) fn upload(
         &mut self,
-        slots: &[Slot],
+        (slots, streams): (&[Slot], &[Stream]),
         parked: &[Driven],
         callers: &[Arc<Rounds>],
         yards: Yards,
@@ -114,6 +118,7 @@ impl Traffic {
     ) {
         self.slots.clear();
         self.slots.extend_from_slice(slots);
+        self.queues.hear(streams);
         self.parked.clear();
         self.parked.extend_from_slice(parked);
         self.callers.clear();
@@ -167,6 +172,7 @@ impl Traffic {
                 works,
                 &self.towers,
             ),
+            &mut self.queues,
             camera,
             clocks,
             self.painted,
@@ -235,6 +241,7 @@ type Yards<'a> = (&'a [(Arc<Lorries>, usize)], &'a [Line], f32);
 fn place(
     fleet: &Fleet,
     (slots, parked, callers, works, towers): Everyone,
+    queues: &mut Queues<Car>,
     camera: &Camera,
     [clock, waves]: [f32; 2],
     painted: bool,
@@ -277,36 +284,48 @@ fn place(
         }
     }
     let mut hauled = Vec::new();
-    let driving: Vec<Driven> = slots
-        .iter()
-        .filter_map(|slot| {
-            // The cell and everything that a vehicle in it can reach.
-            let [x, z] = slot.passage.hop.line[1];
-            let y = crate::terrain::height(x, z);
-            let reach = 14.0 + MARGIN;
-            let (min, max) = (
-                [x - reach, y - 8.0, z - reach],
-                [x + reach, y + 14.0, z + reach],
-            );
-            if !frustum.intersects(min, max) {
-                return None;
+    let mut driving: Vec<Driven> = Vec::new();
+    for slot in slots {
+        // The cell and everything that a vehicle in it can reach.
+        let hop = &slot.passage.hop;
+        let [x, z] = hop.line[1];
+        let y = crate::terrain::height(x, z);
+        let reach = 14.0 + MARGIN;
+        let (min, max) = (
+            [x - reach, y - 8.0, z - reach],
+            [x + reach, y + 14.0, z + reach],
+        );
+        if !frustum.intersects(min, max) {
+            continue;
+        }
+        if let Some(port) = slot.yard() {
+            let of = |own: &&Work| own.lorries().gate() == port.gate;
+            let own = works.iter().find(of);
+            let comes = own.and_then(|own| own.passing(&port, hop.length));
+            let here = comes.and_then(|(who, into, colour)| {
+                let driven = slot.drives(who, into, nose)?;
+                Some((driven, colour))
+            });
+            if let Some((driven, colour)) = here {
+                hauled.push(harbour::on(&driven, colour));
+                driving.push(driven);
             }
-            let driven = match slot.yard() {
-                Some(port) => {
-                    let of = |own: &&Work| own.lorries().gate() == port.gate;
-                    let own = works.iter().find(of)?;
-                    let (who, into, colour) = own.passing(&port, slot.passage.hop.length)?;
-                    let driven = slot.drives(who, into, nose)?;
-                    hauled.push(harbour::on(&driven, colour));
-                    driven
-                }
-                None => slot.at(clock, nose)?,
-            };
-            let half = fleet.design(driven.vehicle).reach[2] * driven.size;
-            lamps.extend(Lamp::vehicle(driven.position, driven.forward, half));
-            Some(driven)
-        })
-        .collect();
+            continue;
+        }
+        let Some(flow) = queues.flow(hop.flow).filter(|f| f.has_lights()) else {
+            driving.extend(slot.at(clock, nose));
+            continue;
+        };
+        let (row, now) = ((flow.key, slot.row), f64::from(clock));
+        let all = queues.row(row, now, |own, span| queues::lane(own, row.1, span, nose));
+        let [from, to] = [hop.start, hop.start + hop.length].map(f64::from);
+        let here = queues::between(all, [from, to], |car| car.at(now));
+        driving.extend(here.filter_map(|(car, at)| slot.drives(car.who, (at - from) as f32, nose)));
+    }
+    for driven in &driving {
+        let half = nose(driven.vehicle) * driven.size;
+        lamps.extend(Lamp::vehicle(driven.position, driven.forward, half));
+    }
     let mut seen: Vec<(Vehicle, bool, GpuVehicle)> = driving
         .into_iter()
         .chain(hauled)
@@ -370,7 +389,7 @@ mod tests {
             let focus = terrain::point(1480.0, 1400.0);
             let camera = Camera::new(focus, half_height, 1600, 900);
             let all: Everyone = (&slots, &[], &[], &[], &[]);
-            place(&FLEET, all, &camera, [5.0; 2], true)
+            place(&FLEET, all, &mut Queues::default(), &camera, [5.0; 2], true)
         };
         let near_parts = |draws: &[(Part, Range<u32>)]| {
             let near = |p: &Part| Vehicle::ALL.iter().any(|&v| FLEET.design(v).near == *p);
@@ -391,7 +410,14 @@ mod tests {
         assert_eq!(lamps.len(), 2 * close.len(), "before and behind each");
         let camera = Camera::new(terrain::point(1480.0, 1400.0), 300.0, 1600, 900);
         let all: Everyone = (&slots, &[], &[], &[], &[]);
-        let (bare, _, _) = place(&FLEET, all, &camera, [5.0; 2], false);
+        let (bare, _, _) = place(
+            &FLEET,
+            all,
+            &mut Queues::default(),
+            &camera,
+            [5.0; 2],
+            false,
+        );
         assert_eq!(bare.len(), wide.len(), "missing colours hide nothing");
         assert!(bare.iter().all(|v| v.paint < 0.0 && v.band < 0.0));
     }

@@ -259,6 +259,95 @@ designs! {
     WorksColumn "works_column",
     WorksGirder "works_girder",
     WorksDeck "works_deck",
+    // What stands beside roads, by country and in the order of [`Street`].
+    ChinaLamp "china_lamp",
+    ChinaLampTall "china_lamp_tall",
+    ChinaLantern "china_lantern",
+    ChinaSignal "china_signal",
+    ChinaStop "china_stop",
+    ChinaCrossing "china_crossing",
+    ChinaLimit "china_limit",
+    ChinaBoard "china_board",
+    ChinaShelter "china_shelter",
+    ChinaBench "china_bench",
+    ChinaBin "china_bin",
+    JapanLamp "japan_lamp",
+    JapanLampTall "japan_lamp_tall",
+    JapanLantern "japan_lantern",
+    JapanSignal "japan_signal",
+    JapanStop "japan_stop",
+    JapanCrossing "japan_crossing",
+    JapanLimit "japan_limit",
+    JapanBoard "japan_board",
+    JapanShelter "japan_shelter",
+    JapanBench "japan_bench",
+    JapanBin "japan_bin",
+    KoreaLamp "korea_lamp",
+    KoreaLampTall "korea_lamp_tall",
+    KoreaLantern "korea_lantern",
+    KoreaSignal "korea_signal",
+    KoreaStop "korea_stop",
+    KoreaCrossing "korea_crossing",
+    KoreaLimit "korea_limit",
+    KoreaBoard "korea_board",
+    KoreaShelter "korea_shelter",
+    KoreaBench "korea_bench",
+    KoreaBin "korea_bin",
+    SingaporeLamp "singapore_lamp",
+    SingaporeLampTall "singapore_lamp_tall",
+    SingaporeLantern "singapore_lantern",
+    SingaporeSignal "singapore_signal",
+    SingaporeStop "singapore_stop",
+    SingaporeCrossing "singapore_crossing",
+    SingaporeLimit "singapore_limit",
+    SingaporeBoard "singapore_board",
+    SingaporeShelter "singapore_shelter",
+    SingaporeBench "singapore_bench",
+    SingaporeBin "singapore_bin",
+    /// Between the two ways of a fast road, and beside one.
+    RoadMast "road_mast",
+    RoadMastSide "road_mast_side",
+    /// The grating around the foot of a street tree.
+    TreePit "tree_pit",
+}
+
+/// What every country has its own design of beside its roads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Street {
+    Lamp,
+    /// For avenues.
+    LampTall,
+    /// For lanes and for roads on foot.
+    Lantern,
+    /// Traffic lights.
+    Signal,
+    /// Whoever comes here has to wait for the others.
+    Stop,
+    Crossing,
+    /// How fast one may go.
+    Limit,
+    /// Where the ways of the junction ahead lead.
+    Board,
+    /// Where buses stop.
+    Shelter,
+    Bench,
+    Bin,
+}
+
+impl Street {
+    pub const ALL: [Self; 11] = [
+        Self::Lamp,
+        Self::LampTall,
+        Self::Lantern,
+        Self::Signal,
+        Self::Stop,
+        Self::Crossing,
+        Self::Limit,
+        Self::Board,
+        Self::Shelter,
+        Self::Bench,
+        Self::Bin,
+    ];
 }
 
 /// Whose architecture a nation builds in. Presentation only.
@@ -300,6 +389,12 @@ impl Country {
     /// Nations take the countries in turn, by their number.
     pub fn of(nation: game_core::NationId) -> Self {
         Self::ALL[(nation.get() as usize - 1) % Self::ALL.len()]
+    }
+
+    /// What stands beside its roads.
+    pub fn street(self, what: Street) -> Model {
+        let first = Model::ChinaLamp as usize + self as usize * Street::ALL.len();
+        Model::ALL[first + what as usize]
     }
 
     pub fn style(self) -> Style {
@@ -368,7 +463,26 @@ impl Model {
 
     /// What a [building site](crate::construction) consists of.
     #[cfg(test)]
-    pub const WORKS: &[Model] = Self::ALL.split_at(Self::ChinaDig as usize).1;
+    pub const WORKS: &[Model] = Self::ALL
+        .split_at(Self::ChinaDig as usize)
+        .1
+        .split_at(Self::ChinaLamp as usize - Self::ChinaDig as usize)
+        .0;
+
+    /// What stands beside roads.
+    #[cfg(test)]
+    pub const STREETS: &[Model] = Self::ALL.split_at(Self::ChinaLamp as usize).1;
+
+    /// Whether it stands beside a road.
+    pub fn is_street(self) -> bool {
+        self >= Self::ChinaLamp
+    }
+
+    /// Whether it belongs to a [building site](crate::construction).
+    #[cfg(test)]
+    pub fn is_works(self) -> bool {
+        Self::WORKS.contains(&self)
+    }
 
     #[cfg(test)]
     pub fn is_ground(self) -> bool {
@@ -419,6 +533,19 @@ pub const GLASS: u8 = 4;
 /// Shines by itself. In place of red stands what it shows, by halves: a wide
 /// clip, a tall one or running light.
 pub const SCREEN: u8 = 5;
+/// Shines by itself. The next byte tells when: one of [`LAMPS`].
+pub const LAMP: u8 = 7;
+/// Always, after dark, and the lights of a junction in their turn: for vehicles, and
+/// for people on foot.
+const LAMPS: [&str; 7] = [
+    "lamp.always",
+    "lamp",
+    "lamp.red",
+    "lamp.amber",
+    "lamp.green",
+    "lamp.wait",
+    "lamp.walk",
+];
 /// A thin sheet that the wind moves. Its UVs are metres from the pole and below
 /// the top, and the next byte tells how it is held: one of [`HOLDS`].
 pub const CLOTH: u8 = 8;
@@ -581,6 +708,11 @@ pub enum Item {
     Plant(Grown),
     Car,
     Person(Pose),
+    /// A lamp that lights the ground below it, as far as so many metres.
+    Lamp {
+        reach: f32,
+        colour: u32,
+    },
 }
 
 /// Where an item stands in the design's space.
@@ -602,6 +734,9 @@ pub struct Design {
     pub meshes: Vec<ModelMesh>,
     pub stack: Option<Stack>,
     pub marks: Vec<Mark>,
+    /// The origin of its file from the middle of its bounds, across the ground. What
+    /// stands beside a road stands there on its pole.
+    pub foot: [f32; 2],
 }
 
 impl Design {
@@ -704,6 +839,9 @@ fn finish(name: &str) -> Result<[u8; 4], String> {
     if name == "screen" {
         return Ok([0, SCREEN, 0, 0]);
     }
+    if let Some(when) = LAMPS.iter().position(|l| *l == name) {
+        return Ok([0, LAMP, when as u8, 0]);
+    }
     if let Some(hold) = HOLDS.iter().position(|h| *h == name) {
         return Ok([0, CLOTH, hold as u8, 0]);
     }
@@ -782,6 +920,10 @@ fn item(name: &str) -> Option<Item> {
             radius: words.next()?.parse().ok()?,
         },
         ("car", _) => Item::Car,
+        ("lamp", reach) => Item::Lamp {
+            reach: reach.parse().ok()?,
+            colour: tint(words.next()?)??,
+        },
         ("person", "stand") => Item::Person(Pose::Stand),
         ("person", "dance") => Item::Person(Pose::Dance),
         ("person", "play") => Item::Person(Pose::Play),
@@ -916,6 +1058,7 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
         meshes,
         stack,
         marks,
+        foot: [-middle[0], -middle[2]],
     })
 }
 
@@ -1036,7 +1179,10 @@ mod tests {
                     let from = corners.map(|v| {
                         let [x, _, z] = [0, 1, 2].map(|a| f32::from(v.normal[a]) / 127.0);
                         let ([u, down], [px, py, pz]) = (v.uv, v.position);
-                        assert!((-0.01..3.5).contains(&u) && (-0.01..3.5).contains(&down));
+                        assert!(
+                            (-0.01..3.5).contains(&u) && (-0.01..3.5).contains(&down),
+                            "{model:?} {u} {down}"
+                        );
                         [px - z * u, py + down, pz + x * u]
                     });
                     for a in 0..3 {
@@ -1233,6 +1379,47 @@ mod tests {
     }
 
     #[test]
+    fn what_stands_beside_a_road_keeps_to_its_place() {
+        let catalog = Catalog::load().unwrap();
+        for country in Country::ALL {
+            for what in Street::ALL {
+                let model = country.street(what);
+                let name = format!("{country:?}{what:?}");
+                assert_eq!(format!("{model:?}"), name);
+                assert!(Model::STREETS.contains(&model) && model.is_street());
+                let design = catalog.design(model);
+                let lamps = design.marks.iter();
+                let lamps = lamps.filter(|m| matches!(m.item, Item::Lamp { .. }));
+                let lit = matches!(what, Street::Lamp | Street::LampTall | Street::Lantern);
+                assert_eq!(lamps.count(), usize::from(lit), "{name}");
+                // Lights that change are those of a junction alone.
+                let vertices = || design.meshes[0].vertices.iter();
+                let turns =
+                    |when: u8| vertices().any(|v| v.finish[1] == LAMP && v.finish[2] == when);
+                for when in 2..LAMPS.len() as u8 {
+                    assert_eq!(turns(when), what == Street::Signal, "{name} {when}");
+                }
+                // Nothing hangs over the lots behind the sidewalk. The road lies
+                // toward positive Z.
+                let behind = design.foot[1] + design.meshes[0].half[2];
+                let most = match what {
+                    Street::Lamp | Street::LampTall => 2.6,
+                    Street::Shelter => 0.85,
+                    _ => 0.8,
+                };
+                assert!(behind < most, "{name} reaches {behind} m back");
+            }
+        }
+        for &model in Model::STREETS {
+            let mesh = &catalog.design(model).meshes[0];
+            let triangles = mesh.indices.len() / 3;
+            assert!((60..=4_000).contains(&triangles), "{model:?} {triangles}");
+            assert_eq!(model.use_(), Use::Service);
+            assert!(!model.is_harbour() && !model.has_lawn() && !model.is_works());
+        }
+    }
+
+    #[test]
     fn marks_name_what_stands_there() {
         let tree = Item::Tree {
             height: 6.0,
@@ -1251,6 +1438,11 @@ mod tests {
         assert_eq!(item("plant cactus 0.40 0.00 - - #2"), None);
         assert_eq!(item("person dance #1"), Some(Item::Person(Pose::Dance)));
         assert_eq!(item("person fly #1"), None);
+        let lamp = Item::Lamp {
+            reach: 17.0,
+            colour: 0xFFE3BA,
+        };
+        assert_eq!(item("lamp 17 ffe3ba #1"), Some(lamp));
         assert_eq!(item("tree tall wide #1"), None);
     }
 
@@ -1329,6 +1521,8 @@ mod tests {
         assert_eq!(finish("glass").unwrap()[1], GLASS);
         assert_eq!(finish("screen").unwrap()[1], SCREEN);
         assert_eq!(finish("cloth.hung").unwrap(), [0, CLOTH, 2, 0]);
+        assert_eq!(finish("lamp").unwrap(), [0, LAMP, 1, 0]);
+        assert_eq!(finish("lamp.green").unwrap(), [0, LAMP, 4, 0]);
         assert!(finish("cloth").is_err());
         assert!(finish("marble").is_err() && finish("brick.floor").is_err());
     }

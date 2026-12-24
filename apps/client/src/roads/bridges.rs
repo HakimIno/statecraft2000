@@ -514,7 +514,7 @@ mod tests {
             rise,
             laid: 0,
         };
-        Road::new(id, &own, class, false)
+        Road::new(id, &own, class, crate::models::Country::China)
     }
 
     /// A road due south over the lake below the first nation's town, and one

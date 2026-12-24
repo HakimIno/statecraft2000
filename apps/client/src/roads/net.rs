@@ -2,7 +2,7 @@
 //! strand, from a junction or an end to the next, and a sharp bend between two
 //! of them is rounded.
 use super::{Class, V2, distance, lerp};
-use crate::calls::Gate;
+use crate::{calls::Gate, models::Country};
 use game_core::{curve::Point, net::Segment, road::RoadKind};
 use std::collections::BTreeMap;
 
@@ -71,14 +71,14 @@ pub struct Road {
     pub ends: [Point; 2],
     /// Metres above the ground at both ends.
     pub rise: [f32; 2],
-    /// Traffic keeps to the left.
-    pub left: bool,
+    /// Whose sidewalks, lines and side of the road it has.
+    pub country: Country,
     /// The harbours in whose gates it ends.
     pub gates: [Option<Gate>; 2],
 }
 
 impl Road {
-    pub fn new(id: u32, own: &Segment, class: Class, left: bool) -> Self {
+    pub fn new(id: u32, own: &Segment, class: Class, country: Country) -> Self {
         let c = own.curve;
         Self {
             id,
@@ -86,9 +86,14 @@ impl Road {
             curve: [c.a, c.b, c.c].map(metres),
             ends: [c.a, c.c],
             rise: own.rise.map(f32::from),
-            left,
+            country,
             gates: [None; 2],
         }
+    }
+
+    /// The country as [`super::Shape::look`] has it.
+    pub fn nation(&self) -> f32 {
+        f32::from(4 * self.country as u8 + u8::from(self.country.keeps_left()))
     }
 
     /// Whether both may cross, or come as near as the piers of one do to the

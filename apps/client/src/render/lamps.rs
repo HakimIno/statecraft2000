@@ -6,7 +6,7 @@ use super::frame::LIGHT;
 use crate::{
     buildings,
     camera::{Camera, Vec3},
-    models::Part,
+    models::{CATALOG, Item, Part},
     scene::{Scene, VisualKey},
     shadows::Cascade,
     terrain,
@@ -20,8 +20,10 @@ pub const POOLS: usize = 2;
 const SIZE: u32 = 1024;
 /// How much more land the second map holds.
 const WIDER: f32 = 5.0;
-/// A street lamp's head over the road, as `city::street_light` hangs it.
+/// A street lamp's head over the road, as `street::plain` hangs it.
 const HEAD: f32 = 5.62;
+/// How bright the lamps of a street are against the colour that their design gives.
+const BRIGHT: f32 = 2.1;
 
 const STREET: Vec3 = [2.10, 1.45, 0.80];
 const HEADLIGHT: Vec3 = [1.25, 1.20, 1.05];
@@ -105,6 +107,23 @@ pub(super) fn standing(scene: &Scene) -> Vec<Lamp> {
                     out.push(Lamp::pool([x, foot, z], reach + 45.0, colour, 0.75));
                 } else {
                     out.push(Lamp::pool([x, foot, z], reach + 4.0, HOUSE, 1.0));
+                }
+            }
+            VisualKey::Building { model, .. } if model.is_street() => {
+                let design = CATALOG.as_ref().map(|c| c.design(model));
+                for mark in design.iter().flat_map(|d| &d.marks) {
+                    let Item::Lamp { reach, colour } = mark.item else {
+                        continue;
+                    };
+                    detailed.extend(chunk(x, z));
+                    let (s, c) = i.turn.sin_cos();
+                    let [mx, _, mz] = mark.at;
+                    let at = [x + mx * c + mz * s, foot, z - mx * s + mz * c];
+                    let light = [16, 8, 0].map(|shift| {
+                        let byte = (colour >> shift & 255) as f32 / 255.0;
+                        BRIGHT * byte.powf(2.2)
+                    });
+                    out.push(Lamp::pool(at, reach, light, 1.0));
                 }
             }
             // One for all the pieces of a house.
@@ -342,17 +361,27 @@ impl Lamps {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{Instance, Layer};
+    use crate::{
+        models::CATALOG,
+        scene::{Instance, Layer},
+    };
 
     #[test]
     fn a_street_lamp_lights_the_ground_below_its_head() {
-        let mut parts = Vec::new();
-        crate::city::street_light(&mut parts, [100.0, 7.0, 200.0], 0.0);
-        let lamps = standing(&Scene::of(parts, Vec::new()));
-        assert_eq!(lamps.len(), 1);
-        let [x, y, z, reach] = lamps[0].at;
-        assert_eq!(x, 100.0);
-        assert!((y - 7.0).abs() < 1e-3 && z > 201.0 && reach > 10.0);
+        for country in crate::models::Country::ALL {
+            let mut parts = Vec::new();
+            crate::street::lamp(
+                &mut parts,
+                CATALOG.as_ref(),
+                country,
+                ([100.0, 7.0, 200.0], 0.0),
+            );
+            let lamps = standing(&Scene::of(parts, Vec::new()));
+            assert_eq!(lamps.len(), 1);
+            let [x, y, z, reach] = lamps[0].at;
+            assert!((x - 100.0).abs() < 0.1 && (y - 7.0).abs() < 0.02);
+            assert!(z > 201.0 && reach > 10.0);
+        }
     }
 
     #[test]
@@ -364,7 +393,15 @@ mod tests {
             let camera = Camera::new(focus, half_height, 1600, 900);
             let params = crate::scene::ViewParams::from_camera(&camera);
             let scene = crate::scene::build(&sim.snapshot(), &mut land, &params, None);
-            let heads = scene.instances.iter().filter(|i| i.key == VisualKey::Lamp);
+            let lamp = |i: &&Instance| match i.key {
+                VisualKey::Building { model, .. } if model.is_street() => {
+                    let design = CATALOG.as_ref().unwrap().design(model);
+                    let lit = |m: &crate::models::Mark| matches!(m.item, Item::Lamp { .. });
+                    design.marks.iter().any(lit)
+                }
+                _ => false,
+            };
+            let heads = scene.instances.iter().filter(lamp);
             (heads.count(), standing(&scene).len(), scene.roads.len())
         };
         let (heads, lamps, _) = lit(40.0);

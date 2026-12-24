@@ -17,9 +17,11 @@ import bpy  # Provides bmesh and mathutils, so it comes first.
 import bmesh
 from mathutils import Vector, noise
 
-from textures import METRES
+from textures import METRES as TILES
 
 UP = Vector((0, 0, 1))
+# The lamps of a street have no texture: see `streets.py`.
+METRES = {**TILES, "lamp": 1.0}
 
 
 class Finish(NamedTuple):
@@ -1268,6 +1270,13 @@ def material(name):
     if name == GLASS:
         shader.inputs["Base Color"].default_value = (0.03, 0.055, 0.07, 1)
         shader.inputs["Roughness"].default_value = 0.08
+        return out
+    if name.startswith("lamp"):
+        glow = nodes.new("ShaderNodeVertexColor")
+        glow.layer_name = "Colour"
+        links.new(glow.outputs["Color"], shader.inputs["Base Color"])
+        links.new(glow.outputs["Color"], shader.inputs["Emission Color"])
+        shader.inputs["Emission Strength"].default_value = 0.8
         return out
     if name.startswith(CLOTH):
         tint = nodes.new("ShaderNodeVertexColor")

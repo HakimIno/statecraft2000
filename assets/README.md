@@ -3,7 +3,7 @@
 ## Buildings
 
 Graphics owns the building models in [runtime/buildings](runtime/buildings/):
-95 GLBs and 35 [materials](runtime/buildings/textures/), all made by our own
+197 GLBs and 40 [materials](runtime/buildings/textures/), all made by our own
 [scripts](../tools/buildings) ([ADR 0031](../docs/adr/0031-own-building-models.md),
 [ADR 0033](../docs/adr/0033-stacked-buildings-and-companies.md),
 [ADR 0035](../docs/adr/0035-open-ground-on-empty-lots.md)).
@@ -18,6 +18,7 @@ The client embeds them. Do not edit them by hand: the next build overwrites them
 | [ships.py](../tools/buildings/ships.py) | A ferry, a freighter and a fishing boat. They float at height zero with the bow toward +X, and `.accent` is the colour of the owner |
 | [skyline.py](../tools/buildings/skyline.py) | Towers of unusual shape and buildings with video walls |
 | [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
+| [streets.py](../tools/buildings/streets.py) | What stands beside the roads of each country: lamps, traffic lights, signs, boards, bus stops, benches and bins |
 | [homes.py](../tools/buildings/homes.py) | Spare designs that the game does not use |
 
 In towns the client now [makes](../docs/systems/client.md#large-buildings) homes for more
@@ -63,6 +64,11 @@ for each part of it and `shows` for its shape from afar.
 the wind. `hold` says what carries it: `"flag"` a pole, `"banner"` a pole and a rod along the
 top, `"hung"` a line, `"net"` the pipes of a scaffold. Write on a banner with `cloth_glyph`, which moves along with it. A box
 as thin as cloth stays as stiff as a board.
+
+A design for the [street](../docs/systems/client.md#streets) has its pole at the origin and looks at the road along -Y. Its
+lamps use the finishes `lamp`, `lamp.red`, `lamp.amber`, `lamp.green`, `lamp.wait` and `lamp.walk`, which the client
+switches on and off. `mark("lamp REACH HEX")` says where light falls on the ground, how far and in which colour. Add
+the design to `designs!` and to `Country::street` in [models.rs](../apps/client/src/models.rs).
 
 ## Video walls
 

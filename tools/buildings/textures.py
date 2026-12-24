@@ -50,6 +50,11 @@ METRES = {
     "yard": 10.0,
     "girder": 3.0,
     "plaza": 6.4,
+    # Sidewalks, one for each country.
+    "flags": 2.4,
+    "herringbone": 1.6,
+    "setts": 1.6,
+    "washed": 2.4,
 }
 
 Y, X = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
@@ -527,8 +532,8 @@ def asphalt():
     wander = 5 * (spectrum(186, 6, 60, 0.8) - 0.5)
     crack = 1 - step(0.3, 1.6, np.abs(next_ - far + wander))
     crack = crack * step(0.45, 0.7, spectrum(187, 1, 6))
-    v = (0.70 + 0.46 * tone * stone) * (0.82 + 0.22 * patch + 0.12 * broad) * (1 - 0.5 * crack)
-    return grey(v), 0.004 * stone - 0.006 * crack, 0.92 - 0.1 * patch, 1.0
+    v = (0.70 + 0.46 * tone * stone) * (0.82 + 0.22 * patch + 0.12 * broad) * (1 - 0.2 * crack)
+    return grey(v), 0.004 * stone - 0.003 * crack, 0.92 - 0.1 * patch, 1.0
 
 
 def plating():
@@ -620,6 +625,65 @@ def plaza():
     v = 0.92 + 0.13 * (tone - 0.5) - 0.10 * (dark > 0.93) + 0.09 * (grain - 0.5) + 0.07 * (cloud - 0.5) - 0.07 * stain
     height = 0.004 * joint + 0.0012 * lean + 0.0005 * grain
     return hue(v * (0.62 + 0.38 * joint), 0.045 * (warm - 0.5)), height, 0.74 - 0.12 * stain + 0.06 * grain, 1.0
+
+
+def flags():
+    """Sawn granite of 60 by 30 cm, grey with a few warm stones among them."""
+    edge, (tone, warm, pick, _), _, _ = bond(4, 8, 301)
+    fine, speck = spectrum(302, 60, 250, 0.1), spectrum(303, 24, 120, 0.3)
+    patch = spectrum(304, 1, 7)
+    joint = step(0.5, 1.9, edge)
+    pink = step(0.72, 0.78, pick)
+    v = (0.80 + 0.20 * tone + 0.26 * (fine - 0.5) + 0.12 * (speck - 0.5) + 0.12 * (patch - 0.5))
+    v = v * (1 - 0.13 * pink) * (0.40 + 0.60 * joint)
+    return hue(v, 0.05 * (warm - 0.5) + 0.17 * pink), 0.005 * joint + 0.0006 * fine, 0.80, 1.0
+
+
+def herringbone():
+    """Concrete blocks of 20 by 10 cm that lie in turns along and across."""
+    count = 16
+    w = SIDE / count
+    i, j = np.floor(X / w).astype(int), np.floor(Y / w).astype(int)
+    u, v = X - i * w, Y - j * w
+    turn = (i - j) % 4
+    flat = turn < 2
+    # Where its block begins, and the way within it.
+    i0, j0 = np.where(turn == 1, i - 1, i) % count, np.where(turn == 2, j - 1, j) % count
+    long = np.where(flat, u + w * (turn == 1), v + w * (turn == 2))
+    wide = np.where(flat, v, u)
+    edge = np.minimum(np.minimum(long, 2 * w - 1 - long), np.minimum(wide, w - 1 - wide))
+    tone, warm = np.random.default_rng(311).random((2, count, count))[:, j0, i0]
+    fine, patch = spectrum(312, 50, 240, 0.2), spectrum(313, 1, 7)
+    joint = step(0.2, 1.7, edge)
+    rounded = step(0.0, 4.5, edge)
+    v = (0.72 + 0.36 * tone + 0.20 * (fine - 0.5) + 0.12 * (patch - 0.5)) * (0.42 + 0.58 * joint)
+    return hue(v, 0.10 + 0.22 * (warm - 0.5)), 0.004 * rounded + 0.0006 * fine, 0.88, 1.0
+
+
+def setts():
+    """Blocks of 20 by 10 cm in rows, in three greys that are thrown together."""
+    edge, (tone, warm, pick, _), _, _ = bond(8, 16, 321)
+    fine, patch = spectrum(322, 50, 240, 0.2), spectrum(323, 1, 7)
+    joint = step(0.2, 1.7, edge)
+    shade = np.select([pick < 0.30, pick < 0.72], [0.56, 0.86], 1.10)
+    v = (shade + 0.08 * (tone - 0.5) + 0.18 * (fine - 0.5) + 0.10 * (patch - 0.5)) * (0.42 + 0.58 * joint)
+    return hue(v, 0.03 * (warm - 0.5)), 0.004 * step(0.0, 4.5, edge) + 0.0006 * fine, 0.88, 1.0
+
+
+def washed():
+    """Pebbles in washed concrete, between smooth bands every 1.2 m."""
+    edge, (tone, _, _, _), _, _ = bond(2, 2, 331, offset=0)
+    near, second, index = cells(5200, 332)
+    own, warm = np.random.default_rng(333).random((2, 5200))[:, index]
+    stone = step(0.5, 2.6, second - near)
+    band = 1 - step(15, 17, edge)
+    joint = step(0.6, 1.8, edge)
+    patch, fine = spectrum(334, 1, 8), spectrum(335, 40, 230, 0.2)
+    rough = (0.56 + 0.62 * own * stone)
+    v = rough * (1 - band) + (0.94 + 0.08 * (fine - 0.5)) * band
+    v = v * (0.94 + 0.08 * tone + 0.14 * (patch - 0.5)) * (0.42 + 0.58 * joint)
+    tint = (0.05 + 0.30 * (warm - 0.45)) * (1 - band)
+    return hue(v, tint), 0.004 * joint + 0.0022 * stone * (1 - band), 0.86, 1.0
 
 
 def bake(name):

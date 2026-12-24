@@ -42,6 +42,7 @@ and source link when a system acquires implementation details worth documenting.
 | How roads and bridges look, and where lots lie beside them | [Graphics](agents/GRAPHICS.md) | [Scene](systems/client.md#scene), [roads](adr/0037-roads-that-run-smoothly.md), [bridges](adr/0040-bridges.md) |
 | Drawing, widening and removing roads with the mouse | [Graphics](agents/GRAPHICS.md) | [Map tools](systems/client.md#map-tools), [decision](adr/0039-roads-of-any-course.md) |
 | Ships that call at the harbours, their routes, hours and wakes | [Graphics](agents/GRAPHICS.md) | [Ships](systems/client.md#ships), [models](../assets/README.md#buildings), [decision](adr/0056-ships-that-sail.md) |
+| Street lamps, traffic lights, signs, sidewalks, queues at red | [Graphics](agents/GRAPHICS.md) | [Streets](systems/client.md#streets), [build a model](../assets/README.md#buildings), [decision](adr/0062-streets-with-lights-and-kerbs.md) |
 | Vehicle models and ambient traffic | [Graphics](agents/GRAPHICS.md) | [Build and add a vehicle](../assets/README.md#vehicles), [ambient life](systems/client.md#ambient-life), [decision](adr/0032-traffic-of-own-vehicles.md) |
 | Models of people, how they walk and what they wear | [Graphics](agents/GRAPHICS.md) | [Build and add a person](../assets/README.md#people), [ambient life](systems/client.md#ambient-life), [decision](adr/0044-people-of-our-own.md) |
 | Time of day, weather, seasons, lamps at night | [Graphics](agents/GRAPHICS.md) | [Hours and weather](systems/client.md#hours-and-weather), [decision](adr/0047-hours-weather-and-seasons.md) |
@@ -122,3 +123,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0059 • The crane really moves containers](adr/0059-the-crane-really-moves-containers.md)
 - [0060 • Lorries go when there is work](adr/0060-lorries-go-when-there-is-work.md)
 - [0061 • Every country builds in its own way](adr/0061-every-country-builds-in-its-own-way.md)
+- [0062 • Streets with lights, signs and kerbs](adr/0062-streets-with-lights-and-kerbs.md)

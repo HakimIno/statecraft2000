@@ -5,6 +5,7 @@ use crate::{
     camera::Vec3,
     models::Pose,
     people::{Joints, Person},
+    roads::Flow,
     scene::{Instance, VisualKey, Walker},
     terrain,
     traffic::{scramble, smooth},
@@ -294,6 +295,22 @@ impl Stance {
         out
     }
 
+    /// On the way from this to another, at a share between 0 and 1.
+    fn toward(&self, other: &Self, t: f32) -> Self {
+        let one = |a: f32, b: f32| a + (b - a) * t;
+        let both = |a: [f32; 2], b: [f32; 2]| [one(a[0], b[0]), one(a[1], b[1])];
+        Self {
+            hips: both(self.hips, other.hips),
+            knees: both(self.knees, other.knees),
+            feet: both(self.feet, other.feet),
+            shoulders: both(self.shoulders, other.shoulders),
+            elbows: both(self.elbows, other.elbows),
+            raised: both(self.raised, other.raised),
+            twist: one(self.twist, other.twist),
+            sink: one(self.sink, other.sink),
+        }
+    }
+
     /// The right hand holds a phone before the face.
     fn read(&mut self) {
         self.shoulders[1] = 0.42;
@@ -347,56 +364,121 @@ fn share(own: u64, shift: u32) -> f32 {
     (own >> shift & 255) as f32 / 255.0
 }
 
+/// The number of those who walk beside a stream, and how far their first place is into
+/// it at zero. Vehicles of the same stream are picked with other numbers.
+fn numbered(stream: u16) -> (u64, f64) {
+    let stream = u64::from(stream) + (1 << 24);
+    (stream, (scramble(stream) % 1024) as f64 / 1024.0 * GAP)
+}
+
+/// Who has a place there, if anyone, and how many metres they are ahead of an even
+/// row. `spacing` are the metres from one to the next.
+fn place(stream: u64, k: i64, spacing: u8) -> Option<(u64, f64)> {
+    let own = scramble(stream << 32 ^ k as u64);
+    let taken = GAP * 65536.0 / f64::from(spacing);
+    let there = ((own & 0xffff) as f64) < taken;
+    there.then(|| (scramble(own), (own >> 48) as f64 / 65536.0 * STRAY))
+}
+
+/// Everyone who comes to the beginning of a stream between two moments if nothing
+/// holds them up: the second, and a number of their own.
+pub fn places(stream: u16, spacing: u8, [from, to]: [f64; 2]) -> impl Iterator<Item = (f64, u64)> {
+    let (stream, start) = numbered(stream);
+    let first = ((-from * PACE - start) / GAP).ceil() as i64;
+    let last = ((-to * PACE - start - STRAY) / GAP).floor() as i64;
+    (last..=first).rev().filter_map(move |k| {
+        let (own, stray) = place(stream, k, spacing)?;
+        let moment = -(k as f64 * GAP + stray + start) / PACE;
+        (from..to).contains(&moment).then_some((moment, own))
+    })
+}
+
 impl Walker {
-    /// Everyone in this cell now. `joints` tells how a person is built.
+    /// Everyone in this cell now, where nobody waits. `joints` tells how a person is
+    /// built.
     pub fn at(
         &self,
         clock: f32,
+        flow: Option<&Flow>,
         joints: impl Fn(Person) -> Joints + Copy,
     ) -> impl Iterator<Item = Someone> {
         let hop = self.hop;
-        // Vehicles of the same stream are picked with other numbers.
-        let stream = u64::from(hop.stream) + (1 << 24);
-        let start = (scramble(stream) % 1024) as f64 / 1024.0 * GAP;
+        let (stream, start) = numbered(hop.stream);
         let gone = f64::from(clock) * PACE + start;
         let behind = f64::from(hop.start) - gone;
         let first = ((behind - STRAY) / GAP).ceil() as i64;
         let last = ((behind + f64::from(hop.length)) / GAP).floor() as i64;
-        let taken = GAP * 65536.0 / f64::from(self.spacing);
         (first..=last).filter_map(move |k| {
-            let own = scramble(stream << 32 ^ k as u64);
-            let along = k as f64 * GAP + (own >> 48) as f64 / 65536.0 * STRAY;
+            let (own, stray) = place(stream, k, self.spacing)?;
+            let along = k as f64 * GAP + stray;
             let into = (along - behind) as f32;
-            if !(0.0..hop.length).contains(&into) || (own & 0xffff) as f64 >= taken {
+            if !(0.0..hop.length).contains(&into) {
                 return None;
             }
-            let own = scramble(own);
-            // Where a stream begins or ends they grow and shrink out of sight.
-            let ends = [(hop.starts, into), (hop.ends, hop.length - into)];
-            let shown = ends.map(|(end, gap)| if end { smooth(gap / 6.0) } else { 1.0 });
-            let shown = shown[0] * shown[1];
-            if shown < 0.05 {
-                return None;
-            }
-            let person = Person::among(Person::STREET, own >> 40);
-            let j = joints(person);
+            let gone = f64::from(clock) * PACE + along;
+            self.walks(own, into, (gone, 1.0), clock, flow, joints)
+        })
+    }
+
+    /// Someone who is so many metres into this cell, by their number. `gone` are the
+    /// metres that their legs have made, and with it how fast they go as a share of
+    /// the usual pace.
+    pub fn walks(
+        &self,
+        own: u64,
+        into: f32,
+        (gone, pace): (f64, f32),
+        clock: f32,
+        flow: Option<&Flow>,
+        joints: impl Fn(Person) -> Joints,
+    ) -> Option<Someone> {
+        let hop = self.hop;
+        // Where a stream begins or ends they grow and shrink out of sight, before they
+        // come out into a junction.
+        let [begins, ends] = flow.map_or([0.0; 2], |f| f.mouths);
+        let ends = [
+            (hop.starts || begins > 0.0, hop.start + into - begins),
+            (hop.ends || ends > 0.0, {
+                let long = flow.map_or(hop.start + hop.length, |f| f.length);
+                long - ends - hop.start - into
+            }),
+        ];
+        let shown = ends.map(|(end, gap)| if end { smooth(gap / 6.0) } else { 1.0 });
+        let shown = shown[0] * shown[1];
+        if shown < 0.05 {
+            return None;
+        }
+        let person = Person::among(Person::STREET, own >> 40);
+        let j = joints(person);
+        let point = |into: f32| {
             let t = into / hop.length;
             let (at, way) = hop.course(t);
             let [middle, wide] = hop.row(t).walk;
-            let apart = middle + wide * (share(own, 0) - 0.5);
-            let [x, z] = [at[0] - way[1] * apart, at[1] + way[0] * apart];
-            let y = hop.height(t).unwrap_or_else(|| terrain::height(x, z));
-            let size = (0.95 + 0.09 * share(own, 8)) * shown;
-            let full = (f64::from(clock) * PACE + along) / f64::from(Stance::stride(&j) * size);
-            let cycles = full.rem_euclid(1.0) as f32;
-            Some(Someone {
-                person,
-                colours: person.colours(own),
-                position: [x, y + ROAD_TOP, z],
-                forward: way,
-                size,
-                stance: Stance::walking(person, &j, cycles),
-            })
+            let mut apart = middle + wide * (share(own, 0) - 0.5);
+            if let Some(flow) = flow {
+                apart += flow.detour(hop.start + into, middle);
+            }
+            [at[0] - way[1] * apart, at[1] + way[0] * apart]
+        };
+        let ([x, z], ahead) = (point(into), point(into + 0.2));
+        let way = [ahead[0] - x, ahead[1] - z];
+        let long = way[0].hypot(way[1]).max(1e-4);
+        let height = hop.height(into / hop.length);
+        let y = height.unwrap_or_else(|| terrain::height(x, z));
+        let size = (0.95 + 0.09 * share(own, 8)) * shown;
+        let full = gone / f64::from(Stance::stride(&j) * size);
+        let mut stance = Stance::walking(person, &j, full.rem_euclid(1.0) as f32);
+        if pace < 0.99 {
+            let still = Stance::standing(person, clock, share(own, 16));
+            stance = still.toward(&stance, smooth(pace));
+        }
+        Some(Someone {
+            person,
+            colours: person.colours(own),
+            position: [x, y + ROAD_TOP, z],
+            forward: way.map(|v| v / long),
+            size,
+            stance,
         })
     }
 }
@@ -540,7 +622,10 @@ mod tests {
     fn walkers_go_on_from_cell_to_cell_and_stay_the_same() {
         let street = street(120, 28);
         let walk = |clock: f32| -> Vec<Someone> {
-            street.iter().flat_map(|w| w.at(clock, joints)).collect()
+            street
+                .iter()
+                .flat_map(|w| w.at(clock, None, joints))
+                .collect()
         };
         for start in [0.0, 900.0] {
             let (one, two) = (walk(start), walk(start + 0.1));
@@ -565,7 +650,7 @@ mod tests {
 
     fn street_count(spacing: u8) -> usize {
         let street = street(120, spacing);
-        street.iter().map(|w| w.at(5.0, joints).count()).sum()
+        street.iter().map(|w| w.at(5.0, None, joints).count()).sum()
     }
 
     #[test]
@@ -575,7 +660,7 @@ mod tests {
         let mut tops: HashMap<Person, HashSet<u32>> = HashMap::new();
         for half_hour in 0..30 {
             for w in &street {
-                for s in w.at(half_hour as f32 * 1800.0, joints) {
+                for s in w.at(half_hour as f32 * 1800.0, None, joints) {
                     seen.insert(s.person);
                     tops.entry(s.person).or_default().insert(s.colours.top);
                     assert!((0.94..1.05).contains(&s.size));

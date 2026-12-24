@@ -3,13 +3,12 @@
 use crate::{
     buildings,
     camera::{Camera, Vec3, add, normalize, scale},
-    city,
     companies::{self, Paint},
     grounds,
     models::{Catalog, Country, Model},
     roads::{Class, Passage, Patch, Plot, Road, Roads},
     scene::{self, Aabb, ChunkView, Detail, Drawing, Scene, Trees, VisualKey},
-    terrain,
+    street, terrain,
     traffic::Slot,
     vehicles::Vehicle,
 };
@@ -115,7 +114,7 @@ impl Picture {
                     rise: [0, 0],
                     laid: 0,
                 };
-                let whole = Roads::of(vec![Road::new(0, &own, class, false)]);
+                let whole = Roads::of(vec![Road::new(0, &own, class, Country::Korea)]);
                 for c in [column - 1, column, column + 1].map(cell) {
                     let own = whole.local(c.chunk_address().0);
                     for p in own.patches.iter().filter(|p| p.cell == c) {
@@ -128,8 +127,8 @@ impl Picture {
                     }
                     let cx = (c.coordinates().0 as f32 + 0.5) * 16.0;
                     if class.has_sidewalk() {
-                        let lamp = terrain::point(cx, z - class.tar() - 0.9);
-                        city::street_light(&mut instances, lamp, 0.0);
+                        let lamp = terrain::point(cx, z - class.tar() - 0.36);
+                        street::lamp(&mut instances, Some(catalog), Country::Korea, (lamp, 0.0));
                     }
                     bounds.push(Aabb {
                         min: [cx - 8.0, ground, z - 8.0],
@@ -177,6 +176,7 @@ impl Picture {
             shapes,
             walkers: Vec::new(),
             traffic,
+            streams: Default::default(),
             parked: Vec::new(),
             callers: Vec::new(),
             yards: Default::default(),

@@ -310,6 +310,8 @@ pub struct LandCache {
     pub ships: Ships,
     /// The lorries that belong to them.
     pub yards: Yards,
+    /// The streams of traffic, and how much goes on along them.
+    pub streams: Arc<Vec<crate::queues::Stream>>,
     /// Work out those that are not in view yet whenever roads change.
     pub ahead: bool,
     /// What stands and lies in each chunk seen so far.
@@ -328,6 +330,7 @@ impl Default for LandCache {
             sites: Sites::default(),
             ships: Ships::default(),
             yards: Yards::default(),
+            streams: Arc::default(),
             ahead: false,
             pieces: HashMap::new(),
         }

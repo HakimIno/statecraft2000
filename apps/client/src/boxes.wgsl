@@ -69,6 +69,8 @@ const GRASS: u32 = 17u;
 const ASPHALT: u32 = 18u;
 const PAINTED: u32 = 20u;
 const PANEL: u32 = 21u;
+// The first of the sidewalks, one for each country.
+const FLAGS: u32 = 36u;
 
 // How a world point moves from pixel to pixel. Set first in a fragment
 // shader, so a texture can be read inside a branch.
@@ -80,6 +82,24 @@ fn laid(p: vec2<f32>, layer: u32, metres: f32) -> vec3<f32> {
     let t = textureSampleGrad(albedo_ao, material_filter, p/metres, layer,
                               step_x.xz/metres*0.75, step_y.xz/metres*0.75);
     return t.rgb*2.*t.a;
+}
+
+// The same with its bumps: how it leans along and across, in place of a normal.
+struct Course {
+    colour: vec3<f32>,
+    lean: vec2<f32>,
+};
+
+// A material laid along a road: `at` are metres along and across, and `way` where
+// along lies on the map.
+fn paved(at: vec2<f32>, way: vec2<f32>, layer: u32, metres: f32) -> Course {
+    let across = vec2(-way.y, way.x);
+    let gx = vec2(dot(step_x.xz, way), dot(step_x.xz, across))/metres*0.75;
+    let gy = vec2(dot(step_y.xz, way), dot(step_y.xz, across))/metres*0.75;
+    let t = textureSampleGrad(albedo_ao, material_filter, at/metres, layer, gx, gy);
+    let b = textureSampleGrad(normal_rm, material_filter, at/metres, layer, gx, gy).rg*2. - 1.;
+    // Images run downward and their normals upward.
+    return Course(t.rgb*2.*t.a, way*b.x - across*b.y);
 }
 
 // Grass without a visible repeat: two sizes at two angles, in patches.
@@ -645,7 +665,7 @@ fn coated(v: ModelIn, stands: Placed, seed: f32, above: f32) -> ModelOut {
         tint = v.color;
     } else if v.finish.y >= 1u && v.finish.y <= 3u {
         tint = vec4(painted(v.color[v.finish.y - 1u]), 1.);
-    } else if v.finish.y == 5u {
+    } else if v.finish.y == 5u || v.finish.y == LAMP {
         tint.a = v.color.w;
     } else if v.finish.y == FACADE {
         // The wall or the second colour. The tone of the glass takes the place
@@ -734,6 +754,30 @@ fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
 // `buildings/skin.rs`. Places on the wall are in metres.
 const FACADE: u32 = 6u;
 const LAMP: u32 = 7u;
+// When it shines: always, after dark, and the lights of a junction in turn. Matches
+// `LAMPS` in `models.rs`.
+const ALWAYS: u32 = 0u;
+const AFTER_DARK: u32 = 1u;
+const RED: u32 = 2u;
+const AMBER: u32 = 3u;
+const GO: u32 = 4u;
+const WAIT: u32 = 5u;
+
+// How far a light of a junction is lit. `green` tells when its way turns green, in
+// quarters of a second. Matches `roads/lights.rs`: a cycle of 45 seconds, green up to
+// 16.5 and amber up to 19. People have time to reach the other side before that.
+fn signal(which: u32, green: f32) -> f32 {
+    let since = fract((g.forward.w - green*0.25)/45.)*45.;
+    let walks = since < 10.;
+    let blinks = !walks && since < 15. && fract(since*2.) < 0.5;
+    switch which {
+        case RED: { return select(0., 1., since >= 19.); }
+        case AMBER: { return select(0., 1., since >= 16.5 && since < 19.); }
+        case GO: { return select(0., 1., since < 16.5); }
+        case WAIT: { return select(0., 1., since >= 15.); }
+        default: { return select(0., 1., walks || blinks); }
+    }
+}
 const SIGNS: u32 = 12u;
 const HOMES: u32 = 5u;
 const DOORS: u32 = 6u;
@@ -1079,7 +1123,22 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
         else { c += clip_at(i.uv, show, what == 1u, step_u, step_v); }
         return vec4(air(c,i.world),VIDEO);
     }
-    if i.finish.y == LAMP { return vec4(air(i.shade.rgb*2.6,i.world),1.); }
+    if i.finish.y == LAMP {
+        if i.finish.z == ALWAYS { return vec4(air(i.shade.rgb*2.6,i.world),1.); }
+        let after = i.finish.z == AFTER_DARK;
+        let on = select(signal(i.finish.z, i.tint.a), smoothstep(0.02, 0.6, g.lamps.x), after);
+        // Frosted glass while it is out, and dark glass in front of a light that waits.
+        let glass = i.shade.rgb*select(0.035, 0.62, after);
+        let vis = visibility(i.world, geometric);
+        let c = glass*(ambient(geometric) + sunshine(geometric, vis));
+        // By day a light has to stand out against the sun.
+        // Coloured silk stays coloured.
+        let pale = min(i.shade.r, min(i.shade.g, i.shade.b));
+        // A red that is too bright turns white in the picture.
+        let bright = select(mix(1.15, 0.95, g.lamps.x), mix(0.95, 2.7, smoothstep(0.05, 0.6, pale)), after);
+        let shine = i.shade.rgb - select(0.7*pale, 0., after);
+        return vec4(air(c + shine*on*bright, i.world), 1.);
+    }
     if i.finish.y == CLOTH { return vec4(air(woven(i,geometric),i.world),1.); }
     let vis = visibility(i.world,geometric);
     let open = i.shade.a*mix(0.72,1.,smoothstep(0.,1.8,i.height));
@@ -1738,6 +1797,9 @@ struct Track {
     left: bool,    // traffic keeps to the left
     back: bool,    // the line goes against the way of the road
     round: bool,   // in a turning place
+    way: vec2<f32>,     // the way of the nearest line
+    outward: vec2<f32>, // the way out over the nearest edge of the tar
+    nation: u32,   // whose sidewalks and lines it has
 };
 
 const LEG: f32 = 0.;
@@ -1804,7 +1866,8 @@ fn others(p: vec2<f32>, first: u32, count: u32, own: u32) -> bool {
 
 // The shapes of a cell on the ground, or of a piece of a bridge.
 fn track(p: vec2<f32>, first: u32, count: u32, deck: bool) -> Track {
-    var k = Track(1e3, 1e3, 3.9, 0u, 0u, 1e3, 0., 1e3, 0., false, false, false, false);
+    var k = Track(1e3, 1e3, 3.9, 0u, 0u, 1e3, 0., 1e3, 0., false, false, false, false,
+                  vec2(1., 0.), vec2(0., 1.), 0u);
     var closest = 1e3;
     var bridge = 1e3;
     var best = 1e3;
@@ -1819,13 +1882,16 @@ fn track(p: vec2<f32>, first: u32, count: u32, deck: bool) -> Track {
         }
         var tar = 0.;
         var border = s.bed.z;
+        var outward = vec2(0., 1.);
         if s.look.x == CORNER {
             // Only between the feet of the kerb. Matches `Shape::edge`.
             let v = p - s.ends.xy;
             let ua = s.ends.zw;
             let ub = s.more.xy;
             tar = s.more.z - length(v);
-            if ua.x*v.y - ua.y*v.x < 0. || v.x*ub.y - v.y*ub.x < 0. || tar < -s.more.w { continue; }
+            outward = -v/max(length(v), 1e-4);
+            if ua.x*v.y - ua.y*v.x < 0. || v.x*ub.y - v.y*ub.x < 0. || tar < -1.5*s.more.w { continue; }
+            tar = max(tar, -s.more.w);
         } else {
             let leg = s.ends.zw - s.ends.xy;
             let long = max(length(leg), 1e-4);
@@ -1836,6 +1902,7 @@ fn track(p: vec2<f32>, first: u32, count: u32, deck: bool) -> Track {
             let half = mix(s.bed.x, s.bed.y, into/long);
             border = mix(s.bed.z, s.bed.w, into/long);
             tar = d - half;
+            if d > 1e-4 { outward = off/d; }
             if s.look.x == LEG {
                 if d < closest {
                     closest = d;
@@ -1846,7 +1913,8 @@ fn track(p: vec2<f32>, first: u32, count: u32, deck: bool) -> Track {
                     k.ahead = s.more.z;
                     k.crossing = s.look.z > 0.5;
                     k.left = (u32(s.look.w) & 1u) != 0u;
-                    k.back = u32(s.look.w) >= 2u;
+                    k.back = (u32(s.look.w) & 2u) != 0u;
+                    k.way = way;
                 }
             } else if tar < 0. {
                 k.round = true;
@@ -1854,12 +1922,12 @@ fn track(p: vec2<f32>, first: u32, count: u32, deck: bool) -> Track {
         }
         let class_ = u32(s.look.y);
         let edge = tar - border;
-        k.tar = min(k.tar, tar);
+        if tar < k.tar { k.tar = tar; k.outward = outward; }
         // Where a road for people meets one for cars, that one goes on.
         let kind = kind_of(class_);
         let rank = select(tar, max(tar, -1e-3), kind == PATH || kind == MARKET);
         if rank < best { best = rank; k.over = class_; }
-        if edge < k.edge { k.edge = edge; k.beside = class_; }
+        if edge < k.edge { k.edge = edge; k.beside = class_; k.nation = (u32(s.look.w) >> 2u) & 3u; }
     }
     // The ground has no road where the bridge begins.
     if bridge + 1e-3 < closest { k.edge = 1e3; }
@@ -1912,24 +1980,40 @@ fn arrow(p: vec2<f32>, blur: f32) -> f32 {
     return max(shaft, head);
 }
 
-// Lines, arrows and crossings on the tar: how white it is.
-fn paint_on(k: Track, scale: f32) -> f32 {
+// Whose roads they are. Matches `Country` in `models.rs`.
+const CHINA: u32 = 0u;
+const JAPAN: u32 = 1u;
+const KOREA: u32 = 2u;
+const SINGAPORE: u32 = 3u;
+
+// Whether people cross here on stripes.
+fn has_zebra(k: Track) -> bool {
+    let place = setting(k.over);
+    return k.crossing && place != COUNTRY && place < PLAN;
+}
+
+// Lines, arrows and crossings on the tar: how much paint, and how yellow it is.
+fn paint_on(k: Track, scale: f32) -> vec2<f32> {
     let far = 1. - smoothstep(0.15, 0.7, scale);
     let place = setting(k.over);
     let kind = kind_of(k.over);
-    if far <= 0. || k.round || k.tar > -0.15 { return 0.; }
-    if kind == PATH || kind == TRACK || kind == MARKET { return 0.; }
-    let blur = max(scale, 0.04);
+    if far <= 0. || k.round || k.tar > -0.12 { return vec2(0.); }
+    if kind == PATH || kind == TRACK || kind == MARKET { return vec2(0.); }
+    let blur = max(scale, 0.02);
     let l = lane_of(k);
-    let zebra = k.crossing && place != COUNTRY && place < PLAN;
+    let zebra = has_zebra(k);
+    // Traffic of the two ways is parted by yellow on the mainland and in Korea.
+    let golden = (k.nation == CHINA || k.nation == KOREA) && place < PLAN;
     var white = 0.;
+    var yellow = 0.;
+    // On the side of those who come to the junction.
+    let side = k.aside*k.ahead*select(-1., 1., k.left);
+    let comes = select(side > 0.1, k.ahead*l.way < 0., l.one_way);
     if zebra {
         // Bars along the road, between the ways of people on both sidewalks.
         let bars = band(abs(fract(k.aside) - 0.5) - 0.5, 0.25, blur);
         white = bars*band(k.out - 2.3, 1.35, blur)*step(k.tar, -0.35);
         // Whoever comes to the junction stops before it.
-        let side = k.aside*k.ahead*select(-1., 1., k.left);
-        let comes = select(side > 0.1, k.ahead*l.way < 0., l.one_way);
         white = max(white, band(k.out - 4.75, 0.2, blur)*select(0., 1., comes)*step(k.tar, -0.3));
     }
     let clear = select(0.8, 4.95, zebra);
@@ -1951,8 +2035,10 @@ fn paint_on(k: Track, scale: f32) -> f32 {
             if l.median > 0. {
                 white = max(white, band(away - l.median - 0.28, 0.07, blur));
             } else {
-                white = max(white, band(away, 0.07, blur)*whole*(1. - wide)*shown);
-                white = max(white, band(away - 0.17, 0.06, blur)*wide);
+                let middle = max(band(away, 0.07, blur)*whole*(1. - wide)*shown,
+                                 band(away - 0.17, 0.06, blur)*wide);
+                white = max(white, middle);
+                yellow = max(yellow, middle*select(0., 1., golden));
             }
         } else {
             // It shows which way it goes.
@@ -1960,14 +2046,39 @@ fn paint_on(k: Track, scale: f32) -> f32 {
             let aside = (fract(l.place) - 0.5)*l.wide;
             white = max(white, arrow(vec2(aside, foot), blur)*step(6., k.out));
         }
+        if zebra && comes && l.place > 0. && l.place < l.count {
+            // To the right of whoever comes, from the middle of the lane.
+            let aside = (fract(l.place) - 0.5)*l.wide;
+            if !l.one_way && l.count >= 2. {
+                white = max(white, arrow(vec2(aside, 11.6 - k.out), blur));
+            }
+            if (k.nation == JAPAN || k.nation == KOREA) && kind != NARROW {
+                // A diamond tells that people cross ahead.
+                let gone = vec2(abs(aside), abs(k.out - 25.));
+                let into = 1. - gone.x/0.62 - gone.y/1.75;
+                white = max(white, band(into - 0.17, 0.13, blur*1.6));
+            }
+        }
         if kind == GREEN {
             white = max(white, band(away - CYCLES*k.half/KINDS[GREEN].w, 0.06, blur));
         }
         if fast || (place == COUNTRY && kind != NARROW) {
             white = max(white, band(k.tar + select(0.45, 0.6, fast), 0.07, blur)*0.9);
+        } else if place == 0u && kind != GREEN && kind != NARROW {
+            // What runs along the kerb: in Singapore nobody stops beside two yellow
+            // lines, elsewhere one line shows where the lanes end.
+            if k.nation == SINGAPORE {
+                let two = band(abs(k.tar + 0.42) - 0.11, 0.05, blur);
+                white = max(white, two);
+                yellow = max(yellow, two);
+            } else if k.nation != CHINA || k.half > 5. {
+                let line = band(k.tar + 0.58, 0.06, blur);
+                white = max(white, line);
+                yellow = max(yellow, line*select(0., 1., k.nation == KOREA));
+            }
         }
     }
-    return white*0.85*far;
+    return vec2(white*far, yellow/max(white, 1e-3));
 }
 
 // How far from the middle of the lane that is driven here, across the road.
@@ -1975,6 +2086,47 @@ fn off_lane(k: Track) -> f32 {
     let l = lane_of(k);
     if l.place < 0. || l.place > l.count { return 1.5; }
     return abs(fract(l.place) - 0.5)*l.wide;
+}
+
+// What years of traffic and works leave on the tar, as a share of its colour.
+fn worn(k: Track, l: Lane, pos: vec2<f32>) -> vec3<f32> {
+    var c = vec3(1.);
+    let lane = floor(l.place) + select(0., 8., k.aside > 0.);
+    let aside = (fract(l.place) - 0.5)*l.wide;
+    let inside = l.place > 0. && l.place < l.count;
+    // Trenches that were dug and closed again, sealed along their edges.
+    let part = floor(k.along/23.);
+    let pick = hash(vec2(part*1.7 + 3.1, lane*5.3 + floor(k.half*7.)));
+    if inside && pick < 0.30 && k.out > 6. {
+        let long = 1.3 + pick*9.;
+        let wide = min(0.5*l.wide - 0.12, 0.65 + 2.6*fract(pick*17.));
+        let gone = vec2(abs((fract(k.along/23.) - 0.5)*23.) - long, abs(aside) - wide);
+        let d = max(gone.x, gone.y) + 0.03*(noise(pos*3.) - 0.5);
+        c *= 1. - 0.24*(1. - smoothstep(-0.02, 0.02, d));
+        c *= 1. - 0.42*band(d, 0.035, 0.02);
+    }
+    // Bitumen in the cracks.
+    let vein = abs(noise(pos*0.36 + 9.) - 0.5) + 0.05*abs(noise(pos*2.3) - 0.5);
+    let old = smoothstep(0.52, 0.66, noise(pos*0.071 + 40.));
+    c *= 1. - 0.45*old*(1. - smoothstep(0.004, 0.011, vein));
+    // Oil drips where vehicles wait, and their tyres leave marks as they stop.
+    let waits = smoothstep(4.9, 6., k.out)*(1. - smoothstep(9., 24., k.out));
+    if inside && waits > 0. {
+        c *= 1. - 0.30*waits*(1. - smoothstep(0.1, 0.75, abs(aside)))*(0.35 + noise(pos*1.7));
+    }
+    // A cover of iron in the middle of a wheel track, here and there.
+    let spot = floor(k.along/37.);
+    let own = hash(vec2(spot + 0.5, lane*3.1 + floor(k.half*11.)));
+    if inside && own < 0.42 && k.out > 7. {
+        let at = vec2((fract(k.along/37.) - 0.5)*37. - 6.*(own - 0.2), aside - 0.55);
+        let r = length(at);
+        let ribs = 0.80 + 0.32*step(0.5, fract((at.x + at.y)*9.))*step(0.5, fract((at.x - at.y)*9.));
+        c = mix(c, vec3(0.92,0.90,0.88)*ribs, 1. - smoothstep(0.31, 0.325, r));
+        c *= 1. - 0.6*band(r - 0.335, 0.014, 0.012);
+        // The collar around it was laid later.
+        c *= 1. - 0.20*band(r - 0.43, 0.085, 0.02);
+    }
+    return c;
 }
 
 // The surface that wheels or feet use, without its lines.
@@ -1991,7 +2143,10 @@ fn surface(k: Track, pos: vec2<f32>, scale: f32, near: f32) -> vec3<f32> {
             let dark = max(line, cross_*step(abs(k.aside), 0.42*k.half));
             stone = mix(stone, vec3(0.23,0.205,0.19), 0.75*dark*(1. - smoothstep(0.3,1.2,scale)));
         }
-        if rough { stone *= laid(pos, PAVING, 1.6); }
+        if rough {
+            let metres = select(1.6, 2.4, k.nation == CHINA || k.nation == SINGAPORE);
+            stone *= paved(vec2(k.along, k.aside), k.way, FLAGS + k.nation, metres).colour;
+        }
         return stone*(0.92+0.15*noise(pos*0.4));
     }
     // Wheels run on both sides of the middle of a lane.
@@ -2006,9 +2161,17 @@ fn surface(k: Track, pos: vec2<f32>, scale: f32, near: f32) -> vec3<f32> {
         soil = mix(soil, vec3(0.150,0.205,0.075), 0.6*green*step(k.tar, -0.2));
         return soil*(1. - 0.13*ruts*open);
     }
-    var tar = vec3(0.135,0.139,0.143)*(0.88+0.24*noise(pos*0.21));
-    if rough { tar *= laid(pos, ASPHALT, 5.); }
+    var tar = vec3(0.128,0.130,0.134)*(0.88+0.24*noise(pos*0.21));
+    if rough {
+        // Two sizes at two angles, so that no stain comes again.
+        let turn = mat2x2<f32>(0.829, 0.559, -0.559, 0.829);
+        let q = turn*pos;
+        let other = textureSampleGrad(albedo_ao, material_filter, q/3.1 + 0.41, ASPHALT,
+                                      turn*step_x.xz*0.24, turn*step_y.xz*0.24);
+        tar *= mix(laid(pos, ASPHALT, 5.), other.rgb*2.*other.a, 0.55);
+    }
     let l = lane_of(k);
+    if near > 0. && !k.round && setting(k.over) < PLAN { tar = mix(tar, tar*worn(k, l, pos), near); }
     if kind == BUSES && !k.round {
         // The lane for buses is red.
         let own = smoothstep(-0.02, 0.02, l.place - 1.)*smoothstep(0., 2., k.out);
@@ -2033,6 +2196,95 @@ fn planned(k: Track, scale: f32, blur: f32) -> vec4<f32> {
     return vec4(mix(c.rgb, c.rgb*1.35 + 0.08, rim), max(c.a, 0.95*rim));
 }
 
+// Metres that a sidewalk lies above the tar. The ground below it is flat: the view
+// looks over the edge as if it were not.
+const KERB: f32 = 0.14;
+
+// How tall the kerb is here. It goes down where people cross.
+fn kerb_at(k: Track) -> f32 {
+    if !has_zebra(k) { return KERB; }
+    let past = max(0.75 - k.out, k.out - 3.85);
+    return KERB*mix(0.10, 1., smoothstep(0., 0.7, past));
+}
+
+// The colours of the sidewalks on average.
+fn sidewalk(nation: u32) -> vec3<f32> {
+    let colours = array<vec3<f32>, 4>(
+        vec3(0.400,0.392,0.378), vec3(0.425,0.395,0.355), vec3(0.385,0.388,0.392), vec3(0.440,0.425,0.395));
+    return colours[nation];
+}
+
+// The sidewalk of a country `past` metres beyond the edge of the tar, and how it leans.
+fn walkway(k: Track, past: f32, pos: vec2<f32>, scale: f32, near: f32) -> Course {
+    var c = sidewalk(k.nation);
+    var lean = vec2(0.);
+    let blur = max(scale, 0.012);
+    let along = k.along;
+    if scale < 0.5 {
+        let metres = select(1.6, 2.4, k.nation == CHINA || k.nation == SINGAPORE);
+        let laid_ = paved(vec2(along, past), k.way, FLAGS + k.nation, metres);
+        c *= laid_.colour;
+        lean = laid_.lean*near;
+    }
+    c *= 0.90 + 0.18*noise(pos*0.45);
+    let walked = setting(k.beside) == 0u || setting(k.beside) >= PLAN;
+    // A line of ribs that a stick can follow, and studs before a crossing.
+    let zebra = has_zebra(k);
+    let gate = band(k.out - 2.3, 1.45, 0.05)*select(0., 1., zebra);
+    let guide = select(0.74, 0.70, k.nation == JAPAN);
+    let guided = k.nation != SINGAPORE && walked && k.edge < -0.35 && kind_of(k.beside) != NARROW;
+    var strip = select(0., 1., guided)*band(past - guide, 0.15, blur)*(1. - gate);
+    strip *= smoothstep(-0.2, 0.2, k.out);
+    let studs = gate*band(past - 0.52, 0.30, blur);
+    let marked = max(strip, studs);
+    if marked > 0. {
+        var tone = vec3(0.62,0.435,0.085);
+        if k.nation == SINGAPORE { tone = vec3(0.25,0.245,0.24); }
+        let fine = 1. - smoothstep(0.008, 0.03, scale);
+        // Four ribs along the way, or five rows of studs, on tiles of 30 cm.
+        let rib = abs(fract((past - guide)/0.075) - 0.5)*2.;
+        let dot_ = length(fract(vec2(along, past)/0.06) - 0.5)*2.;
+        let raised = select(1. - smoothstep(0.35, 0.6, rib), 1. - smoothstep(0.45, 0.7, dot_), studs > strip);
+        let joint = band(abs(fract(along/0.3) - 0.5) - 0.5, 0.02, blur/0.3);
+        tone *= (1. + 0.22*fine*(raised - 0.4))*(1. - 0.35*joint*near)*(0.88 + 0.22*noise(pos*2.1));
+        c = mix(c, tone, marked);
+        lean *= 1. - marked;
+    }
+    // Pale stones along the edge of the tar, and a narrow row at the back.
+    let edge = 1. - smoothstep(0.185 - blur*0.5, 0.185 + blur*0.5, past);
+    let stones = band(abs(fract(along) - 0.5) - 0.5, 0.008, blur)*near;
+    let pale = vec3(0.475,0.468,0.445)*(0.90 + 0.18*noise(pos*vec2(2.3, 2.9)));
+    c = mix(c, pale*(1. - 0.5*stones), edge);
+    c *= 1. - 0.42*near*band(past - 0.193, 0.007, blur);
+    lean *= 1. - edge;
+    // The edge of the stone is worn round and catches the light.
+    c *= 1. + 0.20*near*(1. - smoothstep(0.0, 0.03, past));
+    let back = 1. - smoothstep(0.09, 0.09 + blur, -k.edge);
+    c = mix(c, pale*0.86, back*near);
+    c *= 1. - 0.35*near*band(k.edge + 0.1, 0.007, blur);
+    return Course(c, lean);
+}
+
+// The edge of the tar: a gutter of concrete with drains, and the dirt in it.
+fn gutter(c: vec3<f32>, k: Track, pos: vec2<f32>, scale: f32, near: f32) -> vec3<f32> {
+    let blur = max(scale, 0.012);
+    let wide = select(0.30, 0.44, k.nation == JAPAN);
+    let there = smoothstep(-wide - blur*0.5, -wide + blur*0.5, k.tar);
+    var stone = vec3(0.300,0.296,0.282)*(0.82 + 0.34*noise(pos*vec2(1.9, 2.3)));
+    stone *= 1. - 0.45*near*band(abs(fract(k.along/2.) - 0.5) - 0.5, 0.005, blur*0.5);
+    // Leaves and sand gather against the kerb.
+    stone *= 1. - 0.38*smoothstep(-0.16, 0., k.tar)*(0.5 + noise(pos*1.3));
+    var out = mix(c, stone, there*0.92);
+    // A grating every so often. On a street that bends it bends along.
+    let at = (fract(k.along/24. + 0.37) - 0.5)*24.;
+    if near > 0. && abs(at) < 0.5 && k.out > 7. {
+        let within = band(at, 0.27, blur)*band(k.tar + wide*0.5, wide*0.42, blur);
+        let slot = step(0.45, fract(at/0.054))*band(k.tar + wide*0.5, wide*0.33, blur)*band(at, 0.235, blur);
+        out = mix(out, mix(vec3(0.115,0.112,0.108), vec3(0.012), slot), within*near);
+    }
+    return out;
+}
+
 fn road(i: VertexOut) -> vec4<f32> {
     let pos = i.world.xz;
     let scale = scale_at(i.world);
@@ -2041,34 +2293,69 @@ fn road(i: VertexOut) -> vec4<f32> {
     let first = u32(i.color.x + 0.5);
     let count = u32(i.color.y + 0.5);
     if deck && others(pos, first, count, u32(i.color.z + 0.5)) { return vec4(0.); }
-    let k = track(pos, first, count, deck);
-    let blur = max(scale*0.8, 0.06);
-    let alpha = 1. - smoothstep(-blur, blur, k.edge);
-    if alpha <= 0. { return vec4(0.); }
+    var k = track(pos, first, count, deck);
+    let blur = max(scale*0.8, 0.02);
+    let soft_ = max(scale*0.8, 0.06);
     // One that is planned looks as it would in a town.
     let plan = setting(k.beside) >= PLAN;
     let normal = normalize(i.normal);
-    let near = 1. - smoothstep(0.08, 0.35, scale);
+    let near = 1. - smoothstep(0.05, 0.20, scale);
     let kind = kind_of(k.beside);
     // What lies beside the tar. A bridge is all concrete.
     let fast = is_fast(kind);
     let stony = kind == TRACK || kind == PATH;
     let country = !deck && ((setting(k.beside) != 0u && !plan) || stony) && !fast && kind != MARKET
         && kind != GREEN;
-    let kerbed = !country && !fast;
+    let kerbed = !country && !fast && kind != MARKET;
+    let ragged = select(0., 0.5*(noise(pos*0.8) - 0.4) + 0.25*(noise(pos*3.1) - 0.5), country);
+    let alpha = 1. - smoothstep(-soft_, soft_, k.edge + ragged);
+    if alpha <= 0. { return vec4(0.); }
     // From afar all of them average out to their plain colours.
     let rough = scale < 0.5;
+    // Where the view meets the top of a kerb in place of the ground.
+    let view = eye_direction(i.world);
+    let high = select(0., kerb_at(k)*(1. - smoothstep(0.08, 0.30, scale)), kerbed || (deck && !fast));
+    let shift = view.xz/max(view.y, 0.16)*high;
+    let past = k.tar + dot(k.outward, shift);
+    let top = smoothstep(-blur*0.5, blur*0.5, past);
+    let face = smoothstep(-blur*0.5, blur*0.5, k.tar)*(1. - top);
+
     var tar = surface(k, pos, scale, near);
     let paint = paint_on(k, scale);
-    tar = mix(tar, vec3(0.74,0.72,0.64), paint);
+    // Tar without a kerb crumbles along its edge.
+    if country && !stony { k.tar += 0.16*(noise(pos*1.1) - 0.5) + 0.10*(noise(pos*4.3) - 0.5); }
+    // Wheels wear it off, more in some places than in others.
+    let thin = near*smoothstep(0.50, 0.85, noise(pos*5.1)*0.55 + noise(pos*0.9 + 5.)*0.6);
+    let line = mix(vec3(0.72,0.71,0.66), vec3(0.74,0.47,0.075), paint.y);
+    tar = mix(tar, line, paint.x*(0.90 - 0.45*thin));
+    if kerbed { tar = mix(tar, gutter(tar, k, pos, scale, near), 1. - smoothstep(0.10, 0.32, scale)); }
+    // The kerb throws a shadow on the tar when the sun stands behind it, and always
+    // keeps some of the sky from it.
+    var shaded = 1.;
+    if kerbed && high > 0. {
+        let long = high*dot(g.sun.xz, k.outward)/max(g.sun.y, 0.12);
+        let behind = smoothstep(-long - 0.03 - blur, -long + blur, k.tar)*step(0.001, long);
+        shaded = 1. - 0.55*behind*clamp(g.sun.w*1.5, 0., 1.);
+        shaded *= 1. - 0.42*smoothstep(-0.17, 0., k.tar)*high/KERB;
+    }
+    tar *= mix(1., shaded, 1. - top);
+
+    var lean = vec2(0.);
     var border = vec3(0.445,0.436,0.410);
     if country {
         border = vec3(0.32,0.29,0.22);
         if rough { border *= laid(pos, GRAVEL, 2.4); }
+        // Grass takes the outer part back.
+        let wild = smoothstep(0.42, 0.66, noise(pos*0.7) + 0.35*smoothstep(-0.7, 0., k.edge));
+        if !stony { border = mix(border, vec3(0.150,0.205,0.075)*turf_at(pos), 0.65*wild); }
     } else if fast {
         border = vec3(0.225,0.225,0.220)*(0.92+0.14*noise(pos*0.3));
         if rough { border *= laid(pos, ASPHALT, 5.); }
-    } else if rough && k.tar > -blur {
+    } else if kind != MARKET && past > -blur {
+        let walk = walkway(k, past, pos + shift, scale, near);
+        border = walk.colour;
+        lean = walk.lean;
+    } else if kind == MARKET && rough {
         border *= laid(pos, PAVING, 2.4);
     }
     // A strip of grass below the trees of a green road, and between the two
@@ -2076,29 +2363,32 @@ fn road(i: VertexOut) -> vec4<f32> {
     var turf = 0.;
     var stone = 0.;
     if kind == GREEN && !deck && !country {
-        turf = band(k.tar - 0.85, 0.52, blur)*smoothstep(1., 3., k.out)*select(1., 0., k.round);
+        turf = band(past - 0.85, 0.52, soft_)*smoothstep(1., 3., k.out)*select(1., 0., k.round);
     }
     let l = lane_of(k);
+    var wall = 0.;
     if l.median > 0. && !k.round {
         let clear = smoothstep(4.6, 5.4, k.out);
-        let into = l.median - abs(k.aside);
+        // The middle stands above the tar as the sidewalks do.
+        let inward = vec2(k.way.y, -k.way.x)*sign(k.aside);
+        let lift = KERB*(1. - smoothstep(0.08, 0.30, scale));
+        let low = l.median - abs(k.aside);
+        let into = low + dot(inward, view.xz/max(view.y, 0.16)*lift);
         let there = smoothstep(-blur*0.5, blur*0.5, into)*clear;
-        let rim = 1. - smoothstep(0.2, 0.26, into);
+        wall = smoothstep(-blur*0.5, blur*0.5, low)*(1. - there)*clear;
+        let rim = 1. - smoothstep(0.17, 0.17 + max(blur, 0.02), into);
         stone = there;
         turf = max(turf, there*(1. - rim)*select(1., 0., is_fast(kind_of(k.over)) || deck));
+        tar *= 1. - 0.42*near*smoothstep(-0.16, 0., low)*clear*(1. - max(there, wall));
     }
-    var c = mix(tar, border, smoothstep(-blur, blur, k.tar));
-    c = mix(c, vec3(0.50,0.49,0.46), stone);
+    var c = mix(tar, border, select(smoothstep(-soft_, soft_, k.tar), top, kerbed));
+    let pale = vec3(0.475,0.468,0.445)*(0.90 + 0.18*noise(pos*2.3))
+        *(1. - 0.5*near*band(abs(fract(k.along) - 0.5) - 0.5, 0.008, blur));
+    c = mix(c, pale, stone);
     if turf > 0. {
         let grass = turf_at(pos)*mix(vec3(0.125,0.195,0.062), vec3(0.175,0.235,0.085), noise(pos*0.2));
+        // Earth shows along the stones.
         c = mix(c, grass, turf);
-    }
-    if kerbed && kind != MARKET {
-        // A kerb of pale stones, a dark gutter and a joint every metre.
-        let kerb = smoothstep(-0.02,0.02,k.tar)*(1.-smoothstep(0.22,0.26,k.tar));
-        let joint = 1. - 0.45*step(fract(k.along), 0.03);
-        c = mix(c, vec3(0.56,0.55,0.52)*joint, kerb*near);
-        c *= 1. - 0.5*near*(1. - smoothstep(0.03, 0.14, abs(k.tar + 0.08)));
     }
     c *= 0.94+0.11*noise(pos*0.6);
     // Wheels keep their tracks free of snow, and slush lies between them.
@@ -2107,9 +2397,20 @@ fn road(i: VertexOut) -> vec4<f32> {
     let tracks = select(0., 1. - smoothstep(0.25, 0.75, abs(off_lane(k) - 0.8)), driven);
     c = snowed(c, normal.y, pos, mix(0.92, 0.50 - 0.42*tracks, on_tar));
     c *= 1. - 0.42*g.fall.x*(1. - 0.6*turf);
-    c = soaked(c*light(normal,i.world), i.world, normal, scale);
+    let bent = normalize(normal + vec3(lean.x, 0., lean.y)*top*(1. - turf));
+    c *= light(bent, i.world);
+    // The side of a kerb faces the road.
+    let sides = max(select(0., face, kerbed), wall);
+    if sides > 0. {
+        let inward = vec2(k.way.y, -k.way.x)*sign(k.aside);
+        let out = select(-k.outward, -inward, wall > face);
+        let side = normalize(vec3(out.x, 0.12, out.y));
+        let own = snowed(pale*0.82, 0., pos, 0.)*(1. - 0.30*g.fall.x);
+        c = mix(c, own*light(side, i.world), sides);
+    }
+    c = soaked(c, i.world, normal, scale);
     if plan {
-        let own = planned(k, scale, blur);
+        let own = planned(k, scale, soft_);
         // The ground shows through a little: nothing is built yet.
         return vec4(air(mix(c, own.rgb, own.a), i.world), alpha*max(0.90, own.a));
     }
