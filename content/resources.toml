@@ -1,0 +1,119 @@
+# What goods the game knows and where the ground holds them. See
+# docs/systems/resources.md. Every scenario shares this file.
+schema_version = 1
+
+# A good keeps its id for ever, because saves will name it by that. Take a new
+# one for a new good, also after another is gone. `value_minor` is what a unit is
+# worth where nothing else sets a price.
+[[resources]]
+id = 1
+key = "wood"
+category = "raw"
+unit = "cubic_metre"
+value_minor = 400
+renewable = true
+
+[[resources]]
+id = 2
+key = "stone"
+category = "raw"
+unit = "tonne"
+value_minor = 300
+renewable = false
+
+[[resources]]
+id = 3
+key = "iron_ore"
+category = "raw"
+unit = "tonne"
+value_minor = 700
+renewable = false
+
+[[resources]]
+id = 4
+key = "coal"
+category = "fuel"
+unit = "tonne"
+value_minor = 600
+renewable = false
+
+[[resources]]
+id = 5
+key = "steel"
+category = "material"
+unit = "tonne"
+value_minor = 3000
+renewable = false
+
+[[resources]]
+id = 6
+key = "cement"
+category = "material"
+unit = "tonne"
+value_minor = 900
+renewable = false
+
+[[resources]]
+id = 7
+key = "food"
+category = "provision"
+unit = "tonne"
+value_minor = 1200
+renewable = true
+
+[[resources]]
+id = 8
+key = "water"
+category = "provision"
+unit = "cubic_metre"
+value_minor = 5
+renewable = true
+
+[[resources]]
+id = 9
+key = "fuel"
+category = "fuel"
+unit = "tonne"
+value_minor = 2000
+renewable = false
+
+[[resources]]
+id = 10
+key = "consumer_goods"
+category = "goods"
+unit = "tonne"
+value_minor = 8000
+renewable = false
+
+# The land is surveyed in squares of its own, which have nothing to do with lots
+# or roads. A side is a multiple of 16 m and fits the 16 km of the map.
+[survey]
+cell_metres = 64
+
+# Minerals lie in deposits. `relief_m` tells how much the ground must rise and fall
+# within some 300 m around: from the first number on there is a chance, and it is best
+# between the second and the third. Beyond the fourth there is none.
+# There are at most `count` of them on the map, `apart_m` or more from each other.
+[[survey.minerals]]
+resource = "stone"
+relief_m = [35, 90, 400, 500]
+count = 26
+apart_m = 1300
+radius_m = [180, 380]
+units_per_cell = 6000
+
+[[survey.minerals]]
+resource = "iron_ore"
+relief_m = [110, 180, 400, 500]
+count = 11
+apart_m = 1700
+radius_m = [210, 430]
+units_per_cell = 4000
+
+[[survey.minerals]]
+resource = "coal"
+relief_m = [28, 45, 110, 170]
+count = 10
+apart_m = 1700
+radius_m = [260, 520]
+units_per_cell = 5000

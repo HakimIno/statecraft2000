@@ -32,7 +32,7 @@ pub(crate) enum Coast {
 /// corner to its highest and still be built on: one metre in five.
 const STEEPEST: i16 = 32;
 /// Decimetres that every corner must stand above the water beside it.
-const FREEBOARD: i16 = 3;
+pub(crate) const FREEBOARD: i16 = 3;
 /// The most decimetres that ground under a quay rises above the sea, and the
 /// least that a ship needs below it.
 const QUAY: i16 = 30;
@@ -91,7 +91,7 @@ impl Relief {
                 )
             })
             .collect::<Option<Vec<Ground>>>()?;
-        let shore = shore(&ground, cells);
+        let shore = distances(ground.iter().map(|&g| g == Ground::Water), cells);
         let coast = (0..cells * cells)
             .map(|i| {
                 let a = i / cells * Self::SIDE + i % cells;
@@ -163,11 +163,11 @@ impl Relief {
     }
 }
 
-/// Distances to the nearest water by a sweep down the map and one back up: 3 for
-/// a step to the side and 4 for a slanting one, which is right to a twelfth.
-fn shore(ground: &[Ground], side: usize) -> Vec<u8> {
-    let dry = |g: &Ground| if *g == Ground::Water { 0 } else { u8::MAX };
-    let mut far: Vec<u8> = ground.iter().map(dry).collect();
+/// Distances to the nearest place of a kind by a sweep down a square grid and one
+/// back up: 3 for a step to the side and 4 for a slanting one, which is right to a
+/// twelfth.
+pub fn distances(from: impl Iterator<Item = bool>, side: usize) -> Vec<u8> {
+    let mut far: Vec<u8> = from.map(|here| if here { 0 } else { u8::MAX }).collect();
     let last = side - 1;
     for i in 0..far.len() {
         let (x, z) = (i % side, i / side);

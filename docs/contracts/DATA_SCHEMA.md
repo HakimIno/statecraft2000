@@ -158,6 +158,21 @@ A zone without a list has lots of `[2, 2]`.
   Coordinates are [x, z] with inclusive min and exclusive end.
   See [world invariants](../systems/world.md).
 
+## Goods and survey, version 1
+
+[`content/resources.toml`](../../content/resources.toml) is shared by all scenarios and built into the program. A
+reader accepts `schema_version = 1` only. An unknown field is an error.
+
+- `[[resources]]` is a good: `id` from 1 on, which never changes and is never given again, `key`, `category` (`raw`, `fuel`,
+  `material`, `provision` or `goods`), `unit` (`cubic_metre` or `tonne`), `value_minor` above zero and `renewable`.
+- `[survey]` has `cell_metres`, the side of a square: a multiple of 16 that divides 16,000.
+- `[[survey.minerals]]` names a `resource` that does not renew itself. `relief_m` has four rising heights: how much the ground
+  must rise and fall around a place for the first chance, for the best, until where it stays best, and from where there is none.
+  `count` is the most deposits on the map, `apart_m` the least distance between them, `radius_m` their smallest
+  and largest size, and `units_per_cell` what a square holds where it is richest.
+
+[How the survey uses them](../systems/resources.md).
+
 ## Target boundaries
 
 | Boundary | Required information |

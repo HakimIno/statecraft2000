@@ -335,7 +335,7 @@ fn rings(p: vec2<f32>, scale: f32) -> vec2<f32> {
         let off = fract(q) - 0.3 - 0.4*vec2(hash(cell + floor(beat)), hash(cell + floor(beat) + 5.));
         let r = length(off);
         let age = fract(beat);
-        tilt += off/max(r, 1e-3)*sin((r - age*0.5)*48.)*exp(-pow((r - age*0.5)*13., 2.))*(1. - age);
+        tilt += off/max(r, 1e-3)*sin((r - age*0.5)*48.)*hump(r, age*0.5, 1./13.)*(1. - age);
     }
     return tilt*0.16*near;
 }

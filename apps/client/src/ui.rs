@@ -6,6 +6,7 @@ mod gpu;
 mod hud;
 mod icons;
 mod kit;
+mod layerbar;
 mod pages;
 mod roadbar;
 mod screens;
@@ -20,11 +21,13 @@ mod tests;
 
 pub use gpu::{Painter, view_format};
 pub use kit::{Size, Ui};
+pub use layerbar::wealth_name;
 pub use pages::Page;
 pub use screens::{start_cover, start_screen};
 pub use words::{road_name, work_name, zone_name};
 
 use crate::{
+    atlas::{Atlas, MapLayer},
     drafting::Drawing,
     governor::NationSummary,
     host::{PlayerRequest, Status},
@@ -57,7 +60,8 @@ pub enum Action {
     Repay(u64),
     TogglePause,
     ToggleFollow,
-    ToggleLandValue,
+    /// Colour the map for something, or for nothing.
+    SetLayer(Option<MapLayer>),
     /// 1, 2 or 4 times the normal pace.
     SetSpeed(u32),
     /// Hold an hour or a kind of weather over the town, or let them change again.
@@ -139,8 +143,17 @@ pub struct LiveState<'a> {
     pub works: Option<(&'a simulation::PublicWorksRules, u64)>,
     /// What a cell of road costs a month.
     pub road_upkeep: Option<simulation::PerKind<u64>>,
-    /// Land value rules and whether the map shows them.
-    pub land_value: Option<(&'a simulation::LandValueRules, bool)>,
+    /// What the map can show besides the land itself.
+    pub map: Option<ShownMap<'a>>,
+}
+
+/// The map layers and the one that shows.
+#[derive(Clone, Copy)]
+pub struct ShownMap<'a> {
+    pub atlas: &'a Atlas,
+    pub layer: Option<MapLayer>,
+    /// Where the scenario has land values.
+    pub land_value: Option<&'a simulation::LandValueRules>,
 }
 
 /// What a road that is being drawn or taken up would cost, beside the pointer.
@@ -265,6 +278,11 @@ pub struct Panel {
     pub group: RoadGroup,
     /// The player put the tray away.
     pub folded: bool,
+    /// The tray offers map layers in place of things to build.
+    mapping: bool,
+    /// The layer of the last frame, and the one that shows next.
+    layer: Option<MapLayer>,
+    pub last_layer: MapLayer,
 }
 
 impl Panel {

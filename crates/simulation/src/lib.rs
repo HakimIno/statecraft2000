@@ -19,10 +19,12 @@ mod land_use;
 mod land_value;
 mod migration;
 mod milestones;
+mod nature;
 mod policy;
 mod population;
 mod public_works;
 mod relief;
+mod resources;
 mod roads;
 mod scenario;
 mod score;
@@ -44,12 +46,14 @@ pub use land_use::{LandChunk, LandUse, PaintChunk, Painted};
 pub use land_value::{LandValue, LandValueRules};
 pub use migration::MigrationRules;
 pub use milestones::{Goal, Milestone, Unlock, milestones_needed};
+pub use nature::{Deposit, Nature, Wealth};
 pub use policy::{PendingFee, PermitFee, PermitRules};
 pub use population::{Carries, Demography, Employment, POPULATION_INTERVAL, Vital};
 pub use public_works::{
     Bill, Clinic, ClinicRules, LONGEST_QUEUE, PublicProject, PublicWorksRules, ServiceTerms,
 };
-pub use relief::{FOUR_SEAS, Ground, Relief};
+pub use relief::{FOUR_SEAS, Ground, Relief, distances};
+pub use resources::{Category, RESOURCES, Registry, Resource, Unit};
 pub use roads::{LONGEST_BRIDGE, LONGEST_ROAD, PerKind, RoadPlan, RoadTerms};
 use scenario::Scenario;
 pub use scenario::{Material, Nation, Stock};
@@ -96,6 +100,26 @@ pub struct Simulation {
     home_ranks: [std::collections::BTreeMap<(u32, u32), u64>; 4],
     /// The roads that each nation keeps up. Derived from land use.
     road_lengths: [roads::RoadLengths; 4],
+    nature: Surveyed,
+}
+
+/// What the land holds, worked out when someone first asks. It follows from the
+/// scenario and the seed, which are compared for themselves.
+#[derive(Clone, Default)]
+struct Surveyed(Arc<std::sync::OnceLock<Nature>>);
+
+impl PartialEq for Surveyed {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Surveyed {}
+
+impl fmt::Debug for Surveyed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Surveyed")
+    }
 }
 
 impl Simulation {
@@ -128,6 +152,7 @@ impl Simulation {
             candidates: Default::default(),
             home_ranks: Default::default(),
             road_lengths: Default::default(),
+            nature: Default::default(),
         };
         sim.index_candidates();
         (0..4).for_each(|i| sim.measure_roads(i));
@@ -166,6 +191,7 @@ impl Simulation {
             decisions: self.decisions,
             business_decisions: self.business_decisions,
             land_use: self.land_use.clone(),
+            nature: self.nature.clone(),
         }
     }
 }
@@ -180,6 +206,7 @@ pub struct Snapshot {
     decisions: [Option<DeveloperDecision>; 4],
     business_decisions: BusinessDecisions,
     land_use: LandUse,
+    nature: Surveyed,
 }
 
 impl Snapshot {
@@ -318,6 +345,12 @@ impl Snapshot {
 
     pub fn material(&self) -> &Material {
         &self.scenario.material
+    }
+
+    /// What the land holds by nature. The first call surveys the whole map.
+    pub fn nature(&self) -> &Nature {
+        let survey = || Nature::of(&FOUR_SEAS, &self.scenario.map, self.seed);
+        self.nature.0.get_or_init(survey)
     }
 }
 

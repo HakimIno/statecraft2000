@@ -2,6 +2,7 @@
 //! and never removes or reshapes geometry.
 use crate::scene::VisualKey;
 use game_core::{commands::Zone, grid::Density};
+use simulation::{RESOURCES, Wealth};
 use std::collections::HashMap;
 
 pub type Rgba = [f32; 4];
@@ -31,6 +32,26 @@ pub const FALLBACK: Rgba = [0.8, 0.0, 0.8, 1.0];
 pub fn srgb(hex: u32, alpha: f32) -> Rgba {
     let c = |shift: u32| ((((hex >> shift) & 0xff) as f32) / 255.0).powf(2.2);
     [c(16), c(8), c(0), alpha]
+}
+
+/// The colours of the countries on the map, in the order of their numbers.
+pub const COUNTRIES: [u32; 4] = [0xe0405f, 0x67b52a, 0xe8841f, 0x9a63e6];
+
+/// What the ground holds, as the map and the interface show it.
+pub fn wealth_color(wealth: Wealth) -> u32 {
+    let key = |id| RESOURCES.get(id).map(|r| r.key.as_str());
+    match wealth {
+        Wealth::Forest => 0x3fbf62,
+        Wealth::Soil => 0xe2b23c,
+        Wealth::FreshWater => 0x45b9ef,
+        Wealth::Fish => 0x36d9c4,
+        Wealth::Deposit(id) => match key(id) {
+            Some("stone") => 0xff86b4,
+            Some("iron_ore") => 0xf0683c,
+            Some("coal") => 0xb48cf2,
+            _ => 0xffd84a,
+        },
+    }
 }
 
 /// A map colour softened toward the ground, so an opaque tint stays calm.

@@ -40,6 +40,9 @@ To change the map, edit
 preview. It keeps the towns of the scenarios level and prints slopes that the client's
 camera could not follow.
 
+What the land holds by nature, such as forests and minerals, is [worked out from
+it](resources.md). It does not decide where one can build.
+
 ## Local queries
 
 Use [Snapshot::world_view](../../crates/simulation/src/world_view.rs) at a

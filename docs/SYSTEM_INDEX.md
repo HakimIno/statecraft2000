@@ -17,6 +17,8 @@ and source link when a system acquires implementation details worth documenting.
 | Founding a town, its harbour and first road, the first steps | [Simulation](agents/SIMULATION.md), [Graphics](agents/GRAPHICS.md) | [Founding](systems/founding.md), [the search in the client](systems/client.md#founding-a-town), [decisions](adr/0051-the-player-founds-the-town.md) and [the harbour](adr/0053-a-town-begins-at-its-harbour.md) |
 | Squares for zones, lots of many sizes, green areas, painting | [Simulation](agents/SIMULATION.md), [Graphics](agents/GRAPHICS.md) | [Decision](adr/0052-fine-zoning-squares.md), [roads and zones](systems/land-use.md#squares-and-lots), [zones in the client](systems/client.md#zones), [scenario format](contracts/DATA_SCHEMA.md) |
 | Zones by density, the start of a new city | [Simulation](agents/SIMULATION.md), [Graphics](agents/GRAPHICS.md) | [Roads and zones](systems/land-use.md), [zones in the client](systems/client.md#zones), [decision](adr/0049-zones-beside-roads-and-a-city-from-nothing.md) |
+| Goods, forests, soil, fish and minerals of the land | [Simulation](agents/SIMULATION.md), [Economy](agents/ECONOMY.md) | [Resources](systems/resources.md), [registry format](contracts/DATA_SCHEMA.md#goods-and-survey-version-1), [decision](adr/0054-what-the-land-holds.md) |
+| Borders and map layers in the client | [Graphics](agents/GRAPHICS.md) | [Map layers](systems/client.md#map-layers), [decision](adr/0054-what-the-land-holds.md) |
 | Accounts, resource flows, activity | [Economy](agents/ECONOMY.md) | [Accounting](contracts/STATE_OWNERSHIP.md) |
 | Taxes, monthly money cycle, debt, fiscal crisis | [Economy](agents/ECONOMY.md), [Policy](agents/POLICY.md) | [Budget](systems/budget.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
 | Firms, workplaces, commercial and industrial zones, material production | [Economy](agents/ECONOMY.md), [Construction](agents/CONSTRUCTION.md) | [Firms](systems/business.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
@@ -109,3 +111,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0051 • The player founds the town](adr/0051-the-player-founds-the-town.md)
 - [0052 • Zones on squares of eight metres](adr/0052-fine-zoning-squares.md)
 - [0053 • A town begins at its harbour](adr/0053-a-town-begins-at-its-harbour.md)
+- [0054 • What the land holds, and whose it is](adr/0054-what-the-land-holds.md)

@@ -231,7 +231,14 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     /// Names from content and the calendar, looked up by [`find`].
-    const FOUND: [&str; 4] = ["milestone.", "material.", "month.", "month_short."];
+    const FOUND: [&str; 6] = [
+        "milestone.",
+        "material.",
+        "month.",
+        "month_short.",
+        "resource.",
+        "resource_note.",
+    ];
 
     fn names(text: &str) -> BTreeSet<&str> {
         text.split('{')

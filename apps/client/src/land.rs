@@ -1,6 +1,7 @@
 //! Territory tiles merged into rectangles per chunk. Land is immutable for a
 //! session, so each chunk is meshed once on first sight and then reused.
 use crate::{
+    atlas::{Atlas, MapLayer},
     buildings::Sites,
     roads::Roads,
     scene::{Instance, Layer, Piece, VisualKey, boxed},
@@ -294,8 +295,10 @@ pub struct LandCache {
     territory: Vec<Option<Arc<[Instance]>>>,
     /// Land value tint, remeshed only when a new workplace or clinic changes it.
     value: Vec<Option<(Sources, Arc<[Instance]>)>>,
-    /// Draw the land value map in place of zone tints.
-    pub land_value: bool,
+    /// What the ground is coloured for.
+    pub layer: Option<MapLayer>,
+    /// Borders and nature, from the first snapshot on.
+    pub atlas: Option<Arc<Atlas>>,
     /// Show the lots beside roads and their zones, while the player plans.
     pub zones: bool,
     pub roads: Roads,
@@ -312,7 +315,8 @@ impl Default for LandCache {
         Self {
             territory: vec![None; CHUNK_COUNT],
             value: vec![None; CHUNK_COUNT],
-            land_value: false,
+            layer: None,
+            atlas: None,
             zones: false,
             roads: Roads::default(),
             sites: Sites::default(),
@@ -325,6 +329,11 @@ impl Default for LandCache {
 impl LandCache {
     pub fn chunk(&mut self, map: &WorldMap, nations: &[NationId], chunk: usize) -> &[Instance] {
         self.territory[chunk].get_or_insert_with(|| instances(map, nations, chunk))
+    }
+
+    /// Whether the land value map lies in place of zone tints.
+    pub fn land_value(&self) -> bool {
+        self.layer == Some(MapLayer::LandValue)
     }
 
     /// The land value tint of one chunk. Empty without land value rules.

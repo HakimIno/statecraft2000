@@ -5,9 +5,10 @@
 //! to build of the section that is open.
 use super::{
     Action, DebugStats, Founding, LiveState, MapFlow, MapLabel, MapOverlay, Notice, Painted, Panel,
-    PanelInput, Site, Sketch,
+    PanelInput, ShownMap, Site, Sketch,
     icons::Icon,
     kit::{Align, CORNER, Rect, Ui, id},
+    layerbar,
     pages::Page,
     roadbar,
     sheet::{self, Column, Head, MARGIN, icon_button},
@@ -35,8 +36,8 @@ use game_core::{
 use simulation::points;
 
 /// Space around the edge of the window, and between parts.
-const EDGE: f32 = 8.0;
-const GAP: f32 = 6.0;
+pub(super) const EDGE: f32 = 8.0;
+pub(super) const GAP: f32 = 6.0;
 /// The parts along the top, the clock and the dock.
 const BAR: f32 = 36.0;
 /// Windows start below the bar.
@@ -50,11 +51,11 @@ const BUTTON: f32 = 30.0;
 /// Tiles in the tray of roads: the largest group, and the bulldozer.
 const ROADS: usize = 6;
 /// Tiles of the tray.
-const TILE: [f32; 2] = [54.0, 56.0];
-const PITCH: f32 = 56.0;
-const TRAY: f32 = 86.0;
+pub(super) const TILE: [f32; 2] = [54.0, 56.0];
+pub(super) const PITCH: f32 = 56.0;
+pub(super) const TRAY: f32 = 86.0;
 /// What a tool brings and costs, beside the tray.
-const CARD: f32 = 216.0;
+pub(super) const CARD: f32 = 216.0;
 /// A line of the goals.
 const GOAL: f32 = 18.0;
 /// The first things to do in a new town.
@@ -147,6 +148,7 @@ impl Panel {
         map_overlay(ui, input.overlay);
         if let (Some(s), false) = (input.summary, self.hidden) {
             let playing = input.live.as_ref().filter(|_| input.report.is_none());
+            self.follow_map(playing.and_then(|l| l.map.as_ref()));
             if let Some(founding) = playing.and_then(|l| l.founding) {
                 self.founding(ui, input, s, founding, &mut out);
                 return self.over_all(ui, input, out);
@@ -201,6 +203,29 @@ impl Panel {
         out
     }
 
+    /// Notice a layer that a key put on the map or took away.
+    fn follow_map(&mut self, map: Option<&ShownMap>) {
+        let now = map.and_then(|m| m.layer);
+        match now {
+            None => self.mapping = false,
+            Some(layer) => {
+                self.mapping |= self.layer.is_none();
+                self.last_layer = layer;
+            }
+        }
+        self.layer = now;
+    }
+
+    /// Open the map layers, or close them and show the plain land again.
+    fn turn_map(&mut self, out: &mut Vec<Action>) {
+        if self.mapping {
+            out.push(Action::SetLayer(None));
+        } else if self.layer.is_none() {
+            out.push(Action::SetLayer(Some(self.last_layer)));
+        }
+        self.mapping = !self.mapping;
+    }
+
     /// The search for a place to live, before there is anything to govern.
     fn founding(
         &mut self,
@@ -226,13 +251,17 @@ impl Panel {
         let waits = t!("found.waits", n = founding.families);
         let there = t!("found.show");
         let button = ui.width(theme::LABEL, there) + 28.0;
+        // What the land holds is worth a look before settling.
+        let map = input.live.as_ref().and_then(|l| l.map.as_ref());
+        let layers = t!("found.map");
+        let second = map.map_or(0.0, |_| ui.width(theme::LABEL, layers) + 28.0 + 8.0);
         let text = [
             ui.width(theme::TITLE, title),
             ui.width(theme::BODY, does),
             ui.width(theme::BODY, &waits),
         ];
         let text = text.into_iter().fold(0.0, f32::max);
-        let w = text + button + 3.0 * PAD;
+        let w = text + button + second + 3.0 * PAD;
         let window = ui.window();
         let r = Rect::new(window.cx() - w / 2.0, window.h - EDGE - 88.0, w, 80.0);
         ui.layer("founding", r, |ui| {
@@ -245,7 +274,19 @@ impl Panel {
             if ui.button("show site", at, there, true, true) {
                 out.push(Action::ShowSite);
             }
+            let at = Rect::new(at.x - second, at.y, second - 8.0, HIGH);
+            if map.is_some() && ui.button("map", at, layers, true, false) {
+                self.turn_map(out);
+            }
         });
+        if let Some(map) = map.filter(|_| self.mapping) {
+            let place = layerbar::Place {
+                bottom: r.y - GAP,
+                beside: r.right(),
+                right: window.w - EDGE,
+            };
+            layerbar::tray(ui, map, s.nation, place, out);
+        }
         self.announce(ui, input, s);
     }
 
@@ -263,14 +304,14 @@ impl Panel {
         const BREAK: f32 = 11.0;
         let offers = |section: &Section| live.is_some_and(|l| !offered(*section, s, l).is_empty());
         let sections: Vec<_> = Section::ALL.into_iter().filter(offers).collect();
-        let value = live.and_then(|l| l.land_value);
+        let map = live.and_then(|l| l.map.as_ref());
         let pages = Page::available(input);
         let tools = if sections.is_empty() {
             0
         } else {
             1 + sections.len()
         };
-        let first = tools + usize::from(value.is_some());
+        let first = tools + usize::from(map.is_some());
         let split = if first > 0 { BREAK } else { 0.0 };
         let wants = if s.demand.is_empty() { 0.0 } else { DEMAND };
         let w = wants + (first + pages.len()) as f32 * BUTTON + split + 2.0 * PAD;
@@ -278,7 +319,8 @@ impl Panel {
         let area = Rect::new(window.cx() - w / 2.0, window.h - EDGE - BAR, w, BAR);
         // A tool in hand shows where it lies.
         let held = live.and_then(|l| l.tool);
-        let open = !self.folded || held.is_some();
+        self.mapping &= held.is_none();
+        let open = !self.mapping && (!self.folded || held.is_some());
         if let Some(tool) = held {
             self.section = tool.section();
             if let Tool::Road(kind) = tool {
@@ -325,17 +367,26 @@ impl Panel {
                 ) {
                     self.folded = shown;
                     self.section = section;
+                    self.mapping = false;
                     // A tool goes with the tray that it lies in.
                     if held.is_some() {
                         out.push(Action::SetTool(None));
                     }
                 }
             }
-            if let Some((_, on)) = value {
-                let (r, icon) = (place(first - 1), Icon::LandValue);
-                let hint = format!("{}\n{}", t!("tool.value"), t!("tool.value_note"));
-                if dock_button(ui, id("land value"), r, icon, lit(on), &hint) {
-                    out.push(Action::ToggleLandValue);
+            if map.is_some() {
+                let (r, icon) = (place(first - 1), Icon::Layers);
+                let hint = format!("{}\n{}", t!("map.open"), t!("map.open_note"));
+                let look = match (self.layer, self.mapping) {
+                    (Some(_), _) => Look::Chosen,
+                    (None, true) => Look::Open,
+                    (None, false) => Look::Plain,
+                };
+                if dock_button(ui, id("map"), r, icon, look, &hint) {
+                    self.turn_map(out);
+                    if held.is_some() {
+                        out.push(Action::SetTool(None));
+                    }
                 }
             }
             if first > 0 {
@@ -370,8 +421,18 @@ impl Panel {
                 }
             }
         }
-        if let Some((rules, true)) = value {
-            value_legend(ui, rules, window.cx(), top);
+        if let Some(map) = map {
+            if self.mapping {
+                // Warnings lie at the right.
+                let place = layerbar::Place {
+                    bottom: top,
+                    beside: area.right(),
+                    right: window.w - EDGE - SIDE - GAP,
+                };
+                layerbar::tray(ui, map, s.nation, place, out);
+            } else {
+                layerbar::strip(ui, map, top);
+            }
         }
     }
 
@@ -1271,6 +1332,7 @@ impl Tray {
                 let on = live.tool == Some(tool);
                 let look = Tile {
                     icon: tool.into(),
+                    ink: None,
                     picture: tile_picture(tool, country),
                     name: tile_name(tool),
                     on,
@@ -1577,21 +1639,23 @@ fn painted_label(ui: &mut Ui, painted: &Painted) {
     ui.line(Align::Left, r.x + PAD + 14.0, r.cy(), style, ink, &text);
 }
 
-struct Tile<'a> {
-    icon: Icon,
+pub(super) struct Tile<'a> {
+    pub icon: Icon,
+    /// The colour of the pictogram, if it has one of its own.
+    pub ink: Option<Color>,
     /// Shown in place of the pictogram.
-    picture: Option<Picture>,
-    name: &'a str,
-    on: bool,
-    locked: bool,
+    pub picture: Option<Picture>,
+    pub name: &'a str,
+    pub on: bool,
+    pub locked: bool,
     /// The colour of its squares on the map.
-    zone: Option<Color>,
-    demand: Option<&'a ZoneDemand>,
+    pub zone: Option<Color>,
+    pub demand: Option<&'a ZoneDemand>,
 }
 
 impl Tile<'_> {
     /// Returns whether it was clicked and whether the pointer is on it.
-    fn show(&self, ui: &mut Ui, id: u64, x: f32, y: f32) -> (bool, bool) {
+    pub fn show(&self, ui: &mut Ui, id: u64, x: f32, y: f32) -> (bool, bool) {
         let r = Rect::around(x, y, TILE[0], TILE[1]);
         let hit = ui.hit(id, r, !self.locked);
         let lit = ui.ease(id ^ 1, 0.0, f32::from(u8::from(self.on)), 18.0);
@@ -1610,8 +1674,8 @@ impl Tile<'_> {
             let size = 42.0 + 4.0 * hit.warm;
             ui.picture(p, Rect::around(x, middle, size, size), self.locked);
         } else {
-            let mark = theme::WHITE.mix(theme::INK, lit);
-            ui.icon(self.icon, x, middle, 20.0, mark);
+            let own = self.ink.unwrap_or(theme::WHITE);
+            ui.icon(self.icon, x, middle, 20.0, own.mix(theme::INK, lit));
         }
         if let (Some(z), false) = (self.demand, self.locked) {
             let bar = Rect::new(x - 17.0, r.bottom() - 16.5, 34.0, 3.0);
@@ -1637,28 +1701,6 @@ impl Tile<'_> {
         let below = r.bottom() - 7.5;
         ui.line(Align::Centre, x, below, theme::SMALL, name, self.name);
         (hit.clicked, hit.warm > 0.5)
-    }
-}
-
-/// The land value map's colour steps, with the values at both ends.
-fn value_legend(ui: &mut Ui, rules: &simulation::LandValueRules, cx: f32, bottom: f32) {
-    let (lo, hi) = crate::land::value_range(rules);
-    let step = 18.0;
-    let w = step * crate::palette::VALUE_RAMP.len() as f32;
-    let r = Rect::new(cx - w / 2.0 - 50.0, bottom - 24.0, w + 100.0, 24.0);
-    ui.panel(r, CORNER);
-    let (left, cy) = (cx - w / 2.0, r.cy());
-    let ramp = crate::palette::VALUE_RAMP.map(crate::palette::muted);
-    for (i, hex) in ramp.into_iter().enumerate() {
-        let r = Rect::new(left + i as f32 * step, cy - 4.0, step, 8.0);
-        ui.fill(r, Color::rgb(hex));
-    }
-    let end = |ppm: u64| format!("{}%", ppm / 10_000);
-    for (align, x, text) in [
-        (Align::Right, left - 10.0, end(lo)),
-        (Align::Left, left + w + 10.0, end(hi)),
-    ] {
-        ui.line(align, x, cy, theme::FIGURE, theme::WHITE, &text);
     }
 }
 

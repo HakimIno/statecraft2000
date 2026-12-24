@@ -120,6 +120,9 @@ an update.
 [Zones on squares of eight metres](adr/0052-fine-zoning-squares.md) are awaiting review: squares beside the roads
 up to six deep, lots of many sizes, mixed ground, green areas and two ways to paint.
 With the harbours, views are at protocol 17 and saves at ruleset 9.
+The map shows [borders and what the land holds](adr/0054-what-the-land-holds.md): forests, soil, fresh water, fish, stone, iron ore
+and coal, different in every country. The rules do not use them yet: building still takes the one pooled
+material. Stores at the harbour and a chain from wood and stone to homes come next. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

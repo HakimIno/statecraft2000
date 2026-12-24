@@ -118,6 +118,13 @@ fn lace(p: vec2<f32>, thick: f32, scale: f32) -> f32 {
     return smoothstep(1. - thick, 1.22 - thick, net + 0.10)*min(thick*3., 1.);
 }
 
+// One at `at`, and falling to nothing on both sides. `pow` would not do: it has no
+// result below zero, and what is lost there glows over the whole picture.
+fn hump(x: f32, at: f32, wide: f32) -> f32 {
+    let d = (x - at)/wide;
+    return exp(-d*d);
+}
+
 // Counts the lines of surf that have come by, `off` metres from the shore.
 fn breaking(p: vec2<f32>, off: f32) -> f32 {
     return off/29. + wave_clock()*0.150 + 1.9*noise(p*0.0105) + 0.35*noise(p*0.047);
@@ -184,9 +191,9 @@ fn sea(w: Water, vis: f32) -> vec3<f32> {
             let rise = smoothstep(120., 62., off)*smoothstep(1., 12., off)*min(speed, 1.)*(1. - inland);
             let broken = whole*smoothstep(74., 44., off)*smoothstep(-3., 9., off)*min(speed, 1.)*(1. - inland);
             // The face of the wave, toward the shore, is steep.
-            let face = exp(-pow((behind - 0.12)/0.11, 2.)) - 0.6*exp(-pow((behind - 0.40)/0.18, 2.));
+            let face = hump(behind, 0.12, 0.11) - 0.6*hump(behind, 0.40, 0.18);
             slope += w.way*face*0.17*rise*far*(1. - inland);
-            crest += 0.75*rise*far*exp(-pow((behind - 0.10)/0.11, 2.));
+            crest += 0.75*rise*far*hump(behind, 0.10, 0.11);
             let front = smoothstep(0., 0.035 + 0.02*scale, behind);
             let trail = exp(-behind*mix(3.4, 6.5, smoothstep(20., 70., off)));
             let surf = broken*front*trail;

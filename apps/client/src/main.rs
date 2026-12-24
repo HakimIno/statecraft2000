@@ -2,6 +2,7 @@
 //! and a perspective view that orbits, tilts and moves smoothly.
 #[cfg(test)]
 mod acceptance;
+mod atlas;
 mod bridgework;
 mod buildings;
 mod camera;
@@ -49,6 +50,7 @@ mod woods;
 mod yard;
 mod zones;
 
+use atlas::MapLayer;
 use camera::Camera;
 use drafting::{Aimed, Click, Draft, Drawing, Order, Shape};
 use game_core::{
@@ -87,7 +89,7 @@ use winit::{
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--found X Z | --site X Z] [--order TOOL POINTS].. [--draw TOOL POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--sky HOUR:WEATHER,..] [--forms | --panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
+[--found X Z | --site X Z] [--order TOOL POINTS].. [--draw TOOL POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--sky HOUR:WEATHER,..] [--forms | --panel [--page NAME]]] [--layer NAME] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
 TOOL is a kind of road such as street, oneway or parkavenue, or remove, with POINTS along the road such as 70.5,119:75,126. \
 /SHAPE after it draws in another way: straight, curve, chain, grid, round or replace. @LEVEL raises the road by so many metres. \
 It is also a zone, low, medium, high, mixed, shops, offices, industry, park or clear, with one square to fill from, two corners of a frame or more points of a stroke. \
@@ -252,8 +254,8 @@ struct Options {
     page: Option<ui::Page>,
     /// The choice of hour and weather is open in them.
     sky_open: bool,
-    /// Open with the land value map shown.
-    land_value: bool,
+    /// What the map is coloured for at the start.
+    layer: Option<MapLayer>,
     /// Roads that the player orders before a live capture, and one that shows
     /// as it is being drawn.
     orders: Vec<Course>,
@@ -296,7 +298,7 @@ fn parse() -> Result<Options, Box<dyn Error>> {
         panel: false,
         page: None,
         sky_open: false,
-        land_value: false,
+        layer: None,
         orders: Vec::new(),
         draw: None,
         found: None,
@@ -386,7 +388,11 @@ fn parse() -> Result<Options, Box<dyn Error>> {
                     options.page = Some(page.ok_or_else(|| format!("no page {name}"))?);
                 }
             }
-            "--land-value" => options.land_value = true,
+            "--layer" => {
+                let name = next("map layer")?;
+                let layer = MapLayer::named(&name);
+                options.layer = Some(layer.ok_or_else(|| format!("no map layer {name}"))?);
+            }
             "--order" => {
                 let order = course(&next("road")?, &next("points")?)?;
                 options.orders.push(order);
@@ -535,7 +541,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut camera = Camera::new(focus_point(focus), half_height, w, h);
     camera.orbit(options.turn.to_radians(), options.tilt.to_radians());
     let mut review = Review::new(snapshots, ViewParams::from_camera(&camera), selected);
-    review.set_land_value(options.land_value);
+    review.set_layer(options.layer);
     match options.capture {
         Some(dir) => {
             let mut live = live;
@@ -776,7 +782,7 @@ fn capture_all(
             far_detail: review.params().detail == scene::Detail::Far,
             gpu_bytes: renderer.gpu_bytes(),
         };
-        let overlay_data = map_overlay(review.snapshot(), &camera, data.home);
+        let overlay_data = map_overlay(&review, &camera, data.home);
         let place = Place::at(review.snapshot(), focus_cell(&camera));
         let held = |&(hour, weather): &(f32, Weather)| Some(Sky::held(place, hour, weather));
         let mut skies: Vec<Option<Sky>> = shots.skies.iter().map(held).collect();
@@ -849,30 +855,33 @@ struct PanelData {
 /// Fewer movers than this in a year draw no arrow.
 const FLOW_RESIDENTS: u32 = 10;
 
-/// Each nation's name, score and rank over its town, and who moved between
-/// them in the last year, at national scale only.
-fn map_overlay(snapshot: &Snapshot, camera: &Camera, player: Option<NationId>) -> ui::MapOverlay {
+/// Each nation's name, score and rank over its town or its land, and who moved
+/// between them in the last year, at national scale only.
+fn map_overlay(review: &Review, camera: &Camera, player: Option<NationId>) -> ui::MapOverlay {
+    let snapshot = review.snapshot();
     let mut overlay = ui::MapOverlay::default();
     if camera.metres_per_pixel() < LABEL_METRES_PER_PIXEL {
         return overlay;
     }
     let scores = snapshot.scores();
     let (w, h) = camera.viewport();
-    // Window position of every town in view.
-    let towns: Vec<_> = snapshot
-        .nations()
-        .iter()
-        .map(|&id| {
-            let town = snapshot.town_centre(id)?;
-            let (x, y) = camera.project(focus_point(town));
-            if x < camera.left_inset() || x > w as f32 || !(0.0..=h as f32).contains(&y) {
-                return None;
-            }
-            Some([x, y])
-        })
+    // Window position of a place in view.
+    let shown = |place: camera::Vec3| {
+        let (x, y) = camera.project(place);
+        let inside = (camera.left_inset()..=w as f32).contains(&x);
+        (inside && (0.0..=h as f32).contains(&y)).then_some([x, y])
+    };
+    let towns: Vec<_> = (snapshot.nations().iter())
+        .map(|&id| shown(focus_point(snapshot.town_centre(id)?)))
         .collect();
     for (i, &id) in snapshot.nations().iter().enumerate() {
-        let Some(at) = towns[i] else {
+        // A country without a town goes by its name in the middle of its land.
+        let land = || {
+            let [x, z] = review.atlas().countries()[i].middle;
+            shown(terrain::point(x, z))
+        };
+        let founded = snapshot.town_centre(id).is_some();
+        let Some(at) = towns[i].or_else(|| land().filter(|_| !founded)) else {
             continue;
         };
         let player = Some(id) == player;
@@ -1041,10 +1050,11 @@ impl PanelData {
                 painted: painted(review, pointer),
                 founding: founding(review, l, pointer),
                 zoning_costs: review.snapshot().zoning_costs(),
-                land_value: review
-                    .snapshot()
-                    .land_value_rules()
-                    .map(|r| (r, review.land_value())),
+                map: Some(ui::ShownMap {
+                    atlas: review.atlas(),
+                    layer: review.layer(),
+                    land_value: review.snapshot().land_value_rules(),
+                }),
                 works: review.snapshot().public_works_rules().map(|w| {
                     let s = review.snapshot();
                     let home = self.home.unwrap_or(s.nations()[0]);
@@ -1603,15 +1613,21 @@ impl App {
         self.changed(false);
     }
 
-    /// Follow the selected parcel, or the home nation's newest project.
-    fn toggle_land_value(&mut self) {
-        if self.review.snapshot().land_value_rules().is_some() {
-            let on = !self.review.land_value();
-            self.review.set_land_value(on);
-            self.changed(true);
-        }
+    fn set_layer(&mut self, layer: Option<MapLayer>) {
+        self.review.set_layer(layer);
+        self.changed(true);
     }
 
+    /// Show the last map layer again, or the plain land.
+    fn toggle_layer(&mut self) {
+        let layer = match self.review.layer() {
+            Some(_) => None,
+            None => Some(self.panel.last_layer),
+        };
+        self.set_layer(layer);
+    }
+
+    /// Follow the selected parcel, or the home nation's newest project.
     fn toggle_follow(&mut self) {
         if self.follow {
             self.follow = false;
@@ -1685,7 +1701,7 @@ impl App {
         debug.chunks = review.params().chunks.len();
         debug.far_detail = review.params().detail == scene::Detail::Far;
         debug.gpu_bytes = gfx.renderer.gpu_bytes();
-        let overlay_data = map_overlay(review.snapshot(), camera, data.home);
+        let overlay_data = map_overlay(review, camera, data.home);
         let input = data.input(
             review,
             live.as_ref(),
@@ -1762,7 +1778,7 @@ impl App {
                     self.changed(false);
                 }
                 ui::Action::ToggleFollow => self.toggle_follow(),
-                ui::Action::ToggleLandValue => self.toggle_land_value(),
+                ui::Action::SetLayer(layer) => self.set_layer(layer),
                 ui::Action::SetSpeed(speed) => self.set_speed(speed),
                 ui::Action::Save(slot) => self.save(slot),
                 ui::Action::Choose(nation) => {
@@ -2209,7 +2225,7 @@ impl App {
             }
             KeyCode::Space => self.toggle_pause(),
             KeyCode::KeyF => self.toggle_follow(),
-            KeyCode::KeyV => self.toggle_land_value(),
+            KeyCode::KeyV => self.toggle_layer(),
             KeyCode::KeyB => {
                 // A tool in hand keeps the tray open, so it goes too.
                 self.panel.folded = !self.panel.folded || self.tool.is_some();

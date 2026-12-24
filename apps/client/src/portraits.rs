@@ -166,6 +166,7 @@ impl Picture {
             traffic,
             parked: Vec::new(),
             pickables: Vec::new(),
+            chart: None,
         };
         (scene, framed(bounds))
     }

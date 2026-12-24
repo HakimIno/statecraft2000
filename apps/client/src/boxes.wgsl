@@ -13,6 +13,8 @@ struct Shape {
     bed: vec4<f32>,
 };
 @group(0) @binding(2) var<storage, read> shapes: array<Shape>;
+// What each cell is, by its middle. Matches `Atlas::facts`.
+@group(0) @binding(3) var<storage, read> facts: array<u32>;
 @group(2) @binding(0) var albedo_ao: texture_2d_array<f32>;
 @group(2) @binding(1) var normal_rm: texture_2d_array<f32>;
 @group(2) @binding(2) var material_filter: sampler;
@@ -1481,7 +1483,76 @@ fn vs_ground(v: VertexIn) -> VertexOut {
     return vertex(v,pos,n,turned(pos - v.center, -by));
 }
 
-fn landscape(i: VertexOut) -> vec3<f32> {
+// What the map knows about a place besides its height.
+struct Fact {
+    woods: f32,
+    much: f32,   // of what the player asks for
+    border: f32, // metres to it
+    owner: u32,
+};
+
+// Evenly from one cell to the next. Across a border the way to it counts down
+// to nothing and up again, so the border is a smooth line.
+fn fact_at(p: vec2<f32>) -> Fact {
+    let q = clamp(p/16. - 0.5, vec2(0.), vec2(998.999));
+    let k = vec2<u32>(q);
+    let t = fract(q);
+    let i = k.y*1000u + k.x;
+    let v = vec4<u32>(facts[i], facts[i + 1u], facts[i + 1000u], facts[i + 1001u]);
+    let w = vec4((1. - t.x)*(1. - t.y), t.x*(1. - t.y), (1. - t.x)*t.y, t.x*t.y);
+    let owners = v >> vec4(28u);
+    var own = select(select(owners.x, owners.y, t.x > 0.5), select(owners.z, owners.w, t.x > 0.5), t.y > 0.5);
+    let far = vec4<f32>((v >> vec4(16u)) & vec4(0xfffu))*0.25;
+    let way = dot(w, select(-far, far, owners == vec4(own)));
+    if way < 0. {
+        for (var n = 0u; n < 4u; n++) {
+            if owners[n] != own { own = owners[n]; break; }
+        }
+    }
+    let woods = dot(w, vec4<f32>(v & vec4(0xffu)))/255.;
+    let much = dot(w, vec4<f32>((v >> vec4(8u)) & vec4(0xffu)))/255.;
+    return Fact(woods, much, abs(way), own);
+}
+
+// The colours that the player asks the map for, and the borders, over the lit
+// ground or sea.
+fn charted(lit: vec3<f32>, f: Fact, p: vec3<f32>, wet: bool) -> vec3<f32> {
+    if g.chart.x == 0. { return lit; }
+    let scale = scale_at(p);
+    let grey = dot(lit, vec3(0.30,0.59,0.11));
+    // Hills and coasts still show under a colour.
+    let relief = clamp(grey*1.5, 0.25, 1.6);
+    let own = g.countries[min(f.owner, 3u)].rgb;
+    // Nobody owns the open sea, so all of it fades out toward the end of the map.
+    let off = min(min(p.x, p.z), min(16000. - p.x, 16000. - p.z));
+    let known = select(1., smoothstep(0., 1800., off), wet);
+    var c = lit;
+    if g.chart.y > 0. {
+        c = mix(vec3(grey), c, 0.35);
+        c = mix(c, own*relief*1.35, select(0.55, 0.16, wet));
+    }
+    if g.chart.z > 0. {
+        // The rest stays dark, so that pale stone shows on pale ground.
+        c = mix(vec3(grey), c, 0.22)*0.55;
+        c = mix(c, g.wealth.rgb*(0.40 + 0.95*relief), 0.88*smoothstep(0.04, 0.85, f.much));
+    }
+    c = mix(lit, c, known);
+    // A band in the colour of each country along its side, wide enough to see
+    // from any height, and a light line between them.
+    let asked = max(g.chart.y, g.chart.z*0.6);
+    let afar = smoothstep(0.6, 5., scale);
+    let band = max(9.*scale, 5.);
+    let glow = 1. - smoothstep(0., band, f.border);
+    let quiet = select(1., 0.55*known, wet);
+    c = mix(c, own*(0.5 + relief), glow*glow*quiet*(0.16 + 0.16*afar + 0.45*asked));
+    let half = max(1.1*scale, 0.6);
+    let line = 1. - smoothstep(half - 0.6*scale, half + 0.6*scale, f.border);
+    // At night it keeps to itself, unless the player asks for the map.
+    let chalk = vec3(0.92,0.94,0.90)*max(asked, clamp(0.30 + 2.*grey, 0.30, 1.));
+    return mix(c, chalk, line*quiet*mix(0.62, 0.85, max(afar, asked)));
+}
+
+fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
     let p = i.world.xz;
     let scale = scale_at(i.world);
     let n = normalize(i.normal);
@@ -1495,9 +1566,9 @@ fn landscape(i: VertexOut) -> vec3<f32> {
     let alpine = smoothstep(150., 420., i.world.y);
     let meadow = mix(vec3(0.145,0.243,0.077),vec3(0.47,0.408,0.15),smoothstep(0.35,0.8,m));
     let woods = mix(vec3(0.018,0.086,0.064),vec3(0.095,0.18,0.069),clumps);
-    let forest = smoothstep(0.43,0.61, m + 0.13*alpine + 0.55*slope*(1. - alpine) + 0.055*grain);
-    // Most mountainsides are wooded. Bare rock shows where it is steepest and
-    // where it is too cold for trees.
+    // Trees stand where the rules know a forest, as `woods.rs` plants them.
+    let forest = smoothstep(0.32,0.62, f.woods + 0.30*(clumps - 0.5) + 0.055*grain);
+    // Bare rock shows where it is steepest and where it is too cold for trees.
     let bare = 0.13*smoothstep(210., 330., i.world.y);
     let rock = smoothstep(0.41,0.56,slope+bare+0.05*grain+0.06*(grove-0.5)+0.05*(clumps-0.5));
     var c = mix(meadow, woods, forest * (0.72+0.28*smoothstep(1.,4.,scale)));
@@ -1981,17 +2052,20 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
     if (i.kind == 0u || ground) && any(abs(i.local.xz) > i.size.xz) { discard; }
     if missing(i.color) { return i.color; }
     if (i.kind == 1u || i.kind == 2u) && i.local.x < -5. {
-        return vec4(air(sea(Water(i.world, OFFSHORE, i.world.y, vec2(0.)), 1.), i.world), 1.);
+        let deep = sea(Water(i.world, OFFSHORE, i.world.y, vec2(0.)), 1.);
+        return vec4(air(charted(deep, fact_at(i.world.xz), i.world, true), i.world), 1.);
     }
     if i.kind == 1u || i.kind == 2u {
-        return vec4(air(landscape(i),i.world),1.);
+        let f = fact_at(i.world.xz);
+        return vec4(air(charted(landscape(i, f), f, i.world, false), i.world), 1.);
     }
     if i.kind == WATER {
         // It lies open, and must match the sea outside the map.
         open_sky = 1.;
         let vis = visibility(i.world, vec3(0.,1.,0.));
         let water = Water(i.world, i.local.x, i.normal.x, i.local.yz);
-        return vec4(air(sea(water, vis), i.world), 1.);
+        let c = charted(sea(water, vis), fact_at(i.world.xz), i.world, true);
+        return vec4(air(c, i.world), 1.);
     }
     if ground { return lot(i); }
     if i.kind == ROAD || i.kind == DECK { return road(i); }

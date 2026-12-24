@@ -41,6 +41,12 @@ struct Globals {
     // How much of the new frame counts, and how far exposure moves toward what
     // it wants. One forgets the last frame.
     memory: vec4<f32>,
+    // Whether borders are known, whether the ground shows whose it is and whether
+    // it shows what it holds.
+    chart: vec4<f32>,
+    // The colour of what it holds, and of each country.
+    wealth: vec4<f32>,
+    countries: array<vec4<f32>, 4>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 

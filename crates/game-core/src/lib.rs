@@ -32,6 +32,25 @@ impl NationId {
     }
 }
 
+/// A good of the registry. It never changes and is never given to another.
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+pub struct ResourceId(std::num::NonZeroU16);
+
+impl ResourceId {
+    pub const fn new(value: u16) -> Option<Self> {
+        match std::num::NonZeroU16::new(value) {
+            Some(id) => Some(Self(id)),
+            None => None,
+        }
+    }
+
+    pub const fn get(self) -> u16 {
+        self.0.get()
+    }
+}
+
 /// Number of completed fixed simulation steps.
 #[derive(
     Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,

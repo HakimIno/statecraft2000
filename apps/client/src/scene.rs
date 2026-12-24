@@ -2,6 +2,7 @@
 //! Visual keys and dimensions are presentation choices. They never feed back
 //! into a footprint, tick or save.
 use crate::{
+    atlas::{Atlas, Chart},
     buildings::{self, site::Ground},
     camera::{Camera, Ray, Vec3},
     companies::{self, Look, Paint},
@@ -442,6 +443,8 @@ pub struct Scene {
     /// Cars that stand still.
     pub parked: Vec<Driven>,
     pub pickables: Vec<Pickable>,
+    /// Borders and what the ground is coloured for. None without a map.
+    pub chart: Option<Chart>,
 }
 
 impl Scene {
@@ -459,6 +462,7 @@ impl Scene {
             traffic: Vec::new(),
             parked: Vec::new(),
             pickables,
+            chart: None,
         }
     }
 }
@@ -1258,6 +1262,7 @@ pub fn gather(
 ) -> bool {
     let world = snapshot.world_view();
     let tick = world.tick();
+    land.atlas.get_or_insert_with(|| Atlas::new(snapshot));
     let paved = land.roads.refresh(snapshot);
     land.sites.receive();
     let mut changed = false;
@@ -1273,9 +1278,9 @@ pub fn gather(
             sites,
             models: catalog.is_some(),
             // The value map replaces zone tints; roads stay.
-            zones: land.zones && !land.land_value,
+            zones: land.zones && !land.land_value(),
             value: land
-                .land_value
+                .land_value()
                 .then(|| land.value(snapshot, chunk).to_vec()),
             plan: land::neighbourhood(chunk, |i| snapshot.land_use().chunk(i).cloned()),
             painted: land::neighbourhood(chunk, |i| snapshot.land_use().painted(i).cloned()),
@@ -1339,6 +1344,10 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         traffic: Vec::new(),
         parked: Vec::new(),
         pickables: Vec::new(),
+        chart: land.atlas.clone().map(|atlas| Chart {
+            atlas,
+            layer: land.layer,
+        }),
     };
     for p in pieces() {
         for part in p.parts() {
@@ -1989,7 +1998,7 @@ mod tests {
         let zones = build(&snapshot, &mut cache, &params, None);
         assert!(count(&zones, zone) > 0);
         assert_eq!(count(&zones, value), 0);
-        cache.land_value = true;
+        cache.layer = Some(crate::atlas::MapLayer::LandValue);
         let values = build(&snapshot, &mut cache, &params, None);
         assert_eq!(count(&values, zone), 0);
         assert!(count(&values, value) > 0);

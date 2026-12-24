@@ -61,17 +61,31 @@ captures and logs keep the technical record. A vacant or home-zoned lot also
 shows its [land value](land-value.md), jobs within reach, and any clinic or
 industry nearby.
 
-**Land value map.** V, or the layers button in the dock, tints buildable land by
-home value in eight steps from red to green, with a legend at the rules'
-lowest and highest values. It replaces the squares of zones; roads, buildings and trees
-stay. The colours are opaque and softened toward the ground, and neighbouring
+## Map layers
+
+V, or the layers button in the dock, opens a [tray](../../apps/client/src/ui/layerbar.rs) of map layers: countries, land price,
+and all that [the land holds](resources.md). One shows at a time. A card beside the tray says what the colours mean and what part
+of it each country has; for countries it gives their size and what they are rich in or lack. A layer stays on the map
+while the player builds, with a short legend over the tools. Before a town is founded the button lies in the panel at the bottom.
+`--layer NAME` opens a capture with a layer: `countries`, `land_value`, `forest`, `soil`, `fresh_water`, `fish` or the key of a mineral.
+
+**Borders** show at all times, on land and at sea: a light line, with a band in the colour of each country on its side. From
+high up the band is wide enough to see. Countries carry their names there, over the town or else where the land is widest.
+
+The [atlas](../../apps/client/src/atlas.rs) works out one number of 32 bits for every cell: its country, the way to the border, how
+wooded it is and how much of the layer lies there. The ground shader reads the four around a point and blends them, so nothing shows
+the cells. Within seven cells of a border it evens out the steps, and a few cells at the line change hands in the picture. It is worked out
+once for a game, and sent again when the layer changes.
+
+**Land price** tints buildable land by home value in eight steps from red to green. It replaces the squares of zones; roads, buildings
+and trees stay. The colours are opaque and softened toward the ground, and neighbouring
 rectangles overlap by 5 cm, so no seams show at a distance. Each chunk is valued
 once with `Snapshot::land_value_field` and remeshed only when a new workplace
 or clinic of any nation lies within reach of it. Where the rules count shares of
 all jobs, a new workplace remeshes every chunk its nation's jobs reach: 16 to 21
 chunks, valued in about 6 ms at the end of a term. A removal, as when review
 steps back, also remeshes. The whole map takes about 50 ms at the end of a
-four-AI term. `--land-value` opens a capture with the map shown.
+four-AI term.
 
 ## Live pacing
 
@@ -123,7 +137,7 @@ right. What stays on screen lies along the edges.
 | Top centre | Figures in groups: treasury with last month's result; residents, households without a home and workers without a job; material in stock; health coverage. A click on a group opens its page, another closes it |
 | Top right | The hour, the weather and the degrees in town, and the menu button. A click on the weather opens the choice of both. Below it the selected lot |
 | Bottom left | Pause, speed, and the date over the progress through the term. Above it the goals, which make room for an open page in a low window |
-| Bottom centre | The dock, a row of small buttons: three levels of demand, Select, Roads, Zones, Services, the land value map, and the pages Treasury, Housing, Economy, People, Works, Rivals and Records. Works and Rivals need their scenario tables and Records a live session. An amber dot marks a page that a warning is about |
+| Bottom centre | The dock, a row of small buttons: three levels of demand, Select, Roads, Zones, Services, the [map layers](#map-layers), and the pages Treasury, Housing, Economy, People, Works, Rivals and Records. Works and Rivals need their scenario tables and Records a live session. An amber dot marks a page that a warning is about |
 | Above the dock | The tray of the section in hand: roads of three widths, zones, or services. Its button or B opens and closes it. Each zone tile stands on its map colour and shows a level of demand. A second click on the tool in hand puts it away |
 | Beside the tray | A card with the cost, terms and demand of the tool in hand or under the pointer. In a narrow window it lies over the tile instead. While a road is drawn, a label beside the pointer gives length, bridge, time and price, or why the road cannot be |
 | Bottom right | What needs attention. A click on a line opens the page that deals with it |
@@ -194,8 +208,8 @@ The renderer batches structures, plants, people, draped terrain and roads, trans
 zones and previews, and contact shadows. Building bases extend
 down from the highest parcel corner to the lowest. Above 0.4 m per pixel,
 construction collapses to a block with a scaffold band and loses its contact
-shadow. [Trees](../../apps/client/src/woods.rs), of the [kinds](#plants) of each country, grow in forests that follow
-broad waves over the land, thin out at the edges and stand singly in meadows and between
+shadow. [Trees](../../apps/client/src/woods.rs), of the [kinds](#plants) of each country, grow where the
+rules know [a forest](resources.md), thin out at the edges and stand singly in meadows and between
 buildings. None grow in water or above the tree line, and few on beaches. They clear occupied, planned, selected and [filled](#open-ground) parcels. From 0.9 m per
 pixel one tree stands for those of a lot, and at 2.5 m per pixel
 and beyond only the terrain shading represents forest. The selection ring

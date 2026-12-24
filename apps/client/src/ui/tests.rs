@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     PanelData,
+    atlas::MapLayer,
     drafting::Shape,
     host::{AiSeats, Live},
     lang::{self, Lang},
@@ -19,10 +20,22 @@ use game_core::{
     grid::{Cell, Density},
     road::RoadKind,
 };
-use simulation::Simulation;
+use simulation::{Simulation, Wealth};
 use std::time::Duration;
 
 const SIZE: [u32; 2] = [1280, 720];
+
+const LAYERS: [&str; 9] = [
+    "countries",
+    "land_value",
+    "forest",
+    "soil",
+    "fresh_water",
+    "fish",
+    "stone",
+    "iron_ore",
+    "coal",
+];
 
 /// Every tool that the scenarios of these tests offer.
 fn tools() -> Vec<Tool> {
@@ -215,7 +228,6 @@ fn the_tray_offers_every_unlocked_tool_and_can_be_put_away() {
     assert_eq!(g.click(id(("level", false))), [], "it lies on the ground");
     assert_eq!(g.click(tile(avenue)), put_away, "a second click");
     assert_eq!(g.click(id(("tool", None::<Tool>))), put_away);
-    assert_eq!(g.click(id("land value")), [Action::ToggleLandValue]);
     // The tray closes with the tool in it, and opens for one in hand.
     assert_eq!(g.click(section(Section::Roads)), put_away);
     g.tool = None;
@@ -229,6 +241,50 @@ fn the_tray_offers_every_unlocked_tool_and_can_be_put_away() {
     assert_eq!(g.click(section(Section::Roads)), []);
     g.settle();
     assert!(g.ui.find(tile(avenue)).is_some());
+}
+
+#[test]
+fn the_map_layers_lie_in_a_tray_of_their_own() {
+    let mut g = Game::new();
+    let tile = |layer| id(("layer", layer));
+    let roads = id(("tool", Some(Tool::Road(RoadKind::Avenue))));
+    let forest = MapLayer::Wealth(Wealth::Forest);
+    g.click(id(("section", Section::Roads)));
+    // The first look is at the countries.
+    let show = |layer| [Action::SetLayer(layer)];
+    let to_borders = g.click(id("map"));
+    assert_eq!(to_borders, show(Some(MapLayer::Countries)));
+    g.review.set_layer(Some(MapLayer::Countries));
+    g.settle();
+    assert_eq!(g.ui.find(roads), None, "in place of what can be built");
+    for layer in [MapLayer::LandValue, forest, MapLayer::Wealth(Wealth::Fish)] {
+        assert_eq!(g.click(tile(layer)), show(Some(layer)));
+    }
+    for name in ["stone", "iron_ore", "coal"] {
+        let layer = MapLayer::named(name).unwrap();
+        assert_eq!(g.click(tile(layer)), show(Some(layer)));
+        g.review.set_layer(Some(layer));
+        g.settle();
+    }
+    assert_eq!(g.click(tile(MapLayer::named("coal").unwrap())), show(None));
+    // The layer stays on the map while the player builds.
+    g.review.set_layer(Some(forest));
+    g.settle();
+    assert_eq!(g.click(id(("section", Section::Zones))), []);
+    g.settle();
+    assert_eq!(g.ui.find(tile(forest)), None);
+    assert_eq!(g.click(id("map")), [], "back to the tray");
+    g.settle();
+    assert!(g.ui.find(tile(forest)).is_some());
+    assert_eq!(g.click(id("map")), show(None));
+    g.review.set_layer(None);
+    g.settle();
+    assert_eq!(g.ui.find(tile(forest)), None);
+    // It opens again on what the player saw last, and puts a tool away.
+    g.tool = Some(Tool::Bulldoze);
+    g.settle();
+    let again = [Action::SetLayer(Some(forest)), Action::SetTool(None)];
+    assert_eq!(g.click(id("map")), again);
 }
 
 #[test]
@@ -579,6 +635,12 @@ fn text_keeps_apart_in_every_language() {
             assert_eq!(g.ui.crowded(), [""; 0], "{} {tool:?}", lang.code());
         }
         g.tool = None;
+        for name in LAYERS {
+            g.review.set_layer(MapLayer::named(name));
+            g.settle();
+            assert_eq!(g.ui.crowded(), [""; 0], "{} {name}", lang.code());
+        }
+        g.review.set_layer(None);
         g.panel.menu = true;
         g.settle();
         assert_eq!(g.ui.crowded(), [""; 0], "{} menu", lang.code());

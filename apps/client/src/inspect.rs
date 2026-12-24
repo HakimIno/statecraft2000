@@ -5,14 +5,14 @@ use crate::governor::{Kind, rejection_text, zone_status};
 use crate::lang::{self, Lang, t};
 use crate::models::Country;
 use crate::portraits::Picture;
-use crate::ui::{road_name, zone_name};
+use crate::ui::{road_name, wealth_name, zone_name};
 use crate::zones;
 use game_core::{
     NationId, Tick,
     commands::{Rejection, Sector, Service, Zone},
     grid::{Cell, CellUse},
 };
-use simulation::{DeveloperDecision, Ground, Snapshot, StructureId, StructureState};
+use simulation::{DeveloperDecision, Ground, Snapshot, StructureId, StructureState, Wealth};
 
 /// What stands on a parcel. None where nothing does, and for the few old
 /// offices that have no building model.
@@ -60,6 +60,9 @@ pub fn lot(snapshot: &Snapshot, cell: Cell) -> Lot {
         Ground::Water => facts = vec![t!("lot.water").into()],
         Ground::Steep => facts = vec![t!("lot.steep").into()],
         Ground::Reserved => facts.push(t!("lot.protected").into()),
+    }
+    if parcel.occupant.is_none() && !parcel.planned.is_public() {
+        facts.extend(nature(snapshot, cell));
     }
     let zone = zones::zone_of(parcel.planned).filter(|&z| z != Zone::Unzoned);
     if let Some(zone) = zone {
@@ -110,6 +113,30 @@ pub fn lot(snapshot: &Snapshot, cell: Cell) -> Lot {
         facts.push(zone_status(kind, decision).0.into());
     }
     Lot { cell, owner, facts }
+}
+
+/// What the ground holds by nature, where that is worth a word.
+fn nature(snapshot: &Snapshot, cell: Cell) -> Vec<String> {
+    const MUCH: u8 = 128;
+    let nature = snapshot.nature();
+    let mut facts = Vec::new();
+    for (wealth, text) in [
+        (Wealth::Forest, t!("lot.forest")),
+        (Wealth::Soil, t!("lot.soil")),
+        (Wealth::FreshWater, t!("lot.fresh_water")),
+        (Wealth::Fish, t!("lot.fish")),
+    ] {
+        if nature.at(wealth, cell) >= MUCH {
+            facts.push(text.into());
+        }
+    }
+    if let Some(d) = nature.deposit(cell) {
+        let what = wealth_name(Wealth::Deposit(d.resource));
+        facts.push(t!("lot.deposit", what = what, units = d.units));
+        let (quality, access) = (u32::from(d.quality), u32::from(d.access));
+        facts.push(t!("lot.deposit_is", quality = quality, access = access));
+    }
+    facts
 }
 
 /// The harbour with the goals that made it grow.
@@ -292,6 +319,30 @@ mod tests {
     use simulation::{Simulation, TERM_SCENARIO};
 
     #[test]
+    fn open_ground_says_what_it_holds() {
+        let s = Simulation::from_toml(simulation::NEW_CITY_SCENARIO, None)
+            .unwrap()
+            .snapshot();
+        let d = s.nature().deposits()[0];
+        assert_eq!(d.resource, simulation::RESOURCES.named("stone").unwrap().id);
+        let facts = lot(&s, d.at).facts;
+        let units = crate::format::grouped(d.units);
+        let says = [
+            format!("Stone in the ground: {units} tonnes"),
+            format!("Purity {}% · Easy to reach {}%", d.quality, d.access),
+        ];
+        assert!(says.iter().all(|line| facts.contains(line)), "{facts:?}");
+        // Nothing is said of the harbour's quay or a street.
+        let mut wooded = (0..1_000_000).step_by(997).filter_map(|i| {
+            let cell = Cell::new(i % 1000, i / 1000)?;
+            let thick = s.nature().at(Wealth::Forest, cell) >= 128;
+            (thick && s.map().ground(cell) == Ground::Open).then_some(cell)
+        });
+        let facts = lot(&s, wooded.next().unwrap()).facts;
+        assert!(facts.contains(&"Thick forest".to_owned()), "{facts:?}");
+    }
+
+    #[test]
     fn a_vacant_lot_says_what_its_value_calls_for() {
         let s = Simulation::from_toml(TERM_SCENARIO, None)
             .unwrap()
@@ -310,7 +361,7 @@ mod tests {
             (2, 2, "Water"),
             (200, 200, "Mountainside, too steep to build on"),
         ] {
-            assert_eq!(lot(&s, Cell::new(x, z).unwrap()).facts, [why]);
+            assert_eq!(lot(&s, Cell::new(x, z).unwrap()).facts[0], why);
         }
     }
 }

@@ -1,5 +1,6 @@
 //! Held snapshots, current selection and the scene derived from them.
 use crate::{
+    atlas::{Atlas, MapLayer},
     buildings::site::Ground,
     drafting::{Answer, Order},
     harbour::Harbour,
@@ -168,16 +169,22 @@ impl Review {
         &self.land.roads
     }
 
-    pub fn land_value(&self) -> bool {
-        self.land.land_value
+    pub fn layer(&self) -> Option<MapLayer> {
+        self.land.layer
     }
 
-    /// Show or hide the land value map in place of zone tints.
-    pub fn set_land_value(&mut self, on: bool) {
-        if on != self.land.land_value {
-            self.land.land_value = on;
+    /// Colour the ground for something else, or for nothing.
+    pub fn set_layer(&mut self, layer: Option<MapLayer>) {
+        if layer != self.land.layer {
+            self.land.layer = layer;
+            self.drawn = None;
             self.rebuild();
         }
+    }
+
+    /// Borders, and what the land holds.
+    pub fn atlas(&self) -> &Atlas {
+        self.land.atlas.as_deref().expect("since the first scene")
     }
 
     /// Show or hide zone tints. Returns whether the scene was rebuilt.

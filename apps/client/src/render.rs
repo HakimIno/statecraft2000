@@ -9,10 +9,11 @@ mod screens;
 pub mod timing;
 mod traffic;
 use crate::{
+    atlas::{Chart, MapLayer},
     buildings::{self, skin::Skin},
     camera::Camera,
     models::{CATALOG, Model, ModelMesh, ModelVertex, PART_SIZES},
-    palette::{FALLBACK, Palette, Rgba, srgb},
+    palette::{COUNTRIES, FALLBACK, Palette, Rgba, srgb, wealth_color},
     plants::{PLANTS, Plant},
     portraits::{self, Picture},
     roads::Shape,
@@ -28,9 +29,10 @@ use cull::{Draw, Shown, Solids};
 use fall::Fall;
 pub use frame::Quality;
 use frame::{Frame, LIGHT, SAMPLES};
+use game_core::grid::CELLS_PER_SIDE;
 use lamps::{Lamps, POOLS};
 use screens::Screens;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 use timing::Timing;
 use traffic::Traffic;
 use wgpu::util::DeviceExt;
@@ -98,6 +100,12 @@ struct Globals {
     last_view_proj: [[f32; 4]; 4],
     /// How much of the new frame counts, and how far exposure moves.
     memory: [f32; 4],
+    /// Whether borders are known, whether the ground shows whose it is and
+    /// whether it shows what it holds.
+    chart: [f32; 4],
+    /// The colour of what it holds, and of each country.
+    wealth: [f32; 4],
+    countries: [[f32; 4]; 4],
 }
 
 /// Which mesh a building is drawn with.
@@ -699,6 +707,9 @@ pub struct Renderer {
     shapes: wgpu::Buffer,
     /// What it holds. Roads change far less often than the scene.
     paved: Vec<u8>,
+    /// Borders and nature of each cell, and what they were sent for.
+    facts: wgpu::Buffer,
+    chart: Option<Chart>,
     layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
     /// Land and overlays, each at its place in the whole scene. The places of
@@ -797,10 +808,27 @@ impl Renderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let shapes = Self::shape_buffer(device, 1024);
-        let bind_group = Self::bind(device, &layout, [&globals, &heights, &shapes]);
+        // Empty until a scene brings a chart.
+        let facts = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("borders and nature"),
+            size: u64::from(CELLS_PER_SIDE * CELLS_PER_SIDE) * size_of::<u32>() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = Self::bind(device, &layout, [&globals, &heights, &shapes, &facts]);
         let shadows = Shadows::new(device, quality.shadow_size());
         let frame = Frame::new(device, &layout, format, quality);
         let screens = Screens::new(device);
@@ -997,6 +1025,8 @@ impl Renderer {
             heights,
             shapes,
             paved: Vec::new(),
+            facts,
+            chart: None,
             layout,
             bind_group,
             instances: Self::instance_buffer(device, capacity),
@@ -1058,6 +1088,7 @@ impl Renderer {
             + self.traffic.bytes()
             + self.crowd.bytes()
             + self.shapes.size()
+            + self.facts.size()
             + (size_of::<Globals>() + terrain::GRID.len() * size_of::<f32>()) as u64;
         instances
             + mesh
@@ -1071,7 +1102,7 @@ impl Renderer {
     fn bind(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
-        buffers: [&wgpu::Buffer; 3],
+        buffers: [&wgpu::Buffer; 4],
     ) -> wgpu::BindGroup {
         let mut binding = 0..;
         let entries = buffers.map(|b| wgpu::BindGroupEntry {
@@ -1131,7 +1162,7 @@ impl Renderer {
         let shapes: &[u8] = bytemuck::cast_slice(&scene.shapes);
         if shapes.len() as u64 > self.shapes.size() {
             self.shapes = Self::shape_buffer(device, scene.shapes.len().next_power_of_two());
-            let buffers = [&self.globals, &self.heights, &self.shapes];
+            let buffers = [&self.globals, &self.heights, &self.shapes, &self.facts];
             self.bind_group = Self::bind(device, &self.layout, buffers);
         }
         if self.paved != shapes {
@@ -1139,6 +1170,7 @@ impl Renderer {
             self.paved.clear();
             self.paved.extend_from_slice(shapes);
         }
+        self.unroll(queue, scene.chart.as_ref());
         self.lamps.stand(device, queue, scene);
         self.solids = Solids::new(&boxes, &batches);
         self.batches = batches;
@@ -1148,6 +1180,22 @@ impl Renderer {
         let painted = palette.resolve(VisualKey::Walker) != FALLBACK;
         let staying = scene.instances.iter().filter_map(crate::crowd::staying);
         self.crowd.upload(&scene.walkers, staying, painted);
+    }
+
+    /// Send what the ground is coloured for, if it is something else than before.
+    fn unroll(&mut self, queue: &wgpu::Queue, chart: Option<&Chart>) {
+        let held = self.chart.as_ref();
+        let same = |a: &Chart, b: &Chart| {
+            let wealth = |c: &Chart| c.layer.filter(|l| matches!(l, MapLayer::Wealth(_)));
+            Arc::ptr_eq(&a.atlas, &b.atlas) && wealth(a) == wealth(b)
+        };
+        if let Some(chart) = chart
+            && !held.is_some_and(|held| same(held, chart))
+        {
+            let facts = chart.atlas.facts(chart.layer);
+            queue.write_buffer(&self.facts, 0, bytemuck::cast_slice(&facts));
+        }
+        self.chart = chart.cloned();
     }
 
     /// A picture of each subject, in the layers of one texture. What a picture
@@ -1381,6 +1429,17 @@ impl Renderer {
             pools: lamps::squares(camera),
             last_view_proj: past.map_or(view_proj, |p| p.0),
             memory,
+            chart: match self.chart.as_ref().map(|c| c.layer) {
+                None => [0.0; 4],
+                Some(Some(MapLayer::Countries)) => [1.0, 1.0, 0.0, 0.0],
+                Some(Some(MapLayer::Wealth(_))) => [1.0, 0.0, 1.0, 0.0],
+                Some(_) => [1.0, 0.0, 0.0, 0.0],
+            },
+            wealth: match self.chart.as_ref().and_then(|c| c.layer) {
+                Some(MapLayer::Wealth(wealth)) => srgb(wealth_color(wealth), 1.0),
+                _ => [0.0; 4],
+            },
+            countries: COUNTRIES.map(|hex| srgb(hex, 1.0)),
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         self.shadows.write(queue, &cascades);
