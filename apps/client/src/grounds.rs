@@ -244,6 +244,11 @@ pub fn stand(
         scene::turn(&mut out[start..], plot);
     }
     let mut trees = 0;
+    let site = if model.is_harbour() {
+        flora::Site::Shore
+    } else {
+        flora::Site::Town
+    };
     for mark in &catalog.design(model).marks {
         let [x, y, z] = mark.at;
         let [x, z] = plot.place([x, z]);
@@ -253,7 +258,7 @@ pub fn stand(
             Item::Tree { height, radius } => {
                 trees += 1;
                 if all || trees <= 2 {
-                    out.push(flora::garden_tree(country, at, height, radius));
+                    out.push(flora::tree_for(country, site, at, height, radius));
                 }
             }
             Item::Car if near => {

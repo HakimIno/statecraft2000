@@ -518,10 +518,16 @@ stopped ([ADR 0051](../adr/0051-the-player-founds-the-town.md),
 [The harbour](../../apps/client/src/harbour.rs) is drawn from the snapshot, in a frame of its own: along the shore and
 out to sea from the cell before the gate. The quay consists of pieces of 16 by 8 m at one level, at least 2.2 m above
 the sea and above all ground that it covers. The road comes in through
-the gate and ends in a loop around an old anchor, before the terminal. A shed, the first crane and containers stand
-beside it, on rails that run along the quay. A breakwater with a lighthouse shelters the jetty for small boats, and
-[ships](#ships) call at the quay. Each milestone adds more, and trees and
-parking fill a deep quay. From where trees grow sparse plain blocks stand for all of it. A click on any of it
+the gate and ends in a loop around an old anchor, before the terminal. Every way for cars leads on from there: from
+the loop one goes between barriers to a car park and one to the yard, along the containers and up to the cranes. On
+a quay of 72 m and more a second lane with bays leaves the street itself, and the two meet at the far end. On a
+shorter one cars turn round there. The pieces of these ways are 16 m deep with the lane in the middle, so they fit
+each other, and tests follow them from the gate to every bay at all four depths. A shed, the first crane and
+containers stand beside them, on rails that run along the quay. Slabs in two tones between darker bands cover the
+ground for people, with boards along the water. Lawns lie toward the land, and a railing and a fence at the edges.
+Trees at a harbour are of kinds that stay green (`Site::Shore`), since a game begins there in January. A breakwater
+with a lighthouse shelters the jetty for small boats, and [ships](#ships) call at the quay. Each milestone adds more.
+From where trees grow sparse plain blocks stand for all of it. A click on any of it
 selects the harbour, and a line goes around the quay. Until the town is a village the goals card shows the first steps: homes
 for every family, the first shop, 400 residents.
 

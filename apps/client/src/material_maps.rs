@@ -1,7 +1,7 @@
 //! Shared layer order for the build-time texture baker and the GLB reader.
 //! The names are the materials of `tools/buildings/textures.py`, and `sprigs`
 //! and the four from `boughs` to `beds` those of `tools/plants/leaves.py`.
-pub const MATERIALS: [&str; 35] = [
+pub const MATERIALS: [&str; 36] = [
     "smooth",
     "plaster",
     "brick",
@@ -37,6 +37,7 @@ pub const MATERIALS: [&str; 35] = [
     "container",
     "yard",
     "girder",
+    "plaza",
 ];
 pub const SIDE: u32 = 512;
 pub const LEVELS: u32 = SIDE.ilog2() + 1;

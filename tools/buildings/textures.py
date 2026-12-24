@@ -49,6 +49,7 @@ METRES = {
     "container": 2.4,
     "yard": 10.0,
     "girder": 3.0,
+    "plaza": 6.4,
 }
 
 Y, X = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
@@ -606,6 +607,19 @@ def girder():
     colour = np.where(chip[..., None] > 0.5, np.array([0.26, 0.13, 0.08]), hue(v, 0.12 * run) * TEXTURE_MEAN)
     height = 0.004 * seam + 0.008 * plate + 0.012 * bolt + 0.0005 * fine
     return colour, height, 0.42 + 0.1 * brush + 0.2 * run, 1 - step(0.4, 0.6, chip)
+
+
+def plaza():
+    """Sawn granite for a large square: 128 slabs of 0.8 by 0.4 m before any comes
+    again. They are close in tone, since it is seen from far above."""
+    edge, (tone, warm, lean, dark), _, _ = bond(8, 16, 281)
+    grain, cloud = spectrum(282, 40, 250, 0.15), spectrum(283, 1, 6)
+    joint = step(0.2, 1.5, edge)
+    # Feet and rain leave a few soft stains, and some slabs come from another block.
+    stain = step(0.72, 1.0, spectrum(284, 2, 14, 1.0))
+    v = 0.92 + 0.13 * (tone - 0.5) - 0.10 * (dark > 0.93) + 0.09 * (grain - 0.5) + 0.07 * (cloud - 0.5) - 0.07 * stain
+    height = 0.004 * joint + 0.0012 * lean + 0.0005 * grain
+    return hue(v * (0.62 + 0.38 * joint), 0.045 * (warm - 0.5)), height, 0.74 - 0.12 * stain + 0.06 * grain, 1.0
 
 
 def bake(name):

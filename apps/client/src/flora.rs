@@ -18,6 +18,9 @@ pub enum Site {
     /// In a garden, or on an empty lot between buildings.
     Town,
     Street,
+    /// On a quay, where only what stays green through the winter is planted: a
+    /// game begins there on the first of January.
+    Shore,
 }
 
 /// A number from 0 to 1 out of the bits of a hash.
@@ -56,18 +59,22 @@ pub fn tree(country: Country, site: Site, grove: f32, own: u32) -> Plant {
         (Country::Japan, Site::Street) => &[Ginkgo, Cherry, Zelkova, Ginkgo, Cherry],
         (Country::Korea, Site::Street) => &[Zelkova, Ginkgo, Cherry, Ginkgo],
         (Country::Singapore, Site::Street) => &[Camphor, RoyalPalm, Raintree, RoyalPalm],
+        (Country::China, Site::Shore) => &[Camphor, Pine, Camphor],
+        (Country::Japan, Site::Shore) => &[Pine, Camphor, Pine],
+        (Country::Korea, Site::Shore) => &[Pine, Camphor],
+        (Country::Singapore, Site::Shore) => &[RoyalPalm, Raintree, Coconut, Camphor],
     };
     // A street keeps to one kind for a while. A garden takes what it likes.
     let loose = match site {
         Site::Forest => 0.34,
         Site::Open => 0.7,
-        Site::Town => 1.0,
+        Site::Town | Site::Shore => 1.0,
         Site::Street => 0.0,
     };
     // Slow noise seldom reaches its ends.
     let wide = ((grove - 0.5) * 1.9 + 0.5).clamp(0.0, 1.0);
     let at = wide * (1.0 - 0.5 * loose) + 0.5 * loose * part(own, 9);
-    let at = if site == Site::Town { part(own, 9) } else { at };
+    let at = if loose == 1.0 { part(own, 9) } else { at };
     kinds[((at * kinds.len() as f32) as usize).min(kinds.len() - 1)]
 }
 
@@ -152,9 +159,14 @@ impl Grown {
 
 /// A tree of the country where a design wants one this large.
 pub fn garden_tree(country: Country, at: Vec3, height: f32, room: f32) -> Instance {
+    tree_for(country, Site::Town, at, height, room)
+}
+
+/// The same at a place that a design knows.
+pub fn tree_for(country: Country, site: Site, at: Vec3, height: f32, room: f32) -> Instance {
     let own = hash(at);
     let grove = part(own, 5);
-    let plant = tree(country, Site::Town, grove, own);
+    let plant = tree(country, site, grove, own);
     // Palms and ginkgos are slimmer than what was planned for.
     let wide = radius(plant, height).min(room * 1.25);
     stand(plant, at, height, wide)

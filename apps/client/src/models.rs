@@ -174,6 +174,23 @@ designs! {
     HarbourDrive "harbour_drive",
     /// A lane around an old anchor, where people get out.
     HarbourLoop "harbour_loop",
+    /// The ways for cars over the quay, in pieces 16 m deep whose lanes meet: a
+    /// lane that leaves the street, one with a crossing, a hut between barriers,
+    /// bays, and the end of two lanes that meet or of one alone.
+    HarbourFork "harbour_fork",
+    HarbourLane "harbour_lane",
+    HarbourPass "harbour_pass",
+    HarbourBays "harbour_bays",
+    HarbourReturn "harbour_return",
+    HarbourReturnLong "harbour_return_long",
+    HarbourEnd "harbour_end",
+    /// The way for lorries through the yard.
+    HarbourRoute "harbour_route",
+    /// A lawn with trees, flowers and a bench.
+    HarbourLawn "harbour_lawn",
+    /// What stands at the edges of the quay where no ship lies.
+    HarbourRail "harbour_rail",
+    HarbourFence "harbour_fence",
     /// A tree in a round bed with benches about it.
     HarbourTree "harbour_tree",
     /// A breakwater, and what stands at its end.
@@ -282,6 +299,13 @@ impl Model {
         .1
         .split_at(Self::HarbourEdge as usize - Self::CourtGarden as usize)
         .0;
+
+    /// Whether it belongs to a harbour: a terminal, a piece of the quay or a ship.
+    pub fn is_harbour(self) -> bool {
+        let own = self as usize;
+        own >= Self::HarbourEdge as usize
+            || (Self::ChinaTerminal as usize..Self::CourtGarden as usize).contains(&own)
+    }
 
     #[cfg(test)]
     pub const HARBOUR: &[Model] = Self::ALL.split_at(Self::HarbourEdge as usize).1;

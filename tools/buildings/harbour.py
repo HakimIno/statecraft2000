@@ -12,8 +12,12 @@ from grounds import bench, bin_, lamp
 FOOT = -7.0
 GRANITE = Finish("granite", 0xB9B6AE)
 SLABS = Finish("concrete", 0xC2BFB6)
-FLAGS = Finish("paving", 0xCFC7B6)
-WARM = Finish("paving", 0xC4A78C)
+# The ground for people: squares of pale slabs in two tones between darker bands,
+# and boards along the water.
+FLAGS = Finish("plaza", 0xC9C3B7)
+COOL = Finish("plaza", 0xB9B7B1)
+BAND = Finish("plaza", 0x85837E)
+BOARDS = Finish("wood", 0xB59470)
 RUBBER = Finish("smooth", 0x22262A)
 SAFETY = Finish("smooth", 0xE8B62E)
 ROCK = Finish("cast", 0x9A978E)
@@ -112,6 +116,28 @@ def flat(m, x0, x1, y0, y1, finish, z=0.0):
     m.face([(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], finish)
 
 
+def laid(m, x0, x1, y0, y1, finish, across=False, z=0.0, start=(0.0, 0.0)):
+    """Flat ground whose slabs or boards run along x, or across it, from `start`."""
+    scale = METRES[finish.material]
+    at = lambda x, y: ((y - start[1]) / scale, (x - start[0]) / scale) if across else ((x - start[0]) / scale, (y - start[1]) / scale)
+    ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    m.face([(*p, z) for p in ring], finish, uv=[at(*p) for p in ring])
+
+
+def squares(m, y0=-4.0, y1=4.0, bands=(True, True)):
+    """Slabs over a piece of quay in two squares, and half of the bands around
+    them: the next piece brings the other half. `bands` are those along x."""
+    half = 0.2
+    low, high = y0 + half * bands[0], y1 - half * bands[1]
+    laid(m, -8 + half, -half, low, high, FLAGS)
+    laid(m, half, 8 - half, low, high, COOL, across=True)
+    for x0, x1 in ((-8, -8 + half), (-half, half), (8 - half, 8)):
+        laid(m, x0, x1, low, high, BAND, across=True, start=(x0 if x0 == -half else x1 if x0 < 0 else x0, 0))
+    for y, there in zip((y0, high), bands):
+        if there:
+            laid(m, -8, 8, y, y + half, BAND, start=(0, low if y == y0 else high))
+
+
 def edge(m):
     """Where ships lie: a wall that the tide has marked, a granite kerb on it,
     fenders before it and a ladder down to the water."""
@@ -154,11 +180,15 @@ def edge(m):
 def harbour_edge(m):
     """The edge before the terminal, where people walk along the water."""
     edge(m)
-    flat(m, -8, 8, -3.2, -2.4, GRANITE)
-    flat(m, -8, 8, -2.4, 0.6, FLAGS)
-    flat(m, -8, 8, 0.6, 1.4, WARM)
-    flat(m, -8, 8, 1.4, 4, FLAGS)
-    bumps(m, -8, 8, -2.9)
+    flat(m, -8, 8, -3.2, -2.5, GRANITE)
+    laid(m, -8, 8, -2.5, 1.1, BOARDS, across=False)
+    m.box(0, 1.2, 0, 16, 0.2, 0.012, GRANITE)
+    laid(m, -8, 8, 1.1, 4, FLAGS)
+    bumps(m, -8, 8, -2.85)
+    # A tree in a grating between two lamps.
+    m.box(7.1, 2.9, 0, 1.7, 1.7, 0.015, DARK)
+    m.cylinder(7.1, 2.9, 0.015, 0.03, 0.42, Finish("gravel", 0x6E5A44), 14)
+    m.mark("tree 5.6 1.9", 7.1, 2.9, 0.02)
     lamp(m, 0, 2.2, 0, 5.2)
     for s_ in (-1, 1):
         m.lathe(s_ * 0.55, 2.2, [(0, 4.42), (0.16, 4.44), (0.2, 4.66), (0, 4.74)], WHITE, 10)
@@ -202,16 +232,9 @@ def harbour_berth(m):
 
 @sized(16, 8)
 def harbour_deck(m):
-    """Paving for people: flags between strips of granite, and a warm band."""
+    """Paving for people."""
     pier(m, 0)
-    flat(m, -8, 8, -4, -0.8, FLAGS)
-    flat(m, -8, 8, -0.8, 0.8, WARM)
-    flat(m, -8, 8, 0.8, 4, FLAGS)
-    for x in (-4, 4):
-        for y in (-2.4, 2.4):
-            m.box(x, y, 0, 0.3, 3.2, 0.012, GRANITE)
-    for y in (-0.85, 0.85):
-        m.box(0, y, 0, 16, 0.1, 0.014, GREY_STONE)
+    squares(m)
 
 
 def slots(m):
@@ -247,7 +270,7 @@ def harbour_steps(m):
     """Wide steps down to the street, between beds."""
     pier(m, -1.5)
     drop, tread = 1.44, 0.375
-    flat(m, -8, 8, -0.8, 4, FLAGS)
+    squares(m, -0.8, 4, (False, True))
     m.slab(rect(0, 1.6, 16, 4.8), -1.5, 0, GRANITE)
     for k in range(8):
         # The lowest step first. Each one hides the foot of the next.
@@ -320,7 +343,7 @@ def harbour_drive(m):
     for s in (-1, 1):
         a, b = sorted((s * STREET, s * 8))
         flat(m, a, b, -4, 4, FLAGS)
-        m.slab(rect(s * (LANE + STREET) / 2, 0, STREET - LANE, 8), 0, 0.12, GRANITE, WARM)
+        m.slab(rect(s * (LANE + STREET) / 2, 0, STREET - LANE, 8), 0, 0.12, GRANITE, COOL)
     for s in (-1, 1):
         lamp(m, s * 5.2, 0, 0.12, 4.6)
 
@@ -339,6 +362,9 @@ def harbour_loop(m):
     old anchor on it. The street comes in from the front."""
     m.slab(stadium(29, 14.4), 0, 0.03, TAR, TAR)
     m.slab([(-LANE, -8), (LANE, -8), (LANE + 1.6, -6.9), (-LANE - 1.6, -6.9)], 0, 0.025, TAR, TAR)
+    for s in (-1, 1):
+        # Ways on to the car park and to the yard.
+        m.slab(ccw([(s * 13, -4.2), (s * 14.4, -WAY), (s * 16, -WAY), (s * 16, WAY), (s * 14.4, WAY), (s * 13, 4.2)]), 0, 0.028, TAR, TAR)
     m.slab(rect(0, 7.65, 26, 0.7), 0, 0.12, GRANITE, GRANITE)
     m.slab(stadium(20.4, 6.2), 0.02, 0.22, GRANITE, GRANITE)
     m.slab(stadium(19.8, 5.6), 0.2, 0.34, GRANITE, Finish("leaves", 0x7C9A4E))
@@ -397,6 +423,327 @@ def anchor(m):
         a, t = 0.9 * k, k / 10
         m.blob(0.45 + 0.85 * t, 0.25 - 0.5 * t, 7.4 - 4.55 * t ** 0.6, 0.15, iron, 1.3, 1)
     m.far.append(("wall", 0, 0, 0.7, 0.7, 2.7, 8.2))
+
+
+# The ways for cars over the quay. A lane is 6 m wide and lies along x in the
+# middle of a piece 16 m deep, so that all pieces fit each other.
+WAY = 3.0
+KERB = 0.3
+WALK = 0.13
+TURF = Finish("grass", 0x6F8F49)
+BAY = 2.5
+
+
+def ccw(points):
+    """The same outline, counter-clockwise."""
+    turn = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
+    return points if turn > 0 else points[::-1]
+
+
+def bent(points, radii, steps=6):
+    """A line through points, round at each one between its ends."""
+    out = [points[0]]
+    for a, b, c, r in zip(points, points[1:], points[2:], radii):
+        a, b, c = Vector(a), Vector(b), Vector(c)
+        back, on = (a - b).normalized(), (c - b).normalized()
+        # The corners here are square, so the arc starts one radius away.
+        p, q = b + back * r, b + on * r
+        middle = p + on * r
+        for k in range(steps + 1):
+            t = math.pi / 2 * k / steps
+            out.append(tuple(middle - on * r * math.cos(t) - back * r * math.sin(t)))
+    return [*out, points[-1]]
+
+
+def between(m, a, b, low, high, side, top):
+    """Ground between two lines that run the same way."""
+    m.slab(ccw([*a, *b[::-1]]), low, high, side, top)
+
+
+def turf(m, outline, z=0.0):
+    """A lawn in a rim of granite."""
+    m.slab(ccw(outline), z, 0.2, GRANITE, TURF)
+
+
+def dashes(m, xs, y=0.0, z=0.042):
+    for x in xs:
+        m.box(x, y, z - 0.012, 1.6, 0.13, 0.012, SNOW)
+
+
+def verge(m, x0, x1, s, low=4.9):
+    """A bed beside a lane with a tree and what flowers, from `low` to the edge."""
+    x, y = (x0 + x1) / 2, s * (low + 8) / 2
+    turf(m, rect(x, y, x1 - x0, 8 - low))
+    m.mark("tree 5.8 2.0", x, y, 0.18)
+    count = int((x1 - x0) / 0.62)
+    for k in range(count):
+        kind = ("azalea", "boxwood")[(k // 2) % 2]
+        m.plant(kind, x0 + (k + 0.5) * (x1 - x0) / count, s * (low + 0.45), 0.18, 0.55, 0.42, 70 * k, m.bloom(kind) if kind == "azalea" else None)
+
+
+def walks(m, path, x0, x1):
+    """Kerb and pavement on one side of a lane."""
+    between(m, path(0), path(KERB), 0, 0.15, GRANITE, GRANITE)
+    between(m, path(KERB), path(1.9), 0, WALK, GRANITE, COOL)
+
+
+@sized(8, 16)
+def harbour_lane(m):
+    """A lane between pavements and beds, with a crossing for people."""
+    m.slab(rect(0, 0, 8, 16), 0, 0.015, FLAGS, FLAGS)
+    m.slab(rect(0, 0, 8, 2 * WAY), 0.01, 0.03, TAR, TAR)
+    m.far.append(("roof", 0, 0, 8, 16, 0, 0.06))
+    for s in (-1, 1):
+        walks(m, lambda off: [(-4, s * (WAY + off)), (4, s * (WAY + off))], -4, 4)
+        for x0, x1 in ((-4, -1.5), (1.5, 4)):
+            verge(m, x0, x1, s)
+        dashes(m, [s * 2.9])
+        # Where people wait, feet feel it.
+        m.box(0, s * (WAY + 0.75), WALK, 2.8, 0.45, 0.014, Finish("cast", 0xDDB445))
+    for k in range(6):
+        m.box(0, -2.5 + k, 0.03, 2.8, 0.5, 0.012, SNOW)
+    m.mark("person stand", 0.5, 4.6, WALK, 160)
+    # The sign of the car park, to be read from both sides.
+    m.post(-3.3, 5.1, 0.1, 3.3, 0.09, STEEL)
+    for way in (-90, 90):
+        f = Frame((-3.3, 5.1, 0), way)
+        m.bar(f, -0.5, 0.5, 2.3, 3.3, 0.04, 0.09, Finish("smooth", 0x2A62AE), back=True)
+        for u0, u1, v0, v1 in ((-0.22, -0.08, 2.45, 3.15), (-0.08, 0.2, 3.02, 3.15), (-0.08, 0.2, 2.74, 2.87), (0.1, 0.24, 2.8, 3.1)):
+            m.bar(f, u0, u1, v0, v1, 0.09, 0.11, WHITE)
+
+
+@sized(8, 16)
+def harbour_pass(m):
+    """The way in and out: a hut on an island between two barriers."""
+    wide = 4.5
+    m.slab(rect(0, 0, 8, 16), 0, 0.015, FLAGS, FLAGS)
+    path = lambda s: lambda off: [(-4, s * (WAY + off)), (-2.9, s * (WAY + off)), (-1.7, s * (wide + off)), (1.7, s * (wide + off)), (2.9, s * (WAY + off)), (4, s * (WAY + off))]
+    m.slab(ccw([*path(-1)(0), *path(1)(0)[::-1]]), 0.01, 0.03, TAR, TAR)
+    m.far.append(("roof", 0, 0, 8, 16, 0, 0.06))
+    for s in (-1, 1):
+        between(m, path(s)(0), path(s)(KERB), 0, 0.15, GRANITE, GRANITE)
+        line = [(x, y) for x, y in path(s)(KERB)]
+        turf(m, [*line, (4, s * 8), (-4, s * 8)])
+        m.mark("tree 6.0 2.1", 2.2 * s, s * 6.7, 0.18)
+        for k in range(9):
+            kind = ("boxwood", "azalea", "boxwood")[k % 3]
+            m.plant(kind, -3.4 + 0.85 * k, s * 5.45, 0.18, 0.6, 0.46, 50 * k, m.bloom(kind) if kind == "azalea" else None)
+    m.slab(rounded(0, 0, 5.2, 1.7, 0.8), 0.02, 0.17, SAFETY, GRANITE)
+    hut = rect(0, 0, 2.0, 1.3)
+    for f in edges(hut):
+        with m.facade(f, 0.17, 2.5, Finish("smooth", 0xE9E6DC)) as wall:
+            wall.window(0, 1.05, Window(1.5 if f.half > 0.8 else 0.85, 1.0, cols=2 if f.half > 0.8 else 1, frame=DARK, sill=None, inset=0.05))
+    m.slab(offset(hut, 0.3), 2.5, 2.66, NAVY, TIN)
+    for s in (-1, 1):
+        # Those who come in keep to one side of the hut, and those who leave to the other.
+        x = -1.75 * s
+        m.box(x, s * 0.45, 0.17, 0.32, 0.36, 1.0, RED)
+        lift = math.radians(4 if s < 0 else 62)
+        for k in range(8):
+            a, b = 0.45 * k, 0.45 * (k + 1)
+            at = lambda t: (x, s * (0.55 + t * math.cos(lift)), 1.0 + t * math.sin(lift))
+            beam(m, at(a), at(b), 0.07, 0.11, SNOW if k % 2 else RED)
+        dashes(m, [3.0 * s], 0.0)
+
+
+@sized(16, 16)
+def harbour_bays(m):
+    """Bays on both sides of a lane that runs on, each row with a tree at one end."""
+    m.slab(rect(0, 0, 16, 16), 0, 0.03, TAR, TAR)
+    m.far.append(("roof", 0, 0, 16, 16, 0, 0.06))
+    dashes(m, [-6, -2, 2, 6])
+    line = lambda x, y, w, d: m.box(x, y, 0.03, w, d, 0.012, SNOW)
+    for s in (-1, 1):
+        # A hedge behind the bays, in a strip of granite.
+        m.slab(rect(0, s * 7.7, 16, 0.6), 0, 0.2, GRANITE, Finish("leaves", 0x7C9A4E))
+        m.hedge(0, s * 7.7, 15.8, 0.5, 0.62, 0.18)
+        first = -8 if s > 0 else -4.5
+        for k in range(5 + 1):
+            line(min(max(first + k * BAY, -7.94), 7.94), s * 5.15, 0.11, 4.3)
+        for k in range(5):
+            x = first + (k + 0.5) * BAY
+            m.box(x, s * 6.95, 0.03, 1.6, 0.15, 0.12, CONCRETE)
+            if (k, s) == (4, 1):
+                # Kept free for whoever comes in a wheelchair.
+                m.box(x, s * 5.1, 0.03, 2.2, 4.0, 0.01, Finish("smooth", 0x2F6DB3))
+                at = lambda u, v: (x + u, s * 5.1 + v, 0.045)
+                wheel_ = [math.radians(200 + 20 * k) for k in range(11)]
+                m.tube([at(0.5 * math.cos(a), 0.5 * math.sin(a) - 0.35) for a in wheel_], 0.06, SNOW, 4)
+                for line_ in ([at(-0.1, 0.7), at(-0.1, -0.1), at(0.45, -0.1), at(0.7, -0.8)], [at(-0.1, 0.35), at(0.4, 0.35)]):
+                    m.tube(line_, 0.07, SNOW, 4)
+                m.cylinder(x - 0.1, s * 5.1 + 1.05, 0.04, 0.052, 0.2, SNOW, 12)
+            elif (k, s) not in ((1, 1), (3, -1)):
+                m.mark("car", x + m.random.uniform(-0.1, 0.1), s * (4.9 + m.random.uniform(-0.1, 0.15)), 0.04, (180 if s > 0 else 0) + (180 if m.random.random() < 0.3 else 0))
+        x = s * 6.25
+        bed = rounded(x, s * 5.45, 3.3, 3.9, 1.1, corners=(1, 1, 0, 0) if s > 0 else (0, 0, 1, 1))
+        turf(m, bed)
+        m.mark("tree 6.2 2.2", x + s * 0.5, s * 5.9, 0.18)
+        for k in range(4):
+            kind = ("azalea", "boxwood")[k % 2]
+            m.plant(kind, x - 1.05 + 0.7 * k, s * 4.2, 0.18, 0.55, 0.42, 90 * k, m.bloom(kind) if kind == "azalea" else None)
+        # A mast with a lamp over each row.
+        lamp(m, x - s * 0.9, s * 6.2, 0.18, 5.0)
+
+
+@sized(24, 16)
+def harbour_fork(m):
+    """The street over the quay, and the lane to the car park that leaves it to
+    the left. The middle of the street lies 4 m right of the middle."""
+    mid, bend = 4.0, 3.2
+    left, right = mid - LANE, mid + LANE
+    m.slab(rect(0, 0, 24, 16), 0, 0.015, FLAGS, FLAGS)
+    path = lambda s: lambda off: bent([(left - off, s * 8), (left - off, s * (WAY + off)), (-12, s * (WAY + off))], [bend - off])
+    m.slab(ccw([(right, -8), (right, 8), *path(1)(0), *path(-1)(0)[::-1]]), 0.01, 0.03, TAR, TAR)
+    m.far.append(("roof", 0, 0, 24, 16, 0, 0.06))
+    for s in (-1, 1):
+        walks(m, path(s), -12, left)
+        x0, x1 = -12, left - 4.2
+        verge(m, x0, (x0 + x1) / 2 - 0.2, s)
+        verge(m, (x0 + x1) / 2 + 0.2, x1, s)
+        lamp(m, left - 1.4, s * 5.6, WALK, 4.6)
+        lamp(m, right + 1.2, s * 4, WALK, 4.6)
+    dashes(m, [-10.4, -6.8])
+    line = lambda off: [(right + off, -8), (right + off, 8)]
+    walks(m, line, 0, 0)
+    for y in (-6, -2, 2, 6):
+        m.box(mid, y, 0.03, 0.14, 1.6, 0.012, SNOW)
+    # Who comes out of the lane gives way.
+    for k in range(6):
+        m.box(left - bend - 0.3, -2.6 + 0.5 * k, 0.03, 0.35, 0.3, 0.012, SNOW)
+
+
+def far_end(m, long, path, inner=None):
+    """Lawns about the end of the lanes, which come in from the right."""
+    m.slab(rect(0, 0, 8, long), 0, 0.015, GRANITE, GRANITE)
+    m.far.append(("roof", 0, 0, 8, long, 0, 0.06))
+    way = [*path(0), *(inner(0)[::-1] if inner else [])]
+    m.slab(ccw(way), 0.01, 0.03, TAR, TAR)
+    between(m, path(0), path(KERB), 0, 0.15, GRANITE, GRANITE)
+    half = long / 2
+    turf(m, [*path(KERB), (4, half), (-4, half), (-4, -half), (4, -half)])
+
+
+def loop_end(m, long):
+    """The two lanes meet: a lane joins their ends."""
+    c = long / 2 - 8
+    out = lambda off: bent([(4, -c - WAY - off), (-3.1 - off, -c - WAY - off), (-3.1 - off, c + WAY + off), (4, c + WAY + off)], [3.6 + off] * 2)
+    inner = lambda off: bent([(4, -c + WAY + off), (2.6 + off, -c + WAY + off), (2.6 + off, c - WAY - off), (4, c - WAY - off)], [1.0 - off] * 2)
+    far_end(m, long, out, inner)
+    between(m, inner(0), inner(KERB), 0, 0.15, GRANITE, GRANITE)
+    turf(m, inner(KERB))
+    count = round((2 * c - 2 * WAY - 1) / 0.9)
+    for k in range(count):
+        m.plant("boxwood", 3.45, (k + 0.5 - count / 2) * 0.9, 0.18, 0.6, 0.42, 60 * k)
+    dashes(m, [3.0], -c)
+    dashes(m, [3.0], c)
+    for k in range(int(2 * c / 4)):
+        m.box(-0.25, -c + 3.2 + 4 * k, 0.03, 0.13, 1.6, 0.012, SNOW)
+    for s in (-1, 1):
+        for x, y, size in ((-1.9, 6.0, "tree 6.2 2.2"), (2.0, 6.3, "tree 5.2 1.8")):
+            m.mark(size, x, s * (c + y), 0.18)
+        for k in range(8):
+            kind = ("azalea", "tulips")[(k // 2) % 2]
+            m.plant(kind, -2.6 + 0.85 * k, s * (c + 4.1), 0.18, 0.5, 0.42, 70 * k, m.bloom(kind))
+
+
+@sized(8, 32)
+def harbour_return(m):
+    loop_end(m, 32)
+
+
+@sized(8, 40)
+def harbour_return_long(m):
+    loop_end(m, 40)
+
+
+@sized(8, 16)
+def harbour_end(m):
+    """Where a single lane ends, with room to turn a car round."""
+    far = 6.2
+    path = lambda off: bent(
+        [(4, -WAY - off), (2.4 + off, -WAY - off), (2.4 + off, -far - off), (-3.2 - off, -far - off), (-3.2 - off, far + off), (2.4 + off, far + off), (2.4 + off, WAY + off), (4, WAY + off)],
+        [1.0 - off, 1.4 + off, 1.4 + off, 1.4 + off, 1.4 + off, 1.0 - off],
+    )
+    far_end(m, 16, path)
+    dashes(m, [3.0])
+    for s in (-1, 1):
+        for k in range(8):
+            kind = ("azalea", "tulips")[(k // 2) % 2]
+            m.plant(kind, -3.3 + 0.95 * k, s * 7.3, 0.18, 0.5, 0.42, 70 * k, m.bloom(kind))
+
+
+@sized(47.6, 30)
+def harbour_route(m):
+    """The way for lorries through the yard: between the rows of containers, then
+    along the fence to the cranes. The front looks out to sea."""
+    x0, x1, y0, y1 = -23.8, 23.8, 15.0, -15.0
+    wide, narrow = 6.4, 4.2
+    line = lambda off: bent(
+        [(x0, y0 - off), (x1 - off, y0 - off), (x1 - off, y1)],
+        [5.0 - off],
+    )
+    inner = lambda off: bent([(x0, y0 - wide + off), (x1 - narrow + off, y0 - wide + off), (x1 - narrow + off, y1)], [1.6 + off])
+    m.slab(ccw([*line(0), *inner(0)[::-1]]), 0, 0.02, TAR, TAR)
+    m.far.append(("roof", 0, y0 - wide / 2, 47.6, wide, 0, 0.06))
+    m.far.append(("roof", x1 - narrow / 2, -wide / 2, narrow, 30 - wide, 0, 0.06))
+    for path in (line, inner):
+        between(m, path(0.18), path(0.32), 0.015, 0.03, SAFETY, SAFETY)
+    dashes(m, [x0 + 2 + 4 * k for k in range(10)], y0 - wide / 2, 0.032)
+    for y in (4.0, -3.0, -10.0):
+        # One way to the cranes.
+        x = x1 - narrow / 2
+        m.box(x, y + 0.7, 0.02, 0.2, 1.4, 0.012, SNOW)
+        m.face([(x - 0.5, y, 0.032), (x, y - 1.1, 0.032), (x + 0.5, y, 0.032)], SNOW)
+    m.box(x1 - narrow / 2, y1 + 0.3, 0.02, narrow - 0.6, 0.4, 0.012, SNOW)
+
+
+@sized(16, 8)
+def harbour_lawn(m):
+    """A lawn along the land or a wall, with trees, flowers and a bench."""
+    turf(m, rect(0, 0, 16, 7.4))
+    m.far.append(("roof", 0, 0, 16, 7.4, 0, 0.2))
+    # A path of slabs cuts through to the bench.
+    m.slab(rounded(1.0, -1.98, 4.6, 3.4, 1.2, corners=(0, 0, 1, 1)), 0, 0.22, GRANITE, COOL)
+    for x in (-0.1, 2.1):
+        bench(m, x, -1.1, 0, 0.22)
+    m.mark("person stand", 1.6, -2.9, 0.22, 20)
+    for x, y, size in ((-5.9, 0.9, "tree 6.6 2.4"), (-2.6, 2.0, "tree 5.4 1.9"), (4.9, 1.6, "tree 6.2 2.2"), (6.6, -1.9, "tree 4.6 1.6")):
+        m.mark(size, x, y, 0.18)
+    m.hedge(0, 3.35, 15.8, 0.55, 0.75, 0.18)
+    for k in range(15):
+        # A ribbon of flowers that swings about.
+        kind = ("tulips", "azalea", "daisies")[(k // 3) % 3]
+        x = -7.4 + 0.42 * k
+        m.plant(kind, x, -1.9 + 0.7 * math.sin(k * 0.55), 0.18, 0.5, 0.42, 60 * k, m.bloom(kind))
+    for k in range(5):
+        kind = ("hydrangea", "azalea")[k % 2]
+        m.plant(kind, 0.1 + 0.75 * k - 0.7, 0.2, 0.18, 0.7, 0.5, 50 * k, m.bloom(kind))
+
+
+@sized(8, 0.3)
+def harbour_rail(m):
+    """A railing at the edge of a quay where no ship lies."""
+    m.box(0, 0, 0, 8, 0.3, 0.12, GRANITE)
+    m.far.append(("wall", 0, 0, 8, 0.08, 0, 1.0))
+    for k in range(5):
+        m.post(-3.96 + 1.98 * k, 0, 0.1, 1.08, 0.055, INOX)
+    m.box(0, 0, 1.06, 8, 0.09, 0.05, OAK)
+    for z in (0.32, 0.5, 0.68, 0.86):
+        m.box(0, 0, z, 8, 0.02, 0.02, INOX)
+
+
+@sized(8, 0.3)
+def harbour_fence(m):
+    """A fence of steel pales around the yard."""
+    green = Finish("smooth", 0x3D5A50)
+    m.box(0, 0, 0, 8, 0.3, 0.14, CONCRETE)
+    m.far.append(("wall", 0, 0, 8, 0.08, 0, 1.6))
+    for k in range(4):
+        m.post(-3.0 + 2.0 * k, 0, 0.1, 2.35, 0.08, green)
+    for z in (0.4, 2.0):
+        m.box(0, 0, z, 8, 0.05, 0.06, green)
+    for k in range(40):
+        m.box(-3.9 + 0.2 * k, 0, 0.25, 0.035, 0.02, 1.95, green)
 
 
 def harbour_tree(m):
@@ -1147,6 +1494,17 @@ DESIGNS = [
     harbour_gate,
     harbour_drive,
     harbour_loop,
+    harbour_fork,
+    harbour_lane,
+    harbour_pass,
+    harbour_bays,
+    harbour_return,
+    harbour_return_long,
+    harbour_end,
+    harbour_route,
+    harbour_lawn,
+    harbour_rail,
+    harbour_fence,
     harbour_tree,
     harbour_mole,
     lighthouse,

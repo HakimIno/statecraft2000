@@ -32,6 +32,11 @@ const FOOT: f32 = 7.0;
 const ROW: f32 = 8.0;
 /// Seen from afar the whole quay is one block of this colour.
 const CONCRETE: u32 = 0xBDB9AE;
+/// A quay this deep has room for a second lane with bays, which leaves the street
+/// itself. Both ways lie as far from where the harbour begins, or from the edge.
+const DEEP: u8 = 72;
+const BY_STREET: f32 = FIRST + 16.0;
+const BEFORE_EDGE: f32 = 40.0;
 /// The farthest that anything lies from the gate.
 const REACH: f32 = 190.0;
 
@@ -174,9 +179,17 @@ impl Harbour {
         }
     }
 
+    fn is_deep(&self) -> bool {
+        self.lies.depth >= DEEP
+    }
+
+    fn rows(&self) -> i32 {
+        (f32::from(self.lies.depth) / ROW) as i32
+    }
+
     /// The quay, piece by piece.
     fn quay(&self) -> Vec<Part> {
-        let rows = (f32::from(self.lies.depth) / ROW) as i32;
+        let rows = self.rows();
         let y = self.deck() - FOOT;
         let piece = |row: i32, column: i32| {
             let (model, turn) = match (row, column) {
@@ -186,10 +199,11 @@ impl Harbour {
                 (r, _) if r == rows - 1 => (Model::HarbourEdge, 0.0),
                 (0, 0) => (Model::HarbourGate, PI),
                 (0, -1 | 1) => (Model::HarbourSteps, PI),
-                // Up to the loop before the terminal.
-                (r, 0) if r < rows - 6 => (Model::HarbourDrive, 0.0),
+                // Up to the loop before the terminal, but for the fork.
+                (r, 0) if r < rows - 6 && !(self.is_deep() && r < 3) => (Model::HarbourDrive, 0.0),
                 (_, 2..) => (Model::HarbourYard, 0.0),
-                _ => (Model::HarbourDeck, 0.0),
+                // Its two squares differ, and so do those of the next row.
+                (r, _) => (Model::HarbourDeck, (r % 2) as f32 * PI),
             };
             let at = [column as f32 * LOT, FIRST + ROW * (row as f32 + 0.5)];
             Part { model, at, turn, y }
@@ -211,7 +225,7 @@ impl Harbour {
         };
         let mut out = vec![
             self.terminal(),
-            part(Model::HarbourLoop, 0.0, edge - 40.0, PI, deck + 0.01),
+            part(Model::HarbourLoop, 0.0, edge - BEFORE_EDGE, PI, deck + 0.01),
             part(Model::HarbourShed, -50.0, edge - 22.0, 0.0, deck),
             part(
                 Model::HarbourMole,
@@ -232,9 +246,9 @@ impl Harbour {
         ];
         let cranes = [44.0, 63.0].into_iter().take(1 + usize::from(goals >= 3));
         out.extend(cranes.map(|u| part(Model::HarbourCrane, u, edge - 3.0, 0.0, deck)));
-        // Containers, from the crane toward the land.
-        let rows = (0..).map(|k| edge - 21.0 - 11.0 * k as f32);
-        let rows = rows.take_while(|v| *v > FIRST + ROW + 6.0);
+        // Containers, from the crane toward the land. The way for lorries stays free.
+        let rows = [21.0, 32.0, 48.0, 59.0].map(|back| edge - back);
+        let rows = rows.into_iter().filter(|v| *v > FIRST + ROW + 4.0);
         let places = rows.flat_map(|v| [47.0, 61.0, 33.0].map(|u| (u, v)));
         let stacks = places.enumerate().take(5 + goals);
         out.extend(
@@ -255,24 +269,106 @@ impl Harbour {
         }
         let masts = [54.0, 26.0].into_iter().take(1 + usize::from(goals >= 4));
         out.extend(masts.map(|u| part(Model::HarbourMast, u, edge - 26.5, 0.0, deck)));
-        // Trees and parking beside the loop, and beside the street where the
-        // quay is deep enough.
-        let beside = [
-            (Model::HarbourTree, -24.0, 0.0),
-            (Model::CarPark, -40.0, FRAC_PI_2),
-            (Model::CarPark, -56.0, FRAC_PI_2),
+        out.extend(self.ways());
+        out.extend(self.lawns());
+        out.extend(self.bounds());
+        out
+    }
+
+    /// The ways for cars. From the loop one leads to the car park and one to the
+    /// yard. Where the quay is deep a second leaves the street, and both meet at
+    /// the far end.
+    fn ways(&self) -> Vec<Part> {
+        let y = self.deck() + 0.01;
+        let part = |model, u, v, turn| Part {
+            model,
+            at: [u, v],
+            turn,
+            y,
+        };
+        let by_loop = self.edge() - BEFORE_EDGE;
+        let mut out = vec![
+            part(Model::HarbourPass, 20.0, by_loop, PI),
+            part(Model::HarbourRoute, 47.8, self.edge() - 28.2, 0.0),
         ];
-        let garden = |(model, u, turn), v| part(model, u, v, turn, deck + 0.01);
-        out.extend(beside.map(|b| garden(b, edge - 40.0)));
-        if self.lies.depth >= 72 {
-            let row = [
-                (Model::HarbourTree, LOT, FRAC_PI_2),
-                (Model::HarbourTree, -LOT, 0.0),
-                (Model::CarPark, -2.0 * LOT, FRAC_PI_2),
-                (Model::CarPark, -3.0 * LOT, FRAC_PI_2),
-                (Model::CourtGarden, -4.0 * LOT, 0.0),
-            ];
-            out.extend(row.map(|b| garden(b, FIRST + ROW + LOT / 2.0)));
+        let mut lanes = vec![by_loop];
+        if self.is_deep() {
+            out.push(part(Model::HarbourFork, -4.0, BY_STREET, 0.0));
+            lanes.push(BY_STREET);
+        }
+        for v in lanes {
+            out.extend([
+                part(Model::HarbourLane, -20.0, v, 0.0),
+                part(Model::HarbourPass, -28.0, v, 0.0),
+                part(Model::HarbourBays, -40.0, v, 0.0),
+                part(Model::HarbourBays, -56.0, v, PI),
+            ]);
+        }
+        let (end, v) = match self.lies.depth {
+            ..DEEP => (Model::HarbourEnd, by_loop),
+            DEEP => (Model::HarbourReturn, (by_loop + BY_STREET) / 2.0),
+            _ => (Model::HarbourReturnLong, (by_loop + BY_STREET) / 2.0),
+        };
+        out.push(part(end, -68.0, v, 0.0));
+        out
+    }
+
+    /// Green ground between the ways and the land, and beside the shed.
+    fn lawns(&self) -> Vec<Part> {
+        let (edge, deck) = (self.edge(), self.deck());
+        let part = |model, u, v, turn| Part {
+            model,
+            at: [u, v],
+            turn,
+            y: deck + 0.01,
+        };
+        // Their hedges stand toward the land.
+        let row = |v| [-32.0, -48.0, -64.0].map(|u| part(Model::HarbourLawn, u, v, 0.0));
+        let mut out = vec![part(Model::HarbourLawn, -68.0, edge - 23.5, -FRAC_PI_2)];
+        if self.lies.depth == 64 {
+            let gardens = [Model::CourtGarden, Model::Playground, Model::CourtGarden];
+            let gardens = (0..).zip(gardens);
+            out.extend(gardens.map(|(k, m)| part(m, -32.0 - LOT * k as f32, FIRST + ROW, 0.0)));
+        } else {
+            out.extend(row(FIRST + ROW / 2.0));
+        }
+        if self.is_deep() {
+            out.push(part(Model::HarbourTree, LOT, BY_STREET, FRAC_PI_2));
+        }
+        if self.lies.depth > DEEP {
+            // Between the two car parks.
+            let v = BY_STREET + 12.0;
+            out.extend([-40.0, -56.0].map(|u| part(Model::HarbourLawn, u, v, 0.0)));
+        }
+        out
+    }
+
+    /// A railing where people could fall, and a fence around the yard.
+    fn bounds(&self) -> Vec<Part> {
+        let (rows, y) = (self.rows(), self.deck());
+        let part = |model, u, v, turn| Part {
+            model,
+            at: [u, v],
+            turn,
+            y,
+        };
+        let row = |r: i32| FIRST + ROW * (r as f32 + 0.5);
+        let near = FIRST + 0.16;
+        let mut out = Vec::new();
+        for k in 0..6 {
+            let u = 28.0 + ROW * k as f32;
+            out.push(part(Model::HarbourRail, -u, near, 0.0));
+            out.push(part(Model::HarbourFence, u, near, 0.0));
+        }
+        for r in 0..rows {
+            out.push(part(Model::HarbourRail, 0.16 - HALF, row(r), FRAC_PI_2));
+        }
+        // The cranes need the last two rows, and lorries come in by the loop.
+        for r in 0..rows - 2 {
+            out.push(part(Model::HarbourFence, HALF - 0.16, row(r), FRAC_PI_2));
+            if !(rows - 6..rows - 4).contains(&r) {
+                out.push(part(Model::HarbourFence, 24.16, row(r), FRAC_PI_2));
+            }
         }
         out
     }
@@ -539,6 +635,106 @@ mod tests {
                 assert!(terrain::height(x, z) <= own.deck() + 0.3, "{cell:?}");
             }
             assert!((DECK..3.3).contains(&own.deck()), "{}", own.deck());
+        }
+    }
+
+    /// The harbours at every depth that a shore may ask for.
+    fn depths(own: Harbour) -> impl Iterator<Item = Harbour> {
+        [56, 64, 72, 80].into_iter().map(move |depth| Harbour {
+            lies: simulation::Harbour { depth, ..own.lies },
+            goals: 6,
+            ..own
+        })
+    }
+
+    /// The ground that a piece covers: its least and greatest corner.
+    fn covers(part: &Part) -> [V2; 2] {
+        let catalog = CATALOG.as_ref().expect("the models load");
+        let [x, _, z] = scene::extents(catalog.mesh(part.model, 0).half, part.turn);
+        let [u, v] = part.at;
+        [[u - x, v - z], [u + x, v + z]]
+    }
+
+    /// How far two pieces reach into each other along the shore and across it.
+    fn shared(a: [V2; 2], b: [V2; 2]) -> V2 {
+        [0, 1].map(|k| a[1][k].min(b[1][k]) - a[0][k].max(b[0][k]))
+    }
+
+    #[test]
+    fn cars_reach_every_bay_and_the_yard_from_the_street() {
+        use Model::*;
+        for own in harbours(&opening().snapshot()).into_iter().flat_map(depths) {
+            let depth = own.lies.depth;
+            let mut quay = own.quay();
+            quay.retain(|p| matches!(p.model, HarbourGate | HarbourDrive));
+            let mut left = own.stands();
+            left.retain(|p| p.model == HarbourLoop || own.ways().contains(p));
+            let bays = left.iter().filter(|p| p.model == HarbourBays).count();
+            assert_eq!(bays, if depth < DEEP { 2 } else { 4 }, "{depth}");
+            // From the gate to whatever lies beside it, as wide as a lane.
+            let mut reached: Vec<_> = quay.iter().map(covers).collect();
+            let mut k = 0;
+            while k < reached.len() {
+                let here = reached[k];
+                left.retain(|p| {
+                    let [u, v] = shared(here, covers(p));
+                    let beside = u.min(v) > -0.05 && u.max(v) >= 6.0;
+                    if beside {
+                        reached.push(covers(p));
+                    }
+                    !beside
+                });
+                k += 1;
+            }
+            assert!(left.is_empty(), "no car reaches {left:?} at {depth}");
+        }
+    }
+
+    #[test]
+    fn nothing_on_the_quay_lies_on_something_else() {
+        use Model::*;
+        for own in harbours(&opening().snapshot()).into_iter().flat_map(depths) {
+            let edge = own.edge();
+            let mut all = own.stands();
+            // Cranes stand over lorries, and a railing on the rim of a lawn.
+            all.retain(|p| {
+                p.at[1] < edge - 9.0
+                    && !matches!(p.model, HarbourCrane | HarbourRail | HarbourFence)
+            });
+            let lane = edge - BEFORE_EDGE;
+            for (k, a) in all.iter().enumerate() {
+                if a.model == HarbourStack {
+                    let [[_, low], [_, high]] = covers(a);
+                    assert!(high < lane - 3.2 || low > lane + 3.2, "{a:?} in the way");
+                }
+                for b in &all[..k] {
+                    // The way through the yard bends, so its bounds say little.
+                    if [a.model, b.model].contains(&HarbourRoute) {
+                        continue;
+                    }
+                    let [u, v] = shared(covers(a), covers(b));
+                    assert!(u.min(v) < 0.1, "{a:?} on {b:?} at {}", own.lies.depth);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn its_trees_are_green_when_a_game_begins_in_winter() {
+        for own in harbours(&opening().snapshot()) {
+            let drawing = drawn(&own, Trees::All);
+            let trees = drawing.instances.iter().filter_map(|i| match i.key {
+                VisualKey::Plant { plant, .. } if plant.is_tree() => Some(plant),
+                _ => None,
+            });
+            let trees: Vec<_> = trees.collect();
+            assert!(trees.len() > 20, "{}", trees.len());
+            // The gardens of one depth are those of any town.
+            let bare = trees.iter().filter(|p| p.autumn() > 0).count();
+            assert!(
+                own.lies.depth == 64 || bare == 0,
+                "{bare} lose their leaves"
+            );
         }
     }
 
