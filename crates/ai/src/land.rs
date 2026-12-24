@@ -4,8 +4,11 @@ use crate::{NationStatic, Patch, Static};
 use game_core::{
     curve::{Curve, Line, Point},
     grid::{Cell, CellUse},
-    net::{REACH, Segment, cell_of, cells_near},
+    lots::Lots,
+    net::{REACH, Segment, cell_of, cells_near, middle},
+    plot::{Plot, USUAL},
     road::{Course, RoadKind},
+    squares::OUT,
     view::View,
 };
 use simulation::LandUse;
@@ -24,7 +27,7 @@ const SHORTEST: i64 = 6;
 
 /// Lots that make a street of this length worth laying.
 fn fewest_lots(length: i64) -> usize {
-    ((length / CELL) as usize * 4 / 3).max(FEWEST_LOTS)
+    ((length / CELL) as usize).max(FEWEST_LOTS)
 }
 
 /// Coordinates as `(z, x)`, so that sets are row-major.
@@ -47,7 +50,16 @@ pub(crate) struct Land<'a> {
 }
 
 impl<'a> Land<'a> {
-    pub fn new(rules: &'a Static, view: &View, home: &'a NationStatic) -> Self {
+    pub fn new(
+        rules: &'a Static,
+        view: &View,
+        home: &'a NationStatic,
+        laid: Option<&LandUse>,
+    ) -> Self {
+        let mut land = LandUse::from_view(&rules.opening, view);
+        if let Some(laid) = laid {
+            land.share_squares(laid);
+        }
         let structures = view.structures.iter().filter(|s| s.owner == home.id);
         let founded = view.nations.iter().find(|n| n.id == home.id);
         let founded = founded.and_then(|n| n.town).map(Cell::coordinates);
@@ -55,7 +67,7 @@ impl<'a> Land<'a> {
             centre: founded.map_or(home.centre, |(x, z)| (x.into(), z.into())),
             rules,
             home,
-            land: LandUse::from_view(&rules.opening, view),
+            land,
             built: structures.map(|s| key(s.cell)).collect(),
             cleared: view.cleared.iter().map(|&c| key(c)).collect(),
         }
@@ -80,6 +92,18 @@ impl<'a> Land<'a> {
         let land = self.rules.places.map().land(cell);
         let own = land.owner == self.home.id && land.buildable;
         own && !self.at(cell).is_public() && !self.stands(cell)
+    }
+
+    /// The orders that paint a patch: the whole of an empty block, or else the
+    /// ground beside a street as deep as it goes.
+    pub fn ground(&self, patch: &Patch) -> Vec<Lots> {
+        if !self.home.blocks.is_empty() {
+            return Lots::of(patch.lots.iter().copied()).into_iter().collect();
+        }
+        let near = [patch.min, patch.max].map(middle);
+        let mut land = self.land.clone();
+        land.lay_squares(self.rules.places.map(), near);
+        Lots::of_tiles(land.columns(&patch.lots))
     }
 
     /// Free lots that a road reaches.
@@ -168,11 +192,13 @@ impl<'a> Land<'a> {
                 ways.filter_map(|(along, left)| self.offer(r, line.share(along), left))
                     .collect::<Vec<_>>()
             })
-            .filter(|(_, c)| self.is_open(c))
             .collect();
         offers.sort_by_key(|&(d, c)| (d, c.a, c.c));
-        let mut courses = offers.iter().filter_map(|(_, c)| Course::of(&[*c], [0, 0]));
-        courses.find(|c| self.fits(c))
+        // Streets that are tried one after the other lie by the same squares.
+        let mut land = self.land.clone();
+        let open = offers.iter().filter(|(_, c)| self.is_open(c));
+        let mut courses = open.filter_map(|(_, c)| Course::of(&[*c], [0, 0]));
+        courses.find(|c| self.fits(&mut land, c))
     }
 
     /// Side streets may leave this road.
@@ -226,23 +252,33 @@ impl<'a> Land<'a> {
         })
     }
 
-    /// Enough free ground beside it that no road serves yet. A quick look, which
-    /// spares most streets the exact answer of [`Self::fits`].
+    /// Room beside it for enough lots between those that are there. A quick look,
+    /// which spares most streets the exact answer of [`Self::fits`].
     fn brings_lots(&self, curve: &Curve) -> bool {
+        /// From the middle of a street to the middle of the lots beside it.
+        const BESIDE: i64 = 1_800;
         let line = curve.line();
-        let mut beside = BTreeSet::new();
-        for (p, along) in line.steps(CELL / 2) {
+        let places = line.steps(CELL).filter(|&(_, along)| along >= 2 * CELL);
+        let lots = places.flat_map(|(front, along)| {
             let (x, z) = curve.way(line.share(along));
-            for out in [(z, -x), (-z, x)] {
-                let c = cell_of(p.along(out, RoadKind::Street.front()));
-                beside.extend(c.filter(|&c| !self.reachable(c) && self.free(c)).map(key));
-            }
-        }
-        beside.len() >= fewest_lots(line.length())
+            [(z, -x), (-z, x)].map(|out| Plot {
+                at: front.along(out, BESIDE),
+                front,
+                size: USUAL,
+            })
+        });
+        let plots = self.land.plots();
+        let open = lots.filter(|lot| {
+            let mut ground = lot.middles().map(cell_of);
+            ground.all(|c| c.is_some_and(|c| self.free(c)))
+                && !plots.near([lot.at; 2], OUT).any(|(_, p)| p.overlaps(lot))
+        });
+        open.count() >= fewest_lots(line.length())
     }
 
-    /// It can be laid, nothing has to go, and it brings lots on both sides.
-    fn fits(&self, course: &Course) -> bool {
+    /// It can be laid, nothing has to go, and more lots come than it takes.
+    /// `known` is the land with the squares that were looked at so far.
+    fn fits(&self, known: &mut LandUse, course: &Course) -> bool {
         let map = self.rules.places.map();
         let trace = self.land.net().trace(course, RoadKind::Street);
         if trace.refused.is_some() || trace.pieces.len() != 1 {
@@ -257,12 +293,13 @@ impl<'a> Land<'a> {
         }
         let mut net = self.land.net().clone();
         net.lay(&trace, self.home.id, RoadKind::Street);
-        let mut land = self.land.clone();
-        let bounds = vec![trace.pieces[0].curve.bounds()];
-        let changes = land.set_net(map, net, bounds, |c| self.stands(c));
+        let bounds = trace.pieces[0].curve.bounds();
+        known.lay_squares(map, bounds);
+        let mut land = known.clone();
+        let changes = land.set_net(map, net, vec![bounds], |c| self.stands(c));
         let count = |l: &LandUse, c: Cell| usize::from(l.reachable(c) && self.free(c));
         let more: usize = changes.lots.iter().map(|&c| count(&land, c)).sum();
         let less: usize = changes.lots.iter().map(|&c| count(&self.land, c)).sum();
-        changes.lost.is_empty() && more >= less + fewest_lots(line.length())
+        changes.lost.is_empty() && more >= less + FEWEST_LOTS
     }
 }

@@ -3,7 +3,7 @@ use game_core::{
     Tick,
     commands::RequestId,
     grid::Cell,
-    view::{BuiltView, LandRow, LotView, NationView, RoadView, View},
+    view::{BuiltView, LandRow, LotView, NationView, RoadView, View, ZoneRow},
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +21,9 @@ pub struct Delta {
     pub structures_gone: Vec<RequestId>,
     /// Whole rows that changed, by Z. Empty runs return a row to the opening plan.
     pub land: Vec<LandRow>,
+    /// Whole rows of zones that changed, likewise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zones: Vec<ZoneRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roads: Vec<RoadView>,
     /// Roads built during the session that were taken up again.
@@ -92,26 +95,20 @@ impl Delta {
         let (opening_gone, _) = compare(&old.roads_gone, &new.roads_gone, |&id| id);
         let (lots, lots_back) = compare(&old.lots, &new.lots, |l| row_major(l.cell));
         let (cleared, _) = compare(&old.cleared, &new.cleared, |&c| row_major(c));
-        let row = |rows: &[LandRow], z: u32| {
-            rows.binary_search_by_key(&z, |r| r.z)
-                .ok()
-                .map(|i| rows[i].clone())
-        };
-        let mut rows: Vec<u32> = old.land.iter().chain(&new.land).map(|r| r.z).collect();
-        rows.sort_unstable();
-        rows.dedup();
-        let land = rows
-            .into_iter()
-            .filter_map(|z| {
-                let now = row(&new.land, z);
-                (now != row(&old.land, z)).then(|| {
-                    now.unwrap_or(LandRow {
-                        z,
-                        runs: Vec::new(),
-                    })
-                })
-            })
-            .collect();
+        let (mut land, gone) = compare(&old.land, &new.land, |r| r.z);
+        land.extend(gone.into_iter().map(|z| LandRow {
+            z,
+            runs: Vec::new(),
+        }));
+        land.sort_unstable_by_key(|r| r.z);
+        let place = |r: &ZoneRow| (r.z, r.chunk);
+        let (mut zones, gone) = compare(&old.zones, &new.zones, place);
+        zones.extend(gone.into_iter().map(|(z, chunk)| ZoneRow {
+            z,
+            chunk,
+            runs: Vec::new(),
+        }));
+        zones.sort_unstable_by_key(place);
         Self {
             from: old.tick,
             to: new.tick,
@@ -119,6 +116,7 @@ impl Delta {
             structures,
             structures_gone,
             land,
+            zones,
             roads,
             roads_gone,
             opening_gone,
@@ -133,6 +131,7 @@ impl Delta {
             && self.structures.is_empty()
             && self.structures_gone.is_empty()
             && self.land.is_empty()
+            && self.zones.is_empty()
             && self.roads.is_empty()
             && self.roads_gone.is_empty()
             && self.opening_gone.is_empty()
@@ -156,19 +155,11 @@ impl Delta {
         let back: Vec<_> = self.lots_back.iter().map(|&c| row_major(c)).collect();
         replace(&mut view.lots, &self.lots, &back, |l| row_major(l.cell));
         replace(&mut view.cleared, &self.cleared, &[], |&c| row_major(c));
-        for row in &self.land {
-            match (
-                view.land.binary_search_by_key(&row.z, |r| r.z),
-                row.runs.is_empty(),
-            ) {
-                (Ok(i), true) => {
-                    view.land.remove(i);
-                }
-                (Ok(i), false) => view.land[i] = row.clone(),
-                (Err(_), true) => {}
-                (Err(i), false) => view.land.insert(i, row.clone()),
-            }
-        }
+        replace(&mut view.land, &self.land, &[], |r| r.z);
+        view.land.retain(|r| !r.runs.is_empty());
+        let place = |r: &ZoneRow| (r.z, r.chunk);
+        replace(&mut view.zones, &self.zones, &[], place);
+        view.zones.retain(|r| !r.runs.is_empty());
         view.tick = self.to;
         Ok(())
     }
@@ -179,7 +170,7 @@ mod tests {
     use super::*;
     use game_core::{
         NationId,
-        commands::{ActorId, RequestId},
+        commands::{ActorId, RequestId, Zone},
         curve::{Curve, Point},
         grid::{Cell, CellUse, Density},
         net::Segment,
@@ -236,6 +227,7 @@ mod tests {
                 })
                 .collect(),
             land: Vec::new(),
+            zones: Vec::new(),
             roads: Vec::new(),
             roads_gone: Vec::new(),
             lots: Vec::new(),
@@ -262,6 +254,7 @@ mod tests {
         let plot = Plot {
             at: Point::new(1_600, 1_600),
             front: Point::new(1_600, 0),
+            size: [2, 2],
         };
         let mut old = view(4, 90, &[1, 2, 3]);
         old.roads = vec![road(4, 100), road(5, 100)];
@@ -305,7 +298,16 @@ mod tests {
             row(2, 0, CellUse::Road(RoadKind::Street)),
             row(5, 1, CellUse::Road(RoadKind::Street)),
         ];
+        let zones = |z: u32, chunk: u32, zone| ZoneRow {
+            z,
+            chunk,
+            runs: vec![(3, 5, zone)],
+        };
+        old.zones = vec![zones(4, 1, Zone::Mixed), zones(4, 2, Zone::Park)];
+        new.zones = vec![zones(4, 2, Zone::Offices), zones(5, 0, Zone::Park)];
         let delta = Delta::between(&old, &new);
+        assert_eq!(delta.zones.len(), 3);
+        assert!(delta.zones[0].runs.is_empty());
         assert_eq!(
             delta.land,
             [

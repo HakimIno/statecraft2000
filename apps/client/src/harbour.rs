@@ -92,19 +92,14 @@ impl Harbour {
     /// The place before the gate, with its front toward the sea.
     fn plot(&self) -> Plot {
         let (x, z) = scene::cell_origin(self.at);
-        Plot {
-            at: [x + LOT / 2.0, z + LOT / 2.0],
-            turn: self.lies.facing.radians(),
-        }
+        let at = [x + LOT / 2.0, z + LOT / 2.0];
+        Plot::pad(at, self.lies.facing.radians())
     }
 
     /// Something in the harbour, turned from the way out to sea.
     fn turned(&self, at: V2, turn: f32) -> Plot {
         let own = self.plot();
-        Plot {
-            at: own.place(at),
-            turn: own.turn + turn,
-        }
+        Plot::pad(own.place(at), own.turn + turn)
     }
 
     /// Metres from the middle of the cell before the gate to the edge of the quay.

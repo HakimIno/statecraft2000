@@ -16,7 +16,8 @@ const MAX_RESIDENTS_PPM: u64 = 100 * PPM;
 pub enum Unlock {
     Hospital,
     RelocationGrant,
-    /// Zones for homes of medium and of high density, and for offices.
+    /// Zones for homes of medium density, with or without shops among them, for
+    /// homes of high density and for offices.
     MediumHomes,
     HighHomes,
     Offices,
@@ -26,7 +27,7 @@ impl Unlock {
     /// What a nation needs before it can lay out a zone.
     pub fn of(zone: Zone) -> Option<Self> {
         match zone {
-            Zone::Residential(Density::Medium) => Some(Self::MediumHomes),
+            Zone::Residential(Density::Medium) | Zone::Mixed => Some(Self::MediumHomes),
             Zone::Residential(Density::High) => Some(Self::HighHomes),
             Zone::Offices => Some(Self::Offices),
             _ => None,

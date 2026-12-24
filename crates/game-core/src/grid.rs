@@ -1,5 +1,5 @@
 //! Horizontal coordinates. X increases eastward and Z southward from the northwest corner.
-use crate::road::RoadKind;
+use crate::{curve::Point, road::RoadKind};
 
 pub const WORLD_METRES: u32 = 16_000;
 pub const CELL_METRES: u32 = 16;
@@ -10,6 +10,17 @@ pub const CHUNK_COUNT: usize = (CHUNKS_PER_SIDE * CHUNKS_PER_SIDE) as usize;
 pub const CELLS_PER_CHUNK: usize = (CHUNK_SIDE * CHUNK_SIDE) as usize;
 
 const _: () = assert!(WORLD_METRES == CELL_METRES * CHUNK_SIDE * CHUNKS_PER_SIDE);
+
+/// Side of the tiles that zones are painted on. The middles of two squares
+/// beside a road ([`crate::squares`]) never lie on the same one, however the
+/// squares are turned.
+pub const TILE_METRES: u32 = 4;
+/// Tiles along a side of a cell.
+pub const TILES: u32 = CELL_METRES / TILE_METRES;
+pub const TILES_PER_SIDE: u32 = CELLS_PER_SIDE * TILES;
+/// Tiles along a side of a chunk.
+pub const CHUNK_TILES: u32 = CHUNK_SIDE * TILES;
+pub const TILES_PER_CHUNK: usize = (CHUNK_TILES * CHUNK_TILES) as usize;
 
 /// Ground position in centimetres. Objects retain their offsets within cells.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,6 +78,10 @@ pub enum CellUse {
     Commercial,
     Offices,
     Industrial,
+    /// Homes and shops next to each other.
+    Mixed,
+    /// Kept green. Nothing is built here.
+    Park,
     /// The harbour where a town begins. It stays.
     Square,
 }
@@ -221,6 +236,64 @@ impl Cell {
     }
 }
 
+/// A piece of a cell that has one zone.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct Tile {
+    z: u32,
+    x: u32,
+}
+
+impl Tile {
+    pub fn new(x: u32, z: u32) -> Option<Self> {
+        (x < TILES_PER_SIDE && z < TILES_PER_SIDE).then_some(Self { x, z })
+    }
+
+    /// The one that a point lies on.
+    pub fn of(p: Point) -> Option<Self> {
+        let at = |v: i32| u32::try_from(v).ok().map(|v| v / (TILE_METRES * 100));
+        Self::new(at(p.x)?, at(p.z)?)
+    }
+
+    pub fn coordinates(self) -> (u32, u32) {
+        (self.x, self.z)
+    }
+
+    pub fn middle(self) -> Point {
+        let at = |v: u32| (v * TILE_METRES * 100 + TILE_METRES * 50) as i32;
+        Point::new(at(self.x), at(self.z))
+    }
+
+    pub fn cell(self) -> Cell {
+        Cell {
+            x: self.x / TILES,
+            z: self.z / TILES,
+        }
+    }
+
+    /// Those of a cell, by rows.
+    pub fn within(cell: Cell) -> impl Iterator<Item = Self> {
+        let (x0, z0) = (cell.x * TILES, cell.z * TILES);
+        (z0..z0 + TILES).flat_map(move |z| (x0..x0 + TILES).map(move |x| Self { x, z }))
+    }
+
+    /// Row-major chunk index and row-major offset inside that chunk.
+    pub fn chunk_address(self) -> (usize, usize) {
+        let chunk = (self.z / CHUNK_TILES) * CHUNKS_PER_SIDE + self.x / CHUNK_TILES;
+        let offset = (self.z % CHUNK_TILES) * CHUNK_TILES + self.x % CHUNK_TILES;
+        (chunk as usize, offset as usize)
+    }
+
+    /// The tile that [`Self::chunk_address`] tells of.
+    pub fn from_address(chunk: usize, offset: usize) -> Self {
+        let (chunk, offset) = (chunk as u32, offset as u32);
+        Self::new(
+            chunk % CHUNKS_PER_SIDE * CHUNK_TILES + offset % CHUNK_TILES,
+            chunk / CHUNKS_PER_SIDE * CHUNK_TILES + offset / CHUNK_TILES,
+        )
+        .expect("a chunk of the map")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,5 +347,21 @@ mod tests {
             let cell = Cell::from_address(address.0, address.1);
             assert_eq!(cell.chunk_address(), address);
         }
+    }
+
+    #[test]
+    fn tiles_part_a_cell_and_know_their_chunk() {
+        let cell = Cell::new(41, 80).unwrap();
+        let own: Vec<Tile> = Tile::within(cell).collect();
+        assert_eq!(own.len(), 16);
+        assert_eq!(own[5].coordinates(), (165, 321));
+        for tile in own {
+            assert_eq!((tile.cell(), Tile::of(tile.middle())), (cell, Some(tile)));
+            let (chunk, offset) = tile.chunk_address();
+            assert_eq!(chunk, cell.chunk_address().0);
+            assert_eq!(Tile::from_address(chunk, offset), tile);
+        }
+        assert!(Tile::of(Point::new(-1, 0)).is_none());
+        assert!(Tile::of(Point::new(0, 1_600_000)).is_none());
     }
 }

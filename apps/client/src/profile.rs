@@ -226,7 +226,7 @@ pub fn run(
                 &review,
                 Some(&live),
                 false,
-                (None, Drawing::default()),
+                (None, Drawing::default(), Default::default()),
                 (0.0, 0.0),
                 ui::DebugStats::default(),
                 None,

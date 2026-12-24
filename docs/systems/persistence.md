@@ -26,7 +26,9 @@ submits a gameplay command or emits a gameplay event.
   by land value and drawn towns ([ADR 0029](../adr/0029-drawn-towns.md)); the
   file format is the same. Ruleset 5 has roads of any course and works that queue
   ([ADR 0039](../adr/0039-roads-of-any-course.md)), and ruleset 6 zones by density, laid out lot by
-  lot ([ADR 0049](../adr/0049-zones-beside-roads-and-a-city-from-nothing.md)). Older saves are refused.
+  lot ([ADR 0049](../adr/0049-zones-beside-roads-and-a-city-from-nothing.md)). Ruleset 7 has free roads
+  ([ADR 0050](../adr/0050-free-roads.md)), and ruleset 8 zones on squares of 8 m and lots of many sizes
+  ([ADR 0052](../adr/0052-fine-zoning-squares.md)). Older saves are refused.
 
 ## Restoring
 

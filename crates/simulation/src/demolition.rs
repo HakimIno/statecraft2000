@@ -200,6 +200,12 @@ impl Simulation {
         payment.commit(&mut Arc::make_mut(&mut self.nations)[i]);
         self.emit(tick, id, nation, Fact::AdministrationPaid { amount_minor });
         self.raze(tick, id, i, &[gone]);
+        // The ground may be cut otherwise now, and for another zone.
+        let (scenario, n) = (&self.scenario, &self.nations[i]);
+        let built = |c| scenario.stands(i, n, c);
+        for cell in self.land_use.free(&scenario.map, cell, built) {
+            self.refresh_candidate(cell);
+        }
         Ok(())
     }
 }

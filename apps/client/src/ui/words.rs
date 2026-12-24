@@ -108,9 +108,9 @@ pub fn fact_text(fact: &Fact) -> String {
             amount_minor,
             debt_minor,
         } => t!("event.repaid", amount = amount_minor, debt = debt_minor),
-        Fact::ZoneChanged { zone, cells, .. } => match zone {
-            Zone::Unzoned => t!("event.unzoned", n = cells),
-            zone => t!("event.zoned", zone = zone_name(zone), n = cells),
+        Fact::ZoneChanged { zone, squares, .. } => match zone {
+            Zone::Unzoned => t!("event.unzoned", n = squares),
+            zone => t!("event.zoned", zone = zone_name(zone), n = squares),
         },
     }
 }
@@ -160,7 +160,7 @@ pub fn command_text(command: &Command) -> String {
             t!("order.grant", amount = grant_minor)
         }
         Command::SetZone { lots, zone, .. } => {
-            let area = between(lots.bounds(), lots.count().into());
+            let area = between(lots.bounds(), lots.tiles().len() as u64 / 4);
             match zone {
                 Zone::Unzoned => t!("order.unzone", area = area),
                 zone => t!("order.zone", zone = zone_name(zone), area = area),
@@ -268,9 +268,11 @@ pub fn zone_name(zone: Zone) -> &'static str {
         Zone::Residential(Density::Low) => t!("zone.low"),
         Zone::Residential(Density::Medium) => t!("zone.medium"),
         Zone::Residential(Density::High) => t!("zone.high"),
+        Zone::Mixed => t!("zone.mixed"),
         Zone::Commercial => t!("zone.shops"),
         Zone::Offices => t!("zone.offices"),
         Zone::Industrial => t!("zone.industry"),
+        Zone::Park => t!("zone.park"),
         Zone::Unzoned => t!("zone.none"),
     }
 }
@@ -361,11 +363,11 @@ mod tests {
         };
         assert_eq!(
             command_text(&zone),
-            "Zone (10, 10)–(10, 30), 21 cells: Shops"
+            "Zone (10, 10)–(10, 30), 84 squares: Shops"
         );
         lang::with(Lang::Thai, || {
             let says = command_text(&zone);
-            assert_eq!(says, "กำหนดเขตร้านค้า (10, 10)–(10, 30) รวม 21 ช่อง");
+            assert_eq!(says, "กำหนดเขตร้านค้า (10, 10)–(10, 30) รวม 84 ช่อง");
             assert_eq!(goal_name("City"), "นคร");
             assert_eq!(goal_name("Unheard of"), "Unheard of");
         });

@@ -13,6 +13,7 @@ mod sheet;
 mod text;
 mod theme;
 mod words;
+mod zonebar;
 
 #[cfg(test)]
 mod tests;
@@ -33,7 +34,7 @@ use crate::{
     portraits::Picture,
     saves::Slot,
     sky::{Report, Wish},
-    tools::{RoadGroup, Section, Tool},
+    tools::{Brush, RoadGroup, Section, Tool},
 };
 use game_core::{
     NationId,
@@ -49,6 +50,8 @@ pub enum Action {
     SetTool(Option<Tool>),
     /// Draw roads this way.
     SetDrawing(Drawing),
+    /// Paint zones this way.
+    SetBrush(Brush),
     SubmitTax(Tax, u64),
     Borrow(u64),
     Repay(u64),
@@ -123,9 +126,10 @@ pub struct LiveState<'a> {
     pub recent: &'a [Event],
     pub tool: Option<Tool>,
     pub drawing: Drawing,
+    pub brush: Brush,
     /// The road that the player is drawing.
     pub sketch: Option<Sketch>,
-    /// The lots that a zone tool would paint.
+    /// The squares that a zone tool would paint.
     pub painted: Option<Painted>,
     /// The player has no town yet and looks for a place.
     pub founding: Option<Founding>,
@@ -156,14 +160,14 @@ pub struct Sketch {
     pub refused: Option<Rejection>,
 }
 
-/// Lots that a zone tool would paint, counted beside the pointer.
+/// Squares that a zone tool would paint, counted beside the pointer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Painted {
     /// The pointer in window pixels.
     pub at: [f32; 2],
     pub zone: Zone,
-    /// None where a drag finds no lot beside a road.
-    pub lots: u32,
+    /// None where a drag finds none beside a road.
+    pub squares: u32,
 }
 
 /// The search for a place to found a town.

@@ -45,7 +45,7 @@ const SLOPING: u32 = 17;
 const SCREEN: u32 = 18;
 /// The head of a street lamp.
 const LANTERN: u32 = 19;
-/// The square of a lot, with a firm edge.
+/// The squares of a zone, each with a firm edge.
 const LOT: u32 = 20;
 /// The road lies this far above the ground.
 const ROAD_TOP: f32 = 0.06;

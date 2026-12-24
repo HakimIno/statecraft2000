@@ -1,6 +1,10 @@
 //! Roads, the lots beside them and zones: the only part of the map a command
 //! can change. Chunks are shared between snapshots and copied only when a
 //! command writes.
+//!
+//! Zones are painted on the ground, on tiles of four metres. Squares and lots
+//! beside the roads read theirs from there, so paint outlasts any change of the
+//! roads. See [ADR 0052](../../../docs/adr/0052-fine-zoning-squares.md).
 use crate::{
     Land, Nation, Simulation, Unlock, WorldMap, economy::AdministrationPayment, town::Town,
 };
@@ -8,12 +12,16 @@ use game_core::{
     NationId, Tick,
     commands::{Fact, Rejection, RequestId, Zone},
     curve::Point,
-    grid::{CELLS_PER_CHUNK, CELLS_PER_SIDE, Cell, CellUse, Density},
+    grid::{
+        CELLS_PER_CHUNK, CELLS_PER_SIDE, CHUNK_TILES, CHUNKS_PER_SIDE, Cell, CellUse, Density,
+        TILES_PER_CHUNK, Tile,
+    },
     lots::Lots,
     net::{self, RoadNet},
-    plot::{self, Changes, Plots},
+    plot::{self, Changes, Plot, Plots, USUAL},
     road::RoadKind,
-    view::{LandRow, LandRun, LotView, RoadView, View},
+    squares::{self, DEEP, OUT, Squares},
+    view::{LandRow, LandRun, LotView, RoadView, View, ZoneRow},
 };
 use serde::Deserialize;
 use std::{
@@ -31,19 +39,41 @@ impl LandChunk {
     }
 }
 
+/// The zones of a chunk's tiles, by rows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PaintChunk([Zone; TILES_PER_CHUNK]);
+
+impl PaintChunk {
+    pub fn at(&self, offset: usize) -> Zone {
+        self.0[offset]
+    }
+
+    /// Whether any of it has this zone.
+    pub fn has(&self, zone: Zone) -> bool {
+        self.0.contains(&zone)
+    }
+}
+
 /// The roads, and what the land beside them is for. Unzoned unless a chunk
 /// records otherwise.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct LandUse {
+    /// Roads and town squares. Zones are painted.
     chunks: Arc<Chunks>,
+    paint: Arc<Paint>,
     net: RoadNet,
+    squares: Squares,
     plots: Plots,
     /// Roads that do not lead to the oldest road of their nation. They have no
     /// lots yet.
     cut_off: Arc<BTreeSet<u32>>,
+    sizes: Arc<LotSizes>,
+    /// How many tiles of each cell are kept green, as `(z, x)`.
+    parks: Arc<BTreeMap<(u32, u32), u32>>,
 }
 
 type Chunks = BTreeMap<usize, Arc<LandChunk>>;
+type Paint = BTreeMap<usize, Arc<PaintChunk>>;
 
 fn use_of(chunks: &Chunks, cell: Cell) -> CellUse {
     let (chunk, offset) = cell.chunk_address();
@@ -51,25 +81,88 @@ fn use_of(chunks: &Chunks, cell: Cell) -> CellUse {
     own.map_or(CellUse::Unzoned, |c| c.0[offset])
 }
 
+fn zone_of(paint: &Paint, tile: Tile) -> Zone {
+    let (chunk, offset) = tile.chunk_address();
+    paint.get(&chunk).map_or(Zone::Unzoned, |c| c.0[offset])
+}
+
+type Sizes = Vec<[u8; 2]>;
+
+/// How many squares the buildings of each zone take, along the road and away
+/// from it. Each building takes one of these, as the place has it. Where a zone
+/// is not listed they take two by two.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LotSizes {
+    low: Sizes,
+    medium: Sizes,
+    high: Sizes,
+    commercial: Sizes,
+    offices: Sizes,
+    industrial: Sizes,
+    mixed: Sizes,
+}
+
+impl LotSizes {
+    fn of(&self, zone: Zone) -> &[[u8; 2]] {
+        let own = match zone {
+            Zone::Park => return &[],
+            Zone::Unzoned => return &[USUAL],
+            Zone::Residential(Density::Low) => &self.low,
+            Zone::Residential(Density::Medium) => &self.medium,
+            Zone::Residential(Density::High) => &self.high,
+            Zone::Commercial => &self.commercial,
+            Zone::Offices => &self.offices,
+            Zone::Industrial => &self.industrial,
+            Zone::Mixed => &self.mixed,
+        };
+        if own.is_empty() { &[USUAL] } else { own }
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let fits = |&[wide, deep]: &[u8; 2]| (2..=8).contains(&wide) && (2..=DEEP).contains(&deep);
+        if Zone::ALL.iter().any(|&z| !self.of(z).iter().all(fits)) {
+            return Err(format!(
+                "zoning.lots: a lot is 2 to 8 squares wide and 2 to {DEEP} deep"
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Lots go to land that its own nation can build on.
 struct LotRules<'a, F> {
     map: &'a WorldMap,
     chunks: &'a Chunks,
+    paint: &'a Paint,
     cut_off: &'a BTreeSet<u32>,
+    sizes: &'a LotSizes,
     built: F,
 }
 
-impl<F: Fn(Cell) -> bool> plot::Rules for LotRules<'_, F> {
+impl<F> squares::Ground for LotRules<'_, F> {
     fn owner(&self, cell: Cell) -> Option<NationId> {
         let land = self.map.land(cell);
         let lot = land.buildable && use_of(self.chunks, cell) != CellUse::Square;
         lot.then_some(land.owner)
     }
+    fn serves(&self, road: u32) -> bool {
+        !self.cut_off.contains(&road)
+    }
+}
+
+impl<F: Fn(Cell) -> bool> plot::Rules for LotRules<'_, F> {
     fn keeps(&self, cell: Cell) -> bool {
         (self.built)(cell)
     }
-    fn serves(&self, road: u32) -> bool {
-        !self.cut_off.contains(&road)
+    fn is_open(&self, cell: Cell) -> bool {
+        !use_of(self.chunks, cell).is_public()
+    }
+    fn zone(&self, at: Point) -> Zone {
+        Tile::of(at).map_or(Zone::Unzoned, |tile| zone_of(self.paint, tile))
+    }
+    fn sizes(&self, zone: Zone) -> &[[u8; 2]] {
+        self.sizes.of(zone)
     }
 }
 
@@ -89,8 +182,37 @@ pub(crate) fn boxes_along(net: &RoadNet, roads: impl IntoIterator<Item = u32>) -
 }
 
 impl LandUse {
+    /// What a lot is for, by its address, or else the ground of a cell.
     pub fn at(&self, cell: Cell) -> CellUse {
-        use_of(&self.chunks, cell)
+        let own = use_of(&self.chunks, cell);
+        if own.is_public() {
+            return own;
+        }
+        let door = self.plots.at(cell).map(Plot::door);
+        self.zone_at(door.unwrap_or_else(|| net::middle(cell)))
+            .into()
+    }
+
+    /// The zone that is painted on a point.
+    pub fn zone_at(&self, p: Point) -> Zone {
+        Tile::of(p).map_or(Zone::Unzoned, |tile| zone_of(&self.paint, tile))
+    }
+
+    /// Squares of green within some cells of a cell.
+    pub(crate) fn green_near(&self, cell: Cell, radius: u32) -> u32 {
+        let (x, z) = cell.coordinates();
+        let (x0, x1) = (x.saturating_sub(radius), x + radius);
+        let rows = z.saturating_sub(radius)..=z + radius;
+        let own = rows.flat_map(|z| self.parks.range((z, x0)..=(z, x1)));
+        let near = own.filter(|&(&(z, x), _)| {
+            Cell::new(x, z).is_some_and(|c| crate::land_value::within(c, cell, radius))
+        });
+        near.map(|(_, tiles)| tiles).sum::<u32>() / 4
+    }
+
+    /// The squares beside the roads.
+    pub fn squares(&self) -> &Squares {
+        &self.squares
     }
 
     pub fn net(&self) -> &RoadNet {
@@ -115,14 +237,118 @@ impl LandUse {
         })
     }
 
-    /// The shared chunk, if any cell in it was ever planned. Its identity
-    /// changes whenever a cell in it changes, so callers may cache by it.
+    /// The shared chunk, if a road or a square ever took a cell of it. Its
+    /// identity changes whenever a cell in it changes, so callers may cache by
+    /// it.
     pub fn chunk(&self, chunk: usize) -> Option<&Arc<LandChunk>> {
         self.chunks.get(&chunk)
     }
 
+    /// The shared zones of a chunk, like [`Self::chunk`].
+    pub fn painted(&self, chunk: usize) -> Option<&Arc<PaintChunk>> {
+        self.paint.get(&chunk)
+    }
+
+    /// Paint a tile. Tells whether it had another zone.
+    fn dab(&mut self, tile: Tile, zone: Zone) -> bool {
+        let was = zone_of(&self.paint, tile);
+        if was == zone {
+            return false;
+        }
+        if [was, zone].contains(&Zone::Park) {
+            let (x, z) = tile.cell().coordinates();
+            let parks = Arc::make_mut(&mut self.parks);
+            let green = parks.entry((z, x)).or_default();
+            if zone == Zone::Park {
+                *green += 1;
+            } else if *green > 1 {
+                *green -= 1;
+            } else {
+                parks.remove(&(z, x));
+            }
+        }
+        let (chunk, offset) = tile.chunk_address();
+        let entry = Arc::make_mut(&mut self.paint)
+            .entry(chunk)
+            .or_insert_with(|| Arc::new(PaintChunk([Zone::Unzoned; TILES_PER_CHUNK])));
+        Arc::make_mut(entry).0[offset] = zone;
+        true
+    }
+
+    /// Paint some ground and cut the lots there again. `built` tells where
+    /// something stands: what does keeps its lot.
+    pub fn paint(
+        &mut self,
+        map: &WorldMap,
+        tiles: impl IntoIterator<Item = Tile>,
+        zone: Zone,
+        built: impl Fn(Cell) -> bool,
+    ) -> Painted {
+        let mut own = tiles.into_iter().collect::<Vec<_>>();
+        own.retain(|&tile| self.dab(tile, zone));
+        let own: BTreeSet<Tile> = own.into_iter().collect();
+        let Some(bounds) = plot::around(own.iter().map(|t| t.middle())) else {
+            return Painted::default();
+        };
+        let is_new = |p: Point| Tile::of(p).is_some_and(|tile| own.contains(&tile));
+        let mut roads = BTreeSet::new();
+        let mut count = 0;
+        for id in self.net.near(bounds, OUT) {
+            let blocks = self.squares.of(id).iter();
+            let new = blocks.flat_map(|b| b.squares().map(|(column, row)| b.middle(column, row)));
+            let new = new.filter(|&p| is_new(p)).count() as u32;
+            if new > 0 {
+                count += new;
+                roads.insert(id);
+            }
+        }
+        let mut cells = self.recut(map, &roads, built);
+        let lots = self.plots.near(bounds, OUT);
+        cells.extend(lots.filter(|(_, plot)| is_new(plot.door())).map(|l| l.0));
+        cells.extend(own.iter().map(|tile| tile.cell()));
+        by_rows(&mut cells);
+        Painted {
+            tiles: own.len() as u32,
+            squares: count,
+            cells,
+        }
+    }
+
+    /// Cut the free ground beside some roads into lots again.
+    fn recut(
+        &mut self,
+        map: &WorldMap,
+        roads: &BTreeSet<u32>,
+        built: impl Fn(Cell) -> bool,
+    ) -> Vec<Cell> {
+        let rules = LotRules {
+            map,
+            chunks: &self.chunks,
+            paint: &self.paint,
+            cut_off: &self.cut_off,
+            sizes: &self.sizes,
+            built,
+        };
+        self.plots.recut(&self.net, &self.squares, roads, &rules)
+    }
+
+    /// Cut the ground of a lot again that nothing stands on any more. Returns
+    /// the cells whose lots changed.
+    pub(crate) fn free(
+        &mut self,
+        map: &WorldMap,
+        cell: Cell,
+        built: impl Fn(Cell) -> bool,
+    ) -> Vec<Cell> {
+        let front = self.plots.at(cell).map(|plot| plot.front);
+        let roads = front
+            .map(|p| self.net.near([p, p], 200))
+            .unwrap_or_default();
+        self.recut(map, &roads.into_iter().collect(), built)
+    }
+
     pub(crate) fn set(&mut self, cell: Cell, kind: CellUse) {
-        if self.at(cell) == kind {
+        if use_of(&self.chunks, cell) == kind {
             return;
         }
         let (chunk, offset) = cell.chunk_address();
@@ -135,6 +361,15 @@ impl LandUse {
     /// A road of its nation passes it, with room for a lot between.
     pub fn reachable(&self, cell: Cell) -> bool {
         self.plots.at(cell).is_some()
+    }
+
+    /// Cut every lot again that nothing stands on, in sizes of a scenario.
+    fn resize(&mut self, map: &WorldMap, sizes: &LotSizes, built: impl Fn(Cell) -> bool) {
+        if *self.sizes != *sizes {
+            self.sizes = Arc::new(sizes.clone());
+            let roads = self.net.iter().map(|(id, _)| id).collect();
+            self.recut(map, &roads, built);
+        }
     }
 
     /// The first roads of a map that has none.
@@ -173,21 +408,61 @@ impl LandUse {
                 // A harbour keeps its ground, also where the road comes in.
                 _ if self.at(cell) == CellUse::Square => {}
                 Some(kind) => self.set(cell, CellUse::Road(kind)),
-                None if self.at(cell).is_paved() => self.set(cell, CellUse::Unzoned),
+                None if use_of(&self.chunks, cell).is_paved() => self.set(cell, CellUse::Unzoned),
                 None => {}
             }
         }
         let rules = LotRules {
             map,
             chunks: &self.chunks,
+            paint: &self.paint,
             cut_off: &self.cut_off,
+            sizes: &self.sizes,
             built,
         };
-        self.plots.update(&self.net, &boxes, &rules)
+        let squares = &mut self.squares;
+        self.plots.update(&self.net, squares, &boxes, &rules)
+    }
+
+    /// Lay the squares around a box that are missing, for a copy that came
+    /// [without them](Self::from_view).
+    pub fn lay_squares(&mut self, map: &WorldMap, around: [Point; 2]) {
+        let rules = LotRules {
+            map,
+            chunks: &self.chunks,
+            paint: &self.paint,
+            cut_off: &self.cut_off,
+            sizes: &self.sizes,
+            built: |_: Cell| false,
+        };
+        self.squares.fill(&self.net, around, &rules);
+    }
+
+    /// The ground to paint for some lots: the columns of squares that they stand
+    /// on, as deep as they go. A bigger building may come of it.
+    pub fn columns(&self, lots: &[Cell]) -> Vec<Tile> {
+        let own: Vec<&Plot> = lots.iter().filter_map(|&c| self.plots.at(c)).collect();
+        let Some(bounds) = plot::around(own.iter().map(|plot| plot.at)) else {
+            return Vec::new();
+        };
+        let mut out = BTreeSet::new();
+        for id in self.net.near(bounds, OUT) {
+            for block in self.squares.of(id) {
+                for column in 0..block.columns() {
+                    let front = block.middle(column, 0);
+                    if own.iter().any(|plot| plot.covers(front)) {
+                        let rows = 0..block.deep(column);
+                        out.extend(rows.flat_map(|row| block.square(column, row).tiles()));
+                    }
+                }
+            }
+        }
+        out.into_iter().collect()
     }
 
     /// What a client knows of the land: the opening plan with the changes that
-    /// its view lists.
+    /// its view lists. It has no squares until [`Self::lay_squares`] or a change
+    /// of the roads lays those nearby.
     pub fn from_view(opening: &LandUse, view: &View) -> Self {
         let mut own = opening.clone();
         for row in &view.land {
@@ -196,6 +471,14 @@ impl LandUse {
                 cells.for_each(|c| own.set(c, run.kind));
             }
         }
+        for row in &view.zones {
+            for &(x, len, zone) in &row.runs {
+                let first = row.chunk * CHUNK_TILES + x;
+                let tiles = (first..first + len).filter_map(|x| Tile::new(x, row.z));
+                tiles.for_each(|tile| _ = own.dab(tile, zone));
+            }
+        }
+        own.squares = Squares::default();
         for &id in &view.roads_gone {
             own.net.remove(id);
         }
@@ -207,6 +490,14 @@ impl LandUse {
         }
         own.cut_off = Arc::new(cut_off(&own.net));
         own
+    }
+
+    /// Take the squares of another copy that has the same roads. They follow
+    /// from those, so this only saves the work of laying them again.
+    pub fn share_squares(&mut self, other: &Self) {
+        if self.net.iter().eq(other.net.iter()) && self.cut_off == other.cut_off {
+            self.squares = other.squares.clone();
+        }
     }
 
     /// Roads that `opening` does not have or has otherwise, and those of it
@@ -232,7 +523,7 @@ impl LandUse {
         out
     }
 
-    /// Cells whose use differs from `old`.
+    /// Cells that a road or a square takes in only one of the two.
     fn other_uses(&self, old: &LandUse) -> Vec<Cell> {
         let keys = self.chunks.keys().chain(old.chunks.keys());
         let chunks: BTreeSet<usize> = keys.copied().collect();
@@ -248,7 +539,48 @@ impl LandUse {
             let other = (0..CELLS_PER_CHUNK).filter(|&k| at(now, k) != at(was, k));
             out.extend(other.map(|k| Cell::from_address(chunk, k)));
         }
-        out.sort_unstable_by_key(|c| (c.coordinates().1, c.coordinates().0));
+        by_rows(&mut out);
+        out
+    }
+
+    /// Rows of tiles whose zones differ from `opening`, by Z and then by chunk.
+    pub fn zone_rows(&self, opening: &LandUse) -> Vec<ZoneRow> {
+        let keys = self.paint.keys().chain(opening.paint.keys());
+        let chunks: BTreeSet<usize> = keys.copied().collect();
+        let mut out = Vec::new();
+        for chunk in chunks {
+            let [now, was] = [self, opening].map(|l| l.paint.get(&chunk));
+            if let (Some(a), Some(b)) = (now, was)
+                && Arc::ptr_eq(a, b)
+            {
+                continue;
+            }
+            let at = |c: Option<&Arc<PaintChunk>>, k| c.map_or(Zone::Unzoned, |c| c.at(k));
+            let (_, z0) = Tile::from_address(chunk, 0).coordinates();
+            for z in 0..CHUNK_TILES {
+                let mut runs: Vec<(u32, u32, Zone)> = Vec::new();
+                for x in 0..CHUNK_TILES {
+                    let k = (z * CHUNK_TILES + x) as usize;
+                    let zone = at(now, k);
+                    if zone == at(was, k) {
+                        continue;
+                    }
+                    match runs.last_mut() {
+                        Some((first, len, own)) if *own == zone && *first + *len == x => *len += 1,
+                        _ => runs.push((x, 1, zone)),
+                    }
+                }
+                if !runs.is_empty() {
+                    let chunk = chunk as u32 % CHUNKS_PER_SIDE;
+                    out.push(ZoneRow {
+                        z: z0 + z,
+                        chunk,
+                        runs,
+                    });
+                }
+            }
+        }
+        out.sort_unstable_by_key(|row| (row.z, row.chunk));
         out
     }
 
@@ -256,8 +588,7 @@ impl LandUse {
     pub(crate) fn changed_cells(&self, old: &LandUse) -> Vec<Cell> {
         let mut out = self.other_uses(old);
         out.extend(self.plots.changed_from(&old.plots).iter().map(|l| l.cell));
-        out.sort_unstable_by_key(|c| (c.coordinates().1, c.coordinates().0));
-        out.dedup();
+        by_rows(&mut out);
         out
     }
 
@@ -265,7 +596,7 @@ impl LandUse {
     pub fn rows(&self, opening: &LandUse) -> Vec<LandRow> {
         let mut rows: Vec<LandRow> = Vec::new();
         for cell in self.other_uses(opening) {
-            let ((x, z), kind) = (cell.coordinates(), self.at(cell));
+            let ((x, z), kind) = (cell.coordinates(), use_of(&self.chunks, cell));
             if rows.last().is_none_or(|r| r.z != z) {
                 let runs = Vec::new();
                 rows.push(LandRow { z, runs });
@@ -278,6 +609,22 @@ impl LandUse {
         }
         rows
     }
+}
+
+/// What painting changed.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Painted {
+    pub tiles: u32,
+    pub squares: u32,
+    /// The addresses of lots that came, went, moved or changed their zone, and
+    /// the cells below the paint, by rows.
+    pub cells: Vec<Cell>,
+}
+
+/// Each once.
+fn by_rows(cells: &mut Vec<Cell>) {
+    cells.sort_unstable_by_key(|c| (c.coordinates().1, c.coordinates().0));
+    cells.dedup();
 }
 
 /// Roads from which no way leads to the oldest road of their nation. A way for
@@ -317,6 +664,8 @@ pub(crate) struct ZoningRules {
     commercial: Vec<OpeningZone>,
     #[serde(default)]
     industrial: Vec<OpeningZone>,
+    #[serde(default)]
+    lots: LotSizes,
     #[serde(skip)]
     pub opening: LandUse,
     /// The centre of each opening town, for ranking parcels.
@@ -336,21 +685,31 @@ struct OpeningZone {
 /// centre, then row-major. The first field is zero for other zones.
 pub(crate) type Candidate = (u64, u64, u32, u32);
 
-/// How many sets of lots there are, homes of every density first.
-const ZONES: usize = HOMES + 3;
-const HOMES: usize = Density::ALL.len();
+/// Zones that developers of homes build in, and those that firms do. Each has
+/// its own set of lots. A lot where both may build is in two of them.
+pub(crate) const HOMES: [CellUse; 4] = [
+    CellUse::Residential(Density::Low),
+    CellUse::Residential(Density::Medium),
+    CellUse::Residential(Density::High),
+    CellUse::Mixed,
+];
+const WORK: [CellUse; 4] = [
+    CellUse::Commercial,
+    CellUse::Offices,
+    CellUse::Industrial,
+    CellUse::Mixed,
+];
+const ZONES: usize = HOMES.len() + WORK.len();
 
 /// Lots that developers may use, per nation and zone.
 pub(crate) type Candidates = [[BTreeSet<Candidate>; ZONES]; 4];
 
-/// The set that a zoned cell belongs to.
-fn zone_index(kind: CellUse) -> Option<usize> {
-    match kind {
-        CellUse::Residential(density) => Some(density as usize),
-        CellUse::Commercial => Some(HOMES),
-        CellUse::Offices => Some(HOMES + 1),
-        CellUse::Industrial => Some(HOMES + 2),
-        CellUse::Unzoned | CellUse::Square | CellUse::Road(_) => None,
+/// How closely homes stand in a zone, if they may.
+pub(crate) fn density_in(zone: CellUse) -> Option<Density> {
+    match zone {
+        CellUse::Residential(density) => Some(density),
+        CellUse::Mixed => Some(Density::Medium),
+        _ => None,
     }
 }
 
@@ -368,8 +727,7 @@ impl ZoningRules {
             })
     }
 
-    /// Listed rectangles take their zone except where a road of the opening
-    /// plan runs.
+    /// Listed rectangles take their zone, and empty lots their size.
     pub fn validate(
         &mut self,
         map: &WorldMap,
@@ -391,15 +749,18 @@ impl ZoningRules {
         for (i, town) in towns.iter().enumerate() {
             self.centres[i] = town.centre();
         }
+        self.lots.validate()?;
+        let built = |c: Cell| towns.iter().any(|t| t.at(c).is_some());
+        opening.resize(map, &self.lots, built);
         for (name, zones, kind) in [
             // Homes of any size, as the land calls for.
             (
                 "residential",
                 &self.residential,
-                CellUse::Residential(Density::High),
+                Zone::Residential(Density::High),
             ),
-            ("commercial", &self.commercial, CellUse::Commercial),
-            ("industrial", &self.industrial, CellUse::Industrial),
+            ("commercial", &self.commercial, Zone::Commercial),
+            ("industrial", &self.industrial, Zone::Industrial),
         ] {
             for (k, zone) in zones.iter().enumerate() {
                 let [x0, z0] = zone.min;
@@ -408,6 +769,7 @@ impl ZoningRules {
                     return Err(format!("zoning.{name}[{k}]: invalid min/end cell bounds"));
                 }
                 let owner = NationId::new(zone.nation_id);
+                let mut tiles = Vec::new();
                 for z in z0..z1 {
                     for x in x0..x1 {
                         let cell = Cell::new(x, z).expect("validated zone");
@@ -417,11 +779,10 @@ impl ZoningRules {
                                 zone.nation_id
                             ));
                         }
-                        if !opening.at(cell).is_paved() {
-                            opening.set(cell, kind);
-                        }
+                        tiles.extend(Tile::within(cell));
                     }
                 }
+                opening.paint(map, tiles, kind, built);
             }
         }
         self.opening = opening;
@@ -445,11 +806,9 @@ impl Simulation {
             return;
         };
         let opening = rules.opening.clone();
-        for (&chunk, data) in opening.chunks.iter() {
-            for (offset, &kind) in data.0.iter().enumerate() {
-                if zone_index(kind).is_some() {
-                    self.refresh_candidate(Cell::from_address(chunk, offset));
-                }
+        for (cell, _) in opening.plots.iter() {
+            if opening.at(cell) != CellUse::Unzoned {
+                self.refresh_candidate(cell);
             }
         }
     }
@@ -463,44 +822,52 @@ impl Simulation {
         let land = map.land(cell);
         let i = map.slot(land.owner);
         let n = &self.nations[i];
-        let zone = zone_index(self.land_use.at(cell));
-        let eligible = land.buildable
-            && zone.is_some()
-            && !self.scenario.stands(i, n, cell)
-            && self.land_use.reachable(cell);
+        let zone = self.land_use.at(cell);
+        let eligible =
+            land.buildable && !self.scenario.stands(i, n, cell) && self.land_use.reachable(cell);
         let (d, z, x) = rules.key(i, n, cell);
+        let (homes, work) = self.candidates[i].split_at_mut(HOMES.len());
         // A home lot's rank moves with its value, so drop the rank it held.
         if let Some(old) = self.home_ranks[i].remove(&(x, z)) {
-            for homes in &mut self.candidates[i][..HOMES] {
-                homes.remove(&(old, d, z, x));
+            for set in &mut *homes {
+                set.remove(&(old, d, z, x));
             }
         }
-        let rank = if eligible && zone < Some(HOMES) {
-            let rank = u64::MAX - self.scenario.land_value(i, n, cell).value_ppm;
+        if let Some(k) = HOMES.iter().position(|&own| eligible && own == zone) {
+            let value = self.scenario.land_value(i, n, &self.land_use, cell);
+            let rank = u64::MAX - value.value_ppm;
             self.home_ranks[i].insert((x, z), rank);
-            rank
-        } else {
-            0
-        };
-        for (k, set) in self.candidates[i].iter_mut().enumerate() {
-            let key = (rank, d, z, x);
-            if eligible && zone == Some(k) {
-                set.insert(key);
-            } else if k >= HOMES {
+            homes[k].insert((rank, d, z, x));
+        }
+        for (own, set) in WORK.iter().zip(work) {
+            if eligible && *own == zone {
+                set.insert((0, d, z, x));
+            } else {
                 set.remove(&(0, d, z, x));
             }
         }
     }
 
-    /// The developer's best lot in a zone.
-    pub(super) fn first_candidate(&self, i: usize, kind: CellUse) -> Option<Cell> {
-        let k = zone_index(kind)?;
-        self.candidates[i][k]
+    /// The housing developer's best lot in a zone.
+    pub(super) fn first_home(&self, i: usize, zone: CellUse) -> Option<Cell> {
+        let k = HOMES.iter().position(|&own| own == zone)?;
+        self.first(i, k)
+    }
+
+    /// The firms' best lot in a zone.
+    pub(super) fn first_work(&self, i: usize, zone: CellUse) -> Option<Cell> {
+        let k = WORK.iter().position(|&own| own == zone)?;
+        self.first(i, HOMES.len() + k)
+    }
+
+    fn first(&self, i: usize, set: usize) -> Option<Cell> {
+        self.candidates[i][set]
             .first()
             .map(|&(_, _, z, x)| Cell::new(x, z).expect("indexed cell"))
     }
 
-    /// All lots or none. Roads and the town square among them stay as they are.
+    /// Paint what can be built on. What stands there stays, and empty ground is
+    /// cut into lots of the size that the zone asks for.
     pub(super) fn set_zone(
         &mut self,
         tick: Tick,
@@ -519,33 +886,39 @@ impl Simulation {
         if Unlock::of(zone).is_some_and(locked) {
             return Err(Rejection::Locked);
         }
-        let target = CellUse::from(zone);
+        let map = &self.scenario.map;
         let own = Land {
             owner: nation,
             buildable: true,
         };
-        if lots.cells().any(|c| self.scenario.map.land(c) != own) {
+        let mut tiles = lots.tiles();
+        tiles.retain(|t| map.land(t.cell()) == own);
+        if tiles.is_empty() {
             return Err(Rejection::NoEligibleSite);
         }
-        let now = |cell| self.land_use.at(cell);
-        let differs = |&c: &Cell| !now(c).is_public() && now(c) != target;
-        let changed: Vec<Cell> = lots.cells().filter(differs).collect();
-        if changed.is_empty() {
+        let is_square = |t: &Tile| use_of(&self.land_use.chunks, t.cell()) == CellUse::Square;
+        tiles.retain(|t| !is_square(t) && zone_of(&self.land_use.paint, *t) != zone);
+        if tiles.is_empty() {
             return Err(Rejection::Unchanged);
         }
         let amount_minor = rules.zone_minor;
         let payment = AdministrationPayment::plan(&self.nations[i], amount_minor)?;
 
         payment.commit(&mut Arc::make_mut(&mut self.nations)[i]);
-        for &cell in &changed {
-            self.land_use.set(cell, target);
+        let green = zone == Zone::Park
+            || (tiles.iter()).any(|&t| zone_of(&self.land_use.paint, t) == Zone::Park);
+        let (scenario, n) = (&self.scenario, &self.nations[i]);
+        let painted = (self.land_use).paint(map, tiles, zone, |c| scenario.stands(i, n, c));
+        for &cell in &painted.cells {
             self.refresh_candidate(cell);
+        }
+        if green {
+            self.revalue_by_parks(i, lots.bounds());
         }
         if amount_minor > 0 {
             self.emit(tick, id, nation, Fact::AdministrationPaid { amount_minor });
         }
         let [min, max] = lots.bounds();
-        let cells = changed.len() as u32;
         self.emit(
             tick,
             id,
@@ -554,7 +927,7 @@ impl Simulation {
                 min,
                 max,
                 zone,
-                cells,
+                squares: painted.squares,
             },
         );
         Ok(())

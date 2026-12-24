@@ -128,7 +128,7 @@ The optional `[founding]` table needs `[zoning]` and no `[town]`: each governor
 The optional `[land_value]` table needs `[zoning]` and `[housing]`. It gives
 `base_ppm`, `jobs_ppm`, `clinic_ppm` and `industry_ppm`; `jobs_radius_cells`,
 `clinic_radius_cells` and `industry_radius_cells` from 1 to 120; and a
-positive `jobs_for_full`. `water_ppm` and `water_radius_cells`, from 1 to 80, are optional and come together. `jobs_full_ppm`, zero by default, is at most
+positive `jobs_for_full`. `water_ppm` and `water_radius_cells`, from 1 to 80, are optional and come together. So are `park_ppm`, `park_radius_cells`, from 1 to 40, and `park_squares`. `jobs_full_ppm`, zero by default, is at most
 1,000,000. Base plus all bonuses is at most 4,000,000, and the
 industry penalty at most the base. See [land value](../systems/land-value.md).
 
@@ -139,6 +139,9 @@ It needs a `[town]` with streets for every nation and forbids developer
 entry gives a `nation_id` and an end-exclusive `min`/`end` rectangle wholly
 on that nation's land. Drawn streets or town gaps become road; the rectangles become
 residential except where road runs.
+`[zoning.lots]` is optional. For `low`, `medium`, `high`, `mixed`, `commercial`, `offices` and `industrial` it lists
+the sizes of lots as `[wide, deep]` in squares of 8 m, `wide` along the road. A size listed twice comes twice as often.
+A zone without a list has lots of `[2, 2]`.
 
 - Supply four unique positive 32-bit nation IDs. Input order is immaterial.
   Residents, households, eligible workers, jobs, housing slots and stock units

@@ -2,7 +2,7 @@
 //! Visual keys and dimensions are presentation choices. They never feed back
 //! into a footprint, tick or save.
 use crate::{
-    buildings,
+    buildings::{self, site::Ground},
     camera::{Camera, Ray, Vec3},
     companies::{self, Look, Paint},
     drafting::Marks,
@@ -15,12 +15,12 @@ use crate::{
     terrain,
     traffic::{Driven, Slot},
     woods::Lot,
+    yard::Yard,
 };
 use game_core::{
     Tick,
     commands::Zone,
-    grid::{Area, CELL_METRES, CELLS_PER_CHUNK, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, WorldPosition},
-    lots::Lots,
+    grid::{CELL_METRES, CELLS_PER_CHUNK, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, WorldPosition},
     net::Piece as Stretch,
     road::{Course, RoadKind},
 };
@@ -505,8 +505,12 @@ pub fn floors_built(tick: Tick, started_at: Tick, finish_at: Tick, floors: u64) 
 
 /// Exposed floor slabs, columns and a stair core, with scaffold on the south
 /// and east faces. Returns the top height.
-pub(crate) fn construction(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u64) -> f32 {
-    let f = FOOTPRINT_HALF;
+pub(crate) fn construction(
+    out: &mut Vec<Instance>,
+    [cx, cz]: [f32; 2],
+    [w, d]: [f32; 2],
+    floors: u64,
+) -> f32 {
     let frame = |out: &mut Vec<Instance>, min: Vec3, max: Vec3, key| {
         out.push(boxed(
             [cx + min[0], min[1], cz + min[2]],
@@ -515,17 +519,23 @@ pub(crate) fn construction(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u6
             Layer::Opaque,
         ));
     };
-    frame(out, [-f, 0.0, -f], [f, SLAB, f], VisualKey::Foundation);
-    let i = f - 1.0;
+    frame(out, [-w, 0.0, -d], [w, SLAB, d], VisualKey::Foundation);
+    let (i, j) = (w - 1.0, d - 1.0);
     let h = floors as f32 * FLOOR_HEIGHT;
     for k in 1..=floors {
         let y = k as f32 * FLOOR_HEIGHT;
-        frame(out, [-i, y - 0.35, -i], [i, y, i], VisualKey::Frame);
+        frame(out, [-i, y - 0.35, -j], [i, y, j], VisualKey::Frame);
     }
+    // Points from one end to the other, no farther apart than some metres.
+    let along = |half: f32, gap: f32| {
+        let parts = (2.0 * half / gap - 0.01).ceil().max(2.0) as u32;
+        (0..=parts).map(move |k| (2.0 * k as f32 / parts as f32 - 1.0) * half)
+    };
     let c = 0.3;
-    for x in [-i + c, 0.0, i - c] {
-        for z in [-i + c, 0.0, i - c] {
-            if x != 0.0 || z != 0.0 {
+    for x in along(i - c, 6.0) {
+        for z in along(j - c, 6.0) {
+            // The core stands in the middle.
+            if x.abs() > 1.0 || z.abs() > 1.0 {
                 frame(
                     out,
                     [x - c, SLAB, z - c],
@@ -542,51 +552,44 @@ pub(crate) fn construction(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u6
         VisualKey::Frame,
     );
 
-    let s = i + SCAFFOLD_DEPTH + 0.3;
+    let (s, r) = (i + SCAFFOLD_DEPTH + 0.3, j + SCAFFOLD_DEPTH + 0.3);
     let top = h + 1.2;
     let (post, rail) = (0.08, 0.05);
-    for t in [-i, -i / 2.0, 0.0, i / 2.0, i, s] {
+    let south = along(i, 3.0).chain([s]).map(|x| [x, r]);
+    let east = along(j, 3.0).map(|z| [s, z]);
+    for [x, z] in south.chain(east) {
         frame(
             out,
-            [t - post, SLAB, s - post],
-            [t + post, top, s + post],
+            [x - post, SLAB, z - post],
+            [x + post, top, z + post],
             VisualKey::Scaffold,
         );
-        if t != s {
-            frame(
-                out,
-                [s - post, SLAB, t - post],
-                [s + post, top, t + post],
-                VisualKey::Scaffold,
-            );
-        }
     }
-    let inner = i + 0.3;
     for k in 1..=floors {
         let y = k as f32 * FLOOR_HEIGHT;
         frame(
             out,
-            [-i, y - 0.15, inner],
-            [s, y + 0.43, s],
+            [-i, y - 0.15, j + 0.3],
+            [s, y + 0.43, r],
             VisualKey::Scaffold,
         );
         frame(
             out,
-            [inner, y - 0.15, -i],
-            [s, y + 0.43, s],
+            [i + 0.3, y - 0.15, -j],
+            [s, y + 0.43, r],
             VisualKey::Scaffold,
         );
-        let r = y + 1.0;
+        let y = y + 1.0;
         frame(
             out,
-            [-i, r - rail, s - rail],
-            [s, r + rail, s + rail],
+            [-i, y - rail, r - rail],
+            [s, y + rail, r + rail],
             VisualKey::Scaffold,
         );
         frame(
             out,
-            [s - rail, r - rail, -i],
-            [s + rail, r + rail, s],
+            [s - rail, y - rail, -j],
+            [s + rail, y + rail, r],
             VisualKey::Scaffold,
         );
     }
@@ -594,22 +597,34 @@ pub(crate) fn construction(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u6
 }
 
 /// Simplified block for distant views: built height plus a scaffold band.
-fn construction_far(out: &mut Vec<Instance>, cx: f32, cz: f32, floors: u64) -> f32 {
-    let f = FOOTPRINT_HALF;
+fn construction_far(
+    out: &mut Vec<Instance>,
+    [cx, cz]: [f32; 2],
+    [w, d]: [f32; 2],
+    floors: u64,
+) -> f32 {
     let h = floors as f32 * FLOOR_HEIGHT;
     out.push(boxed(
-        [cx - f, 0.0, cz - f],
-        [cx + f, h, cz + f],
+        [cx - w, 0.0, cz - d],
+        [cx + w, h, cz + d],
         VisualKey::Frame,
         Layer::Opaque,
     ));
     out.push(boxed(
-        [cx - f, h, cz - f],
-        [cx + f, h + 1.2, cz + f],
+        [cx - w, h, cz - d],
+        [cx + w, h + 1.2, cz + d],
         VisualKey::Scaffold,
         Layer::Opaque,
     ));
-    h + 1.2
+    // Seen from above the scaffold is a rim around the top floor.
+    let [w, d] = [w - 1.4, d - 1.4];
+    out.push(boxed(
+        [cx - w, h, cz - d],
+        [cx + w, h + 1.3, cz + d],
+        VisualKey::Frame,
+        Layer::Opaque,
+    ));
+    h + 1.3
 }
 
 /// Floors of a plain block of offices, without a model. They vary by cell.
@@ -627,10 +642,8 @@ pub fn plot(roads: &crate::roads::Roads, cell: Cell) -> Plot {
         let (x, z) = cell.coordinates();
         let east = (x.wrapping_mul(31) ^ z.wrapping_mul(17)) >> 2 & 1;
         let (left, top) = cell_origin(cell);
-        Plot {
-            at: [left + LOT / 2.0, top + LOT / 2.0],
-            turn: east as f32 * std::f32::consts::FRAC_PI_2,
-        }
+        let at = [left + LOT / 2.0, top + LOT / 2.0];
+        Plot::pad(at, east as f32 * std::f32::consts::FRAC_PI_2)
     })
 }
 
@@ -728,13 +741,14 @@ pub fn building(
 
 /// The lowest and highest ground under a lot.
 pub fn relief(plot: Plot) -> (f32, f32) {
-    relief_within(plot, 0.48 * LOT)
+    relief_within(plot, plot.size.map(|s| 0.48 * s))
 }
 
-/// The lowest and highest ground up to `half` metres from the middle.
-pub fn relief_within(plot: Plot, half: f32) -> (f32, f32) {
-    let step = |i: usize| (i as f32 / 2.0 - 1.0) * half;
-    let points = (0..25).map(|i| plot.place([step(i % 5), step(i / 5)]));
+/// The lowest and highest ground up to `half` metres from the middle, along the
+/// road and away from it.
+pub fn relief_within(plot: Plot, half: [f32; 2]) -> (f32, f32) {
+    let step = |i: usize, a: usize| (i as f32 / 2.0 - 1.0) * half[a];
+    let points = (0..25).map(|i| plot.place([step(i % 5, 0), step(i / 5, 1)]));
     points
         .map(|[x, z]| terrain::height(x, z))
         .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), h| {
@@ -776,7 +790,9 @@ pub fn large(
     let plot = site.ground.plot();
     let [x, z] = plot.at;
     let [w, d] = site.ground.size.map(|s| s * 0.5);
-    if trees != Trees::None {
+    if let (Some(lot), true) = (site.lot, trees != Trees::None) {
+        crate::city::lot(instances, lot, site.blueprint.form.homes());
+    } else if trees != Trees::None {
         let start = instances.len();
         instances.push(boxed(
             [x - w - site.plaza, 0.0, z - d - site.plaza],
@@ -886,13 +902,30 @@ fn structures(
         large(site, view, instances, pickables);
     }
     let held = |cell| sites.iter().any(|s| s.lots.iter().any(|l| l.0 == cell));
+    let mut yards: Vec<Yard> = sites.iter().filter_map(Yard::behind).collect();
     for &s in made_from.standing().filter(|s| !held(s.cell)) {
-        let plot = plot(roads, s.cell);
+        let lot = plot(roads, s.cell);
+        // Works and shops fill the width of their lot with halls side by side.
+        let halls = match s.state {
+            StructureState::Firm { .. } => (lot.size[0] / Plot::PAD).floor().max(1.0) as u32,
+            _ => 1,
+        };
+        let planned = match s.state {
+            StructureState::UnderConstruction { workers, .. } => floors_planned(workers),
+            _ => 0,
+        };
+        // A block of flats covers most of its lot, a house what is at the road.
+        let tall = (planned > 2).then(|| buildings::site::Ground::standing(lot));
+        let plot = tall.map_or(lot.front(halls), |g| g.plot());
+        let foot = tall.map_or([FOOTPRINT_HALF; 2], |g| g.size.map(|s| s / 2.0));
         let [cx, cz] = plot.at;
         // Too small to see from where the woods merge into the land.
         if trees != Trees::None {
             let lawn = companies::look(&s).is_some_and(|l| l.model.has_lawn());
-            crate::city::lot(instances, plot, lawn);
+            crate::city::lot(instances, lot, lawn);
+            if planned == 0 {
+                yards.push(Yard::of(&s, lot, plot.size[1], lawn));
+            }
         }
         let start = instances.len();
         let f = FOOTPRINT_HALF;
@@ -909,20 +942,22 @@ fn structures(
                 crate::city::building(instances, s.cell, shell, near);
                 return h;
             };
-            building(instances, catalog, look, [cx, cz], near);
+            for k in 0..halls {
+                let aside = (k as f32 - (halls - 1) as f32 / 2.0) * Plot::PAD;
+                building(instances, catalog, look, [cx + aside, cz], near);
+            }
             catalog.design(look.model).height(look.floors)
         };
         let top = match s.state {
             StructureState::UnderConstruction {
                 started_at,
                 finish_at,
-                workers,
+                ..
             } => {
-                let planned = floors_planned(workers);
                 let floors = floors_built(tick, started_at, finish_at, planned);
                 match detail {
-                    Detail::Near => construction(instances, cx, cz, floors),
-                    Detail::Far => construction_far(instances, cx, cz, floors),
+                    Detail::Near => construction(instances, [cx, cz], foot, floors),
+                    Detail::Far => construction_far(instances, [cx, cz], foot, floors),
                 }
             }
             StructureState::Firm {
@@ -964,11 +999,11 @@ fn structures(
         if detail == Detail::Near {
             let start = instances.len();
             // Only taller buildings need a tower crane.
-            if let StructureState::UnderConstruction { workers, .. } = s.state
-                && floors_planned(workers) > 2
-            {
-                let planned = floors_planned(workers) as f32 * FLOOR_HEIGHT + 1.2;
-                crate::city::crane(instances, [cx, high, cz], top, planned);
+            if planned > 2 {
+                let planned = planned as f32 * FLOOR_HEIGHT + 1.2;
+                // Its mast stands at the back corner.
+                let [w, d] = foot.map(|f| f - FOOTPRINT_HALF);
+                crate::city::crane(instances, [cx - w, high, cz - d], top, planned);
             }
             // The sun pass supplies the cast shadow. Only soften the joint
             // between the building footprint and the pavement here.
@@ -980,6 +1015,12 @@ fn structures(
             ));
             turn(&mut instances[start..], plot);
         }
+    }
+    let Some(catalog) = catalog.filter(|_| trees != Trees::None) else {
+        return;
+    };
+    for yard in yards {
+        yard.draw(catalog, view, roads, out);
     }
 }
 
@@ -1025,8 +1066,10 @@ pub struct Inputs {
     zones: bool,
     /// The land value tint, while it is shown.
     value: Option<Vec<Instance>>,
-    /// Which cells are road or zoned, here and around.
+    /// Which cells are road, here and around.
     plan: Neighbourhood,
+    /// The zones that are painted here and around.
+    painted: land::Around<simulation::PaintChunk>,
     /// The roads and the lots that face them, here and around.
     roads: [Option<Arc<Local>>; 9],
     selected: Option<Cell>,
@@ -1060,6 +1103,7 @@ impl Inputs {
             && self.models == other.models
             && (Arc::ptr_eq(&self.sites, &other.sites) || self.sites == other.sites)
             && land::same(&self.plan, &other.plan)
+            && land::same(&self.painted, &other.painted)
             && land::same(&self.roads, &other.roads)
     }
 
@@ -1145,6 +1189,7 @@ fn piece(
         let lots = if trees == Trees::None {
             [Lot::Open; CELLS_PER_CHUNK]
         } else {
+            crate::parks::draw(snapshot, catalog, made_from.view, &mut out);
             crate::grounds::fill(snapshot, catalog, roads, selected, &made_from, &mut out)
         };
         (out, lots)
@@ -1187,7 +1232,7 @@ fn ground(snapshot: &Snapshot, land: &mut LandCache, made_from: &Inputs) -> Draw
         ..Drawing::default()
     };
     if made_from.zones {
-        let squares = crate::zones::squares(snapshot, &land.roads, index);
+        let squares = crate::zones::squares(snapshot, index);
         out.instances.extend(squares);
     }
     out.instances.extend(made_from.value.iter().flatten());
@@ -1233,6 +1278,7 @@ pub fn gather(
                 .land_value
                 .then(|| land.value(snapshot, chunk).to_vec()),
             plan: land::neighbourhood(chunk, |i| snapshot.land_use().chunk(i).cloned()),
+            painted: land::neighbourhood(chunk, |i| snapshot.land_use().painted(i).cloned()),
             roads,
             selected: selected.filter(|c| c.chunk_address().0 == chunk),
             beside: {
@@ -1332,13 +1378,14 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         let plot = plot(&land.roads, cell);
         let [x, z] = plot.at;
         let (y0, y1, w) = (0.0, 0.08, params.outline);
-        let (near, far) = (LOT / 2.0, LOT / 2.0 + w);
+        let [a, b] = plot.size.map(|s| s / 2.0);
+        let (c, d) = (a + w, b + w);
         let start = scene.instances.len();
         for (min, max) in [
-            ([-far, -far], [far, -near]),
-            ([-far, near], [far, far]),
-            ([-far, -near], [-near, near]),
-            ([near, -near], [far, near]),
+            ([-c, -d], [c, -b]),
+            ([-c, b], [c, d]),
+            ([-c, -b], [-a, b]),
+            ([a, -b], [c, b]),
         ] {
             scene.instances.push(boxed(
                 [x + min[0], y0, z + min[1]],
@@ -1381,11 +1428,11 @@ pub fn build_with(
 /// What a map tool is about to change, as the map shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shown {
-    /// Lots that are painted, and the rectangle of the drag around them.
+    /// Squares that are painted, and the rectangle of the drag around them.
     Zone {
         zone: Zone,
-        lots: Option<Lots>,
-        frame: Option<Area>,
+        squares: Vec<Plot>,
+        frame: Option<Ground>,
     },
     /// One lot, as it lies beside its road.
     Site(Cell),
@@ -1423,17 +1470,20 @@ fn planned_roads(
 pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, params: &ViewParams, plan: &Shown) {
     let frame = match plan {
         Shown::Site(cell) => {
-            let square = crate::zones::square(roads, *cell, VisualKey::Preview);
-            scene.instances.push(square);
+            let lot = plot(roads, *cell);
+            cover(&mut scene.instances, lot, VisualKey::Preview);
             return;
         }
-        Shown::Zone { zone, lots, frame } => {
+        Shown::Zone {
+            zone,
+            squares,
+            frame,
+        } => {
             let key = VisualKey::Lot {
                 zone: *zone,
                 lit: true,
             };
-            let lots = lots.iter().flat_map(Lots::cells);
-            let squares = lots.map(|cell| crate::zones::square(roads, cell, key));
+            let squares = squares.iter().map(|&p| crate::zones::marked(p, key));
             scene.instances.extend(squares);
             let Some(frame) = frame else { return };
             *frame
@@ -1443,10 +1493,12 @@ pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, params: &ViewPara
                 zone: Zone::Unzoned,
                 lit: true,
             };
-            for (plots, key) in [(&marks.razed, VisualKey::Razed), (&marks.lots, open)] {
-                let own = plots.iter().map(|&p| crate::zones::marked(p, key));
-                scene.instances.extend(own);
+            for &lot in &marks.razed {
+                cover(&mut scene.instances, lot, VisualKey::Razed);
             }
+            let squares = marks.squares.iter();
+            let squares = squares.map(|&p| crate::zones::marked(p, open));
+            scene.instances.extend(squares);
             planned_roads(scene, roads, &marks.pieces);
             return;
         }
@@ -1487,24 +1539,48 @@ pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, params: &ViewPara
             return;
         }
     };
-    let (x0, z0) = cell_origin(frame.min());
-    let (x1, z1) = cell_origin(frame.max());
-    // Each draped rectangle fits the small corner of the shared grid.
-    let span = LOT * 3.0;
-    let mut z = z0;
-    while z <= z1 {
-        let mut x = x0;
-        while x <= x1 {
-            scene.instances.push(boxed(
-                [x, 0.07, z],
-                [(x + span).min(x1 + LOT), 0.09, (z + span).min(z1 + LOT)],
-                VisualKey::Marquee,
+    let half = frame.size.map(|s| s / 2.0);
+    let (low, high) = (half.map(|h| -h), half);
+    let at = (frame.plot(), [0.07, 0.09]);
+    drape(&mut scene.instances, at, low, high, VisualKey::Marquee);
+}
+
+/// Colour the ground of a whole lot.
+fn cover(out: &mut Vec<Instance>, lot: Plot, key: VisualKey) {
+    let (half, (bottom, top)) = (lot.size.map(|s| s / 2.0), crate::zones::LAYER);
+    drape(out, (lot, [bottom, top]), half.map(|h| -h), half, key);
+}
+
+/// Lay a rectangle of a lot on the ground, between two of its own points. Each
+/// part of it fits the small corner of the shared grid however it is turned.
+pub fn drape(
+    out: &mut Vec<Instance>,
+    (plot, [bottom, top]): (Plot, [f32; 2]),
+    low: [f32; 2],
+    high: [f32; 2],
+    key: VisualKey,
+) {
+    const PART: [f32; 2] = [20.0, 24.0];
+    let start = out.len();
+    let [x, z] = plot.at;
+    let size = [0, 1].map(|a| high[a] - low[a]);
+    let count = [0, 1].map(|a| (size[a] / PART[a] - 0.01).ceil().max(1.0));
+    let step = [0, 1].map(|a| size[a] / count[a]);
+    for k in 0..count[1] as u32 {
+        for i in 0..count[0] as u32 {
+            let from = [
+                x + low[0] + i as f32 * step[0],
+                z + low[1] + k as f32 * step[1],
+            ];
+            out.push(boxed(
+                [from[0], bottom, from[1]],
+                [from[0] + step[0], top, from[1] + step[1]],
+                key,
                 Layer::Overlay,
             ));
-            x += span;
         }
-        z += span;
     }
+    turn(&mut out[start..], plot);
 }
 
 /// Convert a ground point in metres to a cell. Off-map points are rejected.
@@ -1761,24 +1837,28 @@ mod tests {
     #[test]
     fn the_rectangle_of_a_drag_is_laid_out_in_parts_that_fit_the_mesh() {
         let mut scene = Scene::of(vec![], vec![]);
-        let area = Area::new(Cell::new(5, 30).unwrap(), Cell::new(205, 30).unwrap()).unwrap();
+        let frame = Ground {
+            at: [1_600.0, 480.0],
+            turn: 0.0,
+            size: [320.0, 16.0],
+        };
         let drag = Shown::Zone {
             zone: Zone::Commercial,
-            lots: None,
-            frame: Some(area),
+            squares: Vec::new(),
+            frame: Some(frame),
         };
         let camera = Camera::new(terrain::point(0.0, 0.0), 90.0, 1600, 900);
         let params = ViewParams::from_camera(&camera);
         preview(&mut scene, &Default::default(), &params, &drag);
-        let mut next = 5.0 * LOT;
+        let mut next = 1_440.0;
         for patch in scene.instances {
             let b = Aabb::of(&patch);
-            assert_eq!(b.min[0], next);
-            assert!(b.max[0] - b.min[0] <= CHUNK_SIDE as f32 * LOT);
-            assert_eq!(b.max[2] - b.min[2], LOT);
+            assert!((b.min[0] - next).abs() < 0.01);
+            // However it is turned, it fits three cells of the shared grid.
+            assert!((b.max[0] - b.min[0]).hypot(b.max[2] - b.min[2]) < 2.0 * LOT);
             next = b.max[0];
         }
-        assert_eq!(next, 206.0 * LOT);
+        assert!((next - 1_760.0).abs() < 0.01);
     }
 
     #[test]
@@ -1821,10 +1901,7 @@ mod tests {
             |i: &&Instance| matches!(i.key, VisualKey::Building { model, .. } if model.is_ground());
         let filled = original.instances.iter().filter(ground);
         let filled: Vec<Plot> = filled
-            .map(|i| Plot {
-                at: [i.center[0], i.center[2]],
-                turn: i.turn,
-            })
+            .map(|i| Plot::pad([i.center[0], i.center[2]], i.turn))
             .collect();
         let made: Vec<(buildings::site::Ground, Vec<Cell>)> = params
             .chunks
@@ -1855,7 +1932,7 @@ mod tests {
             let near = neighbours(cell, 2).filter(|&c| {
                 !made.iter().any(|m| m.1.contains(&c))
                     && snapshot.world_view().parcel(c).occupant.is_some()
-                    && plot(&cache.roads, c).covers([x, z], 6.5)
+                    && plot(&cache.roads, c).covers([x, z], -1.5)
             });
             assert_eq!(near.count(), 0, "in a building near {cell:?}");
             // Off the carriageway, though it may stand on the sidewalk.
@@ -1864,7 +1941,7 @@ mod tests {
                 assert!(y > terrain::height(x, z), "below a roof garden");
                 continue;
             }
-            if filled.iter().any(|p| p.covers([x, z], 8.0)) {
+            if filled.iter().any(|p| p.covers([x, z], 0.0)) {
                 // On level ground or in a raised bed.
                 assert!((-0.01..2.4).contains(&(y - terrain::height(x, z))));
                 trees[0] += 1;
@@ -2126,7 +2203,7 @@ mod tests {
                 1,
                 Command::SetZone {
                     nation,
-                    lots: Lots::between(cell(60, 110), cell(68, 113)).unwrap(),
+                    lots: game_core::lots::Lots::between(cell(60, 110), cell(68, 113)).unwrap(),
                     zone: Zone::Industrial,
                 },
             ),
@@ -2227,10 +2304,7 @@ mod tests {
         let half = extents([1.0, 2.0, 1.0], 0.5 * quarter);
         assert!(near(half, [2.0_f32.sqrt(), 2.0, 2.0_f32.sqrt()]));
         // A lot and what stands on it turn the same way.
-        let lot = Plot {
-            at: [10.0, 20.0],
-            turn: 0.7,
-        };
+        let lot = Plot::pad([10.0, 20.0], 0.7);
         let mut part = boxed(
             [12.0, 0.0, 23.0],
             [14.0, 1.0, 25.0],

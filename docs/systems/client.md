@@ -124,7 +124,7 @@ right. What stays on screen lies along the edges.
 | Top right | The hour, the weather and the degrees in town, and the menu button. A click on the weather opens the choice of both. Below it the selected lot |
 | Bottom left | Pause, speed, and the date over the progress through the term. Above it the goals, which make room for an open page in a low window |
 | Bottom centre | The dock, a row of small buttons: three levels of demand, Select, Roads, Zones, Services, the land value map, and the pages Treasury, Housing, Economy, People, Works, Rivals and Records. Works and Rivals need their scenario tables and Records a live session. An amber dot marks a page that a warning is about |
-| Above the dock | The tray of the section in hand: roads of three widths, zones, or services. Its button or B opens and closes it. Each zone tile shows its map colour and a level of demand. A second click on the tool in hand puts it away |
+| Above the dock | The tray of the section in hand: roads of three widths, zones, or services. Its button or B opens and closes it. Each zone tile stands on its map colour and shows a level of demand. A second click on the tool in hand puts it away |
 | Beside the tray | A card with the cost, terms and demand of the tool in hand or under the pointer. In a narrow window it lies over the tile instead. While a road is drawn, a label beside the pointer gives length, bridge, time and price, or why the road cannot be |
 | Bottom right | What needs attention. A click on a line opens the page that deals with it |
 
@@ -211,7 +211,7 @@ cells are road. The client works out the rest in this order:
 | [net](../../apps/client/src/roads/net.rs) | Middle lines. Each cell moves its middle until the line through many cells is smooth |
 | [surface](../../apps/client/src/roads/surface.rs) | Legs, rounded kerbs and turning places, listed for every cell they touch |
 | [streams](../../apps/client/src/roads/streams.rs) | Who follows whom, for cars and walkers |
-| [plots](../../apps/client/src/roads/plots.rs) | Where the lots beside a road lie and which way they face |
+| [plots](../../apps/client/src/roads.rs) | Where the lots of the [simulation](land-use.md#squares-and-lots) lie and which way they face |
 | [bridges](../../apps/client/src/roads/bridges.rs) | How high a road over water lies, from shore to shore |
 
 A road is as wide as its order says: a lane without a middle line, a street of two lanes or an
@@ -229,11 +229,11 @@ between places, with no town nearby, has gravel shoulders and edge lines instead
 of sidewalks. Roads near each other form a group. When a road changes, only its group is
 worked out again, and chunks that come out the same keep what they had.
 
-**Lots.** A lot beside a road turns to face it and steps back from the tar and from
-other lots, so it may lie some metres off its cell. A house, a pair or a terrace
-stands on a lawn with
-a path to its street and often trees behind it. Other buildings stand on paving. The squares of [zones](#zones)
-lie as the lots do. The land value map follows the squares of the map.
+**Lots.** A lot beside a road turns to face it, and takes as many squares as the
+[rules](land-use.md#squares-and-lots) give it. A house, a pair or a terrace
+stands at the road on a lawn with a path to its street. Other buildings stand on paving. What is left behind them is
+a [yard](../../apps/client/src/yard.rs): a garden, a playground, parked cars or trees, chosen by the place.
+[Green areas](../../apps/client/src/parks.rs) are lawns with trees, gardens, playgrounds and ball courts. The land value map follows the squares of the map.
 
 After solid geometry a full-screen pass fills the uncovered pixels with sky,
 and with muted country below the horizon around the map. Colour fades into the horizon with distance from
@@ -395,7 +395,7 @@ commerce and industry, workplaces built by each, both developers' decisions,
 material made and used, and how many months the stock covers. With trade it
 adds units imported and exported and the other nations' posted prices. The
 material price row and the tool hint use the nation's posted price. Commercial
-zones are blue, offices purple and industry yellow. Commercial firms use a shopping arcade
+zones are blue, offices teal, mixed ground purple, industry yellow and green areas dark green. Commercial firms use a shopping arcade
 or a market hall, and industrial ones brick works or a steel-clad hall with tanks.
 
 ## Public works
@@ -453,26 +453,32 @@ with the pointer there.
 
 In a live session with a `[zoning]` scenario, the dock offers Select and three
 [sections](../../apps/client/src/tools.rs). Roads has a lane, a street, an avenue and Remove. Zones has
-Houses, Apartments, Towers, Shops, Offices, Industry and Clear zones; densities and offices only where the
-scenario has them. Services has Clinic and Hospital, with public works. Every tool takes the road or lot
+Houses, Apartments, Towers, Mixed, Shops, Offices, Industry, Green area and Clear zones; densities, offices and
+mixed ground only where the scenario has them. Services has Clinic and Hospital, with public works. Every tool takes the road or lot
 drawn under the pointer. Arrows still pan and Esc returns to Select. The request list shows each command and its receipt, such as
 `a new road must touch an existing road`. Roads and zones are remeshed only for
 chunks near a change of land use.
 
 ### Zones
 
-While a zone is in hand, every lot beside a road shows as a [square](../../apps/client/src/zones.rs) that is
-turned as the building on it will be: a white outline where nothing is planned, the zone's colour where
-something is ([ADR 0049](../adr/0049-zones-beside-roads-and-a-city-from-nothing.md)). Lots beside a road
-that is still being built show too.
+While a zone is in hand, the [squares](../../apps/client/src/zones.rs) of 8 m beside the roads show, turned as their
+road runs: a white outline where nothing is planned, the zone's colour where
+something is ([ADR 0052](../adr/0052-fine-zoning-squares.md)). Those beside a road
+that is still being built show too, and a road shows the squares that it will bring while it is drawn.
 
-| Gesture | What it does |
-| --- | --- |
-| Click | Zones the lots along the same side of the road, up to eight steps each way |
-| Drag | Zones the lots that the frame covers, at most 32 by 32 cells |
+A [bar](../../apps/client/src/ui/zonebar.rs) over the tray chooses how to paint:
 
-The label says how many lots will change, and the lots light up before the button is released. Occupied lots
-and other nations' land are left out. One command goes out for each gesture, and none if nothing changes.
+| Way | Gesture | What it does |
+| --- | --- | --- |
+| Whole block | Click | Paints the squares along the same side of the road that have the same zone now, up to 160 m away |
+| Whole block | Drag | Paints the squares in the frame, which is turned as the squares where it began and at most 320 m long |
+| By the square | Click or drag | Paints the squares that the pointer passes |
+
+The label says how many squares will change, and they light up before the button is released. Built ground
+and other nations' land are left out. A gesture sends as few commands as its ground takes, and none if nothing changes.
+
+Neighbours of the same zone share a draped rectangle of 3 by 2 squares, and the shader draws the lines between them.
+From afar the lines fade and the colour stays.
 
 **Drawing roads** ([drafting](../../apps/client/src/drafting.rs),
 [ADR 0039](../adr/0039-roads-of-any-course.md)):
@@ -556,6 +562,8 @@ cargo run --release -p client -- --forms --capture forms
   goes through the map from the nearest chunk ([ADR 0043](../adr/0043-buildings-made-ahead.md)). A frame
   that needs a chunk sooner makes it itself. Again only if a road near it changes,
   or someone zones or builds in it. Then a building on claimed open land shrinks to its own lots.
+- **On a lot of its own:** a block of flats that is built during the game fits its lot, and so do offices and shops
+  of more than 20 jobs on a lot wider than 16 m. A tall one leaves the rest of the ground as a yard.
 - **To the graphics card:** about 256 KiB of new meshes in a frame before the scene shows them, and all
   that are missing when it does.
 - **Always:** the same town gives the same buildings. Ground of two sites never overlaps by more

@@ -88,7 +88,7 @@ pub fn populate(
     out: &mut Vec<Instance>,
 ) {
     let (ox, oz) = chunk_origin(chunk);
-    let plan = snapshot.land_use().chunk(chunk);
+    let land = snapshot.land_use();
     // Lots turn to their roads, so what is built may lie on a cell beside its
     // own. Nothing grows there, nor on the roads.
     let own = lots.iter().enumerate().filter(|(_, l)| **l == Lot::Taken);
@@ -102,7 +102,7 @@ pub fn populate(
         .collect();
     let first = out.len();
     for (i, &lot) in lots.iter().enumerate() {
-        if lot == Lot::Taken || plan.is_some_and(|p| p.at(i) != CellUse::Unzoned) {
+        if lot == Lot::Taken || land.at(Cell::from_address(chunk, i)) != CellUse::Unzoned {
             continue;
         }
         let x = ox + i as u32 % CHUNK_SIDE;
@@ -172,15 +172,16 @@ fn thin(out: &mut Vec<Instance>, first: usize, roads: &Roads, built: &[Plot], si
     // Few lots lie near a tree, so they are looked up from west to east.
     let mut built = built.to_vec();
     built.sort_unstable_by(|a, b| a.at[0].total_cmp(&b.at[0]));
+    let largest = built.iter().map(Plot::reach).fold(0.0, f32::max);
     let mut at = first;
     while at < out.len() {
         let ([x, _, z], [r, ..]) = (out[at].center, out[at].half);
-        let half = 7.6 + 0.3 * r;
+        let room = 0.3 * r - 0.4;
         // The corner of a turned lot reaches farthest.
-        let reach = half * 1.5;
+        let reach = largest + r;
         let start = built.partition_point(|p| p.at[0] < x - reach);
         let mut near = built[start..].iter().take_while(|p| p.at[0] <= x + reach);
-        let on_lot = |p: &Plot| p.covers([x, z], half);
+        let on_lot = |p: &Plot| p.covers([x, z], room);
         let on_site = |s: &Placed| s.ground.covers([x, z], 0.4 + 0.3 * r);
         let open = !near.any(on_lot) && !sites.iter().any(on_site);
         if open && roads.free(x, z, 0.5 * r) {

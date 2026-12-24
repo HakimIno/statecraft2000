@@ -3,7 +3,7 @@ use crate::{
     bridgework, flora,
     models::Country,
     roads::{self, Furniture, Hop, Plot, Roads},
-    scene::{Drawing, Inputs, Instance, Layer, VisualKey as K, Walker, boxed, cell_at},
+    scene::{Drawing, Inputs, Instance, Layer, VisualKey as K, Walker, cell_at},
     terrain, traffic, woods,
 };
 use game_core::grid::Cell;
@@ -104,15 +104,9 @@ pub fn lot(out: &mut Vec<Instance>, plot: Plot, lawn: bool) {
     } else {
         (K::Paving, 0.02)
     };
-    let [cx, cz] = plot.at;
-    out.push(boxed(
-        [cx - 8.0, 0.0, cz - 8.0],
-        [cx + 8.0, y, cz + 15.0],
-        key,
-        Layer::Overlay,
-    ));
-    let last = out.len() - 1;
-    crate::scene::turn(&mut out[last..], plot);
+    let [w, d] = plot.size.map(|s| s / 2.0);
+    let (low, high) = ([-w, -d], [w, d + 7.0]);
+    crate::scene::drape(out, (plot, [0.0, y]), low, high, key);
 }
 
 /// Trussed tower crane. The mast stands at the back corner of the project.
@@ -208,7 +202,7 @@ pub fn street_light(out: &mut Vec<Instance>, [x, y, z]: [f32; 3], turn: f32) {
     block(out, [x, y + 2.85, z], [0.073, 2.85, 0.073], K::Steel);
     block(out, [x, y + 5.7, z + 0.74], [0.08, 0.07, 0.82], K::Steel);
     block(out, [x, y + 5.62, z + 1.48], [0.17, 0.10, 0.42], K::Lamp);
-    crate::scene::turn(&mut out[start..], Plot { at: [x, z], turn });
+    crate::scene::turn(&mut out[start..], Plot::pad([x, z], turn));
 }
 
 /// Metres from one walker in a stream to the next, on average. Busier chunks are

@@ -8,7 +8,7 @@ use crate::{
     scene::{self, cell_at},
     terrain,
 };
-use game_core::{NationId, grid::Cell};
+use game_core::{NationId, commands::Sector, grid::Cell};
 use simulation::{Snapshot, Structure, StructureId, StructureState};
 
 /// A turned rectangle on the map.
@@ -25,7 +25,7 @@ impl Ground {
         Self {
             at: plot.at,
             turn: plot.turn,
-            size: [LOT; 2],
+            size: plot.size.map(|s| s - RIM),
         }
     }
 
@@ -33,7 +33,13 @@ impl Ground {
         Plot {
             at: self.at,
             turn: self.turn,
+            size: self.size,
         }
+    }
+
+    /// What a tall building takes of a lot that is its own.
+    pub fn standing(lot: Plot) -> Self {
+        stepped(Self::of(lot))
     }
 
     /// Whether a point lies on it or within some metres of it.
@@ -110,8 +116,11 @@ pub struct Site {
     pub lots: Ground,
 }
 
-/// Metres along each side of a single lot that a building may cover.
-const LOT: f32 = 14.6;
+/// Metres along each side of a lot of the opening town that a building may
+/// cover.
+const LOT: f32 = Plot::PAD - RIM;
+/// Metres of a lot that stay free around a building, both sides together.
+const RIM: f32 = 1.4;
 /// Metres between a building and its neighbours.
 const GAP: f32 = 1.2;
 /// How far neighbours may reach into each other, as rows along a bend do.
@@ -155,21 +164,29 @@ fn wish(s: &Structure) -> Option<Wish> {
     })
 }
 
-/// The lot of a block of flats that was built during the game. It keeps to the
-/// lot, so nothing that comes later can change it.
+/// The lot of a block of flats or offices that was built during the game. It
+/// keeps to the lot, so nothing that comes later can change it.
 pub fn single(s: &Structure, roads: &Roads) -> Option<Site> {
-    let StructureState::Completed { slots, .. } = s.state else {
-        return None;
-    };
-    if matches!(s.id, StructureId::Opening(_)) || slots <= 7 {
+    if matches!(s.id, StructureId::Opening(_)) {
         return None;
     }
-    let ground = stepped(Ground::of(scene::plot(roads, s.cell)));
+    let lot = scene::plot(roads, s.cell);
+    let (purpose, people) = match s.state {
+        StructureState::Completed { slots, .. } if slots > 7 => (Purpose::Homes, slots),
+        // On a small lot a model of our own does better.
+        StructureState::Firm {
+            sector: Sector::Commerce,
+            jobs,
+            ..
+        } if jobs > 20 && lot.size[0] > Plot::PAD => (Purpose::Work, jobs),
+        _ => return None,
+    };
+    let ground = Ground::standing(lot);
     Some(Site {
         cells: vec![s.cell],
         owner: s.owner,
-        purpose: Purpose::Homes,
-        people: slots,
+        purpose,
+        people,
         around: [0; 2],
         ground,
         lots: ground,

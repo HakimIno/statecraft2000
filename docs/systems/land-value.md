@@ -9,9 +9,9 @@ rank by distance to the town centre.
 | | |
 | --- | --- |
 | Owner | Simulation, for the derived home-lot ranks. No new saved state. |
-| Reads | The nation's opening workplaces, firm workplaces and clinics, and the water of the map. |
+| Reads | The nation's opening workplaces, firm workplaces and clinics, the water of the map and green areas. |
 | Writes | The rank of each eligible home lot in the developer's candidate index. |
-| Commands | None. Zoning, roads, workplaces and clinics change it. |
+| Commands | None. Zoning, green areas, roads, workplaces and clinics change it. |
 | Facts | None. `Snapshot::land_value(cell)` reports a lot's value and its parts. |
 | Cadence | A lot is valued when its candidate entry refreshes, and again when a workplace or clinic completes within reach. With `jobs_full_ppm`, any completion revalues all of the nation's home lots. The developer reads it at each decision. |
 | Invariant | Every home candidate's rank equals its current value. Values stay within 0 and 4,000,000 ppm. |
@@ -26,13 +26,15 @@ A lot's value, in millionths of `expected_per_slot_minor`, is the sum of:
 | Base | `base_ppm`. |
 | Jobs | Every opening or firm job of the lot's nation counts by closeness: fully at the lot, not at all from `jobs_radius_cells`. They earn up to `jobs_ppm`, in proportion. The whole bonus takes `jobs_for_full` weighted jobs, or `jobs_full_ppm` of all the nation's jobs where that is more. |
 | Clinic | `clinic_ppm` if a completed clinic stands within `clinic_radius_cells`. |
+| Green area | Up to `park_ppm`, in proportion to the painted squares within `park_radius_cells`. The whole bonus takes `park_squares` of them. |
 | Water | `water_ppm` if a river, a lake or the sea lies within `water_radius_cells`. |
 | Industry | Minus `industry_ppm` if an industrial workplace stands within `industry_radius_cells`. |
 
 Distances are straight lines between cells, in cells. Only the lot's own
 nation's structures count. Water counts whoever owns it.
 
-The two water keys are optional and zero by default, so towns that a scenario gives keep their values.
+The two water keys and the three park keys are optional and zero by default, so towns that a scenario gives keep
+their values.
 
 `jobs_full_ppm` is optional and zero by default. With it, value follows how
 central a lot is rather than how large the nation has grown. A new workplace
@@ -52,7 +54,7 @@ towers on dear land, through the [housing types](construction.md#employment-and-
 of the scenario.
 
 The client's lot panel shows a vacant or home-zoned lot's value, its weighted
-jobs within reach, whether a clinic, water or industry is near, and the size of building
+jobs within reach, whether a clinic, a green area, water or industry is near, and the size of building
 a vacant lot suits. Its
 [land value map](client.md) colours all buildable land.
 `Snapshot::land_value_field(area)` values a whole rectangle, gathering each

@@ -1,12 +1,15 @@
-//! Where the lots beside the roads lie. A lot is one cell to every rule. On the
-//! ground it moves up to a road, turns to face it and stands wall to wall with
-//! the lots next to it, whatever way the road runs.
-use crate::view::LotView;
+//! Where the lots beside the roads lie. Every rule knows a lot by one cell, its
+//! address. On the ground it takes some of the squares beside a road
+//! ([`crate::squares`]), as many as what stands on it needs, and looks at that
+//! road.
 use crate::{
     NationId,
-    curve::{Curve, Line, ONE, Point, Way, cross, dot, length},
-    grid::Cell,
-    net::{REACH, RoadNet, cell_of, cells_near, middle},
+    commands::Zone,
+    curve::{Line, Point, Way, cross, dot, length},
+    grid::{CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, TILE_METRES, Tile},
+    net::{REACH, RoadNet, cell_of, cells_near, middle, taken},
+    squares::{Block, DEEP, Ground, OUT, SIDE, Squares},
+    view::LotView,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,30 +17,35 @@ use std::{
     sync::Arc,
 };
 
-/// Half of the side that no other lot may take. A little less than half a cell,
-/// so that lots fit on the inside of a bend.
-const HALF: i64 = 770;
-/// Centimetres from the middle of a lot to its walls, which no tar may reach.
-const WALLS: i64 = 740;
+/// Centimetres along each side of a lot that another one may touch.
+const SEAM: i64 = 30;
+/// Half of a square that no tar may reach.
+const WALLS: i64 = 370;
 /// Centimetres from the end of a road for cars to the edge of the place where
 /// they turn round. New lots keep off it.
 pub const BULB: i64 = 600;
-/// How far along its road a lot may move from its cell, and in what steps.
-const SLIDE: i64 = 1_100;
-const STEP: i64 = 60;
-/// How far behind the middle of the lots a cell may lie. Rows of cells do not
-/// follow a road that slants, so some lots come from the second row.
-const BEHIND: i64 = 1_100;
-/// Cells between two lots that may still touch.
-const TOUCHING: u32 = 4;
+/// How far a building may move to a road that takes it in, the nearest first.
+const MOVES: [i64; 4] = [300, 800, 1_200, MOVE];
+const MOVE: i64 = 2_100;
+/// How far one may move that never had a lot.
+const FIND: i64 = 1_200;
+/// A lot looks at a road that passes its front point this near.
+const FRONT: i64 = 150;
+/// Cells around the middle of a lot that may be its address.
+const STRAY: u32 = 2;
+/// Squares of a lot that no building asked for, along the road and away from
+/// it. As large as a cell.
+pub const USUAL: [u8; 2] = [2, 2];
 
 /// The ground of one lot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plot {
     pub at: Point,
-    /// The point on the middle of the road that its front looks at.
+    /// The point in the middle of the road that its front looks at.
     pub front: Point,
+    /// Squares along the road and away from it.
+    pub size: [u8; 2],
 }
 
 impl Plot {
@@ -45,51 +53,118 @@ impl Plot {
         self.at.to(self.front)
     }
 
+    /// Centimetres along the road and away from it.
+    pub fn sides(&self) -> [i64; 2] {
+        self.size.map(|n| i64::from(n) * SIDE)
+    }
+
+    /// How many squares it takes.
+    pub fn squares(&self) -> u32 {
+        u32::from(self.size[0]) * u32::from(self.size[1])
+    }
+
+    /// Centimetres from its middle to its corners.
+    fn reach(&self) -> i64 {
+        length((self.sides()[0], self.sides()[1])) / 2
+    }
+
+    /// A point some centimetres from the middle: along the road, and away from
+    /// it.
+    fn place(&self, along: i64, away: i64) -> Point {
+        let (x, z) = self.way();
+        self.at.along((-z, x), along).along((-x, -z), away)
+    }
+
+    /// The middles of its squares, the row at the road first.
+    pub fn middles(&self) -> impl Iterator<Item = Point> + '_ {
+        let [wide, deep] = self.size.map(i64::from);
+        let at = |k: i64, of: i64| (2 * k + 1 - of) * SIDE / 2;
+        (0..deep)
+            .flat_map(move |row| (0..wide).map(move |k| self.place(at(k, wide), at(row, deep))))
+    }
+
+    /// The middle of the square at the road that its door is in. Its zone is the
+    /// zone of the lot.
+    pub fn door(&self) -> Point {
+        let own = self.middles().nth(usize::from(self.size[0]) / 2);
+        own.expect("a lot has squares")
+    }
+
+    /// Whether a point lies on it.
+    pub fn covers(&self, p: Point) -> bool {
+        let (gap, way) = (self.at.to(p), self.way());
+        let long = length(way).max(1);
+        let [wide, deep] = self.sides();
+        2 * cross(gap, way).abs() <= wide * long && 2 * dot(gap, way).abs() <= deep * long
+    }
+
+    /// The tiles to paint so that all its squares get a zone and no other does.
+    pub fn tiles(&self) -> BTreeSet<Tile> {
+        let far = self.reach() as i32 + TILE_METRES as i32 * 100;
+        let steps = |v: i32| (v - far..=v + far).step_by(TILE_METRES as usize * 100);
+        let near = steps(self.at.z).flat_map(|z| steps(self.at.x).map(move |x| Point::new(x, z)));
+        let near = near.filter_map(Tile::of);
+        let own = near.filter(|tile| self.covers(tile.middle()));
+        own.chain(self.middles().filter_map(Tile::of)).collect()
+    }
+
     /// Whether the ground of two lots runs into each other.
     pub fn overlaps(&self, other: &Self) -> bool {
         let gap = self.at.to(other.at);
         // Most are far apart, and turning costs more than this.
-        if dot(gap, gap) >= 8 * HALF * HALF {
+        let far = self.reach() + other.reach();
+        if dot(gap, gap) >= far * far {
             return false;
         }
+        let half = |p: &Self| p.sides().map(|s| s / 2 - SEAM);
         let (a, b) = (self.way(), other.way());
         let long = [length(a).max(1), length(b).max(1)];
-        // Both are squares, so what one reaches along the sides of the other is
-        // the same along all four of them.
-        let turned = (dot(a, b).abs() + cross(a, b).abs()) / long[0].max(1);
-        let reach = HALF + HALF * turned / long[1];
-        [(a, long[0]), (b, long[1])]
-            .iter()
-            .all(|&(way, l)| dot(gap, way).abs() < reach * l && cross(gap, way).abs() < reach * l)
+        // What a lot reaches along a way, as centimetres times its length.
+        let along = |p: &Self, own: Way, l: i64, way: Way| {
+            let [wide, deep] = half(p);
+            (deep * dot(own, way).abs() + wide * cross(own, way).abs()) / l
+        };
+        let aside = |(x, z): Way| (-z, x);
+        [a, aside(a), b, aside(b)].into_iter().all(|way| {
+            dot(gap, way).abs() < along(self, a, long[0], way) + along(other, b, long[1], way)
+        })
     }
 
     /// Whether no road takes the ground that its walls stand on. Each comes with
     /// the width of its tar to one side.
     pub fn is_clear(&self, near: &[(i64, &Line)]) -> bool {
-        let way = self.way();
+        let (way, reach) = (self.way(), self.reach());
         near.iter().all(|(tar, line)| {
-            let foot = line.nearest(self.at);
-            let gap = foot.at.to(self.at);
-            // The corners of a square reach further than its sides, towards a
-            // road that passes at a slant.
-            let turned = dot(gap, way).abs() + cross(gap, way).abs();
-            let long = (length(gap) * length(way)).max(1);
-            let clear = tar + (WALLS * turned / long).max(WALLS);
-            foot.square >= clear * clear
+            if line.nearest(self.at).square >= (tar + reach) * (tar + reach) {
+                return true;
+            }
+            self.middles().all(|at| {
+                let foot = line.nearest(at);
+                let gap = foot.at.to(at);
+                // The corners of a square reach further than its sides, towards
+                // a road that passes at a slant.
+                let turned = dot(gap, way).abs() + cross(gap, way).abs();
+                let long = (length(gap) * length(way)).max(1);
+                let clear = tar + (WALLS * turned / long).max(WALLS);
+                foot.square >= clear * clear
+            })
         })
     }
 }
 
 type Local = BTreeMap<usize, Plot>;
 
-/// What the layout has to know about the land.
-pub trait Rules {
-    /// Whose lot a cell may be. `None` where nobody can build.
-    fn owner(&self, cell: Cell) -> Option<NationId>;
+/// What the layout has to know about the land, besides [`Ground`].
+pub trait Rules: Ground {
     /// Something stands here already.
     fn keeps(&self, cell: Cell) -> bool;
-    /// Whether a road leads anywhere.
-    fn serves(&self, road: u32) -> bool;
+    /// Whether a lot may have this cell as its address.
+    fn is_open(&self, cell: Cell) -> bool;
+    /// What the square with this middle is for.
+    fn zone(&self, at: Point) -> Zone;
+    /// Squares that buildings of a zone ask for, along the road and away from
+    /// it. None where a zone holds no buildings.
+    fn sizes(&self, zone: Zone) -> &[[u8; 2]];
 }
 
 /// Why something cannot stay on its lot.
@@ -132,6 +207,40 @@ impl Plots {
             let cell = move |offset| Cell::from_address(chunk, offset);
             own.iter().map(move |(&offset, plot)| (cell(offset), plot))
         })
+    }
+
+    /// Lots whose middle lies within `reach` centimetres of a box.
+    pub fn near(
+        &self,
+        [low, high]: [Point; 2],
+        reach: i64,
+    ) -> impl Iterator<Item = (Cell, &Plot)> + '_ {
+        const CHUNK: i64 = CHUNK_SIDE as i64 * 1_600;
+        // An address may lie some way off its lot.
+        let far = reach + MOVE + 1_600 * i64::from(STRAY);
+        let last = i64::from(CHUNKS_PER_SIDE) - 1;
+        let at = move |v: i32, by: i64| ((i64::from(v) + by).div_euclid(CHUNK)).clamp(0, last);
+        let (x0, x1) = (at(low.x, -far), at(high.x, far));
+        let chunks = (at(low.z, -far)..=at(high.z, far))
+            .flat_map(move |z| (x0..=x1).map(move |x| (z * (last + 1) + x) as usize));
+        let inside = move |p: Point| {
+            let within = |v: i32, a: i32, b: i32| {
+                (i64::from(a) - reach..=i64::from(b) + reach).contains(&i64::from(v))
+            };
+            within(p.x, low.x, high.x) && within(p.z, low.z, high.z)
+        };
+        let own = chunks.filter_map(|chunk| Some((chunk, self.chunks.get(&chunk)?)));
+        own.flat_map(|(chunk, own)| {
+            own.iter()
+                .map(move |(&offset, plot)| (Cell::from_address(chunk, offset), plot))
+        })
+        .filter(move |(_, plot)| inside(plot.at))
+    }
+
+    /// The lot that a point lies on.
+    pub fn over(&self, p: Point) -> Option<(Cell, &Plot)> {
+        let far = i64::from(DEEP) * SIDE;
+        self.near([p, p], far).find(|(_, plot)| plot.covers(p))
     }
 
     /// Every lot that `old` does not have or has elsewhere, and every one of its
@@ -181,157 +290,288 @@ impl Plots {
         }
     }
 
-    fn around(&self, cell: Cell) -> Vec<Plot> {
-        let (x, z) = cell.coordinates();
-        let side = |v: u32| v.saturating_sub(TOUCHING)..=v + TOUCHING;
-        let cells = side(z).flat_map(|z| side(x).filter_map(move |x| Cell::new(x, z)));
-        cells.filter_map(|c| self.at(c).copied()).collect()
-    }
-
-    /// Lay out the lots again around roads that changed within these boxes. What
-    /// stands on a lot stays where it is as long as its road and its ground are
-    /// there, and turns to another road when only its own is gone.
-    pub fn update(&mut self, net: &RoadNet, boxes: &[[Point; 2]], rules: &impl Rules) -> Changes {
-        let mut cells: Vec<Cell> = Vec::new();
-        for &own in boxes {
-            cells.extend(cells_near(own, REACH));
-        }
-        cells.sort_unstable_by_key(key);
-        cells.dedup();
-        let before: Vec<Option<Plot>> = cells.iter().map(|&c| self.at(c).copied()).collect();
-        for &cell in &cells {
-            self.put(cell, None);
-        }
+    /// Lay out the squares and the lots again around roads that changed within
+    /// these boxes. What stands on a lot stays where it is as long as its road
+    /// and its ground are there, and turns to another road when only its own is
+    /// gone.
+    pub fn update(
+        &mut self,
+        net: &RoadNet,
+        squares: &mut Squares,
+        boxes: &[[Point; 2]],
+        rules: &impl Rules,
+    ) -> Changes {
+        let before = self.clone();
+        let mut roads = squares.update(net, boxes, rules);
         let mut lost = Vec::new();
-        let mut moved = Vec::new();
         // What looks for a road: it had none, or lost it.
-        let mut seeking = BTreeSet::new();
-        for (&cell, &was) in cells.iter().zip(&before) {
-            if !rules.keeps(cell) {
-                continue;
-            }
-            match refit(net, cell, was, rules) {
-                Fit::Stays(plot) if Some(plot) == was => self.put(cell, was),
-                Fit::Stays(plot) => moved.push((cell, plot)),
-                Fit::Blocked => lost.push((cell, Loss::InTheWay)),
-                Fit::Roadless => {
-                    seeking.insert(key(&cell));
+        let mut seeking: BTreeMap<(u32, u32), Option<Plot>> = BTreeMap::new();
+        let mut moved = Vec::new();
+        let mut standing: BTreeMap<(u32, u32), (Cell, Plot)> = BTreeMap::new();
+        for &own in boxes {
+            let near = self.near(own, OUT).filter(|(c, _)| rules.keeps(*c));
+            standing.extend(near.map(|(c, p)| (key(&c), (c, *p))));
+            for cell in cells_near(own, REACH) {
+                if self.at(cell).is_none() && rules.keeps(cell) {
+                    seeking.insert(key(&cell), None);
                 }
             }
         }
-        for (cell, plot) in moved {
-            if self.around(cell).iter().any(|o| o.overlaps(&plot)) {
+        for (at, (cell, was)) in standing {
+            match refit(net, was, rules) {
+                Fit::Stays(plot) if plot == was => {}
+                Fit::Stays(plot) => {
+                    self.put(cell, None);
+                    moved.push((cell, plot));
+                }
+                Fit::Blocked => {
+                    self.put(cell, None);
+                    lost.push((cell, Loss::InTheWay));
+                }
+                Fit::Roadless => {
+                    self.put(cell, None);
+                    seeking.insert(at, Some(was));
+                }
+            }
+        }
+        seeking.retain(|&(z, x), was| {
+            let cell = Cell::new(x, z).expect("a cell of the map");
+            let blocked = was.is_none() && is_paved(net, cell);
+            if blocked {
                 lost.push((cell, Loss::InTheWay));
-            } else {
+            }
+            !blocked
+        });
+        self.clear(net, &roads, boxes, rules);
+        for (cell, plot) in moved {
+            if self.make_room(&plot, rules) {
                 self.put(cell, Some(plot));
+            } else {
+                lost.push((cell, Loss::InTheWay));
             }
         }
-        // Each road takes the cells beside it, the oldest road first.
-        let mut roads: Vec<u32> = (boxes.iter())
-            .flat_map(|&b| net.near(b, 2 * REACH))
-            .collect();
-        roads.sort_unstable();
-        roads.dedup();
-        roads.retain(|&id| serves(net, id, rules));
-        roads.sort_by_key(|&id| (net.get(id).expect("found above").laid, id));
-        let built = |c: &Cell| rules.keeps(*c) && !lost.iter().any(|(l, _)| l == c);
-        for id in &roads {
-            self.line_up(net, *id, &cells, rules, |c| seeking.contains(&key(c)));
+        for far in MOVES {
+            seeking.retain(|&(z, x), was| {
+                let cell = Cell::new(x, z).expect("a cell of the map");
+                let far = if was.is_some() { far } else { far.min(FIND) };
+                let found = self.taken_in(net, squares, (cell, *was), far, rules);
+                if let Some((road, plot)) = found {
+                    self.put(cell, Some(plot));
+                    roads.insert(road);
+                }
+                found.is_none()
+            });
         }
-        for id in &roads {
-            self.line_up(net, *id, &cells, rules, |c| !built(c));
-        }
-        for (&cell, was) in cells.iter().zip(&before) {
-            if was.is_some() && seeking.contains(&key(&cell)) && self.at(cell).is_none() {
-                lost.push((cell, Loss::NoRoad));
-            }
-        }
+        let left = seeking.iter().filter(|(_, was)| was.is_some());
+        lost.extend(left.map(|(&(z, x), _)| {
+            let cell = Cell::new(x, z).expect("a cell of the map");
+            (cell, Loss::NoRoad)
+        }));
+        self.cut(net, squares, &roads, rules);
         lost.sort_unstable_by_key(|(c, _)| key(c));
-        let changed = cells.iter().zip(before);
-        let changed = changed.filter(|&(&c, was)| self.at(c).copied() != was);
         Changes {
-            lots: changed.map(|(&c, _)| c).collect(),
+            lots: self.other_lots(&before),
             lost,
         }
     }
 
-    /// Give one road its lots, side by side from its start.
-    fn line_up(
+    /// Cut the free squares of some roads into lots again, after other zones
+    /// were painted there. Returns the cells whose lots changed.
+    pub fn recut(
         &mut self,
         net: &RoadNet,
-        id: u32,
-        within: &[Cell],
+        squares: &Squares,
+        roads: &BTreeSet<u32>,
         rules: &impl Rules,
-        wanted: impl Fn(&Cell) -> bool,
+    ) -> Vec<Cell> {
+        let before = self.clone();
+        self.clear(net, roads, &[], rules);
+        self.cut(net, squares, roads, rules);
+        self.other_lots(&before)
+    }
+
+    fn other_lots(&self, before: &Self) -> Vec<Cell> {
+        let mut cells: Vec<Cell> = self.changed_from(before).iter().map(|l| l.cell).collect();
+        cells.sort_unstable_by_key(key);
+        cells
+    }
+
+    /// Take away the empty lots of some roads, and those within some boxes whose
+    /// road is gone.
+    fn clear(
+        &mut self,
+        net: &RoadNet,
+        roads: &BTreeSet<u32>,
+        boxes: &[[Point; 2]],
+        rules: &impl Rules,
     ) {
-        let (own, line) = (net.get(id).expect("known"), net.line(id).expect("known"));
-        let front = own.kind.front();
-        let far = front + BEHIND;
-        let near: Vec<(i64, &Line)> = (net.near(own.curve.bounds(), 2 * REACH).into_iter())
-            .map(|i| {
-                (
-                    net.get(i).expect("near").kind.spec().tar,
-                    net.line(i).expect("near"),
-                )
-            })
-            .collect();
-        // Cars turn round where a road leads no further.
-        let bulbs: Vec<Line> = (net.near(own.curve.bounds(), 2 * REACH).into_iter())
-            .filter_map(|i| net.get(i))
-            .filter(|r| r.kind.spec().lanes[1] > 0)
-            .flat_map(|r| [r.curve.a, r.curve.c])
-            .filter(|&end| net.at_node(end).len() == 1)
-            .map(|end| Curve::straight(end, end).line())
-            .collect();
-        let near: Vec<_> = (near.into_iter())
-            .chain(bulbs.iter().map(|end| (BULB, end)))
-            .collect();
-        let mut row: Vec<(bool, i64, Cell)> = Vec::new();
-        for cell in cells_near(own.curve.bounds(), far) {
-            let p = middle(cell);
-            let foot = line.nearest(p);
-            if foot.square >= far * far
-                || self.at(cell).is_some()
-                || within.binary_search_by_key(&key(&cell), key).is_err()
-                || rules.owner(cell) != Some(own.owner)
-                || !wanted(&cell)
-            {
-                continue;
-            }
-            let (out, way) = (foot.at.to(p), own.curve.way(foot.share));
-            let inside = foot.share > 0 && foot.share < ONE;
-            // To the side of the road, and not past its end.
-            if !inside && 2 * dot(out, way).abs() > length(out) * length(way) {
-                continue;
-            }
-            if net.cover(cell).is_none() {
-                row.push((cross(way, out) > 0, foot.along, cell));
+        let bounds = roads.iter().filter_map(|&id| net.get(id));
+        let bounds = bounds
+            .map(|r| r.curve.bounds())
+            .chain(boxes.iter().copied());
+        let mut gone = BTreeMap::new();
+        for own in bounds {
+            for (cell, plot) in self.near(own, OUT) {
+                gone.entry(key(&cell)).or_insert((cell, plot.front));
             }
         }
-        row.sort_by_key(|&(side, along, cell)| (side, along, key(&cell)));
-        for (side, along, cell) in row {
-            let others = self.around(cell);
-            let tries = (0..=2 * SLIDE / STEP).map(|k| along - SLIDE + k * STEP);
-            let plot = tries
-                .filter(|s| (0..=line.length()).contains(s))
-                .map(|s| {
-                    let share = line.share(s);
-                    let (at, (x, z)) = (own.curve.at(share), own.curve.way(share));
-                    let out = if side { (-z, x) } else { (z, -x) };
-                    Plot {
-                        at: at.along(out, front),
-                        front: at,
-                    }
-                })
-                .find(|p| {
-                    !others.iter().any(|o| o.overlaps(p))
-                        && p.is_clear(&near)
-                        // Nobody lives off a bridge.
-                        && cell_of(p.front).is_some_and(|c| rules.owner(c).is_some())
-                });
-            self.put(cell, plot);
+        for (cell, front) in gone.into_values() {
+            let road = net.nearest(front, FRONT);
+            if road.is_none_or(|(id, _)| roads.contains(&id)) && !rules.keeps(cell) {
+                self.put(cell, None);
+            }
         }
     }
+
+    /// Take away empty lots in the way of a building that moves. False where
+    /// another building is.
+    fn make_room(&mut self, plot: &Plot, rules: &impl Rules) -> bool {
+        let near = self.near([plot.at, plot.at], 2 * OUT);
+        let others: Vec<Cell> = near
+            .filter(|(_, o)| o.overlaps(plot))
+            .map(|(c, _)| c)
+            .collect();
+        if others.iter().any(|&c| rules.keeps(c)) {
+            return false;
+        }
+        others.into_iter().for_each(|c| self.put(c, None));
+        true
+    }
+
+    /// The nearest place beside a road for something that has none.
+    fn taken_in(
+        &mut self,
+        net: &RoadNet,
+        squares: &Squares,
+        (cell, was): (Cell, Option<Plot>),
+        most: i64,
+        rules: &impl Rules,
+    ) -> Option<(u32, Plot)> {
+        let (from, size) = was.map_or((middle(cell), USUAL), |p| (p.at, p.size));
+        let owner = rules.owner(cell);
+        let mut offers = Vec::new();
+        for id in net.near([from, from], OUT) {
+            let road = net.get(id).filter(|r| Some(r.owner) == owner);
+            let blocks = squares.of(id).iter().enumerate().filter(|_| road.is_some());
+            for (k, block) in blocks {
+                for column in 0..(block.columns() + 1).saturating_sub(size[0].into()) {
+                    let own = column..column + usize::from(size[0]);
+                    let plot = block.lot(column, size);
+                    let far = plot.at.square(from);
+                    if far < most * most && own.into_iter().all(|c| block.deep(c) >= size[1]) {
+                        offers.push((far, road.map(|r| r.laid), id, k, column, plot));
+                    }
+                }
+            }
+        }
+        offers.sort_unstable_by_key(|&(far, laid, id, k, column, _)| (far, laid, id, k, column));
+        let found = offers.into_iter().map(|o| (o.2, o.5));
+        found
+            .into_iter()
+            .find(|(_, plot)| self.make_room(plot, rules))
+    }
+
+    /// Give some roads their empty lots, the oldest road first.
+    fn cut(&mut self, net: &RoadNet, squares: &Squares, roads: &BTreeSet<u32>, rules: &impl Rules) {
+        let mut order: Vec<(u32, u32)> = roads
+            .iter()
+            .filter_map(|&id| Some((net.get(id)?.laid, id)))
+            .collect();
+        order.sort_unstable();
+        for (_, id) in order {
+            let owner = net.get(id).expect("listed").owner;
+            for block in squares.of(id) {
+                self.cut_block(block, owner, rules);
+            }
+        }
+    }
+
+    fn cut_block(&mut self, block: &Block, owner: NationId, rules: &impl Rules) {
+        let reach = i64::from(DEEP) * SIDE;
+        let taken: Vec<Plot> = self.near(block.bounds(), reach).map(|(_, p)| *p).collect();
+        // The zone of each column, and how deep it goes before another zone or a
+        // building.
+        let columns: Vec<(Zone, u8)> = (0..block.columns())
+            .map(|column| {
+                let zone = rules.zone(block.middle(column, 0));
+                let free = |&row: &u8| {
+                    let square = block.square(column, row);
+                    rules.zone(square.at) == zone && !taken.iter().any(|t| t.overlaps(&square))
+                };
+                (zone, (0..block.deep(column)).take_while(free).count() as u8)
+            })
+            .collect();
+        let mut at = 0;
+        while at < columns.len() {
+            let (zone, deep) = columns[at];
+            let run = columns[at..].iter();
+            let run = run.take_while(|&&(z, d)| z == zone && d > 0).count();
+            if deep == 0 || rules.sizes(zone).is_empty() {
+                at += run.max(1);
+                continue;
+            }
+            let end = at + run;
+            while at < end {
+                let fits = |&[wide, deep]: &[u8; 2]| {
+                    let own = columns[at..end].get(..usize::from(wide));
+                    own.is_some_and(|own| own.iter().all(|&(_, d)| d >= deep))
+                };
+                let Some(size) = choose(rules.sizes(zone), end - at, block.middle(at, 0), fits)
+                else {
+                    at += 1;
+                    continue;
+                };
+                let plot = block.lot(at, size);
+                if let Some(cell) = self.address(&plot, owner, rules) {
+                    self.put(cell, Some(plot));
+                }
+                at += usize::from(size[0]);
+            }
+        }
+    }
+
+    /// The nearest cell that no other lot goes by.
+    fn address(&self, plot: &Plot, owner: NationId, rules: &impl Rules) -> Option<Cell> {
+        let (x, z) = cell_of(plot.at)?.coordinates();
+        let side = |v: u32| v.saturating_sub(STRAY)..=v + STRAY;
+        let cells = side(z).flat_map(|z| side(x).filter_map(move |x| Cell::new(x, z)));
+        let mut cells: Vec<Cell> = cells.collect();
+        cells.sort_unstable_by_key(|c| (middle(*c).square(plot.at), key(c)));
+        cells.into_iter().find(|&c| {
+            self.at(c).is_none()
+                && rules.owner(c) == Some(owner)
+                && rules.is_open(c)
+                && !rules.keeps(c)
+        })
+    }
+}
+
+/// One of the sizes that fit, mixed by the place so that neighbours differ. It
+/// leaves no strip beside it that is too narrow for another.
+fn choose(
+    sizes: &[[u8; 2]],
+    left: usize,
+    at: Point,
+    fits: impl Fn(&[u8; 2]) -> bool,
+) -> Option<[u8; 2]> {
+    let mix = (at.x as u32 / 400).wrapping_mul(0x9e37_79b1)
+        ^ (at.z as u32 / 400).wrapping_mul(0x85eb_ca77);
+    let mix = (mix ^ mix >> 15).wrapping_mul(0x2c1b_3c6d);
+    let first = (mix ^ mix >> 13) as usize % sizes.len();
+    let turned = || {
+        sizes[first..]
+            .iter()
+            .chain(&sizes[..first])
+            .filter(|s| fits(s))
+    };
+    let least = sizes.iter().map(|s| usize::from(s[0])).min()?;
+    let whole = |s: &&[u8; 2]| {
+        let rest = left - usize::from(s[0]);
+        rest == 0 || rest >= least
+    };
+    let usual = Some(&USUAL).filter(|s| fits(s));
+    let found = turned().find(whole).or_else(|| turned().next()).or(usual);
+    found.copied()
 }
 
 fn key(cell: &Cell) -> (u32, u32) {
@@ -339,9 +579,22 @@ fn key(cell: &Cell) -> (u32, u32) {
     (z, x)
 }
 
-fn serves(net: &RoadNet, id: u32, rules: &impl Rules) -> bool {
-    let own = net.get(id);
-    own.is_some_and(|r| r.kind.spec().lots && !r.is_raised()) && rules.serves(id)
+/// Whether a road takes ground that something without a lot stands on.
+fn is_paved(net: &RoadNet, cell: Cell) -> bool {
+    let at = middle(cell);
+    let bare = Plot {
+        at,
+        front: Point::new(at.x, at.z + 1),
+        size: USUAL,
+    };
+    net.cover(cell).is_some() || !bare.is_clear(&tars(net, at))
+}
+
+/// The roads near a point, each with the width of its tar to one side.
+fn tars(net: &RoadNet, at: Point) -> Vec<(i64, &Line)> {
+    let near = net.near([at, at], OUT).into_iter();
+    near.filter_map(|id| Some((net.get(id)?.kind.spec().tar, net.line(id)?)))
+        .collect()
 }
 
 enum Fit {
@@ -352,47 +605,37 @@ enum Fit {
 
 /// What becomes of a lot that something stands on, now that roads have changed.
 /// It steps back from a road that became wider.
-fn refit(net: &RoadNet, cell: Cell, plot: Option<Plot>, rules: &impl Rules) -> Fit {
-    let at = plot.map_or(middle(cell), |p| p.at);
-    let near = net.near([at, at], REACH);
-    let lines: Vec<(i64, &Line)> = (near.iter())
-        .map(|&i| {
-            (
-                net.get(i).expect("near").kind.spec().tar,
-                net.line(i).expect("near"),
-            )
-        })
-        .collect();
-    if net.cover(cell).is_some() {
-        return Fit::Blocked;
+fn refit(net: &RoadNet, plot: Plot, rules: &impl Rules) -> Fit {
+    match stepped_back(net, plot, rules) {
+        Some(moved) if moved.is_clear(&tars(net, plot.at)) => Fit::Stays(moved),
+        Some(_) => Fit::Blocked,
+        None => Fit::Roadless,
     }
-    let Some(plot) = plot else {
-        let bare = Plot { at, front: at };
-        return if bare.is_clear(&lines) {
-            Fit::Roadless
-        } else {
-            Fit::Blocked
-        };
-    };
+}
+
+/// The lot at its distance from the road that it looks at, if that serves it.
+fn stepped_back(net: &RoadNet, plot: Plot, rules: &impl Rules) -> Option<Plot> {
+    let near = net.near([plot.front; 2], FRONT).into_iter();
     // The road may have another number by now.
-    let own = near.iter().find(|&&id| {
+    let own = near.filter(|&id| {
+        let road = net.get(id).expect("near");
         let line = net.line(id).expect("near");
-        serves(net, id, rules) && line.nearest(plot.front).square < 50 * 50
+        road.kind.spec().lots
+            && !road.is_raised()
+            && rules.serves(id)
+            && line.nearest(plot.front).square < FRONT * FRONT
     });
-    let Some(&own) = own else {
-        return Fit::Roadless;
-    };
-    let front = net.get(own).expect("near").kind.front();
-    // Whole centimetres: a lot at the right distance does not creep.
+    let kinds = own.map(|id| net.get(id).expect("near").kind);
+    let edge = kinds.map(taken).min()?;
+    // Fronts lie a little further out on the outside of a bend.
+    let now = plot.front.distance(plot.at) - plot.sides()[1] / 2;
     let mut moved = plot;
-    if plot.front.distance(plot.at).abs_diff(front) > 2 {
-        moved.at = plot.front.along(plot.front.to(plot.at), front);
+    if !(edge - 2..=edge + 100).contains(&now) {
+        moved.at = plot
+            .front
+            .along(plot.front.to(plot.at), edge + plot.sides()[1] / 2);
     }
-    if moved.is_clear(&lines) {
-        Fit::Stays(moved)
-    } else {
-        Fit::Blocked
-    }
+    Some(moved)
 }
 
 /// The least box around some points.
@@ -437,22 +680,8 @@ mod tests {
                 all[..i].iter().all(|(_, two)| !one.overlaps(two)),
                 "{cell:?}"
             );
-            for id in net.near([one.at, one.at], 1_200) {
-                let tar = net.get(id).unwrap().kind.spec().tar;
-                let line = net.line(id).unwrap();
-                let gap = line.nearest(one.at).square.isqrt();
-                assert!(gap >= tar + WALLS - 2, "{cell:?} stands on road {id}");
-                let ahead = one.at.along(one.way(), WALLS);
-                let behind = one.at.along(one.way(), -WALLS);
-                let (x, z) = one.way();
-                for side in [(-z, x), (z, -x)] {
-                    for corner in [ahead, behind].map(|p| p.along(side, WALLS)) {
-                        let gap = line.nearest(corner).square.isqrt();
-                        assert!(gap >= tar - 3, "{cell:?} has a corner on road {id}");
-                    }
-                }
-            }
-            assert!(one.at.distance(middle(*cell)) < 2_100, "{cell:?} strays");
+            assert!(one.is_clear(&tars(net, one.at)), "{cell:?} is on a road");
+            assert!(one.at.distance(middle(*cell)) < 6_000, "{cell:?} strays");
         }
     }
 
@@ -463,7 +692,7 @@ mod tests {
         lost: Vec<u32>,
     }
 
-    impl Rules for Land {
+    impl Ground for Land {
         fn owner(&self, cell: Cell) -> Option<NationId> {
             if middle(cell).z > self.border {
                 Some(home())
@@ -471,11 +700,23 @@ mod tests {
                 NationId::new(2)
             }
         }
+        fn serves(&self, road: u32) -> bool {
+            !self.lost.contains(&road)
+        }
+    }
+
+    impl Rules for Land {
         fn keeps(&self, _: Cell) -> bool {
             self.built
         }
-        fn serves(&self, road: u32) -> bool {
-            !self.lost.contains(&road)
+        fn is_open(&self, _: Cell) -> bool {
+            true
+        }
+        fn zone(&self, _: Point) -> Zone {
+            Zone::Unzoned
+        }
+        fn sizes(&self, _: Zone) -> &[[u8; 2]] {
+            &[USUAL]
         }
     }
 
@@ -487,7 +728,7 @@ mod tests {
 
     fn all(net: &RoadNet, own: [Point; 2]) -> Plots {
         let mut plots = Plots::default();
-        plots.update(net, &[own], &OPEN);
+        plots.update(net, &mut Squares::default(), &[own], &OPEN);
         assert_apart(&plots, net);
         plots
     }
@@ -520,26 +761,38 @@ mod tests {
             RoadKind::Street,
         );
         let count = all(&net, own).iter().count();
-        assert!((22..=32).contains(&count), "{count}");
+        assert!((18..=36).contains(&count), "{count}");
         let other = straight(&mut net, p(20.0, 120.0), p(190.0, 20.0));
         let count = all(&net, around([own, other].concat()).unwrap())
             .iter()
             .count();
-        assert!((34..=52).contains(&count), "{count}");
+        assert!((30..=56).contains(&count), "{count}");
     }
 
     /// Something stands on every lot there is, and nowhere else.
     struct Full<'a>(&'a Plots);
 
-    impl Rules for Full<'_> {
+    impl Ground for Full<'_> {
         fn owner(&self, _: Cell) -> Option<NationId> {
             Some(home())
         }
+        fn serves(&self, _: u32) -> bool {
+            true
+        }
+    }
+
+    impl Rules for Full<'_> {
         fn keeps(&self, cell: Cell) -> bool {
             self.0.at(cell).is_some()
         }
-        fn serves(&self, _: u32) -> bool {
+        fn is_open(&self, _: Cell) -> bool {
             true
+        }
+        fn zone(&self, _: Point) -> Zone {
+            Zone::Unzoned
+        }
+        fn sizes(&self, _: Zone) -> &[[u8; 2]] {
+            &[USUAL]
         }
     }
 
@@ -551,7 +804,7 @@ mod tests {
         // A side street through the row to the south.
         let new = straight(&mut net, p(10.0, 23.0), p(0.0, 150.0));
         let mut after = before.clone();
-        let changes = after.update(&net, &[new], &Full(&before));
+        let changes = after.update(&net, &mut Squares::default(), &[new], &Full(&before));
         assert_apart(&after, &net);
         assert!((1..=2).contains(&changes.lost.len()), "{changes:?}");
         assert!(changes.lost.iter().all(|(_, why)| *why == Loss::InTheWay));
@@ -567,7 +820,7 @@ mod tests {
         }
         let full = after.clone();
         let mut wide = after.clone();
-        wide.update(&net, &[own, new], &Full(&full));
+        wide.update(&net, &mut Squares::default(), &[own, new], &Full(&full));
         assert_apart(&wide, &net);
         let back = |plots: &Plots| {
             let far = |(_, q): (Cell, &Plot)| q.at.distance(q.front);
@@ -579,7 +832,7 @@ mod tests {
             net.remove(id);
         }
         let full = wide.clone();
-        let changes = wide.update(&net, &[own, new], &Full(&full));
+        let changes = wide.update(&net, &mut Squares::default(), &[own, new], &Full(&full));
         assert_eq!(wide.iter().count(), 0);
         assert_eq!(changes.lost.len(), full.iter().count());
         assert!(changes.lost.iter().all(|(_, why)| *why == Loss::NoRoad));
@@ -594,7 +847,7 @@ mod tests {
         let before = all(&net, own);
         net.remove(0);
         let mut after = before.clone();
-        let changes = after.update(&net, &[one], &Full(&before));
+        let changes = after.update(&net, &mut Squares::default(), &[one], &Full(&before));
         assert_apart(&after, &net);
         // One row stood between the two roads.
         let between = |c: Cell| (500_000..503_400).contains(&middle(c).z);
@@ -613,23 +866,24 @@ mod tests {
             ..OPEN
         };
         let mut plots = Plots::default();
-        plots.update(&net, &[own], &half);
+        plots.update(&net, &mut Squares::default(), &[own], &half);
         assert!(plots.iter().all(|(c, _)| middle(c).z > 500_000));
         assert!(plots.iter().count() >= 12);
         let alone = Land {
             lost: vec![0],
             ..OPEN
         };
-        plots.update(&net, &[own], &alone);
+        plots.update(&net, &mut Squares::default(), &[own], &alone);
         assert_eq!(plots.iter().count(), 0);
-        plots.update(&net, &[own], &OPEN);
+        plots.update(&net, &mut Squares::default(), &[own], &OPEN);
         assert!(plots.iter().count() >= 24);
         net.change(0, RoadKind::Expressway, false);
-        plots.update(&net, &[own], &OPEN);
+        plots.update(&net, &mut Squares::default(), &[own], &OPEN);
         assert_eq!(plots.iter().count(), 0);
         // What stood on open land has to make way as well.
         let changes = plots.update(
             &net,
+            &mut Squares::default(),
             &[own],
             &Land {
                 built: true,

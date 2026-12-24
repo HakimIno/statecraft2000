@@ -11,16 +11,18 @@ pub const VALUE_RAMP: [u32; crate::land::VALUE_BANDS as usize] = [
     0xd73027, 0xf46d43, 0xfdae61, 0xfee08b, 0xd9ef8b, 0xa6d96a, 0x66bd63, 0x1a9850,
 ];
 
-/// What the lots of each zone look like on the map: greens for homes, darker
+/// What the squares of each zone look like on the map: greens for homes, darker
 /// where more families share a lot.
-pub const ZONES: [(Zone, u32); 7] = [
+pub const ZONES: [(Zone, u32); 9] = [
     (Zone::Unzoned, 0xffffff),
-    (Zone::Residential(Density::Low), 0x9fe25c),
-    (Zone::Residential(Density::Medium), 0x2fbf57),
-    (Zone::Residential(Density::High), 0x0b8a4b),
-    (Zone::Commercial, 0x3d95f2),
-    (Zone::Offices, 0xa45cf0),
-    (Zone::Industrial, 0xf2c21f),
+    (Zone::Residential(Density::Low), 0xa9dd7f),
+    (Zone::Residential(Density::Medium), 0x55bd68),
+    (Zone::Residential(Density::High), 0x1f8f5b),
+    (Zone::Mixed, 0x9a78e0),
+    (Zone::Commercial, 0x4f86ea),
+    (Zone::Offices, 0x58c6d2),
+    (Zone::Industrial, 0xe8b53c),
+    (Zone::Park, 0x2f6b39),
 ];
 
 /// Loud magenta so a missing key is obvious in review captures.
@@ -113,7 +115,7 @@ impl Palette {
         map.insert(VisualKey::Road, srgb(0x5d5f61, 1.0));
         map.insert(VisualKey::Clinic, srgb(0xf4f4f0, 1.0));
         for (zone, hex) in ZONES {
-            for (lit, alpha) in [(false, 0.42), (true, 0.78)] {
+            for (lit, alpha) in [(false, 0.5), (true, 0.8)] {
                 // An open lot is an outline, which the shader draws firmer.
                 let open = zone == Zone::Unzoned;
                 let alpha = if open { alpha * 0.2 } else { alpha };

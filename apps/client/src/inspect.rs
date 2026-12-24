@@ -63,18 +63,18 @@ pub fn lot(snapshot: &Snapshot, cell: Cell) -> Lot {
     }
     let zone = zones::zone_of(parcel.planned).filter(|&z| z != Zone::Unzoned);
     if let Some(zone) = zone {
-        let zone = t!("lot.zoned", zone = zone_name(zone));
-        facts.push(if parcel.reachable {
-            zone
-        } else {
-            t!("lot.no_road", zone = zone)
+        let name = t!("lot.zoned", zone = zone_name(zone));
+        facts.push(match zone {
+            Zone::Park => t!("lot.park").into(),
+            _ if parcel.reachable => name,
+            _ => t!("lot.no_road", zone = name),
         });
     }
     if let CellUse::Road(kind) = parcel.planned {
         facts.push(road_name(kind).into());
     }
     // Where homes could go, say what they would be worth and why.
-    let homes = matches!(zone, None | Some(Zone::Residential(_)));
+    let homes = matches!(zone, None | Some(Zone::Residential(_) | Zone::Mixed));
     if parcel.land.buildable
         && homes
         && !parcel.planned.is_public()
@@ -84,6 +84,9 @@ pub fn lot(snapshot: &Snapshot, cell: Cell) -> Lot {
         facts.push(t!("lot.jobs_near", n = v.jobs));
         if v.water {
             facts.push(t!("lot.water_near").into());
+        }
+        if v.park {
+            facts.push(t!("lot.park_near").into());
         }
         if v.clinic {
             facts.push(t!("lot.clinic_near").into());

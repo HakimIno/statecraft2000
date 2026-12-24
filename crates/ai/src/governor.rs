@@ -5,10 +5,10 @@ use game_core::{
     NationId,
     commands::{Command, Rejection, Service, Tax, Zone},
     grid::Density,
-    lots::Lots,
     road::RoadKind,
     view::{DeveloperView, View},
 };
+use simulation::LandUse;
 
 /// Two points of a rate in parts per million.
 const TAX_UP_PPM: u64 = 20_000;
@@ -27,6 +27,17 @@ const GRANT_STEP_MINOR: u64 = 1_000;
 /// Commands for `nation`'s governor from its view. Empty without the private
 /// section, which only that governor's view carries.
 pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
+    decide_with(rules, view, nation, None)
+}
+
+/// The same commands, sooner where the squares beside the roads of the view have
+/// been laid before.
+pub(crate) fn decide_with(
+    rules: &Static,
+    view: &View,
+    nation: NationId,
+    laid: Option<&LandUse>,
+) -> Vec<Command> {
     let Some(n) = view.nations.iter().find(|n| n.id == nation) else {
         return Vec::new();
     };
@@ -126,7 +137,7 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
         }
     }
 
-    let land = Land::new(rules, view, home);
+    let land = Land::new(rules, view, home, laid);
     let business = p.business.unwrap_or_default();
     let needs = [p.developer, business[1], business[0]];
     // Lots that wait for dearer land hold up nobody who gets cheaper homes.
@@ -194,7 +205,10 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
             _ => Zone::Industrial,
         }
     };
-    let lots = |p: Patch| Lots::of(p.lots).expect("a patch is small and holds lots");
+    let paint = |patch: &Patch, zone| {
+        let ground = land.ground(patch).into_iter();
+        ground.map(move |lots| Command::SetZone { nation, lots, zone })
+    };
     if let Some(cost) = rules.zone_minor {
         for (k, decision) in needs.into_iter().enumerate() {
             if !waits(decision) || cash < cost {
@@ -205,10 +219,12 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
                 break;
             }
             let patch = patches.remove(0);
-            let zone = zone(k, decision, &patch);
-            let lots = lots(patch);
-            out.push(Command::SetZone { nation, lots, zone });
-            cash -= cost;
+            for order in paint(&patch, zone(k, decision, &patch)) {
+                if cash >= cost {
+                    out.push(order);
+                    cash -= cost;
+                }
+            }
         }
     }
 
@@ -246,20 +262,22 @@ pub fn decide(rules: &Static, view: &View, nation: NationId) -> Vec<Command> {
     // lots kept for one where none fits any more.
     if let (true, Some((units, wage))) = (landless.is_some() || unplaced.is_some(), rules.road) {
         let Some(course) = land.side_street() else {
-            let patch = land.left_over().into_iter().next();
-            out.extend(patch.and_then(|patch| match (unplaced, landless) {
-                (Some(service), _) => Some(Command::BuildService {
+            let Some(patch) = land.left_over().into_iter().next() else {
+                return out;
+            };
+            match (unplaced, landless) {
+                (Some(service), _) => out.push(Command::BuildService {
                     nation,
                     service,
                     cell: patch.lots[0],
                 }),
-                (None, Some((k, decision, cost))) if cash >= cost => Some(Command::SetZone {
-                    nation,
-                    zone: zone(k, decision, &patch),
-                    lots: lots(patch),
-                }),
-                _ => None,
-            }));
+                (None, Some((k, decision, cost))) => {
+                    let affordable = cash.checked_div(cost).unwrap_or(u64::MAX);
+                    let orders = paint(&patch, zone(k, decision, &patch));
+                    out.extend(orders.take(affordable.min(64) as usize));
+                }
+                (None, None) => {}
+            }
             return out;
         };
         let price = n.material_price_minor.unwrap_or(rules.price_minor);

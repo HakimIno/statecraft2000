@@ -14,9 +14,10 @@ use game_core::{
     grid::{Cell, WORLD_METRES},
     net::{Piece, RoadNet, Segment},
     road::{Course, HIGHEST, Picked, RoadKind, Tier},
+    squares::Block,
 };
-use simulation::Snapshot;
-use std::collections::BTreeSet;
+use simulation::{LandUse, Snapshot};
+use std::collections::{BTreeSet, HashSet};
 
 /// How the points that the player gives make a road.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
@@ -168,9 +169,10 @@ pub struct Answer {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Marks {
     pub pieces: Vec<(Piece, RoadKind, Look)>,
-    /// Lots that go with what stands on them, and new ones.
+    /// Lots that go with what stands on them.
     pub razed: Vec<Plot>,
-    pub lots: Vec<Plot>,
+    /// Squares for zones that a road brings.
+    pub squares: Vec<Plot>,
 }
 
 impl Order {
@@ -315,14 +317,8 @@ impl Order {
                 new.map(|&p| (p, kind, look(Look::New))).collect()
             }
         };
-        // Lots that were not there before, once the order can be carried out.
         let after = plan.land.as_ref().filter(|_| ok);
-        let lots = after.map_or(Vec::new(), |after| {
-            let new = after.plots().changed_from(land.plots()).into_iter();
-            new.filter(|l| !land.reachable(l.cell))
-                .filter_map(|l| l.plot.as_ref().map(Plot::from))
-                .collect()
-        });
+        let squares = after.map_or(Vec::new(), |after| fresh(land, after));
         Answer {
             metres: plan.metres,
             bridge: plan.bridge_metres,
@@ -333,10 +329,31 @@ impl Order {
             shown: Marks {
                 pieces: shown,
                 razed: plan.razed.iter().filter_map(|r| plot(r.cell)).collect(),
-                lots,
+                squares,
             },
         }
     }
+}
+
+/// The squares of some land that were not there before.
+fn fresh(before: &LandUse, after: &LandUse) -> Vec<Plot> {
+    let [old, new] = [before, after].map(LandUse::squares);
+    let same = |id: u32| std::ptr::eq(old.of(id), new.of(id));
+    let of = |blocks: &[Block]| -> Vec<_> {
+        let own = blocks.iter();
+        own.flat_map(|b| b.squares().map(|(column, row)| b.square(column, row)))
+            .collect()
+    };
+    let held: HashSet<Point> = (old.iter())
+        .filter(|(id, _)| !same(*id))
+        .flat_map(|(_, blocks)| of(blocks))
+        .map(|square| square.at)
+        .collect();
+    let changed = new.iter().filter(|(id, _)| !same(*id));
+    let own = changed.flat_map(|(_, blocks)| of(blocks));
+    own.filter(|square| !held.contains(&square.at))
+        .map(|square| Plot::from(&square))
+        .collect()
 }
 
 fn piece(road: &Segment) -> Piece {

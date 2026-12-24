@@ -150,8 +150,9 @@ fn a_curved_road_is_open_at_once_and_so_are_the_lots_beside_it() {
     }
     let lots = |s: &Snapshot| s.land_use().plots().iter().count();
     let more = lots(&s) - lots(&before);
-    // Two sides of 350 m, without the start at the street of the town.
-    assert!((34..=44).contains(&more), "{more}");
+    // Two sides of 350 m, without the start at the street of the town, and with
+    // gaps in the bend.
+    assert!((28..=44).contains(&more), "{more}");
     // The street it leaves was cut in two there.
     let [old, new] = [&before, &s].map(|s| s.land_use().net().len());
     assert_eq!(new, old + 2);
@@ -329,8 +330,15 @@ fn a_road_changes_its_kind_both_ways_and_turns() {
     assert_eq!(treasury(&before) - treasury(&now), 5_000, "only paper");
     let turned = now.land_use().net().get(own.ids()[0]).unwrap().curve;
     assert_eq!((turned.a, turned.c), (b.c, b.a));
-    // Homes would lose their only way.
-    let homes = picked(&now, &[(64, 86)]);
+    // Homes would lose their only way, where no street around the corner has
+    // room for them.
+    let cuts_off = |&(id, _): &(u32, &game_core::net::Segment)| {
+        let own = Picked::of([id]).unwrap();
+        let plan = now.plan_change(home(), &own, RoadKind::Expressway, false);
+        plan.outcome == Err(Rejection::CutsOff)
+    };
+    let (homes, _) = now.land_use().net().iter().find(cuts_off).unwrap();
+    let homes = Picked::of([homes]).unwrap();
     assert_eq!(
         order(&mut sim, change(homes, RoadKind::Expressway)),
         Err(Rejection::CutsOff)

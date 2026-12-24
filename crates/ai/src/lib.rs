@@ -264,7 +264,8 @@ impl Driver {
         let snapshot = sim.snapshot();
         for &(nation, actor) in &self.seats {
             let view = snapshot.view_for(Some(actor));
-            for command in decide(&self.rules, &view, nation) {
+            let land = Some(snapshot.land_use());
+            for command in governor::decide_with(&self.rules, &view, nation, land) {
                 if !submit(sim, actor, execute_at, command) {
                     self.refused += 1;
                 }
@@ -321,4 +322,34 @@ pub fn finish_term(sim: &mut Simulation, driver: &mut Driver) -> Result<(), Stri
         driver.after_step(sim);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn squares_that_are_laid_already_change_no_decision() {
+        let mut sim = Simulation::from_toml(simulation::NEW_CITY_SCENARIO, None).unwrap();
+        let mut driver = Driver::all(&sim);
+        let (mut orders, mut roads) = (0, 0);
+        while sim.snapshot().tick().get() < 5_400 {
+            sim.step().unwrap();
+            let s = sim.snapshot();
+            if s.tick().is_due(BUDGET_INTERVAL) {
+                for &(nation, actor) in driver.seats() {
+                    let view = s.view_for(Some(actor));
+                    let alone = decide(&driver.rules, &view, nation);
+                    let laid = Some(s.land_use());
+                    let helped = governor::decide_with(&driver.rules, &view, nation, laid);
+                    assert_eq!(alone, helped, "at {:?}", s.tick());
+                    orders += alone.len();
+                    let road = |c: &&Command| matches!(c, Command::BuildRoad { .. });
+                    roads += alone.iter().filter(road).count();
+                }
+            }
+            driver.after_step(&mut sim);
+        }
+        assert!(orders > 40 && roads > 4, "{orders} orders, {roads} roads");
+    }
 }

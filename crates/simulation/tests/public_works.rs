@@ -198,7 +198,7 @@ fn clinic_sites_must_be_vacant_reachable_and_owned() {
     );
     sim.step().unwrap();
     assert_eq!(outcome(&sim, road), Ok(()));
-    // Zoning skips cells under a road.
+    // The ground may be zoned, but the road keeps its cell.
     let rezone = order(
         &mut sim,
         Command::SetZone {
@@ -208,7 +208,7 @@ fn clinic_sites_must_be_vacant_reachable_and_owned() {
         },
     );
     sim.step().unwrap();
-    assert_eq!(outcome(&sim, rezone), Err(Rejection::Unchanged));
+    assert_eq!(outcome(&sim, rezone), Ok(()));
     assert_eq!(
         sim.snapshot().land_use().at(cell(70, 122)),
         CellUse::Road(RoadKind::Street)

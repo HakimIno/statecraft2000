@@ -43,11 +43,11 @@ left. The owner had that taken out too: one road leaves the harbour, and the pla
 
 ## Consequences
 
-- `Founding` holds the facing and the depth. Saves are at ruleset 8 and views at protocol 16.
+- `Founding` holds the facing and the depth. Saves are at ruleset 9 and views at protocol 17.
   Older saves are refused.
 - `CellUse::Square` is now the harbour, also where it stands over water. No road or bridge crosses it, nor the 40 m
   of water where the ships lie. It keeps its name in views and saves.
-- A town begins with 18 lots and not with about 40. The tray opens on the roads.
+- A town begins with 16 lots, on 204 squares beside its one road. The tray opens on the roads.
 - Sea takes a part of what lies around every town, so good places have about 60 % of open land around them
   and not 80 % and more. The label at the pointer has new steps.
 - More of the first lots lie near the water, where land is worth more.

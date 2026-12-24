@@ -13,6 +13,7 @@ use super::{
     sheet::{self, Column, Head, MARGIN, icon_button},
     theme::{self, Color, Style},
     words::{goal_name, locked_text, place, request_text, tool_name, unlock_name},
+    zonebar,
 };
 use crate::{
     format::{date, days, grouped, long_date, signed},
@@ -1047,9 +1048,11 @@ fn tool_note(tool: Tool) -> &'static str {
             Zone::Residential(Density::Low) => t!("tool.low_note"),
             Zone::Residential(Density::Medium) => t!("tool.medium_note"),
             Zone::Residential(Density::High) => t!("tool.high_note"),
+            Zone::Mixed => t!("tool.mixed_note"),
             Zone::Commercial => t!("tool.shops_note"),
             Zone::Offices => t!("tool.offices_note"),
             Zone::Industrial => t!("tool.industry_note"),
+            Zone::Park => t!("tool.park_note"),
             Zone::Unzoned => t!("tool.none_note"),
         },
         Tool::Service(Service::Clinic) => t!("tool.clinic_note"),
@@ -1120,10 +1123,14 @@ fn wanted(tool: Tool, s: &NationSummary) -> Option<&ZoneDemand> {
     s.demand.iter().find(|z| z.kind == kind)
 }
 
-/// The colour of a zone's lots on the map.
+/// The colour of a zone's squares on the map. Clear ground shows white there,
+/// which is too loud for a tile.
 fn zone_color(zone: Zone) -> Color {
     let own = crate::palette::ZONES.iter().find(|z| z.0 == zone);
-    Color::rgb(own.map_or(0xffffff, |z| z.1))
+    match own {
+        Some(&(zone, color)) if zone != Zone::Unzoned => Color::rgb(color),
+        _ => Color::rgb(0x8f938f),
+    }
 }
 
 /// The demand in words, with what is being built already.
@@ -1269,7 +1276,7 @@ impl Tray {
                     on,
                     locked: access != Access::Open,
                     zone: match tool {
-                        Tool::Zone(zone) if zone != Zone::Unzoned => Some(zone_color(zone)),
+                        Tool::Zone(zone) => Some(zone_color(zone)),
                         _ => None,
                     },
                     demand,
@@ -1295,6 +1302,9 @@ impl Tray {
         let mut above = area.y - GAP;
         if let Some(Tool::Road(_)) = live.tool {
             above = roadbar::bar(ui, live.drawing, area.cx(), above, out) - GAP;
+        }
+        if let Some(Tool::Zone(_)) = live.tool {
+            above = zonebar::bar(ui, live.brush, area.cx(), above, out) - GAP;
         }
         let Some((cx, card)) = card else {
             return (above, group);
@@ -1328,14 +1338,16 @@ fn tile_picture(tool: Tool, country: Country) -> Option<Picture> {
     let own = country.style();
     match tool {
         Tool::Road(kind) => Some(Picture::Road(kind)),
+        Tool::Zone(Zone::Park) => Some(Picture::Garden),
         Tool::Zone(zone) => Some(Picture::Building(match zone {
             Zone::Residential(Density::Low) => own.houses[0],
             Zone::Residential(Density::Medium) => own.block,
             Zone::Residential(Density::High) => own.tower,
+            Zone::Mixed => Model::Pixel,
             Zone::Commercial => own.shop,
             Zone::Offices => own.hall,
             Zone::Industrial => Model::Factory,
-            Zone::Unzoned => return None,
+            Zone::Park | Zone::Unzoned => return None,
         })),
         Tool::Service(Service::Clinic) => Some(Picture::Building(Model::Clinic)),
         Tool::Service(Service::Hospital) => Some(Picture::Building(Model::Hospital)),
@@ -1356,7 +1368,7 @@ fn tool_card(tool: Tool, country: Country, demand: Option<&ZoneDemand>, live: &L
             Tool::Road(_) if live.tool == Some(tool) => {
                 roadbar::shape_note(live.drawing.shape).into()
             }
-            Tool::Zone(_) => format!("{}\n{}", tool_note(tool), t!("tool.paint_note")),
+            Tool::Zone(_) => format!("{}\n{}", tool_note(tool), zonebar::brush_note(live.brush)),
             tool => tool_note(tool).into(),
         },
         demand: demand.map(|z| {
@@ -1542,14 +1554,14 @@ fn site_label(ui: &mut Ui, site: &Site) {
     }
 }
 
-/// How many lots a zone tool would paint, or why none.
+/// How many squares a zone tool would paint, or why none.
 fn painted_label(ui: &mut Ui, painted: &Painted) {
     if ui.covers_pointer() {
         return;
     }
     const PAD: f32 = 10.0;
     let style = theme::FIGURE;
-    let (text, ink) = match painted.lots {
+    let (text, ink) = match painted.squares {
         0 => (t!("tool.no_lots").to_owned(), theme::CAUTION),
         n => (t!("tool.lots", n = n), theme::WHITE),
     };
@@ -1572,7 +1584,7 @@ struct Tile<'a> {
     name: &'a str,
     on: bool,
     locked: bool,
-    /// The colour of its lots on the map.
+    /// The colour of its squares on the map.
     zone: Option<Color>,
     demand: Option<&'a ZoneDemand>,
 }
@@ -1586,6 +1598,13 @@ impl Tile<'_> {
         ui.pill(r, CORNER, theme::HOVER.fade(hit.warm));
         ui.pill(r, CORNER, theme::MAIN.map(|p| p.fade(lit)));
         let middle = r.y + 20.0;
+        if let Some(color) = self.zone {
+            // A plate in the colour that the map shows.
+            let plate = Rect::around(x, middle + 1.0, 46.0, 32.0);
+            let strength = if self.locked { 0.35 } else { 0.9 };
+            ui.pill(plate.grow(1.0), 6.0, theme::INK.fade(lit * 0.5));
+            ui.pill(plate, 5.0, color.fade(strength));
+        }
         if let Some(p) = self.picture {
             // It rises to the pointer.
             let size = 42.0 + 4.0 * hit.warm;
@@ -1593,11 +1612,6 @@ impl Tile<'_> {
         } else {
             let mark = theme::WHITE.mix(theme::INK, lit);
             ui.icon(self.icon, x, middle, 20.0, mark);
-        }
-        if let Some(color) = self.zone {
-            let swatch = Rect::new(r.x + 5.0, r.y + 5.0, 8.0, 8.0);
-            ui.pill(swatch.grow(1.0), 3.0, theme::INK.fade(0.6));
-            ui.pill(swatch, 2.0, color);
         }
         if let (Some(z), false) = (self.demand, self.locked) {
             let bar = Rect::new(x - 17.0, r.bottom() - 16.5, 34.0, 3.0);

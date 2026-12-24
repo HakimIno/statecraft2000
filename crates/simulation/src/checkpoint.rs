@@ -7,7 +7,7 @@ use game_core::{
     NationId, Tick,
     commands::Command,
     grid::Cell,
-    view::{LandRow, RoadView},
+    view::{LandRow, RoadView, ZoneRow},
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,8 +18,10 @@ use serde::{Deserialize, Serialize};
 /// 6: zones for homes by density and for offices, laid out lot by lot, and
 ///    towns that governors found.
 /// 7: roads as curves that meet anywhere, more kinds of them, and demolition.
-/// 8: towns that begin at a harbour.
-const RULESET: u32 = 8;
+/// 8: zones painted on squares of eight metres, lots of many sizes, and zones
+///    for mixed use and for green areas.
+/// 9: towns that begin at a harbour.
+const RULESET: u32 = 9;
 /// Bound work induced by a file's tick counter in the replay-validated v1 format.
 pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 
@@ -39,9 +41,12 @@ pub struct Checkpoint {
     #[serde(default, skip_serializing_if = "no_decisions")]
     business_decisions: crate::BusinessDecisions,
     history: Vec<Record>,
-    /// Rows whose roads or zones differ from the opening plan. Absent when none do.
+    /// Rows whose roads differ from the opening plan. Absent when none do.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     land: Vec<LandRow>,
+    /// And those whose zones do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    zones: Vec<ZoneRow>,
     /// Roads that the opening plan does not have, and numbers of those gone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     roads: Vec<RoadView>,
@@ -165,6 +170,7 @@ impl Simulation {
             business_decisions: self.business_decisions,
             history: self.commands.history(),
             land: self.land_use.rows(&opening),
+            zones: self.land_use.zone_rows(&opening),
             roads,
             roads_gone,
         })

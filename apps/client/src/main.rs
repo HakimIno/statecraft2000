@@ -25,6 +25,7 @@ mod overlaps;
 mod pacer;
 mod palette;
 mod parade;
+mod parks;
 mod people;
 mod plants;
 mod png;
@@ -45,6 +46,7 @@ mod ui;
 mod vehicles;
 mod warnings;
 mod woods;
+mod yard;
 mod zones;
 
 use camera::Camera;
@@ -72,7 +74,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tools::Tool;
+use tools::{Brush, Tool};
 use ui::{Painter, Ui};
 use winit::{
     application::ApplicationHandler,
@@ -88,7 +90,7 @@ const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--found X Z | --site X Z] [--order TOOL POINTS].. [--draw TOOL POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--sky HOUR:WEATHER,..] [--forms | --panel [--page NAME]]] [--land-value] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
 TOOL is a kind of road such as street, oneway or parkavenue, or remove, with POINTS along the road such as 70.5,119:75,126. \
 /SHAPE after it draws in another way: straight, curve, chain, grid, round or replace. @LEVEL raises the road by so many metres. \
-It is also a zone, low, medium, high, shops, offices, industry or clear, with two corners of the lots or one lot to fill from. \
+It is also a zone, low, medium, high, mixed, shops, offices, industry, park or clear, with one square to fill from, two corners of a frame or more points of a stroke. \
 --order gives the order at the start of a live capture, --draw shows it being drawn. \
 --found founds the town there before that, --site points there while the player looks for a place.\n\
 --sky takes a picture for each hour from 0 to 24 and weather: clear, cloudy, rain, storm, fog or snow. \
@@ -173,6 +175,8 @@ fn course(tool: &str, points: &str) -> Result<Course, Box<dyn Error>> {
         "low" => Tool::Zone(Zone::Residential(Density::Low)),
         "medium" => Tool::Zone(Zone::Residential(Density::Medium)),
         "high" => Tool::Zone(Zone::Residential(Density::High)),
+        "mixed" => Tool::Zone(Zone::Mixed),
+        "park" => Tool::Zone(Zone::Park),
         "shops" => Tool::Zone(Zone::Commercial),
         "offices" => Tool::Zone(Zone::Offices),
         "industry" => Tool::Zone(Zone::Industrial),
@@ -202,16 +206,11 @@ fn aimed(review: &Review, draft: &Draft, tool: Tool, drawing: &Drawing, at: [f32
 /// What such points make when the last one is still under the pointer.
 fn drawn(review: &Review, nation: NationId, (tool, drawing, points): &Course) -> Option<Plan> {
     if let Tool::Zone(zone) = *tool {
-        let cells: Vec<Cell> = points
-            .iter()
-            .filter_map(|p| scene::cell_at(p[0], p[1]))
-            .collect();
-        let (first, last) = (*cells.first()?, *cells.last()?);
         let snapshot = review.snapshot();
-        return Some(if cells.len() > 1 {
-            zones::within(snapshot, nation, zone, first, last)
-        } else {
-            zones::along(snapshot, nation, zone, first)
+        return Some(match points[..] {
+            [at] => zones::along(snapshot, nation, zone, at),
+            [from, to] => zones::within(snapshot, nation, zone, from, to),
+            _ => zones::stroke(snapshot, nation, zone, points),
         });
     }
     let mut draft = Draft::default();
@@ -794,8 +793,13 @@ fn capture_all(
                 &review,
                 live.as_ref(),
                 false,
-                draw.as_ref()
-                    .map_or((None, Drawing::default()), |d| (Some(d.0), d.1)),
+                draw.as_ref().map_or(
+                    (None, Drawing::default(), Brush::default()),
+                    |(tool, drawing, points)| {
+                        let brush = Brush::ALL[usize::from(points.len() > 2)];
+                        (Some(*tool), *drawing, brush)
+                    },
+                ),
                 pointer,
                 debug,
                 None,
@@ -902,9 +906,9 @@ fn give_now(review: &mut Review, live: &mut Live, plan: Plan) -> Result<(), Box<
     {
         return Err(format!("--order: {}", governor::rejection_text(why)).into());
     }
-    let commands = plan.commands(nation, review.snapshot());
+    let commands = plan.clone().commands(nation, review.snapshot());
     if commands.is_empty() {
-        return Err("no lot beside a road there".into());
+        return Err("no square beside a road there".into());
     }
     live.set_paused(true);
     let mut now = |commands: Vec<Command>| -> Result<(), Box<dyn Error>> {
@@ -944,15 +948,20 @@ fn sketch(review: &Review, pointer: (f32, f32)) -> Option<ui::Sketch> {
     })
 }
 
-/// What a zone tool would paint, once it is on a lot or a drag is under way.
+/// What a zone tool would paint, once it is on a square or a drag is under way.
 fn painted(review: &Review, pointer: (f32, f32)) -> Option<ui::Painted> {
-    let Some(&Plan::Zone { zone, lots, frame }) = review.plan() else {
+    let Some(Plan::Zone {
+        zone,
+        squares,
+        frame,
+    }) = review.plan()
+    else {
         return None;
     };
-    (lots.is_some() || frame.is_some()).then(|| ui::Painted {
+    (!squares.is_empty() || frame.is_some()).then(|| ui::Painted {
         at: pointer.into(),
-        zone,
-        lots: lots.map_or(0, |l| l.count()),
+        zone: *zone,
+        squares: squares.len() as u32,
     })
 }
 
@@ -1009,7 +1018,7 @@ impl PanelData {
         review: &'a Review,
         live: Option<&'a Live>,
         following: bool,
-        (tool, drawing): (Option<Tool>, Drawing),
+        (tool, drawing, brush): (Option<Tool>, Drawing, Brush),
         pointer: (f32, f32),
         debug: ui::DebugStats,
         menu: Option<&'a Menu>,
@@ -1027,6 +1036,7 @@ impl PanelData {
                 recent: &l.events()[l.events().len().saturating_sub(8)..],
                 tool,
                 drawing,
+                brush,
                 sketch: sketch(review, pointer),
                 painted: painted(review, pointer),
                 founding: founding(review, l, pointer),
@@ -1171,6 +1181,9 @@ struct App {
     tool: Option<Tool>,
     /// How roads are drawn, and the points of one that is.
     drawing: Drawing,
+    brush: Brush,
+    /// Where the pointer went while it paints zones square by square.
+    stroke: Vec<[f32; 2]>,
     draft: Draft,
     /// A ring that was ordered. The roads inside it go once it is there, unless
     /// that takes longer than until this tick.
@@ -1230,6 +1243,8 @@ impl App {
             last_draw: None,
             tool: None,
             drawing: Drawing::default(),
+            brush: Brush::default(),
+            stroke: Vec::new(),
             draft: Draft::default(),
             ring: None,
             menu,
@@ -1627,6 +1642,7 @@ impl App {
             last_draw,
             tool,
             drawing,
+            brush,
             cursor,
             menu,
             sky,
@@ -1674,7 +1690,7 @@ impl App {
             review,
             live.as_ref(),
             *follow,
-            (*tool, *drawing),
+            (*tool, *drawing, *brush),
             *cursor,
             *debug,
             menu.as_ref(),
@@ -1740,6 +1756,11 @@ impl App {
                     self.changed(false);
                 }
                 ui::Action::SetDrawing(drawing) => self.draw_as(drawing),
+                ui::Action::SetBrush(brush) => {
+                    self.brush = brush;
+                    self.show_plan();
+                    self.changed(false);
+                }
                 ui::Action::ToggleFollow => self.toggle_follow(),
                 ui::Action::ToggleLandValue => self.toggle_land_value(),
                 ui::Action::SetSpeed(speed) => self.set_speed(speed),
@@ -1823,26 +1844,36 @@ impl App {
     fn placed(&self, tool: Tool, press: Option<Press>) -> Option<Plan> {
         let nation = self.live.as_ref()?.player();
         let snapshot = self.review.snapshot();
-        let ground = |(x, y)| {
-            let [x, _, z] = self.camera.ground_point(x, y)?;
-            Some((x, z))
-        };
+        let ground = |at| self.ground(at);
         if let (Tool::Zone(zone), Some(press)) = (tool, press.filter(|p| p.dragging)) {
-            let square = |at| ground(at).and_then(|(x, z)| scene::cell_at(x, z));
-            let (from, to) = (square(press.start)?, square(self.cursor)?);
+            if self.brush == Brush::Square {
+                return Some(zones::stroke(snapshot, nation, zone, &self.stroke));
+            }
+            let (from, to) = (ground(press.start)?, ground(self.cursor)?);
             return Some(zones::within(snapshot, nation, zone, from, to));
         }
         // Over the interface there is nothing to point at.
         if press.is_none() && !self.over_map() {
             return None;
         }
-        let (x, z) = ground(self.cursor)?;
-        let at = self.review.roads().cell_at(x, z)?;
+        let at = ground(self.cursor)?;
         match tool {
-            Tool::Zone(zone) => Some(zones::along(snapshot, nation, zone, at)),
-            Tool::Service(service) => Some(Plan::Site(service, at)),
+            Tool::Zone(zone) => Some(match self.brush {
+                Brush::Block => zones::along(snapshot, nation, zone, at),
+                Brush::Square => zones::stroke(snapshot, nation, zone, &[at]),
+            }),
+            Tool::Service(service) => {
+                let lot = self.review.roads().cell_at(at[0], at[1])?;
+                Some(Plan::Site(service, lot))
+            }
             Tool::Road(_) | Tool::Bulldoze => None,
         }
+    }
+
+    /// The ground that is seen at a window position.
+    fn ground(&self, (x, y): (f32, f32)) -> Option<[f32; 2]> {
+        let [x, _, z] = self.camera.ground_point(x, y)?;
+        Some([x, z])
     }
 
     /// Draw roads another way. Points for another shape would mean nothing.
@@ -1869,6 +1900,7 @@ impl App {
         if !road(self.tool) || !road(tool) {
             self.draft.clear();
         }
+        self.stroke.clear();
         self.tool = tool;
         self.show_plan();
     }
@@ -2055,6 +2087,17 @@ impl App {
                 let under = self.aimed(&self.draft, tool, now);
                 self.draft.sweep(under.and_then(|a| a.over));
             }
+            let paints = matches!(tool, Tool::Zone(_)) && self.brush == Brush::Square;
+            if let Some(press) = self.press.filter(|p| paints && p.dragging) {
+                if self.stroke.is_empty() {
+                    self.stroke.extend(self.ground(press.start));
+                }
+                // A hand at rest adds nothing.
+                let last = self.stroke.last().copied();
+                let moved =
+                    |p: &[f32; 2]| last.is_none_or(|l| (p[0] - l[0]).hypot(p[1] - l[1]) > 1.0);
+                self.stroke.extend(self.ground(now).filter(moved));
+            }
             self.show_plan();
         } else if let (Some(press), Some(last)) = (self.press, last)
             && press.dragging
@@ -2083,6 +2126,7 @@ impl App {
             } else if let Some(plan) = self.placed(tool, Some(press)) {
                 self.carry_out(plan);
             }
+            self.stroke.clear();
             self.show_plan();
             self.refresh(true, false);
         } else if press.is_some_and(|p| !p.dragging) && self.founding() {
@@ -2419,10 +2463,12 @@ mod tests {
         }
 
         /// Lots lie along their road and not on the squares of the map.
-        fn click_lot(&mut self, cell: Cell) {
-            let [x, z] = self.review.roads().plot(cell).expect("a lot").at;
-            let at = self.camera.project(terrain::point(x, z));
-            self.moved(at);
+        fn point_at(&mut self, [x, z]: [f32; 2]) {
+            self.moved(self.camera.project(terrain::point(x, z)));
+        }
+
+        fn click_at(&mut self, at: [f32; 2]) {
+            self.point_at(at);
             self.press = Some(Press::new(self.cursor));
             self.left_up();
         }
@@ -2715,42 +2761,60 @@ mod tests {
     }
 
     #[test]
-    fn zones_are_painted_on_the_lots_beside_a_road() {
+    fn zones_are_painted_on_the_squares_beside_a_road() {
         let mut app = app();
         app.live.as_mut().unwrap().set_paused(true);
-        let zoned = |app: &App, x| app.use_at(x, 120) == CellUse::Offices;
         // The last street of the town runs along z = 119. Its southern side
-        // lies open but for what the pointer finds there.
+        // lies open but for what the pointer finds there. Its squares begin
+        // some metres from the tar, and the first row holds this one.
+        const ROW: f32 = 1_925.0;
+        let zone = |app: &App, x: f32| {
+            let s = app.live.as_ref().unwrap().snapshot();
+            let at = game_core::curve::Point::new((x * 100.0) as i32, (ROW * 100.0) as i32);
+            s.land_use().zone_at(at)
+        };
         app.take(Some(Tool::Zone(Zone::Offices)));
-        app.hover(75, 124);
+        app.hover(75, 125);
         let nothing = |app: &App| {
             let plan = app.review.plan();
-            plan.is_some_and(|p| matches!(p, Plan::Zone { lots: None, .. }))
+            plan.is_some_and(|p| matches!(p, Plan::Zone { squares, .. } if squares.is_empty()))
         };
         assert!(nothing(&app), "no road there");
-        app.click(75, 124);
+        app.click(75, 125);
         assert_eq!(app.statuses(), []);
-        // A drag takes the lots inside it, and no others.
+        // A drag takes the squares inside it, and no others.
         app.hover(74, 122);
         app.press = Some(Press::new(app.cursor));
         app.hover(77, 118);
         app.left_up();
         assert_eq!(app.statuses(), [Status::Applied]);
-        let own: Vec<bool> = (72..80).map(|x| zoned(&app, x)).collect();
-        assert_eq!(own, [false, false, true, true, true, true, false, false]);
-        assert_ne!(app.use_at(75, 121), CellUse::Offices, "no road beside it");
+        assert_eq!(zone(&app, 1_216.0), Zone::Offices);
+        for x in [1_180.0, 1_252.0] {
+            assert_eq!(zone(&app, x), Zone::Unzoned, "outside the frame");
+        }
         // A click goes on along the road from there, but not over them.
-        let lot = |x| Cell::new(x, 120).unwrap();
         app.take(Some(Tool::Zone(Zone::Industrial)));
-        app.click_lot(lot(78));
-        assert_eq!(app.use_at(79, 120), CellUse::Industrial);
-        assert!(zoned(&app, 77));
+        app.click_at([1_260.0, ROW]);
+        assert_eq!(zone(&app, 1_276.0), Zone::Industrial);
+        assert_eq!(zone(&app, 1_216.0), Zone::Offices);
         // The same again changes nothing and asks for nothing.
-        app.click_lot(lot(78));
-        assert_eq!(app.statuses().len(), 2);
+        let asked = app.statuses().len();
+        app.click_at([1_260.0, ROW]);
+        assert_eq!(app.statuses().len(), asked);
         app.take(Some(Tool::Zone(Zone::Unzoned)));
-        app.click_lot(lot(77));
-        assert_eq!(app.use_at(74, 120), CellUse::Unzoned);
+        app.click_at([1_216.0, ROW]);
+        assert_eq!(zone(&app, 1_204.0), Zone::Unzoned);
+        assert_eq!(zone(&app, 1_276.0), Zone::Industrial);
+        // Square by square, only what the pointer passed.
+        app.take(Some(Tool::Zone(Zone::Commercial)));
+        app.brush = Brush::Square;
+        app.point_at([1_180.0, ROW]);
+        app.press = Some(Press::new(app.cursor));
+        app.point_at([1_212.0, ROW]);
+        app.left_up();
+        assert_eq!(zone(&app, 1_196.0), Zone::Commercial);
+        assert_eq!(zone(&app, 1_232.0), Zone::Unzoned);
+        assert!(app.stroke.is_empty(), "the next one starts anew");
     }
 
     #[test]

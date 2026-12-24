@@ -201,6 +201,8 @@ homes = "Homes"
 low = "Houses"
 medium = "Apartments"
 high = "Towers"
+mixed = "Mixed"
+park = "Park"
 shops = "Shops"
 offices = "Offices"
 industry = "Industry"
@@ -218,7 +220,7 @@ hospital = "Hospital"
 value = "Land value map"
 select_note = "Click a lot to inspect it."
 roads_note = "Lay roads any way they bend. Lots appear on both sides."
-zones_note = "Choose what may go up on the lots beside a road."
+zones_note = "Choose what may go up on the squares beside a road."
 services_note = "Look after the people who live here."
 low_note = "Small houses. They go up on any land."
 medium_note = "Several floors of homes. The land must be worth enough: have jobs nearby."
@@ -226,8 +228,9 @@ high_note = "Many families on one lot. Only on dear land, close to many jobs."
 shops_note = "Shops sell to the people nearby and give them work."
 offices_note = "Many jobs on one lot. Shops and offices share their demand."
 industry_note = "Factories make construction material. Keep them away from homes."
-none_note = "Take the zone off lots where nothing stands."
-paint_note = "Click to fill one side of a road, or drag over the lots."
+none_note = "Take the zone off squares where nothing stands."
+mixed_note = "Apartments and shops side by side, each in a building of its own."
+park_note = "Trees and gardens. Nobody builds here, and homes nearby are worth more."
 clinic_note = "Click one lot. A clinic lowers deaths and lifts homes nearby."
 hospital_note = "Click one lot. A hospital covers many more residents."
 value_note = "Homes are worth more near jobs and clinics, less beside industry."
@@ -235,10 +238,16 @@ service_cost = "{cost}, {time}\nStaff {staff} a month for {residents} residents"
 road_cost = "{cost} per 100 m"
 road_upkeep = "{build}\nUpkeep {upkeep} a month"
 zone_cost = "{cost} a change"
-lots = { one = "{n} lot", other = "{n} lots" }
-no_lots = "Zones go on the lots beside a road"
+lots = { one = "{n} square", other = "{n} squares" }
+no_lots = "Zones go on the squares beside a road"
 bulldoze = "Bulldoze"
 bulldoze_note = "Click a road or a building to take it away. Drag over several roads to take them together. Owners are paid for their buildings."
+
+[brush]
+block = "Whole block"
+block_note = "Click to fill the block, or drag a frame over it."
+square = "By the square"
+square_note = "Drag to paint square by square. Each is 8 metres wide."
 
 [demand]
 heading = "Demand"
@@ -336,6 +345,8 @@ value = "Land value for homes {percent}%"
 jobs_near = { one = "{n} job within reach", other = "{n} jobs within reach" }
 water_near = "Near the water"
 clinic_near = "Clinic nearby"
+park_near = "Park nearby"
+park = "Park, kept free of buildings"
 industry_near = "Beside industry"
 suits = "Suits a building of {n} homes"
 building = "Under construction: {progress}"
@@ -579,7 +590,7 @@ administration = "Administration spent"
 debt = "Debt"
 
 [order]
-area = { one = "({x1}, {z1})–({x2}, {z2}), {n} cell", other = "({x1}, {z1})–({x2}, {z2}), {n} cells" }
+area = { one = "({x1}, {z1})–({x2}, {z2}), {n} square", other = "({x1}, {z1})–({x2}, {z2}), {n} squares" }
 fee = "Permit fee {amount}"
 homes = "Homes at ({x}, {z})"
 found = "Found the town"
@@ -621,8 +632,8 @@ works_started = "{work} started, due {date}"
 works_completed = "{work} finished"
 borrowed = "Borrowed {amount}. Debt is now {debt}."
 repaid = "Repaid {amount}. Debt is now {debt}."
-zoned = { one = "{n} lot zoned: {zone}", other = "{n} lots zoned: {zone}" }
-unzoned = { one = "Cleared the zone of {n} lot", other = "Cleared the zones of {n} lots" }
+zoned = { one = "{n} square zoned: {zone}", other = "{n} squares zoned: {zone}" }
+unzoned = { one = "Cleared the zone of {n} square", other = "Cleared the zones of {n} squares" }
 road_changed = "{road}: {n} m changed"
 demolished = "A building is gone"
 demolished_homes = { one = "A building is gone, with {n} home", other = "A building is gone, with {n} homes" }

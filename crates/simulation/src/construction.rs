@@ -1,8 +1,11 @@
-use crate::{Escrow, HousingType, Nation, Simulation, developer::Site, economy::Funding};
+use crate::{
+    Escrow, HousingType, Nation, Simulation, developer::Site, economy::Funding,
+    land_use::density_in,
+};
 use game_core::{
     NationId, Tick,
     commands::{ActorId, Fact, Rejection, RequestId},
-    grid::{Cell, CellUse, Density},
+    grid::{Cell, Density},
 };
 use std::sync::Arc;
 
@@ -99,11 +102,9 @@ impl Simulation {
         let site = site.ok_or(Rejection::NoEligibleSite)?;
         self.scenario.check_site(i, n, site.cell)?;
         // Land value decides what stands on the lot and what each home fetches.
-        let value = self.scenario.land_value(i, n, site.cell).value_ppm;
-        let density = match self.land_use.at(site.cell) {
-            CellUse::Residential(density) => density,
-            _ => Density::High,
-        };
+        let value = self.scenario.land_value(i, n, &self.land_use, site.cell);
+        let value = value.value_ppm;
+        let density = density_in(self.land_use.at(site.cell)).unwrap_or(Density::High);
         let building = rules
             .type_at(value, density)
             .ok_or(Rejection::LandTooCheap)?;
@@ -154,10 +155,10 @@ impl Simulation {
         cell: Cell,
     ) -> Result<(), Rejection> {
         let i = self.developer_slot(id.actor, nation)?;
-        let site = match self.land_use.at(cell) {
-            CellUse::Residential(density) => self.zoned_site(i, density),
-            _ if self.scenario.zoning.is_some() => None,
-            _ => self.listed_site(i),
+        let site = if self.scenario.zoning.is_some() {
+            self.zoned_site(i, self.land_use.at(cell))
+        } else {
+            self.listed_site(i)
         };
         let site = site.filter(|s| s.cell == cell);
         let HousingPlan {

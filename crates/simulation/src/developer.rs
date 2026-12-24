@@ -1,4 +1,4 @@
-use crate::{Nation, Simulation, WorldMap, construction::HousingPlan, town::Town};
+use crate::{Nation, Simulation, WorldMap, construction::HousingPlan, land_use::HOMES, town::Town};
 use game_core::grid::{CELLS_PER_SIDE, CellUse, Density};
 use game_core::{
     Tick,
@@ -314,10 +314,10 @@ pub enum DeveloperDecision {
 }
 
 impl Simulation {
-    /// The best zoned lot for homes of one density.
-    pub(super) fn zoned_site(&self, i: usize, density: Density) -> Option<Site> {
+    /// The best lot for homes in one zone.
+    pub(super) fn zoned_site(&self, i: usize, zone: CellUse) -> Option<Site> {
         let risk_minor = self.scenario.zoning.as_ref()?.risk_minor;
-        let cell = self.first_candidate(i, CellUse::Residential(density))?;
+        let cell = self.first_home(i, zone)?;
         Some(Site {
             cell,
             risk_minor,
@@ -325,18 +325,17 @@ impl Simulation {
         })
     }
 
-    /// Of the best lots of each density, one where the fewest homes of its
-    /// kind are going up, so that every zone fills. A density that cannot be
-    /// built on holds up no other.
+    /// Of the best lots of each zone, one where the fewest homes of its kind are
+    /// going up, so that every zone fills. A zone that cannot be built on holds
+    /// up no other.
     fn plan_on_zones(&self, i: usize, at: Tick) -> Result<HousingPlan, Rejection> {
-        let live = |density| {
-            let own = CellUse::Residential(density);
+        let live = |own| {
             let projects = self.nations[i].projects.iter();
             projects.filter(|p| self.land_use.at(p.cell) == own).count()
         };
-        let mut sites: Vec<_> = Density::ALL
+        let mut sites: Vec<_> = HOMES
             .into_iter()
-            .filter_map(|d| Some((live(d), self.zoned_site(i, d)?)))
+            .filter_map(|zone| Some((live(zone), self.zoned_site(i, zone)?)))
             .collect();
         sites.sort_by_key(|&(live, _)| live);
         let mut refused = None;

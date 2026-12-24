@@ -344,7 +344,7 @@ impl Simulation {
 
     fn zones_of(sector: Sector) -> &'static [CellUse] {
         match sector {
-            Sector::Commerce => &[CellUse::Commercial, CellUse::Offices],
+            Sector::Commerce => &[CellUse::Commercial, CellUse::Offices, CellUse::Mixed],
             Sector::Industry => &[CellUse::Industrial],
         }
     }
@@ -394,7 +394,7 @@ impl Simulation {
         };
         let mut sites: Vec<_> = Self::zones_of(sector)
             .iter()
-            .filter_map(|&zone| Some((live(zone), zone, self.first_candidate(i, zone)?)))
+            .filter_map(|&zone| Some((live(zone), zone, self.first_work(i, zone)?)))
             .filter(|&(_, _, cell)| named.is_none_or(|n| n == cell))
             .collect();
         sites.sort_by_key(|&(live, _, _)| live);

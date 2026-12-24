@@ -1,30 +1,33 @@
 //! Held snapshots, current selection and the scene derived from them.
 use crate::{
+    buildings::site::Ground,
     drafting::{Answer, Order},
     harbour::Harbour,
     inspect,
     land::LandCache,
     models::CATALOG,
     portraits::Picture,
+    roads::Plot,
     scene::{self, Scene, Shown, ViewParams},
+    zones,
 };
 use game_core::{
     NationId,
     commands::{Command, Service, Zone},
-    grid::{Area, Cell},
-    lots::Lots,
+    grid::Cell,
+    plot::Plot as Lot,
 };
 use simulation::{Snapshot, Survey};
 
 /// What the player is about to do with a map tool.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Plan {
-    /// Lots to paint, none where the pointer finds no road, and the rectangle
-    /// of a drag around them.
+    /// Squares to paint, none where the pointer finds no road, and the
+    /// rectangle of a drag around them.
     Zone {
         zone: Zone,
-        lots: Option<Lots>,
-        frame: Option<Area>,
+        squares: Vec<Lot>,
+        frame: Option<Ground>,
     },
     /// One lot for a building of the treasury.
     Site(Service, Cell),
@@ -38,9 +41,7 @@ impl Plan {
     /// nothing to paint.
     pub fn commands(self, nation: NationId, snapshot: &Snapshot) -> Vec<Command> {
         let one = match self {
-            Plan::Zone { zone, lots, .. } => {
-                lots.map(|lots| Command::SetZone { nation, lots, zone })
-            }
+            Plan::Zone { zone, squares, .. } => return zones::orders(nation, zone, &squares),
             Plan::Site(service, cell) => Some(Command::BuildService {
                 nation,
                 service,
@@ -112,8 +113,16 @@ impl Review {
         );
         self.answer = None;
         self.survey = None;
-        let shown = self.plan.map(|plan| match plan {
-            Plan::Zone { zone, lots, frame } => Shown::Zone { zone, lots, frame },
+        let shown = self.plan.clone().map(|plan| match plan {
+            Plan::Zone {
+                zone,
+                squares,
+                frame,
+            } => Shown::Zone {
+                zone,
+                squares: squares.iter().map(Plot::from).collect(),
+                frame,
+            },
             Plan::Site(_, cell) => Shown::Site(cell),
             Plan::Town(nation, at) => {
                 self.survey = snapshot.survey(nation, at);
@@ -530,7 +539,8 @@ mod tests {
                 )
             })
             .count();
-        assert_eq!(structure, 2);
+        // The storeys, the scaffold and the floor inside its rim.
+        assert_eq!(structure, 3);
         assert!(near_count > 2, "{near_count}");
     }
 
