@@ -1,0 +1,96 @@
+//! A tool with the points that it is given, and what they make on the map.
+use crate::{
+    drafting::{Aimed, Draft, Drawing, Shape},
+    review::{Plan, Review},
+    tools::Tool,
+    zones,
+};
+use game_core::{NationId, commands::Zone, grid::Density, road::RoadKind};
+use std::error::Error;
+
+/// A tool, how roads are drawn and the points that it is given, in metres:
+/// clicks for a road, or two corners of the lots that a zone takes.
+pub type Course = (Tool, Drawing, Vec<[f32; 2]>);
+
+/// Clicks of a player who draws road upon road.
+pub fn is_road(tool: Tool, drawing: &Drawing) -> bool {
+    matches!(tool, Tool::Road(_)) && drawing.shape != Shape::Replace
+}
+
+pub fn course(tool: &str, points: &str) -> Result<Course, Box<dyn Error>> {
+    let (tool, level) = tool.split_once('@').unwrap_or((tool, "0"));
+    let (tool, shape) = tool.split_once('/').unwrap_or((tool, "straight"));
+    let drawing = Drawing {
+        shape: match shape {
+            "straight" => Shape::Straight,
+            "curve" => Shape::Curve,
+            "chain" => Shape::Chain,
+            "grid" => Shape::Grid,
+            "round" => Shape::Round,
+            "replace" => Shape::Replace,
+            _ => return Err(format!("no way to draw {shape}").into()),
+        },
+        level: level.parse()?,
+        // The points say exactly where it goes.
+        snap: false,
+    };
+    let kind = |k: &RoadKind| format!("{k:?}").eq_ignore_ascii_case(tool);
+    let road = RoadKind::ALL.into_iter().find(kind);
+    let tool = match tool {
+        _ if road.is_some() => Tool::Road(road.unwrap_or_default()),
+        "remove" => Tool::Bulldoze,
+        "low" => Tool::Zone(Zone::Residential(Density::Low)),
+        "medium" => Tool::Zone(Zone::Residential(Density::Medium)),
+        "high" => Tool::Zone(Zone::Residential(Density::High)),
+        "mixed" => Tool::Zone(Zone::Mixed),
+        "park" => Tool::Zone(Zone::Park),
+        "shops" => Tool::Zone(Zone::Commercial),
+        "offices" => Tool::Zone(Zone::Offices),
+        "industry" => Tool::Zone(Zone::Industrial),
+        "clear" => Tool::Zone(Zone::Unzoned),
+        _ => return Err(format!("no tool {tool}").into()),
+    };
+    let point = |text: &str| -> Result<[f32; 2], Box<dyn Error>> {
+        let (x, z) = text.split_once(',').ok_or("a point must be X,Z")?;
+        let middle = |v: &str| v.parse::<f32>().map(|v| (v + 0.5) * 16.0);
+        Ok([middle(x)?, middle(z)?])
+    };
+    let points = points.split(':').map(point).collect::<Result<_, _>>()?;
+    Ok((tool, drawing, points))
+}
+
+/// What lies at a point of the ground for a tool that follows roads.
+pub fn aimed(review: &Review, draft: &Draft, tool: Tool, drawing: &Drawing, at: [f32; 2]) -> Aimed {
+    let roads = review.roads();
+    let net = review.snapshot().land_use().net();
+    Aimed {
+        spot: draft.aim(net, at, tool, drawing),
+        over: roads.road_at(at[0], at[1]),
+        lot: roads.cell_at(at[0], at[1]),
+    }
+}
+
+/// What such points make when the last one is still under the pointer.
+pub fn drawn(review: &Review, nation: NationId, (tool, drawing, points): &Course) -> Option<Plan> {
+    if let Tool::Zone(zone) = *tool {
+        let snapshot = review.snapshot();
+        return Some(match points[..] {
+            [at] => zones::along(snapshot, nation, zone, at),
+            [from, to] => zones::within(snapshot, nation, zone, from, to),
+            _ => zones::stroke(snapshot, nation, zone, points),
+        });
+    }
+    let mut draft = Draft::default();
+    let (&last, first) = points.split_last()?;
+    for &at in first {
+        let there = aimed(review, &draft, *tool, drawing, at);
+        if is_road(*tool, drawing) {
+            draft.click(there.spot, drawing.shape);
+        } else {
+            draft.sweep(there.over);
+        }
+    }
+    let there = aimed(review, &draft, *tool, drawing, last);
+    let order = draft.order(*tool, nation, review.snapshot(), drawing, Some(there))?;
+    Some(Plan::Road(order))
+}

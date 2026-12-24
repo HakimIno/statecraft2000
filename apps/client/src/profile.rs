@@ -5,11 +5,12 @@ pub mod pan;
 pub mod steady;
 
 use crate::{
-    PanelData,
     camera::Camera,
     drafting::Drawing,
     host::{FeeChange, Live},
-    palette, render,
+    palette,
+    panel_data::PanelData,
+    render,
     render::{Quality, Renderer},
     review::Review,
     scene::{Detail, ViewParams},
@@ -67,7 +68,7 @@ const VIEWS: [View; 8] = [
         name: "town",
         cell: (77, 477),
         half_height: 175.0,
-        scenario: Some(crate::RIVERSIDE),
+        scenario: Some(crate::options::RIVERSIDE),
     },
     // The played term: the middle of nation 1's drawn town and all of it.
     View {

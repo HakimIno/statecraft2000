@@ -4,13 +4,13 @@ use super::{
     *,
 };
 use crate::{
-    PanelData,
     atlas::MapLayer,
     drafting::Shape,
     host::{AiSeats, Live},
     lang::{self, Lang},
     menu::Menu,
     newgame::{Change, Seat},
+    panel_data::{PanelData, menu_input},
     review::Review,
     scene::ViewParams,
     sky::{Hold, Place, Sky, Weather, Wish},
@@ -671,7 +671,7 @@ fn a_tiny_window_still_draws() {
 /// The start screen, or the page of a new game.
 fn start(ui: &mut Ui, menu: &Menu) -> Vec<Action> {
     ui.begin(SIZE, 1.0, 0.05);
-    let actions = start_screen(ui, &crate::menu_input(menu));
+    let actions = start_screen(ui, &menu_input(menu));
     ui.end();
     actions
 }

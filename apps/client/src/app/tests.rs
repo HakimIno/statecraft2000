@@ -1,0 +1,528 @@
+use super::*;
+use crate::{
+    drafting::Shape,
+    focus::menu_view,
+    host::{AiSeats, Status},
+    models,
+    newgame::NewGame,
+    palette,
+    render::{self, Quality, Renderer},
+    review::Plan,
+    scene::{self, ViewParams},
+    terrain, tools,
+};
+use game_core::{
+    commands::{Rejection, Zone},
+    curve::Point,
+    grid::{Area, Cell, CellUse},
+    road::RoadKind::{self, Avenue, Street},
+};
+use simulation::Simulation;
+
+fn middle(x: u32, z: u32) -> Point {
+    game_core::net::middle(Cell::new(x, z).unwrap())
+}
+
+/// A term on the grid town without a window, looking at its southern edge.
+fn app() -> App {
+    app_on(simulation::GRID_SCENARIO, (74, 122), 150.0, AiSeats::Off)
+}
+
+fn app_on(scenario: &str, (x, z): (u32, u32), half_height: f32, seats: AiSeats) -> App {
+    let make = || Simulation::from_toml(scenario, None).unwrap();
+    let live = Live::with_ai(make, None, seats).unwrap();
+    let focus = focus_point(Cell::new(x, z).unwrap());
+    let mut camera = Camera::new(focus, half_height, 1600, 900);
+    camera.settle();
+    let params = ViewParams::from_camera(&camera);
+    let review = Review::new(vec![live.snapshot()], params, None);
+    App::new(review, camera, Palette::empty(), Some(live), None)
+}
+
+/// The map is one for the whole program, so this needs a program of its own.
+#[test]
+fn a_game_on_another_map_leaves_nothing_of_the_old_one() {
+    let own = std::env::current_exe().unwrap();
+    let name = "app::tests::another_map_and_back";
+    let mut run = std::process::Command::new(own);
+    let out = run.args(["--exact", name, "--ignored"]).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.contains("1 passed"), "{said}");
+}
+
+#[test]
+#[ignore = "it changes the map under all other tests; the one above runs it"]
+fn another_map_and_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let scenario = simulation::NEW_CITY_SCENARIO;
+    let mut menu = Menu::new(scenario, dir.path().to_path_buf()).unwrap();
+    let (town, half_height) = menu_view(&menu);
+    let camera = Camera::new(town, half_height, 800, 500);
+    let params = ViewParams::from_camera(&camera);
+    let mut review = Review::new(vec![menu.opening().clone()], params, None);
+    review.set_layer(Some(MapLayer::Wealth(simulation::Wealth::Forest)));
+    let home = terrain::turn();
+    // Seen by a card that goes on, as in the window, and by a fresh one.
+    let card = render::headless_device().ok();
+    let renderer = |(adapter, device, queue): &(wgpu::Adapter, _, _)| {
+        Renderer::new(device, queue, render::CAPTURE_FORMAT, Quality::of(adapter))
+    };
+    let mut held = card.as_ref().map(renderer);
+    let picture = |renderer: &mut Renderer, app: &App| {
+        let (_, device, queue) = card.as_ref().unwrap();
+        renderer.upload(device, queue, app.review.scene(), &app.palette);
+        render::capture(device, queue, renderer, &app.camera, |_| {}).unwrap()
+    };
+    let mut same = |app: &App| {
+        let shown = vec![app.review.snapshot().clone()];
+        let params = ViewParams::from_camera(&app.camera);
+        let mut fresh = Review::new(shown, params, None);
+        fresh.set_layer(app.review.layer());
+        assert!(fresh.scene() == app.review.scene(), "something old is left");
+        if let (Some(held), Some(card)) = (&mut held, &card) {
+            let [old, new] = [held, &mut renderer(card)].map(|r| picture(r, app));
+            assert!(old == new, "the card draws something old");
+        }
+    };
+    let game = NewGame::parse("islands:uneven:off,you-fishing,ai,off:42").unwrap();
+    menu.plan_as(game).unwrap();
+    assert_eq!(terrain::turn(), home, "the map waits for the game");
+    let mut app = App::new(review, camera, palette(false), None, Some(menu));
+    same(&app);
+    let before = app.review.scene().clone();
+    app.apply(vec![ui::Action::NewGame]);
+    let live = app.live.as_ref().unwrap();
+    assert_eq!(
+        (live.player().get(), live.snapshot().nations().len()),
+        (2, 2)
+    );
+    assert_ne!(terrain::turn(), home);
+    app.camera.settle();
+    app.changed(true);
+    same(&app);
+    // The same number and map with other goods is another land too.
+    app.apply(vec![ui::Action::MainMenu]);
+    app.camera.settle();
+    app.changed(true);
+    assert!(app.live.is_none() && app.menu.as_ref().unwrap().game().is_none());
+    same(&app);
+    assert!(*app.review.scene() == before, "back at the start screen");
+    let drawn = NewGame::parse("drawn:scarce:you,ai,ai,ai:42").unwrap();
+    app.menu.as_mut().unwrap().plan_as(drawn).unwrap();
+    let turn = terrain::turn();
+    app.apply(vec![ui::Action::NewGame]);
+    app.camera.settle();
+    app.changed(true);
+    assert_eq!(terrain::turn(), turn, "the ground is the same");
+    assert!(
+        app.review.scene().chart != before.chart,
+        "the woods are not"
+    );
+    same(&app);
+}
+
+impl App {
+    fn hover(&mut self, x: u32, z: u32) {
+        let at = self.camera.project(focus_point(Cell::new(x, z).unwrap()));
+        self.moved(at);
+    }
+
+    fn click(&mut self, x: u32, z: u32) {
+        self.hover(x, z);
+        self.press = Some(Press::new(self.cursor));
+        self.left_up();
+    }
+
+    /// Lots lie along their road and not on the squares of the map.
+    fn point_at(&mut self, [x, z]: [f32; 2]) {
+        self.moved(self.camera.project(terrain::point(x, z)));
+    }
+
+    fn click_at(&mut self, at: [f32; 2]) {
+        self.point_at(at);
+        self.press = Some(Press::new(self.cursor));
+        self.left_up();
+    }
+
+    fn use_at(&self, x: u32, z: u32) -> CellUse {
+        let live = self.live.as_ref().unwrap();
+        live.snapshot().land_use().at(Cell::new(x, z).unwrap())
+    }
+
+    fn statuses(&self) -> Vec<Status> {
+        let requests = self.live.as_ref().unwrap().requests();
+        requests.iter().map(|r| r.status).collect()
+    }
+}
+
+#[test]
+fn time_waits_until_the_player_founds_a_town_with_a_click() {
+    let new_city = |seats| {
+        let scenario = simulation::NEW_CITY_SCENARIO;
+        app_on(scenario, (31, 119), LAND_HALF_HEIGHT, seats)
+    };
+    let paused = |app: &App| app.live.as_ref().unwrap().paused();
+    let mut app = new_city(AiSeats::Off);
+    assert!(app.founding() && paused(&app));
+    app.key(KeyCode::Space);
+    app.set_speed(4);
+    assert!(paused(&app), "nothing starts it before there is a town");
+    app.take(Some(Tool::Road(Street)));
+    assert_eq!(app.tool, None, "there is nothing to build on yet");
+    // A place too far from the sea says so and orders nothing.
+    let nation = app.live.as_ref().unwrap().player();
+    app.click(75, 110);
+    let refused = |app: &App| app.review.survey().and_then(|s| s.outcome.err());
+    assert_eq!(refused(&app), Some(Rejection::NoCoast));
+    assert_eq!(app.statuses(), []);
+    assert!(app.founding());
+    // A place near the shore leads to the harbour beside it.
+    app.hover(42, 121);
+    let Some(&Plan::Town(_, beside)) = app.review.plan() else {
+        panic!("a harbour lies near");
+    };
+    assert_ne!(beside, Cell::new(42, 121).unwrap());
+    assert_eq!(refused(&app), None);
+    // The town shows where it would be before the click.
+    app.hover(31, 119);
+    let at = Cell::new(31, 119).unwrap();
+    assert_eq!(app.review.plan(), Some(&Plan::Town(nation, at)));
+    let shown = |app: &App| {
+        let site =
+            |i: &&scene::Instance| matches!(i.key, scene::VisualKey::TownSite { fits: true });
+        app.review.scene().instances.iter().filter(site).count()
+    };
+    assert!(shown(&app) > 9, "the ground of the harbour");
+    let lit = |i: &scene::Instance| {
+        matches!(i.key, scene::VisualKey::Building { model, .. } if model == models::Model::Lighthouse)
+            || matches!(i.key, scene::VisualKey::Distant { .. })
+    };
+    assert!(
+        app.review.scene().instances.iter().any(lit),
+        "as it will stand"
+    );
+    assert!(!app.review.scene().plan.is_empty(), "and its road");
+    app.click(31, 119);
+    assert_eq!(shown(&app), 0);
+    assert_eq!(app.statuses(), [Status::Applied]);
+    assert_eq!(app.use_at(30, 119), CellUse::Square);
+    assert!(app.use_at(31, 119).is_paved());
+    assert_eq!(app.panel.section, tools::Section::Roads);
+    assert!(!app.founding() && !paused(&app));
+    // The camera flies down to it, and time answers to the player.
+    for _ in 0..400 {
+        app.camera.animate(0.02);
+    }
+    assert_eq!(focus_cell(&app.camera), at);
+    app.key(KeyCode::Space);
+    assert!(paused(&app));
+    // Who only watches waits for nobody.
+    let app = new_city(AiSeats::All);
+    assert!(!app.founding() && !paused(&app));
+}
+
+#[test]
+fn roads_are_drawn_with_the_mouse() {
+    let mut app = app();
+    // Paused, an order still shows at once.
+    app.live.as_mut().unwrap().set_paused(true);
+    app.take(Some(Tool::Road(Street)));
+    app.hover(71, 119);
+    assert!(app.review.planned_road().is_none(), "no point is given yet");
+    assert!(
+        !app.review.scene().plan.is_empty(),
+        "it shows where it starts"
+    );
+    // A drag is one straight road.
+    app.press = Some(Press::new(app.cursor));
+    app.hover(71, 125);
+    app.hover(71, 128);
+    let (_, answer) = app.review.planned_road().expect("a drag shows its price");
+    assert!(answer.cost_minor > 0 && answer.metres > 100, "{answer:?}");
+    app.left_up();
+    assert_eq!(app.use_at(71, 128), CellUse::Road(Street));
+    assert!(app.draft.is_empty());
+    // So are two clicks, and it takes hold of the end that is there.
+    app.click(71, 128);
+    app.hover(76, 128);
+    app.click(76, 128);
+    assert_eq!(app.use_at(75, 128), CellUse::Road(Street));
+    assert!(app.draft.is_empty());
+    let net = |app: &App| app.review.snapshot().land_use().net().clone();
+    assert_eq!(net(&app).at_node(middle(71, 128)).len(), 2);
+    // A bend takes a third point, a right click takes one back, and another
+    // kind of road keeps them.
+    app.draw_as(Drawing {
+        shape: Shape::Curve,
+        ..app.drawing
+    });
+    app.click(76, 128);
+    app.click(60, 140);
+    app.orbit = Some(Press::new(app.cursor));
+    app.right_up();
+    app.click(82, 128);
+    app.take(Some(Tool::Road(Avenue)));
+    app.click(82, 122);
+    assert_eq!(app.use_at(82, 123), CellUse::Road(Avenue));
+    assert_eq!(app.statuses(), [Status::Applied; 3]);
+    assert!(app.review.planned_road().is_none());
+    // A right click with nothing drawn puts the tool away.
+    app.orbit = Some(Press::new(app.cursor));
+    app.right_up();
+    assert_eq!(app.tool, None);
+    assert!(app.review.scene().plan.is_empty());
+}
+
+#[test]
+fn a_chain_of_clicks_bends_on_and_ends_at_another_road() {
+    let mut app = app();
+    app.live.as_mut().unwrap().set_paused(true);
+    app.take(Some(Tool::Road(Street)));
+    app.draw_as(Drawing {
+        shape: Shape::Chain,
+        ..app.drawing
+    });
+    app.click(71, 119);
+    for (x, z) in [(71, 126), (75, 132), (82, 130)] {
+        app.click(x, z);
+        assert!(!app.draft.is_empty(), "it goes on from there");
+    }
+    app.click(82, 119);
+    assert!(app.draft.is_empty(), "it met a street");
+    assert_eq!(app.statuses(), [Status::Applied; 4]);
+    // Each piece goes on the way that the last one went.
+    let snapshot = app.review.snapshot();
+    let net = snapshot.land_use().net();
+    let joints = net.nodes().filter(|(at, own)| {
+        let within = |v: i32, a: u32, b: u32| (a as i32 * 1_600..b as i32 * 1_600).contains(&v);
+        own.len() == 2 && within(at.x, 69, 85) && within(at.z, 121, 140)
+    });
+    let mut seen = 0;
+    for (at, own) in joints {
+        let out = own.iter().map(|&id| {
+            let curve = net.get(id).unwrap().curve;
+            let curve = if curve.a == at {
+                curve
+            } else {
+                curve.reversed()
+            };
+            let (x, z) = curve.way(0);
+            let long = (x as f64).hypot(z as f64);
+            [x as f64 / long, z as f64 / long]
+        });
+        let out: Vec<_> = out.collect();
+        let turn = out[0][0] * out[1][0] + out[0][1] * out[1][1];
+        assert!(turn < -0.98, "a kink of {turn} at {at:?}");
+        seen += 1;
+    }
+    assert!(seen >= 3, "{seen}");
+}
+
+#[test]
+fn a_ring_takes_the_place_of_the_roads_in_it() {
+    let mut app = app();
+    app.live.as_mut().unwrap().set_paused(true);
+    app.take(Some(Tool::Road(Street)));
+    for (a, b) in [((71, 119), (71, 140)), ((64, 130), (80, 130))] {
+        app.click(a.0, a.1);
+        app.click(b.0, b.1);
+    }
+    assert_eq!(app.use_at(71, 130), CellUse::Road(Street));
+    app.draw_as(Drawing {
+        shape: Shape::Round,
+        ..app.drawing
+    });
+    app.click(71, 130);
+    app.click(73, 130);
+    assert_eq!(app.statuses(), [Status::Applied; 4], "it clears its middle");
+    assert_eq!(app.use_at(71, 130), CellUse::Unzoned);
+    let snapshot = app.review.snapshot();
+    let net = snapshot.land_use().net();
+    let ring = net.iter().filter(|(_, r)| r.kind == RoadKind::OneWay);
+    assert!(ring.count() >= 4);
+    // Four roads meet it, and one can still drive through.
+    let meets = net.nodes().filter(|(_, own)| {
+        let of = |ring| {
+            let is = |&&id: &&u32| (net.get(id).unwrap().kind == RoadKind::OneWay) == ring;
+            own.iter().filter(is).count()
+        };
+        of(true) == 2 && of(false) == 1
+    });
+    assert_eq!(meets.count(), 4);
+}
+
+#[test]
+fn a_grid_costs_as_much_as_it_says_and_no_more_than_there_is() {
+    let mut app = app();
+    app.live.as_mut().unwrap().set_paused(true);
+    app.take(Some(Tool::Road(RoadKind::Lane)));
+    app.draw_as(Drawing {
+        shape: Shape::Grid,
+        ..app.drawing
+    });
+    app.click(66, 119);
+    app.click(66, 131);
+    app.hover(75, 131);
+    let money = |app: &App| {
+        let live = app.live.as_ref().unwrap();
+        let s = live.snapshot();
+        s.nation(live.player()).unwrap().treasury_minor
+    };
+    let (_, answer) = app.review.planned_road().unwrap();
+    assert_eq!(answer.refused, None);
+    let (before, cost) = (money(&app), answer.cost_minor);
+    app.click(75, 131);
+    let statuses = app.statuses();
+    assert!(statuses.len() >= 4, "{statuses:?}");
+    assert!(statuses.iter().all(|s| *s == Status::Applied));
+    // Rounding each road by itself may add a little.
+    let paid = before - money(&app);
+    assert!(paid.abs_diff(cost) * 50 <= cost, "{paid} for {cost}");
+}
+
+#[test]
+fn the_bulldozer_takes_roads_and_buildings_and_another_kind_replaces_one() {
+    let mut app = app();
+    app.live.as_mut().unwrap().set_paused(true);
+    app.take(Some(Tool::Road(Street)));
+    app.click(71, 119);
+    app.click(71, 130);
+    app.draw_as(Drawing {
+        shape: Shape::Replace,
+        ..app.drawing
+    });
+    app.take(Some(Tool::Road(RoadKind::OneWay)));
+    app.click(71, 125);
+    assert_eq!(app.use_at(71, 125), CellUse::Road(RoadKind::OneWay));
+    let way = |app: &App| {
+        let snapshot = app.review.snapshot();
+        let net = snapshot.land_use().net();
+        net.iter()
+            .find(|r| r.1.kind == RoadKind::OneWay)
+            .unwrap()
+            .1
+            .curve
+            .a
+    };
+    let before = way(&app);
+    app.click(71, 125);
+    assert_ne!(way(&app), before, "the same kind turns it round");
+    app.take(Some(Tool::Bulldoze));
+    app.click(71, 125);
+    assert_eq!(app.use_at(71, 125), CellUse::Unzoned);
+    // A building that is seen there goes, with its lot.
+    let snapshot = app.review.snapshot();
+    let nation = app.live.as_ref().unwrap().player();
+    let roads = app.review.roads();
+    let stands = |&c: &Cell| roads.plot(c).is_some() && snapshot.razed(nation, c).is_some();
+    let near = Area::spanning(Cell::new(20, 60).unwrap(), Cell::new(140, 180).unwrap());
+    let cell = near.cells().find(stands).expect("the town has buildings");
+    app.camera.go_home(focus_point(cell), 60.0);
+    app.camera.settle();
+    let [x, z] = app.review.roads().plot(cell).unwrap().at;
+    app.moved(app.camera.project(terrain::point(x, z)));
+    // A house in front of it may hide it, and goes in its place.
+    let seen = app.aimed(&app.draft, Tool::Bulldoze, app.cursor);
+    let cell = seen.and_then(|a| a.lot).expect("a building");
+    assert!(app.review.snapshot().razed(nation, cell).is_some());
+    app.press = Some(Press::new(app.cursor));
+    app.left_up();
+    assert_eq!(app.review.snapshot().razed(nation, cell), None);
+    assert!(app.statuses().iter().all(|s| *s == Status::Applied));
+}
+
+#[test]
+fn zones_are_painted_on_the_squares_beside_a_road() {
+    let mut app = app();
+    app.live.as_mut().unwrap().set_paused(true);
+    // The last street of the town runs along z = 119. Its southern side
+    // lies open but for what the pointer finds there. Its squares begin
+    // some metres from the tar, and the first row holds this one.
+    const ROW: f32 = 1_925.0;
+    let zone = |app: &App, x: f32| {
+        let s = app.live.as_ref().unwrap().snapshot();
+        let at = game_core::curve::Point::new((x * 100.0) as i32, (ROW * 100.0) as i32);
+        s.land_use().zone_at(at)
+    };
+    app.take(Some(Tool::Zone(Zone::Offices)));
+    app.hover(75, 125);
+    let nothing = |app: &App| {
+        let plan = app.review.plan();
+        plan.is_some_and(|p| matches!(p, Plan::Zone { squares, .. } if squares.is_empty()))
+    };
+    assert!(nothing(&app), "no road there");
+    app.click(75, 125);
+    assert_eq!(app.statuses(), []);
+    // A drag takes the squares inside it, and no others.
+    app.hover(74, 122);
+    app.press = Some(Press::new(app.cursor));
+    app.hover(77, 118);
+    app.left_up();
+    assert_eq!(app.statuses(), [Status::Applied]);
+    assert_eq!(zone(&app, 1_216.0), Zone::Offices);
+    for x in [1_180.0, 1_252.0] {
+        assert_eq!(zone(&app, x), Zone::Unzoned, "outside the frame");
+    }
+    // A click goes on along the road from there, but not over them.
+    app.take(Some(Tool::Zone(Zone::Industrial)));
+    app.click_at([1_260.0, ROW]);
+    assert_eq!(zone(&app, 1_276.0), Zone::Industrial);
+    assert_eq!(zone(&app, 1_216.0), Zone::Offices);
+    // The same again changes nothing and asks for nothing.
+    let asked = app.statuses().len();
+    app.click_at([1_260.0, ROW]);
+    assert_eq!(app.statuses().len(), asked);
+    app.take(Some(Tool::Zone(Zone::Unzoned)));
+    app.click_at([1_216.0, ROW]);
+    assert_eq!(zone(&app, 1_204.0), Zone::Unzoned);
+    assert_eq!(zone(&app, 1_276.0), Zone::Industrial);
+    // Square by square, only what the pointer passed.
+    app.take(Some(Tool::Zone(Zone::Commercial)));
+    app.brush = Brush::Square;
+    app.point_at([1_180.0, ROW]);
+    app.press = Some(Press::new(app.cursor));
+    app.point_at([1_212.0, ROW]);
+    app.left_up();
+    assert_eq!(zone(&app, 1_196.0), Zone::Commercial);
+    assert_eq!(zone(&app, 1_232.0), Zone::Unzoned);
+    assert!(app.stroke.is_empty(), "the next one starts anew");
+}
+
+#[test]
+fn b_closes_the_tray_with_the_tool_in_it_and_opens_it_again() {
+    let mut app = app();
+    app.take(Some(Tool::Zone(Zone::Commercial)));
+    app.key(KeyCode::KeyB);
+    assert!(app.panel.folded && app.tool.is_none());
+    // A tool in hand shows the tray, so the key closes it again.
+    app.take(Some(Tool::Zone(Zone::Commercial)));
+    app.key(KeyCode::KeyB);
+    assert!(app.panel.folded && app.tool.is_none());
+    app.key(KeyCode::KeyB);
+    assert!(!app.panel.folded);
+}
+
+#[test]
+fn a_road_that_cannot_be_is_not_ordered_and_can_be_mended() {
+    let mut app = app();
+    app.live.as_mut().unwrap().set_paused(true);
+    app.take(Some(Tool::Road(Street)));
+    app.draw_as(Drawing {
+        shape: Shape::Curve,
+        ..app.drawing
+    });
+    app.click(71, 119);
+    app.click(71, 128);
+    // Back on itself: no car takes such a bend.
+    app.click(72, 119);
+    assert_eq!(app.statuses(), []);
+    assert!(!app.draft.is_empty(), "the points stay");
+    let (_, answer) = app.review.planned_road().unwrap();
+    assert_eq!(answer.refused, Some(Rejection::TooSharp));
+    app.click(78, 129);
+    assert_eq!(app.statuses(), [Status::Applied]);
+    assert!(app.draft.is_empty());
+    app.click(71, 119);
+    app.key(KeyCode::Escape);
+    assert!(app.draft.is_empty() && app.tool.is_some());
+}

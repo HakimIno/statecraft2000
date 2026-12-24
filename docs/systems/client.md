@@ -61,6 +61,24 @@ captures and logs keep the technical record. A vacant or home-zoned lot also
 shows its [land value](land-value.md), jobs within reach, and any clinic or
 industry nearby.
 
+## Where the code is
+
+`main.rs` only starts the program. The rest of what it once held lies in these files:
+
+| File | Holds |
+| --- | --- |
+| [options.rs](../../apps/client/src/options.rs), [course.rs](../../apps/client/src/course.rs) | The command line, and tools with points given on it |
+| [capture.rs](../../apps/client/src/capture.rs) | Pictures without a window |
+| [window.rs](../../apps/client/src/window.rs) | The window, the graphics card and what draws on it |
+| [panel_data.rs](../../apps/client/src/panel_data.rs), [focus.rs](../../apps/client/src/focus.rs) | What the interface is given to show, and where the camera looks |
+| [app.rs](../../apps/client/src/app.rs) | The state of the game in its window, and which part answers to an event or an intent |
+| [app/session.rs](../../apps/client/src/app/session.rs) | Starting a game, founding the town, time, saves and the way back |
+| [app/building.rs](../../apps/client/src/app/building.rs) | The tool in hand and the orders it gives. The player's commands pass here, except the permit fee |
+| [app/pointer.rs](../../apps/client/src/app/pointer.rs), [app/keys.rs](../../apps/client/src/app/keys.rs), [app/movement.rs](../../apps/client/src/app/movement.rs) | The mouse, single keys, and what moves the camera |
+| [app/frame.rs](../../apps/client/src/app/frame.rs) | Drawing a frame |
+
+A new action goes to the part that it concerns. `app.rs` only hands it on.
+
 ## Map layers
 
 V, or the layers button in the dock, opens a [tray](../../apps/client/src/ui/layerbar.rs) of map layers: countries, land price,
@@ -1199,7 +1217,7 @@ stream hands its cars on to the next cell, that lots face their road and nearly 
 clear of roads and other lots, that a point belongs to the road or lot seen there, and
 that a new road changes only the chunks near it. [Drafting tests](../../apps/client/src/drafting.rs)
 check drags at any angle, curves through every point, ends at other roads, widening, removal and
-colours, and [mouse tests](../../apps/client/src/main.rs) draw roads by pressing, moving and
+colours, and [mouse tests](../../apps/client/src/app/tests.rs) draw roads by pressing, moving and
 releasing without a window. [Bridge tests](../../apps/client/src/roads/bridges.rs) check that both ends
 meet the ground, that the road clears the water, that no car jumps between two cells and
 that every point is painted once. The
