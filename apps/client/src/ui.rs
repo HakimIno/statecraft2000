@@ -180,9 +180,8 @@ pub struct Founding {
 pub struct Site {
     /// The pointer in window pixels.
     pub at: [f32; 2],
-    /// Level land around it, in millionths of all the ground there.
+    /// Land to build on around it, in millionths of all the ground there.
     pub open_ppm: u32,
-    pub water: bool,
     pub refused: Option<Rejection>,
 }
 

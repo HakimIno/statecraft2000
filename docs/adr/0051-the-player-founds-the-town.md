@@ -2,6 +2,7 @@
 
 **Implemented, awaiting review.** Replaces decision 1 of
 [0049](0049-zones-beside-roads-and-a-city-from-nothing.md), in which every nation began with one avenue.
+[0053](0053-a-town-begins-at-its-harbour.md) replaces decisions 2 and 5: a town now begins at a harbour.
 
 The project owner asked why the game must begin with a road that someone else laid. It led from the
 border to nowhere, said nothing about where the middle of the city would be, and gave no reason to

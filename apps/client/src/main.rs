@@ -13,6 +13,7 @@ mod flora;
 mod format;
 mod governor;
 mod grounds;
+mod harbour;
 mod host;
 mod inspect;
 mod land;
@@ -37,7 +38,6 @@ mod scene;
 mod settings;
 mod shadows;
 mod sky;
-mod square;
 mod terrain;
 mod tools;
 mod traffic;
@@ -101,6 +101,8 @@ const RIVERSIDE: &str = include_str!("../../../content/scenarios/riverside.toml"
 const TOWN_HALF_HEIGHT: f32 = 135.0;
 /// The land around a place where there may be a town.
 const LAND_HALF_HEIGHT: f32 = 620.0;
+/// Degrees from the way out to sea to the eye over a town that was just founded.
+const BEHIND_TOWN: f32 = 245.0;
 /// Nation labels appear from the scale where trees give way to terrain shading.
 const LABEL_METRES_PER_PIXEL: f32 = 2.5;
 const DRAG_THRESHOLD: f32 = 4.0;
@@ -971,7 +973,6 @@ fn founding(review: &Review, live: &Live, pointer: (f32, f32)) -> Option<ui::Fou
     let site = review.survey().map(|s| ui::Site {
         at: pointer.into(),
         open_ppm: s.open_ppm,
-        water: s.water,
         refused: s.outcome.err(),
     });
     Some(ui::Founding { families, site })
@@ -1463,9 +1464,19 @@ impl App {
             return;
         }
         self.show_plan();
-        // The streets lie there already. Homes come next.
-        self.panel.section = tools::Section::Zones;
+        // One road leaves the harbour. The player takes it further.
+        self.panel.section = tools::Section::Roads;
         self.camera.fly_home(focus_point(at), TOWN_HALF_HEIGHT);
+        // Over the land, with the ships behind the town.
+        if let Some(town) = self
+            .review
+            .snapshot()
+            .nation(nation)
+            .and_then(|n| n.founded)
+        {
+            let sea = town.harbour.facing.radians();
+            self.camera.look_from(sea + BEHIND_TOWN.to_radians());
+        }
         if let Some(live) = &mut self.live {
             live.set_paused(false);
         }
@@ -1935,7 +1946,10 @@ impl App {
         let (x, y) = self.cursor;
         let [x, _, z] = self.camera.ground_point(x, y)?;
         let nation = self.live.as_ref()?.player();
-        Some(Plan::Town(nation, scene::cell_at(x, z)?))
+        let cell = scene::cell_at(x, z)?;
+        // Few places take a harbour, so the nearest one comes to the pointer.
+        let near = self.review.snapshot().harbour_near(nation, cell);
+        Some(Plan::Town(nation, near.unwrap_or(cell)))
     }
 
     /// The left button came up with a road tool in hand: the end of a drag, or
@@ -2428,7 +2442,7 @@ mod tests {
     fn time_waits_until_the_player_founds_a_town_with_a_click() {
         let new_city = |seats| {
             let scenario = simulation::NEW_CITY_SCENARIO;
-            app_on(scenario, (82, 96), LAND_HALF_HEIGHT, seats)
+            app_on(scenario, (31, 119), LAND_HALF_HEIGHT, seats)
         };
         let paused = |app: &App| app.live.as_ref().unwrap().paused();
         let mut app = new_city(AiSeats::Off);
@@ -2438,33 +2452,45 @@ mod tests {
         assert!(paused(&app), "nothing starts it before there is a town");
         app.take(Some(Tool::Road(Street)));
         assert_eq!(app.tool, None, "there is nothing to build on yet");
-        // A place that is too narrow says so and orders nothing.
+        // A place too far from the sea says so and orders nothing.
         let nation = app.live.as_ref().unwrap().player();
-        let cramped = |app: &App, z: &u32| {
-            let at = Cell::new(82, *z).unwrap();
-            let survey = app.review.snapshot().survey(nation, at).unwrap();
-            survey.outcome == Err(Rejection::Cramped)
-        };
-        let shore = (40..96).rev().find(|z| cramped(&app, z)).unwrap();
-        app.click(82, shore);
+        app.click(75, 110);
+        let refused = |app: &App| app.review.survey().and_then(|s| s.outcome.err());
+        assert_eq!(refused(&app), Some(Rejection::NoCoast));
         assert_eq!(app.statuses(), []);
         assert!(app.founding());
+        // A place near the shore leads to the harbour beside it.
+        app.hover(42, 121);
+        let Some(&Plan::Town(_, beside)) = app.review.plan() else {
+            panic!("a harbour lies near");
+        };
+        assert_ne!(beside, Cell::new(42, 121).unwrap());
+        assert_eq!(refused(&app), None);
         // The town shows where it would be before the click.
-        app.hover(82, 96);
-        let at = Cell::new(82, 96).unwrap();
+        app.hover(31, 119);
+        let at = Cell::new(31, 119).unwrap();
         assert_eq!(app.review.plan(), Some(&Plan::Town(nation, at)));
         let shown = |app: &App| {
             let site =
                 |i: &&scene::Instance| matches!(i.key, scene::VisualKey::TownSite { fits: true });
             app.review.scene().instances.iter().filter(site).count()
         };
-        assert_eq!(shown(&app), 9, "the square");
-        assert!(!app.review.scene().plan.is_empty(), "and its streets");
-        app.click(82, 96);
+        assert!(shown(&app) > 9, "the ground of the harbour");
+        let lit = |i: &scene::Instance| {
+            matches!(i.key, scene::VisualKey::Building { model, .. } if model == models::Model::Lighthouse)
+                || matches!(i.key, scene::VisualKey::Distant { .. })
+        };
+        assert!(
+            app.review.scene().instances.iter().any(lit),
+            "as it will stand"
+        );
+        assert!(!app.review.scene().plan.is_empty(), "and its road");
+        app.click(31, 119);
         assert_eq!(shown(&app), 0);
         assert_eq!(app.statuses(), [Status::Applied]);
-        assert_eq!(app.use_at(82, 96), CellUse::Square);
-        assert_eq!(app.panel.section, tools::Section::Zones);
+        assert_eq!(app.use_at(30, 119), CellUse::Square);
+        assert!(app.use_at(31, 119).is_paved());
+        assert_eq!(app.panel.section, tools::Section::Roads);
         assert!(!app.founding() && !paused(&app));
         // The camera flies down to it, and time answers to the player.
         for _ in 0..400 {

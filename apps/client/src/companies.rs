@@ -44,6 +44,22 @@ pub struct Look {
     pub company: &'static str,
 }
 
+impl Look {
+    /// A design that keeps its own colours and that no company built.
+    pub fn plain(model: Model) -> Self {
+        Self {
+            model,
+            floors: 0,
+            first: 0,
+            paint: Paint {
+                accent: 0x2F7D6B,
+                ..Paint::default()
+            },
+            company: "",
+        }
+    }
+}
+
 /// Sizes and uses of building that companies compete for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Job {
@@ -481,11 +497,8 @@ pub fn look(s: &Structure) -> Option<Look> {
 
 /// A typical building of a design, for its picture.
 pub fn typical(model: Model) -> Look {
-    if let Some(country) = Country::ALL
-        .into_iter()
-        .find(|&c| crate::square::hall(c, 0).model == model)
-    {
-        return crate::square::hall(country, 1);
+    if (Model::ChinaTerminal..=Model::SingaporeTerminal).contains(&model) {
+        return Look::plain(model);
     }
     let offers = COMPANIES
         .iter()

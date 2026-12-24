@@ -134,11 +134,15 @@ designs! {
     Plant "plant",
     Clinic "clinic",
     Hospital "hospital",
-    // Town halls. They gain a storey with every goal that the town reaches.
-    ChinaTownHall "china_town_hall",
-    JapanTownHall "japan_town_hall",
-    KoreaTownHall "korea_town_hall",
-    SingaporeTownHall "singapore_town_hall",
+    // The passenger terminal at the harbour of each country, larger than a lot.
+    /// A glass hall under one long white roof, and a slim tower.
+    ChinaTerminal "china_terminal",
+    /// Five steep roofs over timber and glass.
+    JapanTerminal "japan_terminal",
+    /// A vault of glass that swells like a wave.
+    KoreaTerminal "korea_terminal",
+    /// A pier house of the 1930s with great arches.
+    SingaporeTerminal "singapore_terminal",
     // Open ground that fills the empty lots of a town. These come last: see
     // `Model::BUILT`.
     /// A garden that the houses around share.
@@ -155,11 +159,30 @@ designs! {
     /// Where neighbours dance in the evening.
     ChinaSquare "china_square",
     ChinaMarket "china_market",
-    // What stands on the square of a new town, wherever it is put.
+    // The rest of the harbour where a town begins, some of it larger than a lot.
+    /// Pieces of the quay, 16 by 8 m: where ships lie, for people, for cargo,
+    /// the steps up from the land, the gate, and the street behind it.
+    HarbourEdge "harbour_edge",
+    HarbourDeck "harbour_deck",
+    HarbourYard "harbour_yard",
+    HarbourSteps "harbour_steps",
+    HarbourGate "harbour_gate",
+    HarbourDrive "harbour_drive",
+    /// A lane around an old anchor, where people get out.
+    HarbourLoop "harbour_loop",
     /// A tree in a round bed with benches about it.
-    SquareCorner "square_corner",
-    /// Two long beds with a way between them.
-    SquareSide "square_side",
+    HarbourTree "harbour_tree",
+    /// A breakwater, and what stands at its end.
+    HarbourMole "harbour_mole",
+    Lighthouse "lighthouse",
+    HarbourJetty "harbour_jetty",
+    HarbourCrane "harbour_crane",
+    /// Containers.
+    HarbourStack "harbour_stack",
+    HarbourShed "harbour_shed",
+    Ferry "ferry",
+    Freighter "freighter",
+    HarbourBoat "harbour_boat",
 }
 
 /// Whose architecture a nation builds in. Presentation only.
@@ -176,7 +199,7 @@ pub enum Country {
 pub enum Use {
     Homes,
     Work,
-    /// Works, clinics and hospitals.
+    /// Works, clinics, hospitals and the harbour.
     Service,
 }
 
@@ -241,7 +264,7 @@ impl Country {
 }
 
 impl Model {
-    /// The buildings, which companies put up. The rest is open
+    /// The buildings, which companies put up, and the terminals. The rest is open
     /// [ground](crate::grounds).
     pub const BUILT: &[Model] = Self::ALL.split_at(Self::CourtGarden as usize).0;
 
@@ -250,8 +273,11 @@ impl Model {
     pub const GROUNDS: &[Model] = Self::ALL
         .split_at(Self::CourtGarden as usize)
         .1
-        .split_at(Self::SquareCorner as usize - Self::CourtGarden as usize)
+        .split_at(Self::HarbourEdge as usize - Self::CourtGarden as usize)
         .0;
+
+    #[cfg(test)]
+    pub const HARBOUR: &[Model] = Self::ALL.split_at(Self::HarbourEdge as usize).1;
 
     #[cfg(test)]
     pub fn is_ground(self) -> bool {
@@ -265,8 +291,9 @@ impl Model {
             | ChinaGate | ChinaBeacon | ChinaMall | JapanShop | JapanHall | JapanSpire
             | KoreaShop | KoreaHall | KoreaSpire | SingaporeShop | SingaporeHall
             | SingaporeSpire => Use::Work,
-            Factory | Plant | Clinic | Hospital | ChinaTownHall | JapanTownHall | KoreaTownHall
-            | SingaporeTownHall => Use::Service,
+            Factory | Plant | Clinic | Hospital | ChinaTerminal | JapanTerminal | KoreaTerminal
+            | SingaporeTerminal => Use::Service,
+            _ if self >= HarbourEdge => Use::Service,
             _ => Use::Homes,
         }
     }
@@ -972,7 +999,9 @@ mod tests {
                 assert!(mesh.parts[4] > 0, "{model:?} {piece} vanishes");
                 assert!(mesh.parts[0] as usize <= mesh.indices.len());
                 let [x, _, z] = mesh.half;
-                assert!(x <= 8.05 && z <= 8.05, "{model:?} leaves its 16 m lot");
+                let terminal = (Model::ChinaTerminal..=Model::SingaporeTerminal).contains(&model);
+                let [w, d] = if terminal { [25.0, 10.0] } else { [8.05; 2] };
+                assert!(x <= w && z <= d, "{model:?} leaves its {} m", 2.0 * w);
                 for v in &mesh.vertices {
                     assert!((0..3).all(|a| v.position[a].abs() <= mesh.half[a] + 1e-3));
                     assert!(v.normal != [0; 4], "{model:?} has a face without a normal");
@@ -1043,6 +1072,37 @@ mod tests {
         assert!(cars.clone().count() >= 6);
         for car in cars {
             assert!(car.turn.sin().abs() > 0.99, "{car:?}");
+        }
+    }
+
+    #[test]
+    fn the_harbour_comes_in_pieces_that_fit_together() {
+        let catalog = Catalog::load().unwrap();
+        for &model in Model::HARBOUR {
+            let design = catalog.design(model);
+            assert_eq!(design.meshes.len(), 1, "{model:?}");
+            assert_eq!(model.use_(), Use::Service, "{model:?} has no homes");
+            let [x, _, z] = design.meshes[0].half;
+            use Model::*;
+            let quay = [
+                HarbourEdge,
+                HarbourDeck,
+                HarbourYard,
+                HarbourSteps,
+                HarbourGate,
+                HarbourDrive,
+            ];
+            if quay.contains(&model) {
+                let fits = (x - 8.0).abs() < 0.05 && (z - 4.0).abs() < 0.05;
+                assert!(fits, "{model:?} {x} {z}");
+            }
+            // The distant blocks lie inside the model.
+            for b in design.far(0) {
+                let inside = (0..3)
+                    .step_by(2)
+                    .all(|a| b.center[a].abs() + b.half[a] <= design.meshes[0].half[a] + 0.05);
+                assert!(inside, "{model:?} {b:?}");
+            }
         }
     }
 

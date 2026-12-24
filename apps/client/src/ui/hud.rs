@@ -1510,11 +1510,13 @@ fn site_label(ui: &mut Ui, site: &Site) {
         return;
     }
     const PAD: f32 = 12.0;
-    /// Shares of level land that leave plenty of room, and enough.
-    const PLENTY: u32 = 700_000;
-    const ENOUGH: u32 = 450_000;
+    /// Shares of level land that leave plenty of room, and enough. The sea
+    /// takes a part of what lies around every harbour.
+    const PLENTY: u32 = 450_000;
+    const ENOUGH: u32 = 300_000;
     let mut lines = match site.refused {
         Some(Rejection::NoEligibleSite) => vec![(t!("found.abroad"), theme::BAD)],
+        Some(Rejection::NoCoast) => vec![(t!("found.inland"), theme::BAD)],
         Some(_) => vec![(t!("found.cramped"), theme::BAD)],
         None => vec![(t!("found.here"), theme::GOOD)],
     };
@@ -1524,9 +1526,6 @@ fn site_label(ui: &mut Ui, site: &Site) {
             ENOUGH.. => (t!("found.enough"), theme::WHITE),
             _ => (t!("found.little"), theme::CAUTION),
         });
-        if site.water {
-            lines.push((t!("found.water"), theme::SHOPS));
-        }
     }
     let widths = lines.iter().map(|(text, _)| ui.width(theme::BODY, text));
     let w = widths.fold(0.0, f32::max) + 2.0 * PAD;

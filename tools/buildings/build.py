@@ -26,8 +26,8 @@ def designs(spare=False):
     """The game's designs by name, or those that it does not use."""
     import blocks
     import china
-    import civic
     import grounds
+    import harbour
     import homes
     import japan
     import korea
@@ -35,7 +35,7 @@ def designs(spare=False):
     import skyline
     import works
 
-    modules = (china, japan, korea, singapore, homes, blocks, skyline, works, grounds, civic)
+    modules = (china, japan, korea, singapore, homes, blocks, skyline, works, grounds, harbour)
     return {f.__name__: f for m in modules for f in (getattr(m, "SPARE", []) if spare else [*m.DESIGNS, *stacks(m)])}
 
 
@@ -232,8 +232,12 @@ def make(job):
     note = ""
     if vertices > MAX_VERTICES:
         note = "  TOO MANY VERTICES"
-    if max(abs(c) for v in (low, high) for c in v[:2]) > LOT / 2 + 1e-3:
+    room = getattr(design, "size", (LOT, LOT))
+    if any(max(-low[a], high[a]) > room[a] / 2 + 1e-3 for a in range(2)):
         note += "  LEAVES ITS LOT"
+    # The client puts the middle of a model's bounds on its place.
+    if room != (LOT, LOT) and any(abs(low[a] + high[a]) > 0.02 for a in range(2)):
+        note += f"  OFF ITS MIDDLE BY {(low.x + high.x) / 2:.2f} {(low.y + high.y) / 2:.2f}"
     count = "+".join(map(str, triangles))
     line = f"{name:<18} {size.x:5.1f} x {size.y:4.1f} x {size.z:4.1f} m {count:>26} triangles {vertices:6} vertices {path.stat().st_size >> 10:5} KiB{note}"
     return line, not note

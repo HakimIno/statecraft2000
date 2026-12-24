@@ -7,11 +7,11 @@ use crate::{
     companies::{self, Look, Paint},
     drafting::Marks,
     flora,
+    harbour::Harbour,
     land::{self, LandCache, Neighbourhood},
     models::{CATALOG, Catalog, Country, Item, Model, Part, Pose, Use},
     plants::Plant,
     roads::{self, Hop, Local, Patch, Plot, Shape, Span},
-    square::Square,
     terrain,
     traffic::{Driven, Slot},
     woods::Lot,
@@ -106,7 +106,7 @@ pub enum VisualKey {
     LandValue(u8),
     /// The lot that a building would take.
     Preview,
-    /// The square of a town that would be founded here. Red where it cannot be.
+    /// The harbour of a town that would be founded here. Red where it cannot be.
     TownSite {
         fits: bool,
     },
@@ -1036,8 +1036,8 @@ pub struct Inputs {
     beside: Vec<Cell>,
     /// The large buildings.
     sites: Arc<[buildings::Placed]>,
-    /// The town squares that reach into it.
-    squares: Vec<Square>,
+    /// The harbours that reach into it.
+    harbours: Vec<Harbour>,
 }
 
 impl Inputs {
@@ -1082,7 +1082,7 @@ impl Inputs {
 
     /// For [`Piece::buildings`], besides the place.
     fn same_buildings(&self, other: &Self) -> bool {
-        self.standing == other.standing && self.squares == other.squares
+        self.standing == other.standing && self.harbours == other.harbours
     }
 
     /// For [`Piece::open`] and the woods, besides the place. Lots do not care
@@ -1133,8 +1133,8 @@ fn piece(
     let buildings = buildings.unwrap_or_else(|| {
         let mut out = Drawing::default();
         structures(snapshot.tick(), roads, catalog, &made_from, &mut out);
-        for square in &made_from.squares {
-            square.draw(&mut out, catalog, made_from.view);
+        for harbour in &made_from.harbours {
+            harbour.draw(&mut out, catalog, made_from.view);
         }
         out
     });
@@ -1240,7 +1240,7 @@ pub fn gather(
                 near.filter(|&c| world.parcel(c).occupant.is_some())
                     .collect()
             },
-            squares: Square::of(snapshot, chunk),
+            harbours: Harbour::of(snapshot, chunk),
             standing: world
                 .structures_in_chunk(chunk)
                 .map(|s| (s, floors_shown(tick, &s)))
@@ -1321,7 +1321,13 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
             }));
         }
     }
-    if let Some(cell) = selected {
+    let harbour = |cell| {
+        let mut all = pieces().flat_map(|p| &p.made_from.harbours);
+        all.find(|h| h.holds(cell))
+    };
+    if let Some(whole) = selected.and_then(harbour) {
+        scene.instances.extend(whole.outline(params.outline));
+    } else if let Some(cell) = selected {
         // The ring grows outward so it never covers the parcel it marks.
         let plot = plot(&land.roads, cell);
         let [x, z] = plot.at;
@@ -1384,10 +1390,12 @@ pub enum Shown {
     /// One lot, as it lies beside its road.
     Site(Cell),
     Road(Marks),
-    /// The square and the streets of a town, and whether it can be there.
+    /// The harbour of a town and its road, and whether it can be there. The
+    /// ground at the pointer alone where no harbour fits.
     Town {
-        square: Vec<Cell>,
-        streets: Vec<Course>,
+        at: Cell,
+        harbour: Option<Harbour>,
+        road: Option<Course>,
         fits: bool,
     },
 }
@@ -1412,7 +1420,7 @@ fn planned_roads(
 }
 
 /// Show on the ground what a map tool is about to change.
-pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, plan: &Shown) {
+pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, params: &ViewParams, plan: &Shown) {
     let frame = match plan {
         Shown::Site(cell) => {
             let square = crate::zones::square(roads, *cell, VisualKey::Preview);
@@ -1443,24 +1451,32 @@ pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, plan: &Shown) {
             return;
         }
         Shown::Town {
-            square,
-            streets,
+            at,
+            harbour,
+            road,
             fits,
         } => {
             let key = VisualKey::TownSite { fits: *fits };
-            let squares = square.iter().map(|&cell| {
-                let (x, z) = cell_origin(cell);
-                // Over the zones, and under nothing else.
-                let (low, high) = ([x, 0.07, z], [x + LOT, 0.09, z + LOT]);
-                boxed(low, high, key, Layer::Overlay)
-            });
-            scene.instances.extend(squares);
+            if let Some(harbour) = harbour {
+                scene.instances.extend(harbour.ground(key));
+                let whole = harbour.whole(CATALOG.as_ref(), &params.chunks);
+                scene.instances.extend(whole.instances);
+                scene.parked.extend(whole.parked);
+            } else {
+                let bare = neighbours(*at, 1).map(|cell| {
+                    let (x, z) = cell_origin(cell);
+                    // Over the zones, and under nothing else.
+                    let (low, high) = ([x, 0.07, z], [x + LOT, 0.09, z + LOT]);
+                    boxed(low, high, key, Layer::Overlay)
+                });
+                scene.instances.extend(bare);
+            }
             let look = if *fits {
                 roads::Look::New
             } else {
                 roads::Look::Refused
             };
-            let curves = streets.iter().flat_map(Course::curves);
+            let curves = road.iter().flat_map(Course::curves);
             let pieces = curves.map(|curve| Stretch {
                 curve,
                 rise: [0, 0],
@@ -1751,7 +1767,9 @@ mod tests {
             lots: None,
             frame: Some(area),
         };
-        preview(&mut scene, &Default::default(), &drag);
+        let camera = Camera::new(terrain::point(0.0, 0.0), 90.0, 1600, 900);
+        let params = ViewParams::from_camera(&camera);
+        preview(&mut scene, &Default::default(), &params, &drag);
         let mut next = 5.0 * LOT;
         for patch in scene.instances {
             let b = Aabb::of(&patch);

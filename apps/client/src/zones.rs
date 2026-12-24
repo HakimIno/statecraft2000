@@ -85,7 +85,7 @@ pub fn marked(Plot { at, turn }: Plot, key: VisualKey) -> Instance {
 
 /// The squares of one chunk: every zoned lot, and those still open for one.
 pub fn squares(snapshot: &Snapshot, roads: &Roads, chunk: usize) -> Vec<Instance> {
-    if snapshot.land_use().chunk(chunk).is_none() {
+    if snapshot.land_use().plots().chunk(chunk).is_none() {
         return Vec::new();
     }
     let cells = crate::land::chunk_area(chunk).cells();
@@ -161,7 +161,8 @@ mod tests {
         Cell::new(x, z).unwrap()
     }
 
-    /// The first nation has founded its town at (82, 96).
+    /// The first nation has founded its town before (31, 119), with the sea to the
+    /// west. Its road ends at (39, 119).
     fn new_city() -> Simulation {
         let mut sim = Simulation::from_toml(simulation::NEW_CITY_SCENARIO, None).unwrap();
         let nation = sim.snapshot().nations()[0];
@@ -170,7 +171,7 @@ mod tests {
             nation,
             Command::FoundTown {
                 nation,
-                at: c(82, 96),
+                at: c(31, 119),
             },
         );
         sim
@@ -188,11 +189,11 @@ mod tests {
         sim.step().unwrap();
     }
 
-    /// The squares of the chunks around the town hall.
+    /// The squares of the chunks around the town.
     fn shown(s: &Snapshot) -> Vec<Instance> {
         let mut roads = Roads::default();
         roads.refresh(s);
-        let around = Area::spanning(c(70, 84), c(94, 108)).cells();
+        let around = Area::spanning(c(21, 107), c(45, 131)).cells();
         let chunks: HashSet<usize> = around.map(|c| c.chunk_address().0).collect();
         let mut chunks: Vec<usize> = chunks.into_iter().collect();
         chunks.sort_unstable();
@@ -212,7 +213,7 @@ mod tests {
     fn a_founded_town_shows_open_lots_along_its_streets_and_more_with_each_road() {
         let mut sim = new_city();
         let before = shown(&sim.snapshot());
-        assert!(before.len() > 20, "{}", before.len());
+        assert!(before.len() > 13, "{}", before.len());
         assert_eq!(count(&before, Zone::Unzoned), before.len());
         // Lots along a road touch no more than at their edges.
         for (i, a) in before.iter().enumerate() {
@@ -223,19 +224,22 @@ mod tests {
         }
         // They are there as soon as the road is ordered.
         let nation = sim.snapshot().nations()[0];
-        let road = straight_road(nation, c(87, 96), c(87, 106), RoadKind::Street);
+        let road = straight_road(nation, c(39, 119), c(39, 132), RoadKind::Street);
         order(&mut sim, nation, road);
         let after = sim.snapshot();
-        assert!(after.land_use().at(c(87, 104)).is_paved());
-        assert!(shown(&after).len() >= before.len() + 12);
+        assert!(after.land_use().at(c(39, 127)).is_paved());
+        let more = shown(&after).len();
+        assert!(more >= before.len() + 12, "{more} after {}", before.len());
     }
 
     #[test]
     fn a_built_lot_keeps_its_colour_and_cannot_be_painted_again() {
         let mut sim = new_city();
         let nation = sim.snapshot().nations()[0];
+        let road = straight_road(nation, c(39, 119), c(39, 132), RoadKind::Street);
+        order(&mut sim, nation, road);
         let homes = Zone::Residential(Density::Low);
-        let paint = |s: &Snapshot, zone| within(s, nation, zone, c(75, 89), c(89, 103));
+        let paint = |s: &Snapshot, zone| within(s, nation, zone, c(26, 112), c(40, 126));
         let lots = |plan: Plan| match plan {
             Plan::Zone { lots, .. } => lots.map_or(0, |l| l.count()),
             other => panic!("{other:?}"),
@@ -272,18 +276,18 @@ mod tests {
         let at = sim.snapshot().promising_site(other).unwrap();
         let theirs = Command::FoundTown { nation: other, at };
         order(&mut sim, other, theirs);
-        let road = straight_road(nation, c(89, 96), c(112, 96), RoadKind::Street);
+        let road = straight_road(nation, c(39, 119), c(63, 119), RoadKind::Street);
         order(&mut sim, nation, road);
         let s = sim.snapshot();
         let of = |plan: Plan| match plan {
             Plan::Zone { lots, frame, .. } => (lots, frame),
             other => panic!("{other:?}"),
         };
-        let (side, _) = of(along(&s, nation, Zone::Commercial, c(100, 95)));
+        let (side, _) = of(along(&s, nation, Zone::Commercial, c(51, 118)));
         let side: Vec<Cell> = side.expect("lots by the road").cells().collect();
-        let own = (100 - FILL as u32..=100 + FILL as u32).map(|x| c(x, 95));
+        let own = (51 - FILL as u32..=51 + FILL as u32).map(|x| c(x, 118));
         assert_eq!(side, own.collect::<Vec<_>>());
-        assert_eq!(of(along(&s, nation, Zone::Commercial, c(95, 90))).0, None);
+        assert_eq!(of(along(&s, nation, Zone::Commercial, c(46, 113))).0, None);
         // Another nation's roads are not the player's to zone.
         let ((x, z), zone) = (at.coordinates(), Zone::Commercial);
         let lots = |of_nation| {
@@ -296,11 +300,11 @@ mod tests {
             ))
             .0
         };
-        assert!(lots(other).is_some_and(|l| l.count() > 30));
+        assert!(lots(other).is_some_and(|l| l.count() > 9));
         assert_eq!(lots(nation), None);
-        let (lots, frame) = of(within(&s, nation, Zone::Commercial, c(80, 98), c(300, 20)));
+        let (lots, frame) = of(within(&s, nation, Zone::Commercial, c(31, 121), c(251, 43)));
         let frame = frame.unwrap();
-        assert_eq!((frame.min(), frame.max()), (c(80, 67), c(111, 98)));
+        assert_eq!((frame.min(), frame.max()), (c(31, 90), c(62, 121)));
         let count = lots.unwrap().count();
         assert!(count > 15, "{count}");
     }

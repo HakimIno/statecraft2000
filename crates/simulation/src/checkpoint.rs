@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 /// 6: zones for homes by density and for offices, laid out lot by lot, and
 ///    towns that governors found.
 /// 7: roads as curves that meet anywhere, more kinds of them, and demolition.
-const RULESET: u32 = 7;
+/// 8: towns that begin at a harbour.
+const RULESET: u32 = 8;
 /// Bound work induced by a file's tick counter in the replay-validated v1 format.
 pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 

@@ -423,19 +423,27 @@ in view. The People page sets the relocation grant once it is unlocked.
 ## Founding a town
 
 A game that begins from open land opens 620 m high over the player's nation, on a promising site, with the clock
-stopped ([ADR 0051](../adr/0051-the-player-founds-the-town.md)). The search is `Plan::Town` in the
+stopped ([ADR 0051](../adr/0051-the-player-founds-the-town.md),
+[ADR 0053](../adr/0053-a-town-begins-at-its-harbour.md)). The search is `Plan::Town` in the
 [review](../../apps/client/src/review.rs), answered by the simulation's own
 [survey](founding.md#choosing-a-place):
 
-- The square and its streets lie on the ground under the pointer, red where the town cannot be.
-- A label beside the pointer gives the reason, or how much level land lies around and whether water is near.
+- The harbour stands on the shore as it will be built, with its road in green. The nearest place that takes them, up
+  to 384 m away, comes to the pointer. Farther from the sea a patch of red ground lies there.
+- A label beside the pointer gives the reason, or how much open land lies around.
 - The card at the bottom says what to do, how many families wait, and has a button that flies to the promising
   site. Tools, pages, speeds and Space do nothing yet.
-- A click founds the town. The camera flies down in 1.9 s, unless the player moves it, the clock starts and the
-  tray opens on the zones.
+- A click founds the town. The camera flies down in 1.9 s, unless the player moves it, and turns until it looks over
+  the town to the ships. The clock starts and the tray opens on the roads.
 
-[The square](../../apps/client/src/square.rs) is drawn from the snapshot: the hall with a storey for each
-milestone, and trees and benches around it. Until the town is a village the goals card shows the first steps: homes
+[The harbour](../../apps/client/src/harbour.rs) is drawn from the snapshot, in a frame of its own: along the shore and
+out to sea from the cell before the gate. The quay consists of pieces of 16 by 8 m at one level, at least 2.2 m above
+the sea and above all ground that it covers. The road comes in through
+the gate and ends in a loop around an old anchor, before the terminal. A shed, the first crane and containers stand
+beside it. A
+ferry and small boats lie before it, beside a breakwater with a lighthouse. Each milestone adds more, and trees and
+parking fill a deep quay. From where trees grow sparse plain blocks stand for all of it. A click on any of it
+selects the harbour, and a line goes around the quay. Until the town is a village the goals card shows the first steps: homes
 for every family, the first shop, 400 residents.
 
 `--found X Z` founds the town at the start of a live capture, before its `--order`s. `--site X Z` shows the search

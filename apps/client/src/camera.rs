@@ -295,6 +295,12 @@ impl Camera {
         self.flying = true;
     }
 
+    /// Turn until the eye lies this way from the focus, from the south toward
+    /// the east in radians.
+    pub fn look_from(&mut self, yaw: f32) {
+        self.goal.yaw = yaw;
+    }
+
     /// Ease the focus toward a point, such as a followed site.
     pub fn look_at(&mut self, focus: Vec3) {
         self.goal.focus = focus;

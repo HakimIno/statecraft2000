@@ -122,8 +122,8 @@ material price, with a positive minimum, and `reserve_months`. Rule costs are
 then bounded at the maximum price. See [prices and trade](../systems/business.md#prices-and-trade).
 
 The optional `[founding]` table needs `[zoning]` and no `[town]`: each governor
-[founds a town](../systems/founding.md). It gives `exit_cells`, from 1 to 32, the length of the streets that
-leave the square.
+[founds a town](../systems/founding.md) by the sea, so each nation needs a low coast. It gives `exit_cells`, from
+1 to 32, how far the road from the harbour reaches into the land.
 
 The optional `[land_value]` table needs `[zoning]` and `[housing]`. It gives
 `base_ppm`, `jobs_ppm`, `clinic_ppm` and `industry_ppm`; `jobs_radius_cells`,

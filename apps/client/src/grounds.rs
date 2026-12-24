@@ -3,7 +3,7 @@
 //! free, and a filling goes as soon as one is built on, zoned or selected.
 use crate::{
     buildings::site::Ground,
-    companies::{Look, Paint},
+    companies::Look,
     flora,
     land::chunk_origin,
     models::{Catalog, Country, Item, Model},
@@ -224,18 +224,8 @@ pub fn stand(
     // and two trees stand for it.
     let all = view.trees == Trees::All;
     if near || all {
-        let look = Look {
-            model,
-            floors: 0,
-            first: 0,
-            paint: Paint {
-                accent: 0x2F7D6B,
-                ..Paint::default()
-            },
-            company: "",
-        };
         let start = out.len();
-        scene::building(out, catalog, look, plot.at, true);
+        scene::building(out, catalog, Look::plain(model), plot.at, true);
         if high <= low {
             let mut at = start..;
             let plinth = at.find(|&i| out[i].key == VisualKey::Foundation);

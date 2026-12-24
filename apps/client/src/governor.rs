@@ -613,6 +613,7 @@ pub fn rejection_text(reason: Rejection) -> &'static str {
         Rejection::NoLanding => t!("reason.no_landing"),
         Rejection::BridgeTooLong => t!("reason.bridge_long"),
         Rejection::Cramped => t!("reason.cramped"),
+        Rejection::NoCoast => t!("reason.no_coast"),
         Rejection::TooSharp => t!("reason.too_sharp"),
         Rejection::TooShort => t!("reason.too_short"),
         Rejection::TooLong => t!("reason.too_long"),

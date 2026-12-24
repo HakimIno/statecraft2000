@@ -103,7 +103,8 @@ pub enum Command {
         cell: Cell,
         sector: Sector,
     },
-    /// Found the nation's town, with the town hall on this cell. Only once.
+    /// Found the nation's town at a harbour whose gate opens on this cell. Only
+    /// once.
     FoundTown {
         nation: NationId,
         at: Cell,
@@ -207,8 +208,10 @@ pub enum Rejection {
     NoLanding,
     /// The water is wider than a bridge can cross.
     BridgeTooLong,
-    /// The ground has no room for a town square and the streets that leave it.
+    /// The shore has no room for a harbour and the road that leaves it.
     Cramped,
+    /// A town begins at its harbour, and the sea is too far away here.
+    NoCoast,
     /// A bend is tighter than this kind of road allows, or two roads would meet
     /// at a narrow angle.
     TooSharp,

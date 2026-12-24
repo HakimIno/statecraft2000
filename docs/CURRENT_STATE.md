@@ -109,13 +109,13 @@ see what they cost before they order them, widen and remove them, and queue up t
 orders. A road over up to 192 m of water becomes a [bridge](adr/0040-bridges.md). AI governors
 build no bridges yet. Also awaiting review.
 The game now [starts from open land](adr/0049-zones-beside-roads-and-a-city-from-nothing.md) in
-`new_city.toml`. The player [chooses where the town begins](adr/0051-the-player-founds-the-town.md): a square with a
-town hall, whose first streets the player extends for 40 families. Nothing grows until zones are
+`new_city.toml`. The player [chooses where the town begins](adr/0051-the-player-founds-the-town.md): at a
+[harbour](adr/0053-a-town-begins-at-its-harbour.md) with one road, which the player takes further for 40 families. Nothing grows until zones are
 painted by density on the lots beside a road. Residents open apartments, offices and towers.
 `term_2000.toml` keeps its towns for tests and measurements. Also awaiting review.
 Roads are now [free curves](adr/0050-free-roads.md) of fifteen kinds, which cross, pass over each
 other and open at once. Lots line up along them, and buildings in the way are paid for and pulled
-down. This replaces the roads made of cells above. Views are at protocol 15 and saves at ruleset 7.
+down. This replaces the roads made of cells above. Views are at protocol 16 and saves at ruleset 8.
 Also awaiting review. The notes on systems and contracts still describe roads of cells and wait for
 an update.
 All 13 steps of the first complete game have now been built or started; step 16

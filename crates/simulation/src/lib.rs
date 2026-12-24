@@ -42,7 +42,7 @@ pub use construction::Project;
 pub use demolition::{Cleared, Razed};
 pub use developer::{DeveloperDecision, HousingType};
 pub use economy::Escrow;
-pub use founding::{Founding, FoundingRules, Survey};
+pub use founding::{BERTH, Facing, Founding, FoundingRules, HALF_QUAY, Harbour, QUAY, Survey};
 pub use land_use::{LandChunk, LandUse};
 pub use land_value::{LandValue, LandValueRules};
 pub use migration::MigrationRules;

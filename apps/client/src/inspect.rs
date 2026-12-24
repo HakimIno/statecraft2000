@@ -25,7 +25,7 @@ pub fn picture(snapshot: &Snapshot, cell: Cell) -> Option<Picture> {
         (Some(s), _) => crate::companies::look(&s).map(|l| Picture::Building(l.model)),
         (None, CellUse::Square) => {
             let own = Country::of(parcel.land.owner);
-            Some(Picture::Building(crate::square::hall(own, 0).model))
+            Some(Picture::Building(crate::harbour::terminal(own)))
         }
         (None, plan) => plan.road().map(Picture::Road),
     }
@@ -48,11 +48,13 @@ pub fn lot(snapshot: &Snapshot, cell: Cell) -> Lot {
     let mut facts = match parcel.occupant {
         Some(s) => structure(&s, view.tick()),
         None if parcel.planned.is_paved() => Vec::new(),
-        None if parcel.planned == CellUse::Square => square(snapshot, cell),
+        None if parcel.planned == CellUse::Square => harbour(snapshot, owner),
         None => vec![t!("lot.vacant").into()],
     };
     match snapshot.map().ground(cell) {
         Ground::Open => {}
+        // A quay stands over water too.
+        _ if parcel.planned == CellUse::Square => {}
         Ground::Water if parcel.planned.is_paved() => facts.push(t!("lot.bridge").into()),
         // Nothing is vacant about water or a mountainside.
         Ground::Water => facts = vec![t!("lot.water").into()],
@@ -107,19 +109,15 @@ pub fn lot(snapshot: &Snapshot, cell: Cell) -> Lot {
     Lot { cell, owner, facts }
 }
 
-/// The town hall with the goals it stands for, or the ground around it.
-fn square(snapshot: &Snapshot, cell: Cell) -> Vec<String> {
-    let owner = snapshot.map().land(cell).owner;
+/// The harbour with the goals that made it grow.
+fn harbour(snapshot: &Snapshot, owner: NationId) -> Vec<String> {
     let nation = snapshot.nation(owner);
     let Some((n, town)) = nation.and_then(|n| Some((n, n.founded?))) else {
         return Vec::new();
     };
     let since = t!("lot.founded", date = date(town.tick));
-    if town.at != cell {
-        return vec![t!("lot.square").into(), since];
-    }
-    let goals = t!("lot.hall_grows", n = n.milestones.len());
-    vec![t!("lot.hall").into(), since, goals]
+    let goals = t!("lot.harbour_grows", n = n.milestones.len());
+    vec![t!("lot.harbour").into(), since, goals]
 }
 
 /// What a building is, then its crew or its age.
@@ -200,7 +198,7 @@ fn technical(snapshot: &Snapshot, cell: Cell) -> String {
     match parcel.planned {
         CellUse::Road(kind) => text.push_str(&format!(" | road, {kind:?}")),
         CellUse::Unzoned => {}
-        CellUse::Square => text.push_str(" | town square"),
+        CellUse::Square => text.push_str(" | harbour"),
         zone => {
             let road = if parcel.reachable { "" } else { ", no road" };
             text.push_str(&format!(" | zoned, {zone:?}{road}"));

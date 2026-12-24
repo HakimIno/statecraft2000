@@ -293,10 +293,10 @@ impl Snapshot {
             if let Some(at) = self.off_ground(nation, kind, &line) {
                 plan.refuse(Rejection::NoEligibleSite, Some(at));
             }
-            if let Some(at) = self.on_square(kind, &line) {
+            if let Some(at) = self.on_harbour(kind, &line) {
                 plan.refuse(Rejection::Occupied, Some(at));
             }
-            if kind == RoadKind::Path && self.is_ring(&own) {
+            if kind == RoadKind::Path && self.is_way_in(&own) {
                 plan.refuse(Rejection::CutsOff, half);
             }
             let long = lengths(map, &line, own.is_raised());
@@ -336,8 +336,8 @@ impl Snapshot {
                 continue;
             };
             gone.insert(id);
-            if self.is_ring(&own) {
-                // The town hall keeps its street.
+            if self.is_way_in(&own) {
+                // Every road of the town leads to its harbour.
                 plan.refuse(
                     Rejection::CutsOff,
                     Some(own.curve.at(game_core::curve::ONE / 2)),
@@ -417,7 +417,7 @@ impl Snapshot {
                 if let Some(at) = self.off_ground(nation, kind, &line) {
                     plan.refuse(Rejection::NoEligibleSite, Some(at));
                 }
-                if let Some(at) = self.on_square(kind, &line) {
+                if let Some(at) = self.on_harbour(kind, &line) {
                     plan.refuse(Rejection::Occupied, Some(at));
                 }
             }

@@ -17,11 +17,26 @@ pub enum Ground {
     Reserved,
 }
 
+/// What the sea makes of a cell, for harbours.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Coast {
+    /// Too high above the sea, or too steep.
+    Inland,
+    /// A quay can stand over it: dry ground or water.
+    Low,
+    /// Open sea in which ships lie.
+    Deep,
+}
+
 /// The most decimetres that the ground of a cell may rise from its lowest
 /// corner to its highest and still be built on: one metre in five.
 const STEEPEST: i16 = 32;
 /// Decimetres that every corner must stand above the water beside it.
 const FREEBOARD: i16 = 3;
+/// The most decimetres that ground under a quay rises above the sea, and the
+/// least that a ship needs below it.
+const QUAY: i16 = 30;
+const DRAUGHT: i16 = 10;
 
 /// The map of `map = "four_seas"`.
 pub static FOUR_SEAS: LazyLock<Relief> = LazyLock::new(|| {
@@ -34,6 +49,7 @@ pub struct Relief {
     ground: Vec<Ground>,
     owners: Vec<u8>,
     shore: Vec<u8>,
+    coast: Vec<Coast>,
 }
 
 impl Relief {
@@ -76,12 +92,30 @@ impl Relief {
             })
             .collect::<Option<Vec<Ground>>>()?;
         let shore = shore(&ground, cells);
+        let coast = (0..cells * cells)
+            .map(|i| {
+                let a = i / cells * Self::SIDE + i % cells;
+                let corners = [a, a + 1, a + Self::SIDE, a + Self::SIDE + 1];
+                if corners
+                    .iter()
+                    .all(|&k| water[k] == 0 && heights[k] <= -DRAUGHT)
+                {
+                    Coast::Deep
+                } else if ground[i] != Ground::Steep && corners.iter().all(|&k| heights[k] <= QUAY)
+                {
+                    Coast::Low
+                } else {
+                    Coast::Inland
+                }
+            })
+            .collect();
         Some(Self {
             heights,
             water,
             ground,
             owners,
             shore,
+            coast,
         })
     }
 
@@ -116,6 +150,11 @@ impl Relief {
     /// no more than 255.
     pub(crate) fn shore(&self) -> &[u8] {
         &self.shore
+    }
+
+    /// What the sea makes of every cell, row by row.
+    pub(crate) fn coast(&self) -> &[Coast] {
+        &self.coast
     }
 
     fn index(cell: Cell) -> usize {

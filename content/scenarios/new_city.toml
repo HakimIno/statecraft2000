@@ -86,10 +86,10 @@ road_cell_minor = 5000
 zone_minor = 0
 risk_minor = 1000
 
-# Each governor chooses where the town begins: a square with the town hall, a
-# street around it and one that leaves on each side.
+# Each governor chooses where the town begins: a harbour by the sea, and one road
+# from its gate into the land. Every other street is for the governor to build.
 [founding]
-exit_cells = 5
+exit_cells = 8
 
 # Land grows dear where many work. A small town reaches the whole bonus with
 # most of its jobs nearby. A view of the water is worth something from the start.

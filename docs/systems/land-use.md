@@ -25,8 +25,8 @@ A `[zoning]` table enables the layer. At load:
 - Each listed `[[zoning.residential]]` rectangle becomes residential of high density, except
   where a road already runs.
 
-With a `[founding]` table there is no opening town. Each governor [founds one](founding.md): a square, which is
-public land that no command here changes, and the first streets.
+With a `[founding]` table there is no opening town. Each governor [founds one](founding.md): a harbour,
+which is public land that no command here changes, and the first road.
 
 Without `[zoning]`, every cell stays unzoned, map commands are rejected as
 `Unauthorized`, and developers use listed sites or site areas.

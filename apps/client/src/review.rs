@@ -1,6 +1,7 @@
 //! Held snapshots, current selection and the scene derived from them.
 use crate::{
     drafting::{Answer, Order},
+    harbour::Harbour,
     inspect,
     land::LandCache,
     models::CATALOG,
@@ -27,7 +28,7 @@ pub enum Plan {
     },
     /// One lot for a building of the treasury.
     Site(Service, Cell),
-    /// The hall of a town that is to be founded.
+    /// The harbour of a town that is to be founded.
     Town(NationId, Cell),
     Road(Order),
 }
@@ -117,9 +118,11 @@ impl Review {
             Plan::Town(nation, at) => {
                 self.survey = snapshot.survey(nation, at);
                 let survey = self.survey.as_ref();
+                let harbour = survey.and_then(|s| s.harbour);
                 Shown::Town {
-                    square: survey.map_or(Vec::new(), |s| s.square.clone()),
-                    streets: survey.map_or(Vec::new(), |s| s.streets.clone()),
+                    at,
+                    harbour: harbour.map(|h| Harbour::new(nation, at, h)),
+                    road: survey.and_then(|s| s.road),
                     fits: survey.is_some_and(|s| s.outcome.is_ok()),
                 }
             }
@@ -138,7 +141,7 @@ impl Review {
         self.revision += 1;
         self.scene = scene::join(snapshot.tick(), &self.land, &self.params, self.selected);
         if let Some(shown) = &wanted.2 {
-            scene::preview(&mut self.scene, &self.land.roads, shown);
+            scene::preview(&mut self.scene, &self.land.roads, &self.params, shown);
         }
         self.drawn = Some(wanted);
     }

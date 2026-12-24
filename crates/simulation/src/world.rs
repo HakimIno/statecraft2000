@@ -1,4 +1,4 @@
-use crate::{Ground, Nation, Project, Relief};
+use crate::{Ground, Nation, Project, Relief, relief::Coast};
 use game_core::{
     NationId, Tick,
     commands::{Rejection, RequestId},
@@ -84,6 +84,8 @@ pub struct WorldMap {
     /// Thirds of a cell from every cell to the nearest water, row by row.
     /// Empty without real ground.
     shore: Box<[u8]>,
+    /// Where a harbour could lie, row by row. Empty without real ground.
+    coast: Box<[Coast]>,
 }
 
 // Keep assertion failures readable even when two maps differ by a single cell.
@@ -148,6 +150,7 @@ impl WorldMap {
             chunks,
             counts,
             shore: relief.shore().into(),
+            coast: relief.coast().into(),
         })
     }
 
@@ -200,6 +203,7 @@ impl WorldMap {
             chunks,
             counts,
             shore: Default::default(),
+            coast: Default::default(),
         })
     }
 
@@ -228,6 +232,13 @@ impl WorldMap {
         let (x, z) = cell.coordinates();
         let far = self.shore.get((z * CELLS_PER_SIDE + x) as usize);
         far.is_some_and(|&d| d < u8::MAX && u32::from(d) <= 3 * cells)
+    }
+
+    /// What the sea makes of a cell.
+    pub(crate) fn coast(&self, cell: Cell) -> Coast {
+        let (x, z) = cell.coordinates();
+        let own = self.coast.get((z * CELLS_PER_SIDE + x) as usize);
+        own.copied().unwrap_or(Coast::Inland)
     }
 
     /// Position in the nation table of a validated owner.

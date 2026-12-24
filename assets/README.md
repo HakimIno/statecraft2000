@@ -3,7 +3,7 @@
 ## Buildings
 
 Graphics owns the building models in [runtime/buildings](runtime/buildings/):
-69 GLBs and 27 [materials](runtime/buildings/textures/), all made by our own
+90 GLBs and 27 [materials](runtime/buildings/textures/), all made by our own
 [scripts](../tools/buildings) ([ADR 0031](../docs/adr/0031-own-building-models.md),
 [ADR 0033](../docs/adr/0033-stacked-buildings-and-companies.md),
 [ADR 0035](../docs/adr/0035-open-ground-on-empty-lots.md)).
@@ -13,7 +13,7 @@ The client embeds them. Do not edit them by hand: the next build overwrites them
 | --- | --- |
 | [china.py](../tools/buildings/china.py), [japan.py](../tools/buildings/japan.py), [korea.py](../tools/buildings/korea.py), [singapore.py](../tools/buildings/singapore.py) | Homes, shops, halls and landmarks of each country |
 | [blocks.py](../tools/buildings/blocks.py), [works.py](../tools/buildings/works.py) | Flats, offices, works, clinics and hospitals found everywhere |
-| [civic.py](../tools/buildings/civic.py) | The town hall of each country and the furniture of the square |
+| [harbour.py](../tools/buildings/harbour.py) | The harbour: a terminal for each country, the quay in pieces, the gate, a lighthouse, cranes, ships |
 | [skyline.py](../tools/buildings/skyline.py) | Towers of unusual shape and buildings with video walls |
 | [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
 | [homes.py](../tools/buildings/homes.py) | Spare designs that the game does not use |
@@ -35,7 +35,8 @@ tools/buildings/.venv/bin/python tools/buildings/build.py japan_house --blend pr
 
 The first `build.py` line builds everything, the second two designs with a
 picture of each, and the third saves a `.blend` file to open in Blender. The
-build fails if a design leaves its 16 m lot or has more than 65,535 vertices.
+build fails if a design leaves its 16 m lot, or the size that `harbour.sized` gives it, or has more than 65,535
+vertices.
 
 To add a design, write a function in one of the files and add it to that
 file's `DESIGNS`. Metres are the unit and the front faces -Y. A broad wall that asks for `smooth` gets the

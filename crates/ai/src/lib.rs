@@ -79,9 +79,10 @@ struct Zones {
 
 impl Zones {
     /// Cells from the centre, doubled and squared like [`Patch::distance`],
-    /// up to which a town is built high and up to which it is built close.
-    const HIGH: u64 = 36 * 36;
-    const MEDIUM: u64 = 60 * 60;
+    /// up to which a town is built high and up to which it is built close. A town
+    /// has its harbour in the middle, and the sea takes half of what lies around.
+    const HIGH: u64 = 50 * 50;
+    const MEDIUM: u64 = 84 * 84;
 
     /// The densest homes that suit the place, of those the nation may lay out.
     fn homes(&self, away: u64, milestones: usize) -> Zone {

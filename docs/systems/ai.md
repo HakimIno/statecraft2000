@@ -68,8 +68,10 @@ The example prints a yearly report of a term with four AI nations. In live
 play nations 2–4 are AI governed, in the played session and in its baseline.
 `--spectate` adds nation 1 and `--no-ai` removes them all.
 
-With `new_city.toml` all four nations found a town, grow from 120 residents to between 11,100 and 12,300, and
-end between 66 and 72 points, with no order refused. The slowest monthly decision took 8.7 ms.
+With `new_city.toml` all four nations found a town at a harbour, grow from 120 residents to between 11,100 and
+12,200, and end between 68 and 70 points, with no order refused. In three runs the slowest monthly decision for all
+four took 35 to 48 ms, against 44 to 85 ms before towns began at harbours. The first tick, in which all four look for
+their harbour, took 39 to 45 ms.
 
 With `term_2000.toml` all four nations finish the term with no crisis. They
 reach Town in 2004 or 2005 and City between 2010 and 2012, build two or three

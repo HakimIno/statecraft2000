@@ -67,7 +67,7 @@ pub enum CellUse {
     Commercial,
     Offices,
     Industrial,
-    /// The square in the middle of a town, with the town hall. It stays.
+    /// The harbour where a town begins. It stays.
     Square,
 }
 
@@ -84,7 +84,7 @@ impl CellUse {
         self.road().is_some()
     }
 
-    /// A road or the town square: no lot, whoever owns it.
+    /// A road or the harbour: no lot, whoever owns it.
     pub fn is_public(self) -> bool {
         self.is_paved() || self == Self::Square
     }

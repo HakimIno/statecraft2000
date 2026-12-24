@@ -170,6 +170,8 @@ impl LandUse {
             let owner = map.land(cell).owner;
             let road = self.net.cover(cell).filter(|r| r.owner == owner);
             match road.map(|r| r.kind) {
+                // A harbour keeps its ground, also where the road comes in.
+                _ if self.at(cell) == CellUse::Square => {}
                 Some(kind) => self.set(cell, CellUse::Road(kind)),
                 None if self.at(cell).is_paved() => self.set(cell, CellUse::Unzoned),
                 None => {}
