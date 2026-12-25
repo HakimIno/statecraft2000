@@ -2,11 +2,14 @@
 //! water cuts, brooks where it gathers, banks, beaches and the bottom of the sea.
 //! Every length is in cells of 16 m unless it says metres.
 use crate::tools::{
-    AROUND, Chance, Grid, N, STEEPEST, V2, curve, drain, ease_slopes, erode, inside, smooth, to_leg,
+    AROUND, Chance, Grid, N, STEEPEST, V2, curve, drain, ease_slopes, erode, inside, smooth, sweep,
+    to_leg,
 };
 
 /// Cells from a river or a lake within which its banks shape the ground.
 const VALE: f32 = 13.0;
+/// Metres that a wall of rock may rise from one point to the next.
+pub const SHEER: f32 = 38.0;
 /// Points beside water that know its level, so that a beach can fade out.
 const REACH: f32 = 6.0;
 /// The least half width of a stream. Any less, and it breaks up on the grid.
@@ -544,17 +547,16 @@ pub fn carve(
 
     // Beds, banks and the bottom of the sea.
     let mut water = vec![f32::NAN; N * N];
-    let (cliffs, depths) = (field(40.0, 2, 181), field(50.0, 3, 191));
+    let depths = field(50.0, 3, 191);
     for i in 0..N * N {
         let own = &mut h.v[i];
         let s = shore.v[i];
         if land[i] {
             // The coast runs smoothly where it was drawn, between grid points.
             let beach = 0.5 + 0.75 * s;
-            let steep = smooth(0.25, 0.6, cliffs[i]);
             let up = own
                 .max(0.6 + 0.45 * (land_in.v[i] - 1.0).clamp(0.0, 7.0))
-                .min(beach + steep * 9.0 * (s - 0.4).max(0.0) + 0.16 * land_in.v[i].powi(2));
+                .min(beach + 0.16 * land_in.v[i].powi(2));
             let t = smooth(1.2, 4.0, s);
             *own = (0.7 * s).max(0.02) * (1.0 - t) + up * t;
         } else {
@@ -601,11 +603,140 @@ pub fn carve(
             }
         }
     }
+    // Rock stands steeper than soil. It keeps off towns and off what runs or lies
+    // in a bed, and no waterline moves for it.
+    let free: Vec<f32> = (0..N * N)
+        .map(|i| smooth(16.0, 30.0, town.v[i]) * smooth(5.0, 13.0, bank[i]))
+        .collect();
+    terraces(
+        &mut h.v,
+        &free,
+        [
+            field(46.0, 3, 211),
+            field(34.0, 4, 223),
+            field(15.0, 3, 233),
+        ],
+    );
+    let level = level_share(&h.v);
+    let free: Vec<f32> = (free.iter().zip(&level))
+        .map(|(free, level)| free * (1.0 - smooth(0.7, 0.92, *level)))
+        .collect();
+    let sides = Sides {
+        shore: &shore.v,
+        off: &sea_off.v,
+        free: &free,
+    };
+    sea_cliffs(
+        &mut h.v,
+        &sides,
+        [field(34.0, 2, 181), field(16.0, 3, 227), field(5.0, 2, 229)],
+    );
+    sweep(&mut h.v, N, |own, other, step| {
+        own.min(other.max(0.0) + SHEER * step)
+    });
     Some(Ground {
         heights: h.v,
         water,
         bank,
     })
+}
+
+/// Hard beds of rock lie in the mountains. Where they come out, a slope goes down
+/// in steps: a wall, then a ledge on which soil and trees hold on.
+fn terraces(h: &mut [f32], free: &[f32], [hard, bent, whole]: [Vec<f32>; 3]) {
+    /// Metres from one wall to the next, and the share of them that is wall.
+    const STEP: f32 = 78.0;
+    const WALL: f32 = 0.26;
+    /// How much of the climb the ledges leave to the walls.
+    const TAKEN: f32 = 0.70;
+    for (i, own) in h.iter_mut().enumerate() {
+        // A wall breaks off where the bed is cracked.
+        let sound = smooth(-0.22, 0.16, whole[i] + 0.4 * hard[i]);
+        let much = smooth(-0.05, 0.25, hard[i]) * sound * smooth(34.0, 80.0, *own) * free[i];
+        if much > 0.0 {
+            // The beds are folded, so that no wall keeps to one height.
+            let up = (*own + 85.0 * bent[i]) / STEP;
+            let part = up - up.floor();
+            let ledge = 1.0 - WALL;
+            let shaped = if part < ledge {
+                (1.0 - TAKEN) * part / ledge
+            } else {
+                1.0 - TAKEN * (1.0 - part) / WALL
+            };
+            *own += much * STEP * (shaped - part);
+        }
+    }
+}
+
+/// The share of the land around each point that lies low and level. A town begins at
+/// a harbour, so a coast with room for one stays as it is.
+fn level_share(h: &[f32]) -> Vec<f32> {
+    /// Cells to each side that count, and the height in metres up to which land is low.
+    const AROUND: usize = 11;
+    const LOW: f32 = 16.0;
+    let mut sums = vec![[0_u32; 2]; (N + 1) * (N + 1)];
+    for z in 0..N {
+        let mut row = [0_u32; 2];
+        for x in 0..N {
+            let i = z * N + x;
+            let near = [(x > 0).then(|| i - 1), (z > 0).then(|| i - N)];
+            let flat = |k: usize| (h[k].max(0.0) - h[i]).abs() < 2.2;
+            if h[i] > 0.0 {
+                row[0] += 1;
+                row[1] += u32::from(h[i] < LOW && near.into_iter().flatten().all(flat));
+            }
+            let above = sums[z * (N + 1) + x + 1];
+            sums[(z + 1) * (N + 1) + x + 1] = [above[0] + row[0], above[1] + row[1]];
+        }
+    }
+    let share = |i: usize| {
+        let [x, z] = [i % N, i / N];
+        let [x0, z0] = [x, z].map(|v| v.saturating_sub(AROUND));
+        let [x1, z1] = [x, z].map(|v| (v + AROUND + 1).min(N));
+        let at = |x: usize, z: usize, k: usize| sums[z * (N + 1) + x][k];
+        let sum = |k| at(x1, z1, k) + at(x0, z0, k) - at(x0, z1, k) - at(x1, z0, k);
+        sum(1) as f32 / sum(0).max(1) as f32
+    };
+    (0..N * N).map(share).collect()
+}
+
+/// Where a point lies: cells inland of the coast and out from it, and how free it
+/// is of towns, rivers and level shores.
+struct Sides<'a> {
+    shore: &'a [f32],
+    off: &'a [f32],
+    free: &'a [f32],
+}
+
+/// Headlands end in a wall above the sea and slope gently to the land behind, on
+/// which one can build. They stand most where the hills come down to the coast.
+fn sea_cliffs(h: &mut [f32], at: &Sides<'_>, [where_, tall, ragged]: [Vec<f32>; 3]) {
+    let mut hills: Vec<f32> = h.iter().map(|v| v.max(0.0)).collect();
+    sweep(&mut hills, N, |own, other, step| {
+        own.max(other - 3.2 * step)
+    });
+    for (i, own) in h.iter_mut().enumerate() {
+        let near = smooth(18.0, 62.0, hills[i]);
+        let much = smooth(-0.15, 0.05, where_[i] + 0.4 * near) * at.free[i];
+        if much <= 0.0 {
+            continue;
+        }
+        let s = at.shore[i];
+        if s > 0.0 {
+            let top = (24.0 + 40.0 * tall[i] + 16.0 * near).max(7.0);
+            // The wall goes in and out, with a foot of rock that the sea washes.
+            let into = s - 0.55 - 0.8 * (ragged[i] + 0.35).max(0.0);
+            let wall = smooth(0.0, 1.7, into);
+            let back = 1.0 - smooth(7.0, 44.0, s);
+            // What would only lift a beach a little is no cliff, and leaves it alone.
+            let over = much * top * wall * (0.12 + 0.88 * back) - *own;
+            *own += over.max(0.0) * smooth(2.5, 8.0, over);
+        } else {
+            // Its foot goes down below the water as well.
+            let near = 1.0 - smooth(3.0, 14.0, at.off[i]);
+            *own *= 1.0 + 1.8 * much * near;
+        }
+    }
 }
 
 /// Give every point of the sea to the nearest coast. Owners on land stay.

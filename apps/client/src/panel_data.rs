@@ -283,6 +283,7 @@ fn sketch(review: &Review, pointer: (f32, f32), overlay: &ui::MapOverlay) -> Opt
             .unwrap_or(answer.metres),
         angle: angle.filter(|n| !shown(n)),
         squares,
+        slope: answer.slope,
         bridge: answer.bridge,
         cost_minor: answer.cost_minor,
         homes: answer.homes,

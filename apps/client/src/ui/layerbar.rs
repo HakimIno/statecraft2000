@@ -53,6 +53,7 @@ fn name(layer: MapLayer) -> &'static str {
     match layer {
         MapLayer::LandValue => t!("map.value"),
         MapLayer::Countries => t!("map.countries"),
+        MapLayer::Height => t!("map.height"),
         MapLayer::Wealth(wealth) => wealth_name(wealth),
     }
 }
@@ -61,6 +62,7 @@ fn note(layer: MapLayer) -> &'static str {
     match layer {
         MapLayer::LandValue => t!("map.value_note"),
         MapLayer::Countries => t!("map.countries_note"),
+        MapLayer::Height => t!("map.height_note"),
         MapLayer::Wealth(wealth) => wealth_note(wealth),
     }
 }
@@ -69,6 +71,7 @@ fn icon(layer: MapLayer) -> Icon {
     match layer {
         MapLayer::LandValue => Icon::Coins,
         MapLayer::Countries => Icon::Flag,
+        MapLayer::Height => Icon::Heights,
         MapLayer::Wealth(Wealth::Forest) => Icon::Park,
         MapLayer::Wealth(Wealth::Soil) => Icon::Wheat,
         MapLayer::Wealth(Wealth::FreshWater) => Icon::Drop,
@@ -85,6 +88,7 @@ fn color(layer: MapLayer) -> Color {
     match layer {
         MapLayer::LandValue => theme::LEVEL,
         MapLayer::Countries => theme::WHITE,
+        MapLayer::Height => Color::rgb(palette::HEIGHTS[4]),
         MapLayer::Wealth(wealth) => Color::rgb(palette::wealth_color(wealth)),
     }
 }
@@ -93,7 +97,8 @@ fn color(layer: MapLayer) -> Color {
 fn offered(map: &ShownMap) -> Vec<MapLayer> {
     let value = map.land_value.map(|_| MapLayer::LandValue);
     let nature = map.atlas.wealth().map(MapLayer::Wealth);
-    let first = [MapLayer::Countries].into_iter().chain(value);
+    let first = [MapLayer::Countries, MapLayer::Height].into_iter();
+    let first = first.chain(value);
     first.chain(nature).collect()
 }
 
@@ -215,7 +220,7 @@ fn card(
         + said
         + SPACE
         + match layer {
-            MapLayer::LandValue => RAMP,
+            MapLayer::LandValue | MapLayer::Height => RAMP,
             MapLayer::Countries => {
                 let rows = rows.iter().map(|r| NAME + known(ui, r) + SPACE);
                 rows.sum::<f32>()
@@ -246,7 +251,7 @@ fn card(
                 theme::WHITE
             };
             match layer {
-                MapLayer::LandValue => {}
+                MapLayer::LandValue | MapLayer::Height => {}
                 MapLayer::Countries => {
                     let cy = y + NAME / 2.0 - 1.0;
                     ui.badge(x + 8.0, cy, 8.0, theme::nation(own), &number);
@@ -286,6 +291,10 @@ fn ramp(ui: &mut Ui, map: &ShownMap, layer: MapLayer, r: Rect) {
             let end = |ppm: u64| format!("{}%", ppm / 10_000);
             (end(lo), end(hi))
         }
+        (MapLayer::Height, _) => {
+            let end = |n: f32| t!("map.metres", n = n as u32);
+            (end(palette::HEIGHT_STEPS[0]), end(palette::HEIGHT_STEPS[7]))
+        }
         _ => (t!("map.little").into(), t!("map.much").into()),
     };
     let style = theme::SMALL;
@@ -300,6 +309,7 @@ fn ramp(ui: &mut Ui, map: &ShownMap, layer: MapLayer, r: Rect) {
                 let hex = palette::VALUE_RAMP[usize::from(i)];
                 Color::rgb(palette::muted(hex))
             }
+            MapLayer::Height => Color::rgb(palette::HEIGHTS[usize::from(i)]),
             _ => {
                 let much = f32::from(i) / f32::from(STEPS - 1);
                 Color::rgb(0x3c4044).mix(color(layer), much)

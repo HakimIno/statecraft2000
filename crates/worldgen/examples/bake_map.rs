@@ -627,7 +627,7 @@ fn main() {
     };
     let mut worst: Vec<(f32, usize)> = (0..N * N)
         .map(|i| (steep(i), i))
-        .filter(|w| w.0 > 9.5)
+        .filter(|w| w.0 > carve::SHEER + 2.0)
         .collect();
     worst.sort_by(|a, b| b.0.total_cmp(&a.0));
     for &(up, i) in worst.iter().take(6) {

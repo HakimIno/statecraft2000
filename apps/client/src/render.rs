@@ -1,8 +1,10 @@
 //! Instanced terrain patches, trees, structures and overlays. Owns no gameplay state.
+mod crags;
 mod crowd;
 mod cull;
 mod fall;
 mod frame;
+mod ground;
 mod lamps;
 mod materials;
 mod screens;
@@ -14,7 +16,7 @@ use crate::{
     buildings::{self, skin::Skin},
     camera::Camera,
     models::{CATALOG, Model, ModelMesh, ModelVertex, PART_SIZES},
-    palette::{COUNTRIES, FALLBACK, Palette, Rgba, srgb, wealth_color},
+    palette::{COUNTRIES, FALLBACK, Palette, Rgba, heights_table, srgb, wealth_color},
     plants::{PLANTS, Plant},
     portraits::{self, Picture},
     roads::Shape,
@@ -24,6 +26,7 @@ use crate::{
     terrain,
 };
 use bytemuck::{Pod, Zeroable};
+use crags::Crags;
 use crowd::Crowd;
 pub use cull::Kind;
 use cull::{Draw, Shown, Solids};
@@ -102,8 +105,8 @@ struct Globals {
     last_view_proj: [[f32; 4]; 4],
     /// How much of the new frame counts, and how far exposure moves.
     memory: [f32; 4],
-    /// Whether borders are known, whether the ground shows whose it is and
-    /// whether it shows what it holds.
+    /// Whether borders are known, whether the ground shows whose it is, whether
+    /// it shows what it holds, and how clear the lines of height are.
     chart: [f32; 4],
     /// The colour of what it holds, and of each country.
     wealth: [f32; 4],
@@ -671,6 +674,10 @@ pub struct Renderer {
     /// What a plant has besides leaves needs no cutting to shape.
     depth_wood: wgpu::RenderPipeline,
     depth_terrain: wgpu::RenderPipeline,
+    crag_pipeline: wgpu::RenderPipeline,
+    shadow_crag: wgpu::RenderPipeline,
+    depth_crag: wgpu::RenderPipeline,
+    crags: Crags,
     depth_model: wgpu::RenderPipeline,
     depth_vehicle: wgpu::RenderPipeline,
     materials: wgpu::BindGroup,
@@ -760,8 +767,11 @@ impl Renderer {
                     include_str!("render/globals.wgsl"),
                     include_str!("render/light.wgsl"),
                     include_str!("render/water.wgsl"),
+                    &heights_table(),
+                    include_str!("render/land.wgsl"),
                     &Skin::table(),
                     include_str!("boxes.wgsl"),
+                    include_str!("render/crag.wgsl"),
                     include_str!("render/fall.wgsl"),
                 ]
                 .concat()
@@ -794,7 +804,8 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    // Lines of height are worked out where they are drawn.
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
@@ -870,6 +881,8 @@ impl Renderer {
             let ([vertex, instance], [own, each]): (_, [&[_]; 2]) = if vs.starts_with("vs_vehicle")
             {
                 (Traffic::STRIDES, [&Traffic::VERTEX, &Traffic::INSTANCE])
+            } else if vs.starts_with("vs_crag") {
+                (Crags::STRIDES, [&Crags::VERTEX, &Crags::INSTANCE])
             } else if vs.starts_with("vs_person") {
                 (Crowd::STRIDES, [&Crowd::VERTEX, &Crowd::INSTANCE])
             } else if ["vs_model", "vs_plant", "vs_canopy"]
@@ -990,6 +1003,10 @@ impl Renderer {
             person_pipeline: pipeline("vs_person", Some("fs_person"), false),
             shadow_person: pipeline("vs_person_caster", None, false),
             depth_terrain: pipeline("vs_ground", Some("fs_cut"), false),
+            crag_pipeline: pipeline("vs_crag", Some("fs_ground"), false),
+            shadow_crag: pipeline("vs_crag_caster", None, false),
+            depth_crag: pipeline("vs_crag", None, false),
+            crags: Crags::new(device),
             depth_model: pipeline("vs_model", None, false),
             depth_vehicle: pipeline("vs_vehicle", None, false),
             sky_pipeline,
@@ -1079,6 +1096,7 @@ impl Renderer {
         };
         // Depth and colour of the land, the sky and two batches of overlays.
         let moving = self.traffic.draw_calls() + self.crowd.draw_calls() + self.ships.count();
+        let moving = moving + self.crags.draw_calls();
         self.shown.draw_calls() + 5 + moving * (2 + squares)
     }
 
@@ -1097,6 +1115,7 @@ impl Renderer {
             + self.traffic.bytes()
             + self.crowd.bytes()
             + self.ships.bytes()
+            + self.crags.bytes()
             + self.shapes.size()
             + self.facts.size()
             + size_of::<Globals>() as u64
@@ -1184,6 +1203,7 @@ impl Renderer {
         if self.ground != terrain::turn() {
             self.ground = terrain::turn();
             queue.write_buffer(&self.heights, 0, bytemuck::cast_slice(&terrain::waters()));
+            self.crags.survey(device);
         }
         self.unroll(queue, scene.chart.as_ref());
         self.lamps.stand(device, queue, scene);
@@ -1342,6 +1362,7 @@ impl Renderer {
     fn draw_solid(&self, pass: &mut wgpu::RenderPass<'_>, by: &Solid<'_>, view: usize) {
         self.traffic.draw(pass, by.vehicle);
         self.crowd.draw(pass, by.person);
+        self.crags.draw(pass, by.crag);
         self.ships.draw(pass, by.ship, &self.models, by.texel);
         pass.set_vertex_buffer(1, self.visible.slice(..));
         // Which buffers are bound: a page of buildings, or the plants.
@@ -1494,12 +1515,15 @@ impl Renderer {
             pools: lamps::squares(camera),
             last_view_proj: past.map_or(view_proj, |p| p.0),
             memory,
-            chart: match self.chart.as_ref().map(|c| c.layer) {
-                None => [0.0; 4],
-                Some(Some(MapLayer::Countries)) => [1.0, 1.0, 0.0, 0.0],
-                Some(Some(MapLayer::Wealth(_))) => [1.0, 0.0, 1.0, 0.0],
-                Some(_) => [1.0, 0.0, 0.0, 0.0],
-            },
+            chart: self.chart.as_ref().map_or([0.0; 4], |chart| {
+                let lines = f32::from(u8::from(chart.lines));
+                match chart.layer {
+                    Some(MapLayer::Countries) => [1.0, 1.0, 0.0, lines],
+                    Some(MapLayer::Wealth(_)) => [1.0, 0.0, 1.0, lines],
+                    Some(MapLayer::Height) => [1.0, 0.0, 0.0, 2.0],
+                    Some(MapLayer::LandValue) | None => [1.0, 0.0, 0.0, lines],
+                }
+            }),
             wealth: match self.chart.as_ref().and_then(|c| c.layer) {
                 Some(MapLayer::Wealth(wealth)) => srgb(wealth_color(wealth), 1.0),
                 _ => [0.0; 4],
@@ -1518,6 +1542,7 @@ impl Renderer {
         self.traffic
             .drive(device, queue, camera, [self.clock, self.weather]);
         self.crowd.walk(device, queue, camera, self.clock);
+        self.crags.look(camera);
         self.timing.begin();
         self.shown.find(&self.solids, camera, &cascades, toward);
         if self.shown.boxes.len() > self.room {
@@ -1547,6 +1572,7 @@ impl Renderer {
                 wood: Some(&self.shadow_wood),
                 person: &self.shadow_person,
                 ship: &self.shadow_ship,
+                crag: &self.shadow_crag,
                 texel: square.texel,
                 terrain: None,
             };
@@ -1566,6 +1592,7 @@ impl Renderer {
                 wood: Some(&self.depth_wood),
                 person: &self.depth_person,
                 ship: &self.depth_ship,
+                crag: &self.depth_crag,
                 texel: 0.0,
                 terrain: Some(&self.depth_terrain),
             };
@@ -1606,6 +1633,7 @@ impl Renderer {
                 wood: None,
                 person: &self.person_pipeline,
                 ship: &self.ship_pipeline,
+                crag: &self.crag_pipeline,
                 texel: 0.0,
                 terrain: Some(&self.terrain_pipeline),
             };
@@ -1642,6 +1670,7 @@ struct Solid<'a> {
     wood: Option<&'a wgpu::RenderPipeline>,
     person: &'a wgpu::RenderPipeline,
     ship: &'a wgpu::RenderPipeline,
+    crag: &'a wgpu::RenderPipeline,
     /// Metres in a pixel of a shadow, or zero for the eye.
     texel: f32,
     /// Land casts no shadow of its own.

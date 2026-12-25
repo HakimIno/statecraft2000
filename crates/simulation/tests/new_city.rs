@@ -72,9 +72,9 @@ fn built(s: &Snapshot) -> usize {
 
 /// Before the gate of nation 1 in these tests, with the sea to the west. The
 /// road from there ends at `END`. The one for lorries joins it at `JOINT`.
-const TOWN: (u32, u32) = (31, 119);
-const END: (u32, u32) = (39, 119);
-const JOINT: (u32, u32) = (36, 119);
+const TOWN: (u32, u32) = (24, 85);
+const END: (u32, u32) = (32, 85);
+const JOINT: (u32, u32) = (29, 85);
 
 fn found(at: (u32, u32)) -> Command {
     Command::FoundTown {
@@ -113,9 +113,9 @@ fn a_nation_has_no_town_until_its_governor_founds_one() {
     }
     assert!(s.land_use().rows(&Default::default()).is_empty());
     // There is nothing to join a road to, and a lot without one stays empty.
-    let road = s.plan_road(home(), &course((33, 115), (43, 115)), RoadKind::Street);
+    let road = s.plan_road(home(), &course((26, 81), (36, 81)), RoadKind::Street);
     assert_eq!(road.outcome, Err(Rejection::NotConnected));
-    zone(&mut sim, (31, 112), (40, 126), LOW);
+    zone(&mut sim, (24, 78), (33, 92), LOW);
     run_to(&mut sim, 600);
     assert_eq!(built(&sim.snapshot()), 0);
     // A town takes its place on them.
@@ -159,9 +159,9 @@ fn a_town_is_a_harbour_and_two_roads_that_the_player_takes_further() {
     assert_eq!(land.net().at_node(joint).len(), 3);
     assert!(land.net().iter().all(|(id, _)| !land.is_cut_off(id)));
     for x in TOWN.0..=END.0 {
-        assert_eq!(land.at(c(x, 119)), CellUse::Road(RoadKind::Street));
+        assert_eq!(land.at(c(x, TOWN.1)), CellUse::Road(RoadKind::Street));
     }
-    assert_eq!(land.at(c(TOWN.0 - 1, 119)), CellUse::Square, "the gate");
+    assert_eq!(land.at(c(TOWN.0 - 1, TOWN.1)), CellUse::Square, "the gate");
     let lots = land.plots().iter().count();
     assert!((14..24).contains(&lots), "{lots} lots to begin with");
     // Founding is free. The road costs its upkeep from now on.
@@ -188,15 +188,15 @@ fn a_town_is_a_harbour_and_two_roads_that_the_player_takes_further() {
     let s = sim.snapshot();
     let plan = |from, to| s.plan_road(nation, &course(from, to), RoadKind::Street);
     for (from, to) in [
-        ((31, 119), (27, 122)),
-        ((28, 112), (28, 126)),
-        ((24, 112), (24, 126)),
+        ((24, 85), (20, 88)),
+        ((21, 78), (21, 92)),
+        ((17, 78), (17, 92)),
     ] {
         let outcome = plan(from, to).outcome;
         assert_eq!(outcome, Err(Rejection::Occupied), "{from:?}");
     }
     // The road goes on from its end, and others leave it at its sides.
-    for (from, to) in [(END, (50, 119)), (END, (39, 130)), ((35, 119), (35, 108))] {
+    for (from, to) in [(END, (43, 85)), (END, (32, 96)), ((28, 85), (28, 74))] {
         assert_eq!(plan(from, to).outcome, Ok(()), "{from:?}");
     }
     // It stays, and may become any road for cars, right up to the gate.
@@ -204,7 +204,7 @@ fn a_town_is_a_harbour_and_two_roads_that_the_player_takes_further() {
         let found = s.land_use().net().nearest(middle(c(x, z)), 200);
         Picked::of(found.map(|n| n.0)).unwrap()
     };
-    let road = near(&s, (33, 119));
+    let road = near(&s, (26, 85));
     let gone = |s: &Snapshot, road: &Picked| s.plan_removal(nation, road).outcome;
     assert_eq!(gone(&s, &road), Err(Rejection::CutsOff));
     let change = |kind| s.plan_change(nation, &road, kind, false).outcome;
@@ -212,17 +212,17 @@ fn a_town_is_a_harbour_and_two_roads_that_the_player_takes_further() {
     assert_eq!(change(RoadKind::Avenue), Ok(()));
     assert_eq!(change(RoadKind::Boulevard), Ok(()));
     // Once another road leaves it, only the part at the gate has to stay.
-    street(&mut sim, (35, 119), (35, 108));
+    street(&mut sim, (28, 85), (28, 74));
     let s = sim.snapshot();
-    assert_eq!(gone(&s, &near(&s, (33, 119))), Err(Rejection::CutsOff));
-    assert_eq!(gone(&s, &near(&s, (37, 119))), Ok(()));
+    assert_eq!(gone(&s, &near(&s, (26, 85))), Err(Rejection::CutsOff));
+    assert_eq!(gone(&s, &near(&s, (30, 85))), Ok(()));
     // A nation has one town, and a save remembers where.
-    assert_eq!(order(&mut sim, found((32, 122))), Err(Rejection::Unchanged));
+    assert_eq!(order(&mut sim, found((25, 88))), Err(Rejection::Unchanged));
     let saved = sim.checkpoint().unwrap();
     let again = Simulation::from_checkpoint(NEW_CITY_SCENARIO, &saved).unwrap();
     assert_eq!(again.snapshot(), sim.snapshot());
     for (from, to) in [
-        ("\"at\":[31,119]", "\"at\":[31,120]"),
+        ("\"at\":[24,85]", "\"at\":[24,86]"),
         ("\"facing\":12", "\"facing\":11"),
     ] {
         let other = saved_with(&saved, from, to);
@@ -292,7 +292,7 @@ fn a_harbour_is_found_for_a_place_beside_it() {
     let near = |x, z| s.harbour_near(home(), c(x, z));
     // A place that takes one is its own answer, and others lead to one nearby.
     assert_eq!(near(TOWN.0, TOWN.1), Some(c(TOWN.0, TOWN.1)));
-    for (x, z) in [(45, 119), (27, 121), (36, 130)] {
+    for (x, z) in [(38, 85), (20, 87), (29, 96)] {
         let (a, b) = near(x, z).unwrap().coordinates();
         let at = s.survey(home(), c(a, b)).unwrap();
         assert_eq!(at.outcome, Ok(()));
@@ -369,10 +369,10 @@ fn homes_by_the_water_are_worth_more() {
 #[test]
 fn houses_then_shops_go_up_where_the_player_zones_them() {
     let mut sim = new_city(NEW_CITY_SCENARIO);
-    zone(&mut sim, (34, 112), (40, 126), LOW);
-    zone(&mut sim, (31, 112), (33, 126), Zone::Commercial);
-    street(&mut sim, END, (39, 130));
-    zone(&mut sim, (38, 121), (40, 130), LOW);
+    zone(&mut sim, (27, 78), (33, 92), LOW);
+    zone(&mut sim, (24, 78), (26, 92), Zone::Commercial);
+    street(&mut sim, END, (32, 96));
+    zone(&mut sim, (31, 87), (33, 96), LOW);
     run_to(&mut sim, 1_800);
     let s = sim.snapshot();
     let n = s.nation(home()).unwrap();
@@ -396,7 +396,7 @@ fn houses_then_shops_go_up_where_the_player_zones_them() {
 fn denser_homes_and_offices_wait_for_the_city_to_grow() {
     let mut sim = new_city(NEW_CITY_SCENARIO);
     let nation = home();
-    let lots = Lots::between(c(33, 117), c(35, 121)).unwrap();
+    let lots = Lots::between(c(26, 83), c(28, 87)).unwrap();
     for closed in [MEDIUM, Zone::Residential(Density::High), Zone::Offices] {
         let command = Command::SetZone {
             nation,
@@ -406,8 +406,8 @@ fn denser_homes_and_offices_wait_for_the_city_to_grow() {
         let before = sim.snapshot();
         assert_eq!(order(&mut sim, command), Err(Rejection::Locked));
         assert_eq!(
-            before.land_use().at(c(34, 118)),
-            sim.snapshot().land_use().at(c(34, 118))
+            before.land_use().at(c(27, 84)),
+            sim.snapshot().land_use().at(c(27, 84))
         );
     }
     let s = sim.snapshot();
@@ -421,10 +421,10 @@ fn denser_homes_and_offices_wait_for_the_city_to_grow() {
 #[test]
 fn apartments_wait_until_the_land_is_worth_enough() {
     let mut sim = new_city(&unlocked());
-    let lot = c(40, 112);
+    let lot = c(33, 78);
     // Out of sight of the sea, which makes land dear.
-    street(&mut sim, END, (39, 108));
-    zone(&mut sim, (38, 108), (40, 116), MEDIUM);
+    street(&mut sim, END, (32, 74));
+    zone(&mut sim, (31, 74), (33, 82), MEDIUM);
     run_to(&mut sim, 600);
     let s = sim.snapshot();
     assert_eq!(built(&s), 0);
@@ -434,10 +434,10 @@ fn apartments_wait_until_the_land_is_worth_enough() {
     );
     assert_eq!(s.housing_at(lot), None);
     // The player answers: shops bring jobs near, and jobs lift the land.
-    zone(&mut sim, (34, 117), (40, 121), Zone::Commercial);
-    zone(&mut sim, (31, 118), (33, 120), LOW);
-    street(&mut sim, END, (39, 138));
-    zone(&mut sim, (38, 122), (40, 138), LOW);
+    zone(&mut sim, (27, 83), (33, 90), Zone::Commercial);
+    zone(&mut sim, (24, 84), (26, 86), LOW);
+    street(&mut sim, END, (32, 104));
+    zone(&mut sim, (31, 91), (33, 104), LOW);
     run_to(&mut sim, 7_300);
     let s = sim.snapshot();
     let n = s.nation(home()).unwrap();
@@ -450,10 +450,10 @@ fn apartments_wait_until_the_land_is_worth_enough() {
 #[test]
 fn offices_hold_many_more_jobs_than_shops() {
     let mut sim = new_city(&unlocked());
-    street(&mut sim, END, (39, 145));
-    zone(&mut sim, (38, 121), (40, 145), LOW);
-    zone(&mut sim, (31, 118), (34, 120), Zone::Commercial);
-    zone(&mut sim, (35, 118), (40, 120), Zone::Offices);
+    street(&mut sim, END, (32, 111));
+    zone(&mut sim, (31, 87), (33, 111), LOW);
+    zone(&mut sim, (24, 84), (27, 86), Zone::Commercial);
+    zone(&mut sim, (28, 84), (33, 86), Zone::Offices);
     run_to(&mut sim, 7_300);
     let s = sim.snapshot();
     let n = s.nation(home()).unwrap();

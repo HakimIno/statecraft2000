@@ -312,7 +312,9 @@ pub enum Detail {
 
 /// Thin scaffold members stay above about one pixel at near detail.
 const NEAR_METRES_PER_PIXEL: f32 = 0.40;
-/// Beyond this scale one tree stands for a few.
+/// Beyond this scale a tuft of grass is a speck, and the ground alone shows it.
+const GRASS_METRES_PER_PIXEL: f32 = 0.10;
+/// Beyond this scale a tree stands for a few.
 const WOODS_METRES_PER_PIXEL: f32 = 0.9;
 /// Beyond this scale terrain shading alone represents the forest.
 const TREE_METRES_PER_PIXEL: f32 = 2.5;
@@ -328,6 +330,8 @@ pub struct ChunkView {
     pub index: usize,
     pub detail: Detail,
     pub trees: Trees,
+    /// Whether wild grass is large enough to see.
+    pub grass: bool,
 }
 
 /// How many trees to draw in a chunk.
@@ -394,6 +398,7 @@ impl ViewParams {
                         ..TREE_METRES_PER_PIXEL => Trees::Few,
                         _ => Trees::None,
                     },
+                    grass: scale <= GRASS_METRES_PER_PIXEL,
                 })
             })
             .collect();
@@ -1061,7 +1066,9 @@ impl Inputs {
 
     /// What every part depends on.
     fn same_place(&self, other: &Self) -> bool {
-        self.view == other.view
+        // Grass changes nothing but the woods.
+        let view = |i: &Self| (i.view.index, i.view.detail, i.view.trees);
+        view(self) == view(other)
             && self.models == other.models
             && (Arc::ptr_eq(&self.sites, &other.sites) || self.sites == other.sites)
             && land::same(&self.plan, &other.plan)
@@ -1074,6 +1081,7 @@ impl Inputs {
             && self.same_streets(other)
             && self.same_buildings(other)
             && self.same_lots(other)
+            && self.view.grass == other.view.grass
     }
 
     /// For [`Piece::streets`], besides the place.
@@ -1119,7 +1127,8 @@ fn piece(
             .same_buildings(&made_from)
             .then_some(p.buildings);
         if p.made_from.same_lots(&made_from) {
-            (open, woods) = (Some(p.open), Some(p.woods));
+            let same = p.made_from.view.grass == made_from.view.grass;
+            (open, woods) = (Some(p.open), same.then_some(p.woods));
         }
     }
     let streets = streets.unwrap_or_else(|| ground(snapshot, land, &made_from, catalog));
@@ -1152,7 +1161,7 @@ fn piece(
             crate::woods::populate(
                 snapshot,
                 made_from.view.index,
-                trees == Trees::All,
+                (trees == Trees::All, made_from.view.grass),
                 crate::woods::Ground {
                     lots: &open.1,
                     beside: &made_from.beside,
@@ -1340,6 +1349,7 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         chart: land.atlas.clone().map(|atlas| Chart {
             atlas,
             layer: land.layer,
+            lines: land.zones,
         }),
     };
     for p in pieces() {

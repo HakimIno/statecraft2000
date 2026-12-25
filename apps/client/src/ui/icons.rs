@@ -34,6 +34,7 @@ pub enum Icon {
     Hospital,
     Layers,
     Flag,
+    Heights,
     Wheat,
     Drop,
     Fish,
@@ -79,7 +80,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 65] = [
+    pub const ALL: [Icon; 66] = [
         Icon::Select,
         Icon::Road,
         Icon::Bulldozer,
@@ -104,6 +105,7 @@ impl Icon {
         Icon::Hospital,
         Icon::Layers,
         Icon::Flag,
+        Icon::Heights,
         Icon::Wheat,
         Icon::Drop,
         Icon::Fish,
@@ -288,6 +290,10 @@ impl Icon {
                 "M2 12 C5 7.6 8.8 5.8 12.4 6 C15.4 6.2 17.4 8 19 10 L22.4 6.6 C21.8 10.2 21.8 13.8 \
                  22.4 17.4 L19 14 C17.4 16 15.4 17.8 12.4 18 C8.8 18.2 5 16.4 2 12 Z \
                  M6.4 10.8 A1.2 1.2 0 1 0 8.8 10.8 A1.2 1.2 0 1 0 6.4 10.8 Z"
+            }
+            Icon::Heights => {
+                "M2 19 L9 6.4 L13 13 L15.4 9.4 L22 19 V21 H2 Z M5.6 18.4 H18.6 L15.4 13.2 L12.9 17 \
+                 L9 10.4 Z M7.6 16.6 L9 14 L10.6 16.6 Z"
             }
             Icon::Rocks => {
                 "M1.8 20.5 L4.2 13.4 L8.4 11.6 L12 14.6 L13.2 20.5 Z M9.4 10.4 L12.6 4.6 L18 3.6 \

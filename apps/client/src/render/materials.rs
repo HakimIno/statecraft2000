@@ -1,6 +1,7 @@
 //! Two filtered dual-resolution arrays (512 px and 1024 px) shared by every
-//! building, ground, road and plant model, plus the clips on video walls.
-use super::screens::Screens;
+//! building, road and plant model, the layers of the land and the clips on video
+//! walls.
+use super::{ground, screens::Screens};
 use crate::material_maps::{
     HI_COUNT, HI_FLAGS, HI_LEVELS, HI_SIDE, LO_COUNT, LO_LEVELS, LO_SIDE, MATERIALS, side_of,
 };
@@ -23,9 +24,14 @@ const fn mip_bytes(side: u32, levels: u32, count: usize) -> u64 {
     texels * 4 * count as u64
 }
 
-/// Total GPU memory of the 512 px and 1024 px colour + surface mip arrays.
-pub const BYTES: u64 =
-    2 * (mip_bytes(LO_SIDE, LO_LEVELS, LO_COUNT) + mip_bytes(HI_SIDE, HI_LEVELS, HI_COUNT));
+const LAND_LEVELS: u32 = ground::SIDE.ilog2() + 1;
+
+/// Total GPU memory of the 512 px and 1024 px colour + surface mip arrays, and of
+/// the land.
+pub const BYTES: u64 = 2
+    * (mip_bytes(LO_SIDE, LO_LEVELS, LO_COUNT)
+        + mip_bytes(HI_SIDE, HI_LEVELS, HI_COUNT)
+        + mip_bytes(ground::SIDE, LAND_LEVELS, ground::COUNT));
 
 fn decode_png(bytes: &[u8], expected_side: u32) -> Vec<[u8; 4]> {
     let mut reader = png::Decoder::new(Cursor::new(bytes))
@@ -127,8 +133,27 @@ fn decode_all() -> ([Vec<u8>; 2], [Vec<u8>; 2]) {
     ([lo_color, lo_surface], [hi_color, hi_surface])
 }
 
+/// The colours of all layers of the land, then their surfaces, with their mips.
+fn decode_land() -> [Vec<u8>; 2] {
+    let layers: Vec<[Vec<u8>; 2]> = std::thread::scope(|scope| {
+        let chain = |bytes, color| {
+            let pixels = decode_png(bytes, ground::SIDE);
+            build_chain(pixels, ground::SIDE as usize, LAND_LEVELS, color)
+        };
+        let jobs = ground::LAYERS.map(|[color, surface]| {
+            scope.spawn(move || [chain(color, true), chain(surface, false)])
+        });
+        jobs.map(|j| j.join().expect("decode")).into()
+    });
+    [0, 1].map(|k| layers.iter().flat_map(|l| &l[k]).copied().collect())
+}
+
 pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLayout, BindGroup) {
-    let ([lo_color, lo_surface], [hi_color, hi_surface]) = decode_all();
+    let (([lo_color, lo_surface], [hi_color, hi_surface]), [land_color, land_surface]) =
+        std::thread::scope(|scope| {
+            let land = scope.spawn(decode_land);
+            (decode_all(), land.join().expect("decode"))
+        });
     let array = |label, format, side, levels, count, bytes: &[u8]| {
         device
             .create_texture_with_data(
@@ -184,6 +209,24 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
         HI_COUNT,
         &hi_surface,
     );
+    let [land_colors, land_surfaces] = [
+        ("land", TextureFormat::Rgba8UnormSrgb, &land_color),
+        (
+            "relief of the land",
+            TextureFormat::Rgba8Unorm,
+            &land_surface,
+        ),
+    ]
+    .map(|(label, format, bytes)| {
+        array(
+            label,
+            format,
+            ground::SIDE,
+            LAND_LEVELS,
+            ground::COUNT,
+            bytes,
+        )
+    });
     let sampler = device.create_sampler(&SamplerDescriptor {
         address_mode_u: AddressMode::Repeat,
         address_mode_v: AddressMode::Repeat,
@@ -197,7 +240,8 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
     let [wide, tall] = screens.views();
     let binding = |binding, ty| BindGroupLayoutEntry {
         binding,
-        visibility: ShaderStages::FRAGMENT,
+        // Rock stands out as far as its picture says.
+        visibility: ShaderStages::VERTEX_FRAGMENT,
         ty,
         count: None,
     };
@@ -216,6 +260,8 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
             binding(4, map),
             binding(5, map),
             binding(6, map),
+            binding(7, map),
+            binding(8, map),
         ],
     });
     let group = device.create_bind_group(&BindGroupDescriptor {
@@ -249,6 +295,14 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
             BindGroupEntry {
                 binding: 6,
                 resource: BindingResource::TextureView(&surfaces_hi),
+            },
+            BindGroupEntry {
+                binding: 7,
+                resource: BindingResource::TextureView(&land_colors),
+            },
+            BindGroupEntry {
+                binding: 8,
+                resource: BindingResource::TextureView(&land_surfaces),
             },
         ],
     });

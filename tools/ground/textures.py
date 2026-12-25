@@ -165,7 +165,7 @@ def tones(random, count, colours, shares, loose=0.18):
     """A colour for each of many things, picked by share and varied a little."""
     pick = random.choice(len(colours), count, p=np.array(shares) / sum(shares))
     own = np.array(colours, np.float32)[pick]
-    return own * random.uniform(1 - loose, 1 + loose, (count, 1)) * random.uniform(0.94, 1.06, (count, 3))
+    return own * random.uniform(1 - loose, 1 + loose, (count, 1)) * random.uniform(0.98, 1.02, (count, 3))
 
 
 # The layers. Each gives colours in linear light, heights in metres and roughness.
@@ -266,39 +266,59 @@ def litter():
 
 
 def crag():
-    """The face of a cliff, seen from the side: beds of stone, broken along joints,
-    with ledges, stains that run down and lichen."""
-    warp = 46 * (noise(51, 1, 5) - 0.5) + 14 * (noise(52, 6, 30) - 0.5)
+    """The face of a cliff, seen from the side: beds of stone that weather back at
+    different rates, broken into buttresses by upright joints, with stains that run
+    down, lichen and moss."""
+    warp = 60 * (noise(51, 1, 5) - 0.5) + 22 * (noise(52, 5, 26, 1.2) - 0.5) + 5 * (noise(53, 26, 200, 1.2) - 0.5)
     # Beds of unequal thickness, a little aslant. Whole waves keep them seamless.
-    y = (Y + warp + 40 * np.sin(math.tau * X / SIDE)) % SIDE
-    random = np.random.default_rng(53)
-    edges = np.sort(np.concatenate([[0], np.cumsum(random.uniform(0.35, 1.8, 22))]))
-    edges = edges / edges[-1] * SIDE
-    bed = np.clip(np.searchsorted(edges, y, side="right") - 1, 0, 21)
-    within = (y - edges[bed]) / (edges[bed + 1] - edges[bed])
-    jut, tone, warm = random.random((3, 22))
-    bend = (10 * (noise(54, 10, 70) - 0.5), 10 * (noise(55, 10, 70) - 0.5))
-    big, gap = shards(7, 56, 1.7, warp=(24 * (noise(57, 4, 20) - 0.5), 24 * (noise(58, 4, 20) - 0.5)))
-    mid, crack = shards(20, 59, 1.9, warp=bend)
-    small, chip = shards(58, 60, 1.5, warp=bend)
-    fine = noise(61, 60, 480, 0.35)
-    ledge = step(0.0, 0.10, within) * (1 - 0.55 * step(0.75, 1.0, within))
-    height = 0.75 * big + 0.55 * jut[bed] + 0.34 * mid + 0.13 * small + 0.22 * ledge + 0.03 * fine
-    height -= 0.40 * (1 - step(0.0, 0.055, gap)) + 0.22 * (1 - step(0.0, 0.09, crack)) + 0.05 * (1 - step(0, 0.12, chip))
-    grey, tan, dark = np.array([0.215, 0.203, 0.182]), np.array([0.290, 0.240, 0.175]), np.array([0.120, 0.112, 0.102])
-    c = mix(grey, tan, 0.75 * warm[bed] * noise(62, 2, 12) + 0.15 * (mid > 0.2))
-    c = mix(c, dark, 0.45 * (tone[bed] > 0.62) + 0.25 * step(0.6, 0.9, noise(63, 3, 24)))
-    c = c * (0.70 + 0.16 * np.clip(small, -1, 1) + 0.12 * np.clip(mid, -1, 1) + 0.42 * fine)[..., None]
+    y = (Y + warp + 44 * np.sin(math.tau * X / SIDE)) % SIDE
+
+    def beds(count, seed):
+        random = np.random.default_rng(seed)
+        edges = np.concatenate([[0], np.cumsum(random.uniform(0.3, 1.9, count))])
+        edges = edges / edges[-1] * SIDE
+        bed = np.clip(np.searchsorted(edges, y, side="right") - 1, 0, count - 1)
+        within = (y - edges[bed]) / (edges[bed + 1] - edges[bed])
+        return within, *random.random((3, count))[:, bed]
+
+    within, jut, tone, warm = beds(13, 54)
+    thin, slip, shade, _ = beds(64, 55)
+    # A bed stands out most at its top, and is hollow where it meets the next.
+    lip = step(0.0, 0.07, within) * (1 - 0.75 * step(0.35, 1.0, within) ** 1.5)
+    leaf = step(0.0, 0.22, thin) * (1 - 0.6 * step(0.5, 1.0, thin))
+    # Ridges that run down, wide ones and narrow ones, each cut off by the beds.
+    offset = (SIDE * jut).astype(int)
+    rows, columns = Y.astype(int), X.astype(int)
+    upright = noise(56, 3, 60, 1.35, stretch=(1.0, 3.2))[rows, (columns + offset) % SIDE]
+    narrow = noise(57, 10, 200, 1.25, stretch=(1.0, 2.6))[rows, (columns + 3 * offset) % SIDE]
+    buttress, rib = 1 - np.abs(2 * upright - 1), 1 - np.abs(2 * narrow - 1)
+    rough = noise(58, 6, 500, 1.35)
+    bend = (30 * (noise(59, 6, 60, 1.2) - 0.5), 30 * (noise(60, 6, 60, 1.2) - 0.5))
+    block, gap = shards(11, 61, 0.8, warp=bend)
+    chip, _ = shards(38, 62, 0.8, warp=bend)
+    broken = step(0.45, 0.75, noise(63, 2, 12))
+    height = 0.95 * buttress + 0.60 * jut + 0.42 * lip + 0.34 * rib + 0.16 * leaf * (0.4 + slip)
+    height += 0.75 * rough + broken * (0.30 * block + 0.10 * chip)
+    # Few cracks go right through.
+    crack = (1 - step(0.0, 0.035, gap)) * step(0.55, 0.80, noise(64, 3, 24))
+    height -= 0.35 * crack
+    fine = noise(65, 60, 500, 0.5)
+    grey, tan, dark = np.array([0.222, 0.210, 0.190]), np.array([0.275, 0.232, 0.175]), np.array([0.128, 0.120, 0.110])
+    c = mix(grey, tan, np.clip(0.75 * warm * noise(66, 2, 14) + 0.20 * shade - 0.05, 0, 1))
+    c = mix(c, dark, 0.38 * (tone > 0.62) * step(0.2, 0.5, rough) + 0.20 * step(0.55, 0.9, noise(67, 3, 40, 1.2)))
+    c = c * (0.62 + 0.34 * rough + 0.16 * leaf + 0.22 * fine)[..., None]
     # Water stains the rock below ledges, and rust with it.
-    runs = noise(64, 6, 160, 0.6, stretch=(1.0, 14.0))
-    c = c * (1 - 0.42 * step(0.58, 0.95, runs))[..., None]
-    c = mix(c, np.array([0.260, 0.155, 0.080]), 0.35 * step(0.78, 0.98, noise(65, 5, 90, 0.7, stretch=(1.0, 9.0))))
-    lichen = step(0.72, 0.86, 0.7 * noise(66, 8, 60) + 0.3 * fine + 0.12 * np.clip(big, 0, 1))
-    c = mix(c, np.array([0.330, 0.330, 0.250]), 0.40 * lichen)
-    moss = step(0.74, 0.95, 0.6 * noise(67, 4, 40) + 0.5 * (1 - ledge))
-    c = mix(c, np.array([0.070, 0.085, 0.028]), 0.55 * moss)
-    dim = 1 - 0.62 * (1 - step(0.0, 0.075, gap)) * step(0.35, 0.6, noise(68, 3, 18)) - 0.42 * (1 - step(0.0, 0.10, crack))
-    return c * np.clip(dim, 0.2, 1)[..., None], height, 0.80
+    runs = noise(68, 8, 180, 0.7, stretch=(1.0, 9.0))
+    c = c * (1 - 0.36 * step(0.62, 0.97, runs) * step(0.3, 0.7, noise(69, 2, 10)))[..., None]
+    c = mix(c, np.array([0.250, 0.150, 0.080]), 0.26 * step(0.80, 0.99, noise(70, 5, 90, 0.8, stretch=(1.0, 7.0))))
+    lichen = step(0.70, 0.90, 0.7 * noise(71, 8, 90, 0.9) + 0.3 * fine)
+    c = mix(c, np.array([0.330, 0.325, 0.255]), 0.34 * lichen)
+    moss = step(0.66, 0.92, 0.65 * noise(72, 4, 60, 1.1) + 0.40 * (1 - lip))
+    c = mix(c, np.array([0.072, 0.086, 0.030]), 0.50 * moss)
+    # Dust and shade gather in what lies back.
+    hollow = height - soften(height, 26)
+    c = c * np.clip(0.88 + 0.55 * hollow, 0.5, 1.25)[..., None]
+    return c * (1 - 0.45 * crack)[..., None], height, 0.82
 
 
 def scree():
@@ -308,7 +328,7 @@ def scree():
     heap = Heap(0.02 * noise(73, 4, 60) + 0.006 * noise(74, 100, 400, 0.2), c)
     colours = [(0.225, 0.212, 0.190), (0.165, 0.155, 0.140), (0.285, 0.245, 0.190), (0.130, 0.122, 0.112), (0.250, 0.235, 0.215)]
     for count, low, high in ((3800, 3.0, 7), (900, 7, 17), (130, 17, 40), (22, 40, 74)):
-        paint = tones(random, count, colours, [30, 26, 18, 14, 12], 0.22)
+        paint = tones(random, count, colours, [34, 30, 12, 14, 10], 0.12)
         for own in paint:
             x, y = random.random(2) * SIDE
             r = random.uniform(low, high)

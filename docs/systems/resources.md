@@ -37,10 +37,10 @@ What the four countries of the drawn map have with seed 42 and `natural` riches,
 
 | Nation | Land, km² | Forest | Soil | Fresh water | Fish | Stone | Iron ore | Coal |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1, mainland | 43.8 | 44 | 43 | 52 | 22 | 52 | 52 | 61 |
-| 2, island chain | 26.8 | 32 | 21 | 18 | 47 | 25 | 33 | 38 |
-| 3, peninsula | 21.6 | 21 | 25 | 26 | 19 | 23 | 15 | 1 |
-| 4, island | 4.6 | 3 | 11 | 4 | 12 | 0 | 0 | 0 |
+| 1, mainland | 43.8 | 44 | 44 | 52 | 22 | 56 | 52 | 71 |
+| 2, island chain | 26.8 | 32 | 20 | 18 | 47 | 19 | 33 | 28 |
+| 3, peninsula | 21.7 | 21 | 25 | 26 | 19 | 25 | 15 | 1 |
+| 4, island | 4.6 | 3 | 12 | 4 | 12 | 0 | 0 | 0 |
 
 `cargo run --release -p simulation --example land_report -- [SEED] [FOLDER]` prints this table and every
 deposit for a seed, and draws each layer into the folder.

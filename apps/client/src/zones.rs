@@ -370,12 +370,12 @@ mod tests {
         Cell::new(x, z).unwrap()
     }
 
-    /// The first nation has founded its town before (31, 119), with the sea to the
-    /// west. Its road ends at (39, 119).
+    /// The first nation has founded its town before (24, 85), with the sea to the
+    /// west. Its road ends at (32, 85).
     fn new_city() -> Simulation {
         let mut sim = Simulation::from_toml(simulation::NEW_CITY_SCENARIO, None).unwrap();
         let nation = sim.snapshot().nations()[0];
-        let at = c(31, 119);
+        let at = c(24, 85);
         order(&mut sim, nation, Command::FoundTown { nation, at });
         sim
     }
@@ -412,7 +412,7 @@ mod tests {
 
     /// The rectangles of the chunks around the harbour.
     fn shown(s: &Snapshot) -> Vec<Instance> {
-        let around = Area::spanning(c(21, 107), c(45, 131)).cells();
+        let around = Area::spanning(c(14, 73), c(38, 97)).cells();
         let chunks: HashSet<usize> = around.map(|c| c.chunk_address().0).collect();
         let mut chunks: Vec<usize> = chunks.into_iter().collect();
         chunks.sort_unstable();
@@ -453,10 +453,10 @@ mod tests {
         }
         // They are there as soon as the road is ordered.
         let nation = sim.snapshot().nations()[0];
-        let road = straight_road(nation, c(39, 119), c(39, 132), RoadKind::Street);
+        let road = straight_road(nation, c(32, 85), c(32, 98), RoadKind::Street);
         order(&mut sim, nation, road);
         let after = sim.snapshot();
-        assert!(after.land_use().at(c(39, 127)).is_paved());
+        assert!(after.land_use().at(c(32, 93)).is_paved());
         assert!(count(&shown(&after), Zone::Unzoned) >= open + 60);
     }
 
@@ -464,10 +464,10 @@ mod tests {
     fn built_ground_keeps_its_colour_and_cannot_be_painted_again() {
         let mut sim = new_city();
         let nation = sim.snapshot().nations()[0];
-        let road = straight_road(nation, c(39, 119), c(39, 132), RoadKind::Street);
+        let road = straight_road(nation, c(32, 85), c(32, 98), RoadKind::Street);
         order(&mut sim, nation, road);
         let homes = Zone::Residential(Density::Low);
-        let paint = |s: &Snapshot, zone| within(s, nation, zone, m(26.0, 112.0), m(41.0, 127.0));
+        let paint = |s: &Snapshot, zone| within(s, nation, zone, m(19.0, 78.0), m(34.0, 93.0));
         let first = paint(&sim.snapshot(), homes);
         let all = of(first.clone()).0.len();
         assert!(all > 150, "{all}");
@@ -495,18 +495,18 @@ mod tests {
         let (nation, other) = (sim.snapshot().nations()[0], sim.snapshot().nations()[1]);
         let at = sim.snapshot().promising_site(other).unwrap();
         order(&mut sim, other, Command::FoundTown { nation: other, at });
-        let road = straight_road(nation, c(39, 119), c(63, 119), RoadKind::Street);
+        let road = straight_road(nation, c(32, 85), c(56, 85), RoadKind::Street);
         order(&mut sim, nation, road);
         let s = sim.snapshot();
         let shops = Zone::Commercial;
-        let (side, frame) = of(along(&s, nation, shops, m(51.5, 118.5)));
+        let (side, frame) = of(along(&s, nation, shops, m(44.5, 84.5)));
         assert!(side.len() > 80 && frame.is_none(), "{}", side.len());
         let first = side[0].front;
         for square in &side {
             assert!(square.at.z < first.z, "all on one side of the road");
-            assert!(square.at.square(point(m(51.5, 118.5))) < FILL * FILL);
+            assert!(square.at.square(point(m(44.5, 84.5))) < FILL * FILL);
         }
-        let away = of(along(&s, nation, shops, m(46.0, 108.0))).0;
+        let away = of(along(&s, nation, shops, m(39.0, 74.0))).0;
         assert!(away.is_empty(), "no road is near");
         // Another nation's roads are not the player's to zone.
         let ([x, z], reach) = ([at.coordinates().0, at.coordinates().1], 7.0);
@@ -526,7 +526,7 @@ mod tests {
         };
         assert!(there(other).len() > 100);
         assert!(there(nation).is_empty());
-        let (squares, frame) = of(within(&s, nation, shops, m(31.0, 121.0), m(251.0, 43.0)));
+        let (squares, frame) = of(within(&s, nation, shops, m(24.0, 87.0), m(251.0, 43.0)));
         assert!(squares.len() > 60, "{}", squares.len());
         assert!(frame.unwrap().size.iter().all(|&s| s <= WIDEST));
     }
@@ -537,7 +537,7 @@ mod tests {
         let nation = sim.snapshot().nations()[0];
         let s = sim.snapshot();
         let zone = Zone::Park;
-        let (all, _) = of(within(&s, nation, zone, m(26.0, 112.0), m(41.0, 127.0)));
+        let (all, _) = of(within(&s, nation, zone, m(19.0, 78.0), m(34.0, 93.0)));
         // A single point paints one, and ten metres farther another.
         let [x, z] = metres(all[0].at);
         let (one, frame) = of(stroke(&s, nation, zone, &[[x, z]], 0.0));
@@ -567,7 +567,7 @@ mod tests {
         let nation = sim.snapshot().nations()[0];
         let s = sim.snapshot();
         let zone = Zone::Park;
-        let (all, _) = of(within(&s, nation, zone, m(26.0, 112.0), m(41.0, 127.0)));
+        let (all, _) = of(within(&s, nation, zone, m(19.0, 78.0), m(34.0, 93.0)));
         let from = metres(all[all.len() / 2].at);
         let to = [from[0] + 40.0, from[1]];
         let mut last = 0;

@@ -93,7 +93,7 @@ const VIEWS: [View; 9] = [
     // Before the gate of a town that has just been founded.
     View {
         name: "harbour",
-        cell: (31, 119),
+        cell: (24, 85),
         half_height: 90.0,
         scenario: Some(simulation::NEW_CITY_SCENARIO),
     },

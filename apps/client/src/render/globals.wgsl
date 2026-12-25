@@ -51,8 +51,9 @@ struct Globals {
     // How much of the new frame counts, and how far exposure moves toward what
     // it wants. One forgets the last frame.
     memory: vec4<f32>,
-    // Whether borders are known, whether the ground shows whose it is and whether
-    // it shows what it holds.
+    // Whether borders are known, whether the ground shows whose it is, whether it
+    // shows what it holds, and how clear the lines of height are. Beyond one they
+    // come with the colours of a map by height.
     chart: vec4<f32>,
     // The colour of what it holds, and of each country.
     wealth: vec4<f32>,

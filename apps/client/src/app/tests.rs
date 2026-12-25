@@ -159,7 +159,7 @@ impl App {
 fn time_waits_until_the_player_founds_a_town_with_a_click() {
     let new_city = |seats| {
         let scenario = simulation::NEW_CITY_SCENARIO;
-        app_on(scenario, (31, 119), LAND_HALF_HEIGHT, seats)
+        app_on(scenario, (24, 85), LAND_HALF_HEIGHT, seats)
     };
     let paused = |app: &App| app.live.as_ref().unwrap().paused();
     let mut app = new_city(AiSeats::Off);
@@ -177,15 +177,15 @@ fn time_waits_until_the_player_founds_a_town_with_a_click() {
     assert_eq!(app.statuses(), []);
     assert!(app.founding());
     // A place near the shore leads to the harbour beside it.
-    app.hover(42, 121);
+    app.hover(35, 87);
     let Some(&Plan::Town(_, beside)) = app.review.plan() else {
         panic!("a harbour lies near");
     };
-    assert_ne!(beside, Cell::new(42, 121).unwrap());
+    assert_ne!(beside, Cell::new(35, 87).unwrap());
     assert_eq!(refused(&app), None);
     // The town shows where it would be before the click.
-    app.hover(31, 119);
-    let at = Cell::new(31, 119).unwrap();
+    app.hover(24, 85);
+    let at = Cell::new(24, 85).unwrap();
     assert_eq!(app.review.plan(), Some(&Plan::Town(nation, at)));
     let shown = |app: &App| {
         let site =
@@ -202,11 +202,11 @@ fn time_waits_until_the_player_founds_a_town_with_a_click() {
         "as it will stand"
     );
     assert!(!app.review.scene().plan.is_empty(), "and its road");
-    app.click(31, 119);
+    app.click(24, 85);
     assert_eq!(shown(&app), 0);
     assert_eq!(app.statuses(), [Status::Applied]);
-    assert_eq!(app.use_at(30, 119), CellUse::Square);
-    assert!(app.use_at(31, 119).is_paved());
+    assert_eq!(app.use_at(23, 85), CellUse::Square);
+    assert!(app.use_at(24, 85).is_paved());
     assert_eq!(app.panel.section, tools::Section::Roads);
     assert!(!app.founding() && !paused(&app));
     // The camera flies down to it, and time answers to the player.

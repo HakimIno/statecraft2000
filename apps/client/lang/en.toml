@@ -309,6 +309,9 @@ open = "Map layers"
 open_note = "Borders, land prices and what the ground holds. (V)"
 countries = "Countries"
 countries_note = "Countries differ in size and in what they have."
+height = "Height"
+height_note = "Lines join places of one height. Where they crowd together the ground is steep."
+metres = "{n} m"
 value = "Land price"
 value_note = "Homes are worth more near jobs and clinics, less beside industry."
 forest = "Forest"
@@ -617,6 +620,7 @@ length = { one = "{n} metre", other = "{n} metres" }
 bridge = "{n} m of bridge"
 squares = { one = "{n} square", other = "{n} squares" }
 angle = "{n}°"
+slope = "{n}% slope"
 alone = "Not joined to the town's roads yet, so nobody can build beside it."
 homes = { one = "{n} home goes", other = "{n} homes go" }
 jobs = { one = "{n} job goes", other = "{n} jobs go" }

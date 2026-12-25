@@ -77,6 +77,14 @@ designs! {
     SnakePot "snake_pot",
     HydrangeaPot "hydrangea_pot",
     ArecaPot "areca_pot",
+    /// Stones, which stand where plants do and are drawn with them.
+    Boulder "boulder",
+    Slab "slab",
+    Stones "stones",
+    /// A pillar in the sea.
+    Stack "stack",
+    /// Tufts of wild grass.
+    Tussock "tussock",
 }
 
 impl Plant {
@@ -87,6 +95,11 @@ impl Plant {
     /// A tree or a palm, and not one of the smaller plants.
     pub fn is_tree(self) -> bool {
         self <= Self::RoyalPalm
+    }
+
+    #[cfg(test)]
+    pub fn is_rock(self) -> bool {
+        (Self::Boulder..=Self::Stack).contains(&self)
     }
 
     /// How its leaves turn in autumn before they fall, as `AUTUMN` in
@@ -109,9 +122,10 @@ pub const LEVELS: usize = 3;
 
 /// What a corner belongs to, by the first word of its material. Matches
 /// `boxes.wgsl`.
-const PARTS: [&str; 4] = ["bark", "crown", "leaf", "pot"];
+const PARTS: [&str; 5] = ["bark", "crown", "leaf", "pot", "rock"];
 const CROWN: u8 = 1;
 const LEAF: u8 = 2;
+const ROCK: u8 = 4;
 
 #[derive(Clone, Debug)]
 pub struct Shape {
@@ -218,17 +232,17 @@ impl Plants {
             return Err("non-triangle primitive".into());
         }
         let name = primitive.material().name().unwrap_or_default().to_owned();
-        // Only bark and pots do without a picture.
+        // Only solid parts do without a picture.
         let (part, picture) = match name.split_once(' ') {
             Some(both) => both,
-            None if name == "bark" || name == "pot" => (&*name, "smooth"),
+            None if ["bark", "pot", "rock"].contains(&&*name) => (&*name, "smooth"),
             None => return Err(format!("no picture of {name:?}")),
         };
         let place = |all: &[&str], wanted: &str| all.iter().position(|m| *m == wanted);
         let part = place(&PARTS, part).ok_or_else(|| format!("unknown material {name:?}"))? as u8;
         let layer = place(&MATERIALS, picture).ok_or_else(|| format!("no picture of {name:?}"))?;
         // Shares stay linear. Colours keep more dark steps.
-        let gamma = if matches!(part, CROWN | LEAF) {
+        let gamma = if matches!(part, CROWN | LEAF | ROCK) {
             1.0
         } else {
             1.0 / 2.2
@@ -321,7 +335,11 @@ mod tests {
         let plants = Plants::load().unwrap();
         for plant in Plant::ALL {
             let shape = plants.shape(plant);
-            let tall = if plant.is_tree() { 4.0..14.0 } else { 0.1..2.1 };
+            let tall = match plant {
+                Plant::Stack => 10.0..16.0,
+                _ if plant.is_tree() => 4.0..14.0,
+                _ => 0.1..2.1,
+            };
             assert!(tall.contains(&shape.height), "{plant:?} {}", shape.height);
             let near = corners(&plants, plant, 0);
             let pictures = ["sprigs", "boughs", "strands", "blooms", "beds"];
@@ -346,7 +364,11 @@ mod tests {
                     assert!(v.uv.iter().all(|c| (-0.001..=1.001).contains(c)));
                 }
             }
-            assert!(leaves > 0, "{plant:?} is bare");
+            let rock = near.iter().all(|v| v.finish[1] == ROCK);
+            assert_eq!(rock, plant.is_rock(), "{plant:?}");
+            // Grass is made of blades, which need no picture.
+            let bare = rock || plant == Plant::Tussock;
+            assert_eq!(leaves == 0, bare, "{plant:?}");
         }
     }
 }

@@ -38,8 +38,9 @@ rules read nothing else from the relief, and it never changes during a game. The
 To change the drawn map, edit
 [bake_map.rs](../../crates/worldgen/examples/bake_map.rs), run
 `cargo run --release -p worldgen --example bake_map -- [MAP.bin] [PREVIEW.ppm]` and look at the
-preview. It keeps the towns of the scenarios level and prints slopes that the client's
-camera could not follow.
+preview. It keeps the towns of the scenarios level and prints steps that are higher than a wall
+of rock may be. Cliffs stand at the sea and in the mountains
+([ADR 0064](../adr/0064-land-that-looks-like-land.md)), never at a town or a river.
 
 What the land holds by nature, such as forests and minerals, is [worked out from
 it](resources.md). It does not decide where one can build.

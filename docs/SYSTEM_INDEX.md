@@ -46,6 +46,7 @@ and source link when a system acquires implementation details worth documenting.
 | Vehicle models and ambient traffic | [Graphics](agents/GRAPHICS.md) | [Build and add a vehicle](../assets/README.md#vehicles), [ambient life](systems/client.md#ambient-life), [decision](adr/0032-traffic-of-own-vehicles.md) |
 | Models of people, how they walk and what they wear | [Graphics](agents/GRAPHICS.md) | [Build and add a person](../assets/README.md#people), [ambient life](systems/client.md#ambient-life), [decision](adr/0044-people-of-our-own.md) |
 | Time of day, weather, seasons, lamps at night | [Graphics](agents/GRAPHICS.md) | [Hours and weather](systems/client.md#hours-and-weather), [decision](adr/0047-hours-weather-and-seasons.md) |
+| Ground, cliffs, stones, grass and contour lines | [Graphics](agents/GRAPHICS.md) | [Natural land](systems/client.md#natural-land), [make a layer](../assets/README.md#ground), [decision](adr/0064-land-that-looks-like-land.md) |
 | Trees, shrubs, flowers and pots, and what grows where | [Graphics](agents/GRAPHICS.md) | [Build and add a plant](../assets/README.md#plants), [plants](systems/client.md#plants), [decision](adr/0045-plants-of-our-own.md) |
 | Client, UI, visuals, terrain and picking | [Graphics](agents/GRAPHICS.md) | [Phase 7 brief](PHASE_7.md), [review client](systems/client.md), [views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
 | Renderer: passes, light, shadows, culling | [Graphics](agents/GRAPHICS.md) | [Drawing a frame](systems/client.md#drawing-a-frame), decisions on [passes](adr/0034-frame-and-culling.md) and [a still picture](adr/0048-a-picture-that-stays-still.md) |
@@ -125,3 +126,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0061 • Every country builds in its own way](adr/0061-every-country-builds-in-its-own-way.md)
 - [0062 • Streets with lights, signs and kerbs](adr/0062-streets-with-lights-and-kerbs.md)
 - [0063 • Crisp 1024 px materials, real parked cars and varied houses](adr/0063-crisp-textures-and-varied-houses.md)
+- [0064 • Land that looks like land](adr/0064-land-that-looks-like-land.md)

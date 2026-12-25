@@ -180,35 +180,39 @@ fn between([a, b]: [u32; 2], t: f32) -> u32 {
     })
 }
 
-/// The colour of the leaves in summer. Autumn is up to `boxes.wgsl`.
+/// The colour of the leaves in summer, about as dark as leaves are in nature.
+/// Autumn is up to `boxes.wgsl`.
 pub fn leaf(plant: Plant, own: u32) -> u32 {
     use Plant::*;
     let shades = match plant {
-        Ginkgo => [0x58742D, 0x798F3D],
-        Maple => [0x4E712E, 0x6F8A3C],
-        Zelkova => [0x46682D, 0x658138],
-        Camphor => [0x385726, 0x587935],
-        Plane => [0x516D30, 0x6E863D],
-        Cherry => [0x5C7332, 0x738042],
-        Willow => [0x678035, 0x819749],
-        Pine => [0x2C4927, 0x426035],
-        Cedar => [0x274428, 0x3B5A32],
-        Bamboo => [0x627E32, 0x809542],
-        Raintree => [0x3D602B, 0x5A7937],
-        Magnolia => [0x4C6C2E, 0x69813A],
-        Poplar => [0x567332, 0x748A3D],
-        Coconut | RoyalPalm => [0x47692A, 0x678337],
-        Bush => [0x41602B, 0x637C34],
-        Boxwood | Hedge | BoxwoodPot => [0x365A28, 0x4E7330],
-        Azalea | Bougainvillea => [0x3B5E30, 0x517435],
-        Hydrangea | HydrangeaPot => [0x3E6530, 0x587C39],
-        SilverGrass => [0x67783C, 0x8A8B50],
-        Strelitzia => [0x365E30, 0x527A3D],
-        Fern | ArecaPot => [0x476E2D, 0x698B3C],
-        Lavender => [0x607858, 0x738867],
-        Cabbage => [0x69893C, 0x81994B],
-        Tulips | Daisies | SnakePot => [0x476E32, 0x5F813C],
-        GeraniumPot | KumquatPot | BonsaiPot => [0x3B6030, 0x527637],
+        Ginkgo => [0x4A5D33, 0x616F40],
+        Maple => [0x445A32, 0x5A6B3E],
+        Zelkova => [0x3E5430, 0x54663B],
+        Camphor => [0x324628, 0x4B6037],
+        Plane => [0x455833, 0x5A693E],
+        Cherry => [0x4D5C35, 0x5D6540],
+        Willow => [0x556539, 0x667346],
+        Pine => [0x283B25, 0x3A4E32],
+        Cedar => [0x243725, 0x35492F],
+        Bamboo => [0x526437, 0x657243],
+        Raintree => [0x374D2D, 0x4C6038],
+        Magnolia => [0x425731, 0x56663C],
+        Poplar => [0x495C35, 0x5D6B3F],
+        Coconut | RoyalPalm => [0x3E552E, 0x55673A],
+        Bush => [0x394E2D, 0x526238],
+        Boxwood | Hedge | BoxwoodPot => [0x314829, 0x445C33],
+        Azalea | Bougainvillea => [0x354C2F, 0x465D36],
+        Hydrangea | HydrangeaPot => [0x385130, 0x4B623A],
+        Tussock => [0x55602F, 0x747443],
+        // The shader takes the colour of rock from the picture of a cliff.
+        Boulder | Slab | Stones | Stack => [0x808080, 0x808080],
+        SilverGrass => [0x55603B, 0x6B6C49],
+        Strelitzia => [0x324C2F, 0x47613B],
+        Fern | ArecaPot => [0x3F5831, 0x576C3E],
+        Lavender => [0x50604B, 0x5D6A56],
+        Cabbage => [0x576B3E, 0x667448],
+        Tulips | Daisies | SnakePot => [0x3F5833, 0x50663C],
+        GeraniumPot | KumquatPot | BonsaiPot => [0x354D2F, 0x475E38],
     };
     between(shades, part(own, 17))
 }

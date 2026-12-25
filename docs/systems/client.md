@@ -85,7 +85,7 @@ V, or the layers button in the dock, opens a [tray](../../apps/client/src/ui/lay
 and all that [the land holds](resources.md). One shows at a time. A card beside the tray says what the colours mean and what part
 of it each country has; for countries it gives their size and what they are rich in or lack. A layer stays on the map
 while the player builds, with a short legend over the tools. Before a town is founded the button lies in the panel at the bottom.
-`--layer NAME` opens a capture with a layer: `countries`, `land_value`, `forest`, `soil`, `fresh_water`, `fish` or the key of a mineral.
+`--layer NAME` opens a capture with a layer: `countries`, `height`, `land_value`, `forest`, `soil`, `fresh_water`, `fish` or the key of a mineral.
 
 **Borders** show at all times, on land and at sea: a light line, with a band in the colour of each country on its side. From
 high up the band is wide enough to see. Countries carry their names there, over the town or else where the land is widest.
@@ -94,6 +94,8 @@ The [atlas](../../apps/client/src/atlas.rs) works out one number of 32 bits for 
 wooded it is and how much of the layer lies there. The ground shader reads the four around a point and blends them, so nothing shows
 the cells. Within seven cells of a border it evens out the steps, and a few cells at the line change hands in the picture. It is worked out
 once for a game, and sent again when the layer changes.
+
+**Height** colours the land by metres above the sea and draws [contour lines](#natural-land).
 
 **Land price** tints buildable land by home value in eight steps from red to green. It replaces the squares of zones; roads, buildings
 and trees stay. The colours are opaque and softened toward the ground, and neighbouring
@@ -238,9 +240,8 @@ Ground and water come from the [relief](world.md#ground) that the simulation pla
 [Land](../../apps/client/src/land.rs) merges cells of one owner, so that most chunks are
 one rectangle of a shared 40 × 40 cell mesh. A chunk with water adds one sheet
 at the water's level, which the ground hides where it is higher. What lies deep under
-water is not drawn as land. The [shader](../../apps/client/src/boxes.wgsl) tints land by
-nation, lays sand by the water, bare rock where it is steep and snow on the peaks. It
-draws open sea outside the map.
+water is not drawn as land. The [shader](../../apps/client/src/render/land.wgsl) lays grass, rock, sand
+and snow on it, as [natural land](#natural-land) says. Open sea is drawn outside the map.
 
 The map knows the level of water only up to 7 cells away from it. `inland` in
 [Terrain](../../apps/client/src/terrain.rs) lets the ground gain on the water with each cell from there on instead, so
@@ -257,9 +258,28 @@ a building site collapses to plain blocks in the colour of its nets and loses it
 shadow. [Trees](../../apps/client/src/woods.rs), of the [kinds](#plants) of each country, grow where the
 rules know [a forest](resources.md), thin out at the edges and stand singly in meadows and between
 buildings. None grow in water or above the tree line, and few on beaches. They clear occupied, planned, selected and [filled](#open-ground) parcels. From 0.9 m per
-pixel one tree stands for those of a lot, and at 2.5 m per pixel
+pixel two larger trees stand for those of a lot, and at 2.5 m per pixel
 and beyond only the terrain shading represents forest. The selection ring
 grows outward with zoom.
+
+### Natural land
+
+([ADR 0064](../adr/0064-land-that-looks-like-land.md)). Presentation only: the rules know heights, water and forests, and
+nothing of what follows.
+
+| Part | Source | What it does |
+| --- | --- | --- |
+| Layers | [land.wgsl](../../apps/client/src/render/land.wgsl), [ground.rs](../../apps/client/src/render/ground.rs) | Eight [pictures of ground](../../assets/README.md#ground), chosen by slope, height, distance to water and forest |
+| Rock | [crag.wgsl](../../apps/client/src/render/crag.wgsl), [crags.rs](../../apps/client/src/render/crags.rs) | A finer skin over cells steeper than 0.55, pushed out into beds and ribs. It casts shadows |
+| Stones and tufts | [woods.rs](../../apps/client/src/woods.rs) | [Plants](#plants) that lie below cliffs, in the surf, on slopes and by rivers |
+| Contour lines | `contoured` in `land.wgsl` | Every 2, 10 or 50 m, by how close they would lie on the screen |
+
+- **Reads:** heights and water of the [relief](world.md#ground), forests, the camera. **Writes:** nothing.
+- **Cadence:** steep cells are listed once when the map in play changes, and culled by chunk every frame.
+- **Always:** the skin lies only on cells that the rules call too steep, but for the rim of a wall. The coarse land under it
+  sinks, except by the sea, where water would come in.
+- **Contour lines** show with a tool in hand, while a town is founded and with the height layer.
+- **A new layer** needs its picture in the script, a row in `ground.rs`, and its place and metres in `land.wgsl`. A test compares them.
 
 **Roads** run smoothly over square cells
 ([roads](../../apps/client/src/roads.rs),
@@ -380,7 +400,7 @@ a late morning, as `Look::studio` gives it.
 
 ## Plants
 
-[35 plants](../../apps/client/src/plants.rs) are our own [models](../../assets/README.md#plants)
+[40 plants](../../apps/client/src/plants.rs), rocks among them, are our own [models](../../assets/README.md#plants)
 ([ADR 0045](../adr/0045-plants-of-our-own.md)). [Flora](../../apps/client/src/flora.rs) lists what
 grows in each country, how large, and in which colours of leaf and petal. The colours are those of
 summer, and the shader turns them in autumn as `Plant::autumn` says.
@@ -388,7 +408,8 @@ summer, and the shader turns them in autumn as `Plant::autumn` says.
 | Where | What stands there |
 | --- | --- |
 | Forest | Groves of a kind, with ferns and bushes at their feet. Willows, pines and silver grass by the water, coconut palms on warm shores |
-| Meadow | Single trees and a few shrubs |
+| Meadow | Single trees, a few shrubs, and tufts of grass up to 0.1 m per pixel |
+| Cliffs, surf, steep slopes, rivers | Boulders, slabs, stacks and small stones |
 | Street | One kind of tree for a quarter |
 | Buildings and open ground | What the design marks: pots, hedges, beds, garden trees, plants that hang over an edge |
 

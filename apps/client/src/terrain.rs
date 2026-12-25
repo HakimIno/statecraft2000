@@ -24,6 +24,7 @@ struct Terrain {
     grid: Vec<[f32; 2]>,
     ways: OnceLock<Vec<[f32; 2]>>,
     ranges: OnceLock<Vec<Range>>,
+    steepest: OnceLock<f32>,
 }
 
 impl Terrain {
@@ -33,11 +34,16 @@ impl Terrain {
             grid: inland(&known(relief)),
             ways: OnceLock::new(),
             ranges: OnceLock::new(),
+            steepest: OnceLock::new(),
         })
     }
 
     fn ways(&self) -> &[[f32; 2]] {
         self.ways.get_or_init(|| ways(&known(&self.relief)))
+    }
+
+    fn steepest(&self) -> f32 {
+        *self.steepest.get_or_init(|| steepest(&self.grid))
     }
 
     fn ranges(&self) -> &[Range] {
@@ -179,6 +185,7 @@ pub fn prepare(relief: &Arc<Relief>) {
     let next = Terrain::of(relief);
     next.ways();
     next.ranges();
+    next.steepest();
     *NEXT.lock().expect("no panic while it changes") = Some(next);
 }
 
@@ -446,6 +453,14 @@ pub fn sunk(cell: Cell) -> bool {
     corners.iter().all(|[ground, water]| water - ground > 1.0)
 }
 
+/// Metres that the ground of a cell rises from its lowest corner to its highest.
+pub fn relief(cell: Cell) -> f32 {
+    let (x, z) = cell.coordinates();
+    let ends = corners(x as usize, z as usize).map(|[ground, _]| ground);
+    let high = ends.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    high - ends.iter().copied().fold(f32::INFINITY, f32::min)
+}
+
 /// What each chunk holds, row-major.
 struct Range {
     /// The lowest and the highest that the eye can meet. Used for culling.
@@ -478,6 +493,25 @@ fn ranges(grid: &[[f32; 2]]) -> Vec<Range> {
         .collect()
 }
 
+/// The steepest rise over run of any triangle that the eye can meet.
+fn steepest(grid: &[[f32; 2]]) -> f32 {
+    let top = |i: usize| grid[i][0].max(grid[i][1]);
+    let mut most = 0.0_f32;
+    for z in 0..SIDE - 1 {
+        for i in z * SIDE..z * SIDE + SIDE - 1 {
+            let [a, b, c, d] = [i, i + 1, i + SIDE, i + SIDE + 1].map(top);
+            let of = |x: f32, z: f32| (x * x + z * z) / (CELL * CELL);
+            most = most.max(of(b - a, c - a)).max(of(d - c, d - b));
+        }
+    }
+    most.sqrt()
+}
+
+/// How steep the ground of the map in play gets at most, as rise over run.
+pub fn grade() -> f32 {
+    on(Terrain::steepest)
+}
+
 pub fn chunk_range(chunk: usize) -> (f32, f32) {
     on(|t| (t.ranges()[chunk].low, t.ranges()[chunk].high))
 }
@@ -508,7 +542,8 @@ mod tests {
                 let Some([g, w]) = k.map(|k| MAP.grid[k]) else {
                     continue;
                 };
-                assert!((g.max(w) - top).abs() < CELL * 0.61, "{i}");
+                // No higher than a wall of rock may be.
+                assert!((g.max(w) - top).abs() < CELL * 2.5, "{i}");
             }
         }
         // What can be built on is dry all over, and what is sunk is water.

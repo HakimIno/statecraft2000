@@ -732,7 +732,7 @@ mod tests {
         };
         assert!(look(&sim).1.is_empty(), "no town has begun");
         let c = |x, z| Cell::new(x, z).unwrap();
-        let at = c(31, 119);
+        let at = c(24, 85);
         order(&mut sim, Command::FoundTown { nation, at });
         let (changed, all) = look(&sim);
         assert!(changed && all.len() == 1);
@@ -744,10 +744,10 @@ mod tests {
             lots: Lots::between(from, to).unwrap(),
             zone,
         };
-        order(&mut sim, paint(Zone::Park, c(33, 122), c(35, 122)));
+        order(&mut sim, paint(Zone::Park, c(26, 88), c(28, 88)));
         assert_eq!(look(&sim).1[0].1, 0, "nobody builds in a park");
         let low = Zone::Residential(Density::Low);
-        order(&mut sim, paint(low, c(33, 117), c(35, 121)));
+        order(&mut sim, paint(low, c(26, 83), c(28, 87)));
         let (changed, all) = look(&sim);
         assert!(changed && all[0].1 == 1, "{}", all[0].1);
         // The most lorries for the most building sites, until shops open.

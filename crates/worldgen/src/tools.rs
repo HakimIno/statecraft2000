@@ -137,7 +137,7 @@ impl Grid {
 }
 
 /// Pass values on to neighbours, there and back, until they settle.
-fn sweep(v: &mut [f32], side: usize, meet: impl Fn(f32, f32, f32) -> f32) {
+pub fn sweep(v: &mut [f32], side: usize, meet: impl Fn(f32, f32, f32) -> f32) {
     const D: f32 = std::f32::consts::SQRT_2;
     const K: f32 = 2.236_068;
     let n = side as i32;
@@ -170,8 +170,8 @@ fn sweep(v: &mut [f32], side: usize, meet: impl Fn(f32, f32, f32) -> f32) {
     }
 }
 
-/// No slope is steeper than the camera can bear. Only what stands too high
-/// comes down.
+/// No slope of soil is steeper than this. Only what stands too high comes down.
+/// Walls of rock are cut into it later.
 pub fn ease_slopes(h: &mut [f32]) {
     sweep(h, N, |own, other, step| {
         own.min(other.max(0.0) + STEEPEST * step * 0.92)

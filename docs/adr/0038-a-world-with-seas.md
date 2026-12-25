@@ -46,7 +46,8 @@ the only water was a straight strip that a scenario had reserved.
 | 4, island | 4.6 | 4.6 |
 
 The highest point is 432 m. Of the waters, only the five drawn lakes do not
-connect to the sea. Baking takes about 13 s.
+connect to the sea. Baking takes about 13 s. [0064](0064-land-that-looks-like-land.md) adds
+cliffs and has the present figures.
 
 `ai_term`, seed 42, four AI governors, beside the figures of
 [0029](0029-drawn-towns.md):

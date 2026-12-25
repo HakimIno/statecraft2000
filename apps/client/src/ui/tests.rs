@@ -582,7 +582,7 @@ fn a_road_being_drawn_says_what_it_takes_beside_the_pointer() {
         g.review.set_plan(Some(Plan::Road(Box::new(order))));
         let plan = &g.review.planned_road().unwrap().1;
         assert!(plan.refused.is_some(), "{plan:?}");
-        let bridge = plan.bridge;
+        let (bridge, slope) = (plan.bridge, plan.slope);
         assert_eq!(bridge > 0, i == 1);
         for lang in Lang::ALL.into_iter().rev() {
             lang::set(lang);
@@ -594,6 +594,9 @@ fn a_road_being_drawn_says_what_it_takes_beside_the_pointer() {
                 let over = t!("sketch.bridge", n = bridge);
                 let says = label.iter().any(|l| l.1 == over);
                 assert_eq!(says, i == 1, "{label:?}");
+                let climbs = t!("sketch.slope", n = slope);
+                let says = label.iter().any(|l| l.1.contains(&climbs));
+                assert_eq!(says, slope > 0, "{slope}: {label:?}");
                 assert!(label.len() >= 2 + i, "and why it cannot be: {label:?}");
                 for (k, (r, text)) in label.iter().enumerate() {
                     let window = g.ui.window();

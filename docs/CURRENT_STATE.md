@@ -130,6 +130,8 @@ material. Stores at the harbour and a chain from wood and stone to homes come ne
 A player can now [set up a new game](adr/0055-maps-made-for-a-new-game.md): one to four countries with a strength each, four kinds of
 [made maps](systems/worldgen.md) and the drawn one, and how rich the land is. Saves carry their map and are at ruleset 10. Awaiting
 review.
+The land has [layers, cliffs, rocks, wild grass and contour lines](adr/0064-land-that-looks-like-land.md) of its own, and the
+drawn map has cliffs at the sea and in the mountains. Saves are at ruleset 12. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

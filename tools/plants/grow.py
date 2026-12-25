@@ -7,6 +7,7 @@ z is up. Corners hold what the client's shader needs:
   leaf <layer>  cards cut out of a picture of `leaves.py`
   crown <layer> the plain shape of leaves, inside a clump or in the distance
   bark, pot     solid parts in a colour of their own
+  rock          stone, which the client covers with its picture of a cliff
 
 The colour of leaves is left to the client. Red is how bright a corner is, one
 half on average, green the share of petals in a crown, and blue how far a card
@@ -285,6 +286,60 @@ class Plant:
                     ring.append(self.corner((at[0] + r * grow * math.cos(a), at[1] + r * grow * math.sin(a), z),
                                             (math.cos(b) * slope[0], math.sin(b) * slope[0], slope[1]), (a, z), colour))
                 self.faces[material].append(tuple(ring))
+
+    # Stones
+
+    def stone(self, center, size, sides=13, layers=0.0, detail=3, flat=0.62):
+        """A block that broke off along planes. `layers` are the ledges of its beds,
+        as a share of its size, and `flat` is how sharp its edges are."""
+        center, size = np.asarray(center, float), np.broadcast_to(np.asarray(size, float), 3)
+        ways = self.random.normal(size=(sides, 3))
+        ways /= np.linalg.norm(ways, axis=1)[:, None]
+        far = self.random.uniform(0.62, 0.95, sides)
+        bump = self.random.uniform(2.0, 5.5, (4, 3)) * self.random.choice([-1, 1], (4, 3))
+        phase = self.random.uniform(0, math.tau, 4)
+        points, faces = ball(max(0, detail - self.level))
+        placed = []
+        for p in points:
+            along = ways @ p
+            out = np.where(along > 0.05, far / np.maximum(along, 0.05), 9.0).min()
+            out = min(out, 1.0) * (1 + 0.045 * np.sin(bump @ p * 1.6 + phase).sum())
+            own = p * out
+            if layers:
+                bed = own[2] / layers + 0.35 * math.sin(own[0] * 2.1 + phase[0])
+                part = bed - math.floor(bed)
+                own = own * np.array([1 + 0.15 * (part - 0.5), 1 + 0.15 * (part - 0.5), 1])
+            placed.append(center + own * size)
+        middle = center
+        tone = self.random.uniform(0.44, 0.56)
+        for face in faces:
+            a, b, c = (placed[k] for k in face)
+            plane = unit(np.cross(b - a, c - a))
+            if plane @ ((a + b + c) / 3 - middle) < 0:
+                plane = -plane
+            ring = []
+            for q in (a, b, c):
+                round_ = unit((q - middle) / size)
+                # Its foot stands in soil or water, where less of the sky is seen.
+                open_ = 0.55 + 0.45 * min(1, max(0, q[2]) / (0.45 * size[2]))
+                ring.append(self.corner(q, plane * flat + round_ * (1 - flat), (q[0], q[2]), (tone, 0, 0.5), open_ * (0.86 + 0.14 * plane[2])))
+            self.faces["rock"].append(tuple(ring))
+
+    def blade(self, foot, lean, long, wide, tone):
+        """A blade of grass that bends over, of plain corners."""
+        lean = np.asarray(lean, float)
+        side = unit(np.cross((0, 0, 1), lean + (1e-3, 0, 0))) * wide / 2
+        joints = (3, 2, 1)[self.level]
+        rows = []
+        for j in range(joints + 1):
+            t = j / joints
+            at = np.asarray(foot) + np.array([0, 0, long * t * (1 - 0.22 * t)]) + lean * long * t * t
+            own = tone * (0.55 + 0.60 * t)
+            up = unit(np.array([0, 0, 1.0]) + lean * 0.5)
+            ends = (0,) if j == joints else (-1, 1)
+            rows.append([self.corner(at + side * k * (1 - 0.45 * t), up + side * k * 4, self.leafy(up), (own, 0, 0.5), 0.45 + 0.55 * t) for k in ends])
+        for a, b in zip(rows, rows[1:]):
+            self.faces[self.crown()].append((a[0], a[1], b[1], b[0]) if len(b) == 2 else (a[0], a[1], b[0]))
 
     # Light
 

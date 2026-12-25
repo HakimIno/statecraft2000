@@ -512,9 +512,56 @@ def areca_pot(p):
         p.frond((0.04 * math.cos(a), 0.04 * math.sin(a), 0.34), a, 0.34 + 0.40 * t, 1.15 - 0.55 * t, 0.40 + 0.25 * t, 0.19 if p.level == FINE else 0.25, "frond", 5, p.toss.uniform(0.46, 0.6), 0.4)
 
 
+# Stones and wild grass
+
+
+def boulder(p):
+    """A block that lies where it fell."""
+    p.stone((0, 0, 0.55), (1.35, 1.1, 0.95), 15, 0.34)
+
+
+def slab(p):
+    """A bed of rock that comes out of the ground, in ledges."""
+    p.stone((0, 0, 0.30), (2.6, 1.7, 0.75), 12, 0.42)
+    p.stone((-0.5, 0.35, 0.62), (1.6, 1.15, 0.66), 11, 0.40, 2)
+
+
+def stones(p):
+    """What broke off a cliff, around a larger piece."""
+    p.stone((0.1, 0, 0.30), (0.78, 0.62, 0.52), 13, 0, 2)
+    for i in range(11):
+        a, r = i * 2.399963, 0.75 + 1.25 * p.random.random()
+        size = p.random.uniform(0.14, 0.42) * (1.15 - 0.3 * r / 2)
+        if p.level < FAR or size > 0.27:
+            p.stone((r * math.cos(a), r * math.sin(a), size * 0.45), (size, size * p.random.uniform(0.7, 1), size * 0.75), 9, 0, 1 + (p.level == FINE and size > 0.27))
+
+
+def stack(p):
+    """A pillar that the sea left standing, with its lower rocks."""
+    p.stone((0, 0, 4.6), (2.9, 2.4, 7.2), 17, 0.17)
+    p.stone((0.9, 0.5, 2.0), (2.7, 2.3, 4.0), 13, 0.26, 2)
+    p.stone((-1.7, -0.8, 0.6), (1.9, 1.5, 1.9), 12, 0.35, 2)
+    p.stone((2.7, -1.0, 0.2), (1.2, 1.0, 1.1), 11, 0.4, 2)
+
+
+def tussock(p):
+    """Tufts of long grass in a meadow."""
+    p.picture = "fine"
+    for i in range(7):
+        a, r = i * 2.399963, 1.45 * math.sqrt((i + 0.3) / 7)
+        x, y = r * math.cos(a), r * math.sin(a)
+        size = p.random.uniform(0.6, 1.0)
+        for k in range((20, 8, 3)[p.level]):
+            b = p.random.random() * math.tau
+            lean = np.array([math.cos(b), math.sin(b), 0]) * p.random.uniform(0.15, 0.95)
+            foot = (x + 0.10 * lean[0] * size, y + 0.10 * lean[1] * size, 0)
+            p.blade(foot, lean, 0.56 * size * p.random.uniform(0.6, 1.0), (0.030, 0.060, 0.16)[p.level], p.random.uniform(0.40, 0.62))
+
+
 DESIGNS = [
     camphor, plane, ginkgo, cherry, maple, zelkova, willow, pine, cedar, bamboo, raintree, magnolia, poplar, coconut, royalpalm,
     bush, boxwood, azalea, hydrangea, silvergrass, strelitzia, fern, bougainvillea, hedge,
     tulips, lavender, daisies, cabbage,
     geranium_pot, kumquat_pot, bonsai_pot, boxwood_pot, snake_pot, hydrangea_pot, areca_pot,
+    boulder, slab, stones, stack, tussock,
 ]

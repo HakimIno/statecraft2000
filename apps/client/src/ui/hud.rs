@@ -1504,7 +1504,9 @@ fn sketch_label(ui: &mut Ui, sketch: &Sketch) {
     let angle = sketch.angle.filter(|a| (1..180).contains(a));
     let angle = angle.map(|n| t!("sketch.angle", n = u32::from(n)));
     let squares = sketch.squares.map(|n| t!("sketch.squares", n = n));
-    let first: Vec<String> = long.into_iter().chain(squares).chain(angle).collect();
+    let slope = (sketch.slope > 0).then(|| t!("sketch.slope", n = sketch.slope));
+    let first = long.into_iter().chain(squares).chain(angle).chain(slope);
+    let first: Vec<String> = first.collect();
     let first = first.join(" · ");
     let cost = grouped(sketch.cost_minor);
     let some = |n: u32, text: String, ink: Color| (n > 0).then_some((text, ink));

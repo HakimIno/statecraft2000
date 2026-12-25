@@ -22,6 +22,8 @@ pub enum MapLayer {
     /// Whose land it is.
     #[default]
     Countries,
+    /// How high it lies.
+    Height,
     /// What the ground holds.
     Wealth(Wealth),
 }
@@ -32,6 +34,7 @@ impl MapLayer {
         Some(match name {
             "land_value" => Self::LandValue,
             "countries" => Self::Countries,
+            "height" => Self::Height,
             "forest" => Self::Wealth(Wealth::Forest),
             "soil" => Self::Wealth(Wealth::Soil),
             "fresh_water" => Self::Wealth(Wealth::FreshWater),
@@ -71,6 +74,8 @@ struct Base {
 pub struct Chart {
     pub atlas: Arc<Atlas>,
     pub layer: Option<MapLayer>,
+    /// Lines join places of one height, while the player looks where to build.
+    pub lines: bool,
 }
 
 impl PartialEq for Atlas {
@@ -337,7 +342,7 @@ mod tests {
         let atlas = atlas();
         let own = atlas.countries();
         let land: Vec<u32> = own.iter().map(|c| c.land).collect();
-        assert_eq!(land, [4_383, 2_685, 2_165, 463], "as ADR 0038 has them");
+        assert_eq!(land, [4_384, 2_684, 2_165, 463], "as ADR 0064 has them");
         for c in own {
             let [x, z] = c.middle;
             let cell = crate::scene::cell_at(x, z).unwrap();
@@ -345,9 +350,10 @@ mod tests {
             assert!(terrain::freeboard(x, z) > 0.0, "its name lies on land");
             assert!(c.rich.iter().all(|w| !c.lacks.contains(w)));
         }
-        // The city island has no hills, so it has no mines, but it has the sea.
+        // The city island has no hills, so it has no mines, but it has the sea
+        // and good soil.
         assert_eq!(own[3].lacks.len(), 3);
-        assert_eq!(own[3].rich[0], Wealth::Fish);
+        assert!(own[3].rich.contains(&Wealth::Fish), "{:?}", own[3].rich);
         assert!(own[0].lacks.is_empty(), "the mainland has something of all");
     }
 }

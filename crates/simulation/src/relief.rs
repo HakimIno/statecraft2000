@@ -375,9 +375,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_sea_goes_round_and_slopes_stay_within_reach_of_the_camera() {
+    fn the_sea_goes_round_and_walls_of_rock_stand_here_and_there() {
         let map = &*FOUR_SEAS;
         let side = Relief::SIDE;
+        let (mut steps, mut cliffs) = ([0_u32; 2], 0);
         for (i, (&h, &w)) in map.heights.iter().zip(&map.water).enumerate() {
             let (x, z) = (i % side, i / side);
             if x == 0 || z == 0 || x == side - 1 || z == side - 1 {
@@ -387,9 +388,16 @@ mod tests {
             for k in [(x > 0).then(|| i - 1), (z > 0).then(|| i - side)] {
                 let Some(k) = k else { continue };
                 let rise = (h.max(w) - map.heights[k].max(map.water[k])).abs();
-                assert!(rise <= 96, "({x}, {z}) rises {rise}");
+                assert!(rise <= 400, "({x}, {z}) rises {rise}");
+                steps[usize::from(rise > 96)] += 1;
+                // A wall that stands in the sea.
+                let foot = map.heights[k].min(h);
+                cliffs += u32::from(rise > 96 && foot <= 20 && h.max(w) >= 0);
             }
         }
+        // Walls of rock are there, at the sea too, and most of the land has none.
+        assert!(cliffs > 200, "{cliffs}");
+        assert!(steps[1] > 2_000 && steps[1] * 50 < steps[0], "{steps:?}");
         // Mountains, plains and deep water.
         let high = map.heights.iter().max().unwrap();
         assert!((3500..6500).contains(high), "{high}");

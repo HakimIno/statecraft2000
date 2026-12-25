@@ -30,7 +30,8 @@ mines and 0.68 for fishing, beside 1 for a mixed one.
 1. [Draw](../../crates/worldgen/src/draw.rs): outlines, ranges, lakes and a place for every country, as lines and by chance.
 2. [Coasts](../../crates/worldgen/src/carve.rs): noise breaks up the outlines. `straits` keeps islands apart.
 3. A town's worth of level ground by the open sea for each country.
-4. Carve: running water cuts valleys, and brooks rise where enough of it gathers.
+4. Carve: running water cuts valleys, and brooks rise where enough of it gathers. Then walls of rock come out in the mountains
+   (`terraces`) and headlands get cliffs above the sea (`sea_cliffs`), away from towns and rivers.
 5. [Borders](../../crates/worldgen/src/borders.rs): each country grows from its core to its share, more slowly over mountains and
    rivers. The sea goes to the nearest shore.
 6. [Setup](../../crates/worldgen/src/setup.rs) opens a session on it and checks that everybody can play.

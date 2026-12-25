@@ -81,6 +81,8 @@ def material(bpy, name):
     base = name.split(" ")[0]
     if base in ("bark", "pot"):
         colour = tint.outputs["Color"]
+    elif base == "rock":
+        colour = math_("MULTIPLY", split(tint.outputs["Color"])[0], (0.39, 0.36, 0.31))
     else:
         own = split(tint.outputs["Color"])
         bright = math_("MULTIPLY", own[0], (2, 2, 2))

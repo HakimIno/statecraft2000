@@ -145,6 +145,7 @@ impl Picture {
                     index: 0,
                     detail: Detail::Near,
                     trees: Trees::All,
+                    grass: false,
                 };
                 let mut own = Drawing::default();
                 let look = (Country::Japan, view);

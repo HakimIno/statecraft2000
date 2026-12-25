@@ -5,7 +5,8 @@
 use crate::{
     guides::{self, Guides, Last, Snaps, degrees, turned},
     models::Country,
-    roads::{Look, Plot, V2},
+    roads::{Look, Plot, V2, metres},
+    terrain,
     tools::Tool,
 };
 use game_core::{
@@ -185,6 +186,8 @@ pub struct Order {
 pub struct Answer {
     pub metres: u32,
     pub bridge: u32,
+    /// How far its steepest stretch climbs, in percent.
+    pub slope: u32,
     pub cost_minor: u64,
     pub homes: u32,
     pub jobs: u32,
@@ -374,6 +377,10 @@ impl Order {
         Answer {
             metres: plan.metres,
             bridge: plan.bridge_metres,
+            slope: match self.work {
+                Work::Change(..) | Work::Remove(_) => 0,
+                _ => slope(plan.pieces.iter().filter(|p| !p.kept)),
+            },
             cost_minor: plan.cost_minor,
             homes: plan.homes(),
             jobs: plan.jobs(),
@@ -387,6 +394,33 @@ impl Order {
             },
         }
     }
+}
+
+/// How far roads climb at their steepest, in percent. The ground under a bridge
+/// does not count.
+fn slope<'a>(pieces: impl Iterator<Item = &'a Piece>) -> u32 {
+    /// Metres of road over which it is taken, at most.
+    const STEP: f32 = 12.0;
+    let mut most = 0.0_f32;
+    for piece in pieces.filter(|p| p.rise == [0; 2]) {
+        let [a, c] = [piece.curve.a, piece.curve.c].map(metres);
+        let long = (c[0] - a[0]).hypot(c[1] - a[1]);
+        let steps = (long / STEP).ceil().max(1.0) as i64;
+        let places: Vec<V2> = (0..=steps)
+            .map(|k| metres(piece.curve.at(ONE * k / steps)))
+            .collect();
+        for pair in places.windows(2) {
+            let [a, b] = [pair[0], pair[1]];
+            let run = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let dry = pair.iter().all(|&[x, z]| terrain::freeboard(x, z) >= 0.0);
+            // What is left of a division is no stretch of road.
+            if dry && run > 0.5 * STEP {
+                let up = terrain::height(b[0], b[1]) - terrain::height(a[0], a[1]);
+                most = most.max(up.abs() / run);
+            }
+        }
+    }
+    (most * 100.0).round() as u32
 }
 
 /// The squares of some land that were not there before.
@@ -868,5 +902,30 @@ pub fn straight_road(nation: NationId, a: Cell, b: Cell, kind: RoadKind) -> Comm
         nation,
         course: Course::straight(middle(a), middle(b)).expect("both lie on the map"),
         kind,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_road_says_how_steep_it_gets_but_a_bridge_does_not() {
+        let road = |from: [i32; 2], to: [i32; 2], rise| {
+            let [a, c] = [from, to].map(|p| Point::from(p.map(|v| v * 1_600)));
+            let piece = Piece {
+                curve: Curve::straight(a, c),
+                rise,
+                kept: false,
+            };
+            slope([piece].iter())
+        };
+        // Up a hillside, and over the plain of the first town.
+        let up = road([322, 196], [326, 200], [0; 2]);
+        assert!((8..=100).contains(&up), "{up}");
+        assert_eq!(road([326, 200], [322, 196], [0; 2]), up);
+        assert_eq!(road([322, 196], [326, 200], [1, 1]), 0);
+        let plain = road([80, 100], [90, 100], [0; 2]);
+        assert!(plain < 4, "{plain}");
     }
 }

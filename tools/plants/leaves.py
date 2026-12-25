@@ -114,12 +114,19 @@ class Press:
                 self.leaf(at + Vector((0, 0, size * 0.16)), a, size * eye, size * eye, 1.6, WOOD, "round", 0.3, 0, 0, 0)
 
 
-def scatter(p, count, reach=0.86, lift=0.5):
-    """Places over a disc, from the back to the front: x, y, z, a direction
-    outward and how far forward the place is."""
+def scatter(p, count, reach=0.86, lift=0.5, boughs=11):
+    """Places on twigs that spread over a disc, from the back to the front: x, y,
+    z, a direction outward and how far forward the place is. Twigs differ in length
+    and thin out toward their ends, so sky shows between them."""
+    first = p.random.random() * math.tau
+    ways = [first + math.tau * (k + p.random.uniform(-0.3, 0.3)) / boughs for k in range(boughs)]
+    long = p.random.uniform(0.68, 1.12, boughs)
     for i in range(count):
         level = i / count
-        r, a = reach * p.random.random() ** 0.62, p.random.random() * math.tau
+        k = p.random.integers(boughs)
+        t = p.random.random() ** 0.70
+        r = min(reach * long[k] * t, 0.88)
+        a = ways[k] + p.random.normal() * 0.075 / max(t, 0.16) * (1.15 - 0.55 * t)
         yield r * math.cos(a), r * math.sin(a), lift * level, a, level
 
 
@@ -138,15 +145,15 @@ def twigs(p, count, reach=0.7, kind=WOOD):
 
 
 def broad(p):
-    twigs(p, 7)
-    for x, y, z, a, level in scatter(p, 175, 0.72):
-        p.leaf((x, y, z), a + p.random.normal() * 0.7, p.random.uniform(0.22, 0.30), 0.115, tone(p, level), pitch=p.random.normal() * 0.35, roll=p.random.normal() * 0.5)
+    twigs(p, 9)
+    for x, y, z, a, level in scatter(p, 430, 0.82):
+        p.leaf((x, y, z), a + p.random.normal() * 0.8, p.random.uniform(0.125, 0.185), 0.074, tone(p, level), pitch=p.random.normal() * 0.35, roll=p.random.normal() * 0.5)
 
 
 def fine(p):
     twigs(p, 9)
-    for x, y, z, a, level in scatter(p, 380, 0.80):
-        p.leaf((x, y, z), a + p.random.normal() * 0.9, p.random.uniform(0.12, 0.18), 0.085, tone(p, level), pitch=p.random.normal() * 0.4, roll=p.random.normal() * 0.6)
+    for x, y, z, a, level in scatter(p, 620, 0.86, boughs=13):
+        p.leaf((x, y, z), a + p.random.normal() * 0.9, p.random.uniform(0.085, 0.125), 0.056, tone(p, level), pitch=p.random.normal() * 0.4, roll=p.random.normal() * 0.6)
 
 
 def needles(p):
@@ -179,14 +186,14 @@ def frond(p):
 
 def maple(p):
     twigs(p, 7)
-    for x, y, z, a, level in scatter(p, 92, 0.72):
-        p.star((x, y, z), a + p.random.normal() * 0.8, p.random.uniform(0.18, 0.25), tone(p, level), p.random.normal() * 0.4, p.random.normal() * 0.3)
+    for x, y, z, a, level in scatter(p, 190, 0.80):
+        p.star((x, y, z), a + p.random.normal() * 0.8, p.random.uniform(0.115, 0.165), tone(p, level), p.random.normal() * 0.4, p.random.normal() * 0.3)
 
 
 def ginkgo(p):
     twigs(p, 6)
-    for x, y, z, a, level in scatter(p, 105, 0.72):
-        p.fan((x, y, z), a + p.random.normal() * 0.8, p.random.uniform(0.17, 0.24), tone(p, level), p.random.normal() * 0.4, p.random.normal() * 0.3)
+    for x, y, z, a, level in scatter(p, 240, 0.80):
+        p.fan((x, y, z), a + p.random.normal() * 0.8, p.random.uniform(0.105, 0.150), tone(p, level), p.random.normal() * 0.4, p.random.normal() * 0.3)
 
 
 def blossom(p):

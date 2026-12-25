@@ -7,6 +7,28 @@ use std::collections::HashMap;
 
 pub type Rgba = [f32; 4];
 
+/// The colours of the ground by height, and the metres above the sea at which each
+/// of them is whole.
+pub const HEIGHTS: [u32; 8] = [
+    0x3f7f5c, 0x6f9a55, 0xa5ad58, 0xc9b05c, 0xb98a4a, 0x9a6440, 0x8f7264, 0xd9d4cf,
+];
+pub const HEIGHT_STEPS: [f32; 8] = [0.0, 10.0, 25.0, 50.0, 90.0, 150.0, 240.0, 380.0];
+
+/// Both for the shader of the ground.
+pub fn heights_table() -> String {
+    let list = |all: Vec<String>| all.join(", ");
+    let tones = HEIGHTS.map(|hex| {
+        let [r, g, b, _] = srgb(hex, 1.0);
+        format!("vec3({r:.4}, {g:.4}, {b:.4})")
+    });
+    let steps = HEIGHT_STEPS.map(|m| format!("{m:.1}"));
+    format!(
+        "const HEIGHT_TONES = array<vec3<f32>, 8>({});\nconst HEIGHT_STEPS = array<f32, 8>({});\n",
+        list(tones.to_vec()),
+        list(steps.to_vec()),
+    )
+}
+
 /// Land value map, poorest to best: red through yellow to green.
 pub const VALUE_RAMP: [u32; crate::land::VALUE_BANDS as usize] = [
     0xd73027, 0xf46d43, 0xfdae61, 0xfee08b, 0xd9ef8b, 0xa6d96a, 0x66bd63, 0x1a9850,

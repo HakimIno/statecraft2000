@@ -747,6 +747,7 @@ pub mod tests {
                 index,
                 detail: Detail::Far,
                 trees,
+                grass: false,
             })
             .collect();
         harbour.whole(CATALOG.as_ref(), &views)

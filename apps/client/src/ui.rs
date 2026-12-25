@@ -175,6 +175,8 @@ pub struct Sketch {
     pub angle: Option<u16>,
     /// Whole squares that it is long.
     pub squares: Option<u32>,
+    /// How far its steepest stretch climbs, in percent.
+    pub slope: u32,
     /// Metres of bridge in it.
     pub bridge: u32,
     pub cost_minor: u64,

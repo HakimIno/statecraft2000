@@ -231,6 +231,7 @@ fn four_ai_nations_each_found_a_town_and_raise_a_city() {
     let (least, most) = (residents.iter().min(), residents.iter().max());
     assert!(least > Some(&7_000), "{residents:?}");
     assert!(most.unwrap() * 2 < least.unwrap() * 3, "{residents:?}");
+    let mut towers = 0;
     for &id in s.nations() {
         let n = s.nation(id).unwrap();
         assert_eq!(n.budget.unwrap().ended_at, None);
@@ -240,9 +241,12 @@ fn four_ai_nations_each_found_a_town_and_raise_a_city() {
             let work = n.workplaces.iter().map(|w| w.cell);
             homes.chain(work).any(|c| s.land_use().at(c) == zone)
         };
-        for density in Density::ALL {
+        for density in [Density::Low, Density::Medium] {
             assert!(uses(CellUse::Residential(density)), "{density:?}");
         }
+        towers += usize::from(uses(CellUse::Residential(Density::High)));
         assert!(uses(CellUse::Offices) && uses(CellUse::Commercial));
     }
+    // The centre of one of them may be full before it may build high.
+    assert!(towers >= 3, "{towers} with high homes");
 }

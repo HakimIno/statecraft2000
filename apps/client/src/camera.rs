@@ -47,9 +47,6 @@ const WIDE_ELEVATION: f32 = 60.0;
 const MIN_ELEVATION: f32 = 6.0;
 const MAX_ELEVATION: f32 = 84.0;
 const MAX_TILT: f32 = 40.0;
-/// Steepest descent of the ground per metre of horizontal travel,
-/// with a margin over the grade limit of each triangle.
-const GRADE: f32 = 0.88;
 /// The eye never goes lower than this above the ground beneath it.
 const CLEARANCE: f32 = 3.0;
 /// Easing rate of the drawn pose toward the goal, per second.
@@ -441,7 +438,8 @@ impl Camera {
     fn surface(ray: &Ray, reach: f32) -> Option<Vec3> {
         let d = ray.dir;
         let horizontal = (d[0] * d[0] + d[2] * d[2]).sqrt();
-        let closing = GRADE * horizontal - d[1];
+        // With a margin over the steepest triangle.
+        let closing = (terrain::grade() + 0.05) * horizontal - d[1];
         if closing <= 0.0 {
             return None;
         }

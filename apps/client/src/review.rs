@@ -151,6 +151,10 @@ impl Review {
         }
         self.revision += 1;
         self.scene = scene::join(snapshot.tick(), &self.land, &self.params, self.selected);
+        if let Some(chart) = &mut self.scene.chart {
+            // A town wants level ground, so its search shows heights as well.
+            chart.lines |= matches!(self.plan, Some(Plan::Town(..)));
+        }
         if let Some(shown) = &wanted.2 {
             scene::preview(&mut self.scene, &self.land.roads, &self.params, shown);
         }

@@ -1,6 +1,6 @@
 // Everything that stands or lies in the scene. The globals and the light come
-// from `render/globals.wgsl` and `render/light.wgsl`, and the water from
-// `render/water.wgsl`, joined in front of this.
+// from `render/globals.wgsl` and `render/light.wgsl`, the water from
+// `render/water.wgsl` and the land from `render/land.wgsl`, joined to this.
 // The ground at each corner of a cell, the level of water there and which way
 // it moves. Matches `terrain::GRID` and `terrain::WAYS`.
 @group(0) @binding(1) var<storage, read> heights: array<vec4<f32>>;
@@ -1319,6 +1319,7 @@ const BARK: u32 = 0u;
 const CROWN: u32 = 1u;
 const LEAF: u32 = 2u;
 const POT: u32 = 3u;
+const ROCK: u32 = 4u;
 // Stamens and twigs, which every plant has alike.
 const STALK: vec3<f32> = vec3(0.45, 0.30, 0.12);
 // Leaves in autumn, by `Plant::autumn`.
@@ -1359,7 +1360,7 @@ fn plant_vertex(v: ModelIn) -> PlantOut {
     if v.finish.y == LEAF {
         stir = clamp(high*0.006, 0.004, 0.032)*sin(t*2.7 + p.x*9. + p.z*13. + v.center.x*3.);
     }
-    if v.finish.y == POT { sway = 0.; }
+    if v.finish.y == POT || v.finish.y == ROCK { sway = 0.; }
     // The heart of a crown shrinks when its leaves are gone.
     let wide = select(1., 1. - 0.45*bareness(v), v.finish.y == CROWN);
     let own = turned(vec3(p.x*v.half_size.x, 0., p.z*v.half_size.z)*wide, turn);
@@ -1439,6 +1440,11 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4<f32> {
     let vis = visibility(i.world, n);
     let view = eye_direction(i.world);
     let shine = max(dot(n, normalize(g.sun.xyz + view)), 0.);
+    if i.finish.y == ROCK {
+        step_x = dpdx(i.world);
+        step_y = dpdy(i.world);
+        return vec4(air(loose_rock(i.world, n, i.shade, vis), i.world), 1.);
+    }
     if i.finish.y == BARK || i.finish.y == POT {
         var c = pow(i.shade.rgb, vec3(2.2));
         var gloss = 0.;
@@ -1645,9 +1651,12 @@ fn vs_ground(v: VertexIn) -> VertexOut {
     let h = max(level.x, level.y - 1.);
     let dx = elevation(p-vec2(1,0)) - elevation(p+vec2(1,0));
     let dz = elevation(p-vec2(0,1)) - elevation(p+vec2(0,1));
-    let pos = vec3(cell.x*16., h + v.center.y + v.half_size.y, cell.y*16.);
     let n = vec3(dx,32.,dz);
-    if kind == 1u || kind == 2u { return vertex(v, pos, n, vec3(level.x - level.y, level.zw)); }
+    var pos = vec3(cell.x*16., h + v.center.y + v.half_size.y, cell.y*16.);
+    if kind == 1u || kind == 2u {
+        pos.y -= give(p, h, level.x - level.y);
+        return vertex(v, pos, n, vec3(level.x - level.y, level.zw));
+    }
     return vertex(v,pos,n,turned(pos - v.center, -by));
 }
 
@@ -1718,99 +1727,6 @@ fn charted(lit: vec3<f32>, f: Fact, p: vec3<f32>, wet: bool) -> vec3<f32> {
     // At night it keeps to itself, unless the player asks for the map.
     let chalk = vec3(0.92,0.94,0.90)*max(asked, clamp(0.30 + 2.*grey, 0.30, 1.));
     return mix(c, chalk, line*quiet*mix(0.62, 0.85, max(afar, asked)));
-}
-
-fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
-    let p = i.world.xz;
-    let scale = scale_at(i.world);
-    let n = normalize(i.normal);
-    let slope = length(n.xz);
-    let broad = noise(p*0.0019);
-    let grove = noise(p*0.007 + 1.8*broad);
-    let clumps = mix(noise(p*0.039 + grove), noise(p*0.012 + grove),smoothstep(4.,15.,scale));
-    let grain = (noise(p*0.31) - 0.5) * (1.-smoothstep(0.9,5.,scale));
-    let close = 1.-smoothstep(0.25,0.8,scale);
-    let m = 0.47*broad + 0.34*grove + 0.19*clumps;
-    let alpine = smoothstep(150., 420., i.world.y);
-    let meadow = mix(vec3(0.145,0.243,0.077),vec3(0.47,0.408,0.15),smoothstep(0.35,0.8,m));
-    let woods = mix(vec3(0.018,0.086,0.064),vec3(0.095,0.18,0.069),clumps);
-    // Trees stand where the rules know a forest, as `woods.rs` plants them.
-    let forest = smoothstep(0.32,0.62, f.woods + 0.30*(clumps - 0.5) + 0.055*grain);
-    // Bare rock shows where it is steepest and where it is too cold for trees.
-    let bare = 0.13*smoothstep(210., 330., i.world.y);
-    let rock = smoothstep(0.41,0.56,slope+bare+0.05*grain+0.06*(grove-0.5)+0.05*(clumps-0.5));
-    var c = mix(meadow, woods, forest * (0.72+0.28*smoothstep(1.,4.,scale)));
-    c = mix(c,vec3(0.265,0.245,0.205) * (0.76+clumps*0.55),rock);
-    c *= 0.88 + 0.28*clumps + 0.32*grain;
-    // Drier and lusher patches as wide as a few lots, with weeds in between.
-    let seen = 1. - smoothstep(2.5, 5., scale);
-    if seen > 0. {
-        let patch_ = noise(p*0.045 + 3.*grove);
-        let lush = noise(mat2x2<f32>(0.8,0.6,-0.6,0.8)*p*0.11 + 11.);
-        c *= mix(vec3(1.), vec3(1.42,1.12,0.92), 0.55*seen*smoothstep(0.52,0.85,patch_)*(1.-forest));
-        c *= mix(vec3(1.), vec3(0.74,0.90,0.78), 0.8*seen*smoothstep(0.50,0.85,lush));
-    }
-    if scale < 0.9 {
-        let weeds = noise(mat2x2<f32>(0.6,0.8,-0.8,0.6)*p*0.8);
-        c *= 1. - 0.28*smoothstep(0.66,0.82,weeds)*(1.-smoothstep(0.2,0.9,scale));
-    }
-    if close > 0. {
-        var turf = turf_at(p);
-        if rock > 0.01 { turf = mix(turf, laid(p, GRAVEL, 6.), rock); }
-        c *= mix(vec3(1.), turf, close);
-    }
-    // Grass fades in the cold months, and the ground is darker in the rain.
-    c = mix(c, vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.42,1.10,0.62), 0.62*g.season.z*(1. - 0.5*rock));
-    c *= 1. - 0.26*g.fall.x;
-    // Sand by the water, dark where it is wet. The beach ends in tongues and bays,
-    // and grass stands in it in tufts before it closes.
-    let above = i.local.x;
-    var sandy = 0.;
-    let ashore = above + 1.6*smoothstep(4., 14., i.world.y) - 1.75;
-    if ashore < 2.6 {
-        let tongues = 1.5*(noise(p*0.017 + 2.*grove) - 0.5) + 0.8*(noise(mat2x2<f32>(0.8,0.6,-0.6,0.8)*p*0.052) - 0.5);
-        let tufts = (noise(p*0.21 + 3.*clumps) - 0.5)*(1. - smoothstep(2., 7., scale))
-            + 0.7*(noise(mat2x2<f32>(0.6,0.8,-0.8,0.6)*p*0.83) - 0.5)*(1. - smoothstep(0.5, 1.8, scale));
-        let into = ashore + tongues;
-        sandy = (1. - smoothstep(-0.26, 0.30, into + 0.75*tufts))*(1. - 0.8*rock);
-        // Behind the beach the grass is thin and pale, and sand shows through it.
-        let thin = 1. - smoothstep(0.1, 1.5, into + 0.4*tufts);
-        let pale = vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.34,1.18,0.70);
-        c = mix(c, mix(pale, vec3(0.40,0.345,0.215), 0.30), 0.55*thin*(1. - rock)*(1. - 0.7*forest));
-    }
-    if sandy > 0. {
-        var sand = mix(vec3(0.43,0.36,0.235), vec3(0.54,0.47,0.33), noise(p*0.06))*(0.95 + 0.25*grain);
-        // The wind leaves ripples where it is dry.
-        if scale < 0.35 {
-            let blown = noise(p*0.11)*5.;
-            let ripple = sin(dot(p, vec2(5.2, 3.1)) + blown*2.4 + 2.*noise(p*0.9));
-            sand *= 1. + 0.045*ripple*(1. - smoothstep(0.12, 0.35, scale))*smoothstep(0.7, 1.2, above)*smoothstep(0.40, 0.62, noise(p*0.09 + 7.));
-        }
-        sand *= mix(0.60, 1., smoothstep(0.05, 0.55, above + 0.3*(clumps - 0.5)));
-        c = mix(c, sand, sandy);
-    }
-    // Snow lies on the tops, less where they are steep.
-    // In winter it comes down into the valleys, and woods show through it.
-    let line = mix(285., -120., smoothstep(0.02, 0.9, g.fall.y));
-    let deep = 1. - g.fall.y*(0.42*forest*smoothstep(0.7, 3., scale) + 0.10*(1. - clumps));
-    let snow = smoothstep(line, line + 65., i.world.y + 70.*(clumps - 0.5) + 14.*grain)*(1. - 0.75*smoothstep(0.36, 0.50, slope))*deep;
-    c = mix(c, vec3(0.80,0.84,0.90), snow);
-    // Stronger light on the western ridges, cool fill in the valleys.
-    let hill = normalize(vec3(n.x*2.3,n.y,n.z*2.3));
-    c *= light(hill,i.world);
-    let strategic = smoothstep(1.1,9.,scale);
-    let tint = mix(vec3(1.),0.18 + i.color.rgb*3.4,(0.09 + strategic*0.42)*(1. - 0.7*max(snow, sandy)));
-    c *= tint;
-    c = mix(c, vec3(0.24,0.32,0.34), alpine * strategic * 0.21);
-    if i.kind == 2u { c *= vec3(0.87,0.97,0.94); }
-    if above < 0.95 && i.world.y < 1.2 {
-        let wash = swash(p, above, i.local.yz, scale);
-        let ray = reflect(-eye_direction(i.world), n);
-        let mirror = clear_sky(normalize(vec3(ray.x, max(ray.y, 0.05), ray.z)));
-        c = mix(c, c*0.68 + mirror*0.075, wash.x);
-        c = mix(c, vec3(0.84,0.88,0.88)*light(n, i.world), 0.92*wash.y);
-    }
-    return c;
 }
 
 // What the shapes of a cell tell about a point of the road.
@@ -2487,7 +2403,8 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
     }
     if i.kind == 1u || i.kind == 2u {
         let f = fact_at(i.world.xz);
-        return vec4(air(charted(landscape(i, f), f, i.world, false), i.world), 1.);
+        let c = charted(landscape(i, f), f, i.world, false);
+        return vec4(air(contoured(c, i.world, scale_at(i.world)), i.world), 1.);
     }
     if i.kind == WATER {
         // It lies open, and must match the sea outside the map.

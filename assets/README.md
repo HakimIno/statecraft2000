@@ -171,7 +171,7 @@ often they come and their colours. A test fails if nobody or a colour is never s
 
 ## Plants
 
-Graphics owns the 35 plants in [runtime/plants](runtime/plants/) and the pictures of their leaves
+Graphics owns the 40 plants, five of them rocks and wild grass, in [runtime/plants](runtime/plants/) and the pictures of their leaves
 (`sprigs`, `boughs`, `strands`, `blooms` and `beds` in
 [textures](runtime/buildings/textures/)), made by our own [scripts](../tools/plants)
 ([ADR 0045](../docs/adr/0045-plants-of-our-own.md)). The client embeds them. Do
@@ -180,7 +180,7 @@ not edit them by hand: the next build overwrites them.
 | File | Holds |
 | --- | --- |
 | [plants.py](../tools/plants/plants.py) | The designs |
-| [grow.py](../tools/plants/grow.py) | The shared kit: trunks, clumps of twigs, fronds, beds and pots |
+| [grow.py](../tools/plants/grow.py) | The shared kit: trunks, clumps of twigs, fronds, stones, beds and pots |
 | [leaves.py](../tools/plants/leaves.py) | The pictures of leaves and flowers |
 
 They use the same environment as the buildings.
@@ -198,6 +198,21 @@ one sample colour of leaves and petals. The client picks the real ones.
 To add one, write a function and add it to `DESIGNS`. Then add a line to the list in
 [plants.rs](../apps/client/src/plants.rs), and in [flora.rs](../apps/client/src/flora.rs) where it
 grows, its size and its colours. Rebuild the client after you change a model or a picture.
+
+## Ground
+
+Graphics owns the eight layers in [runtime/ground](runtime/ground/), made by our own
+[script](../tools/ground/textures.py) ([ADR 0064](../docs/adr/0064-land-that-looks-like-land.md)). Each is a
+colour with its height in alpha, and a surface with normal, roughness and occlusion, 1024 px square and
+seamless. The client embeds them. Do not edit them by hand.
+
+```sh
+tools/buildings/.venv/bin/python tools/ground/textures.py
+tools/buildings/.venv/bin/python tools/ground/textures.py crag scree --preview ground.png
+```
+
+`CRAG_MEAN` and `MEADOW_MEAN` in [land.wgsl](../apps/client/src/render/land.wgsl) are the mean colours of two
+of them. Change them with the pictures.
 
 ## Downtown City assets
 

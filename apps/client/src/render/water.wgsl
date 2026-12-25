@@ -147,7 +147,9 @@ fn swash(p: vec2<f32>, above: f32, way: vec2<f32>, scale: f32) -> vec2<f32> {
     let film = 1. - smoothstep(top - 0.012 - 0.03*scale, top + 0.004, above);
     let rim = film*smoothstep(0.02 + 0.13*reach, 0., top - above);
     let net = lace(p, 0.5*reach, scale)*film;
-    return vec2(film, max(rim*(0.55 + 0.45*noise(p*1.7)), 0.7*net))*open;
+    // It runs out to nothing at the rim, where sand shows through.
+    let thick = film*(0.22 + 0.78*smoothstep(0., 0.30, top - above + 0.10*(own - 0.5)));
+    return vec2(thick, max(rim*(0.55 + 0.45*noise(p*1.7)), 0.7*net))*open;
 }
 
 struct Wash {
