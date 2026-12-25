@@ -1362,8 +1362,13 @@ impl Tray {
             }
         });
         let mut above = area.y - GAP;
+        let mut right = area.right();
         if let Some(Tool::Road(_)) = live.tool {
-            above = roadbar::bar(ui, live.drawing, area.cx(), above, out) - GAP;
+            let room = ui.window().w - 2.0 * (EDGE + SIDE + GAP);
+            let (now, at) = ((live.drawing, live.points), (area.cx(), above));
+            let bar = roadbar::bar(ui, now, at, room, out);
+            above = bar.y - GAP;
+            right = right.max(bar.right());
         }
         if let Some(Tool::Zone(_)) = live.tool {
             above = zonebar::bar(ui, live.brush, area.cx(), above, out) - GAP;
@@ -1375,7 +1380,7 @@ impl Tray {
         // tile. Either way clear of what lies at both sides.
         let window = ui.window();
         let (from, to) = (EDGE + SIDE + GAP, window.w - EDGE - SIDE - GAP);
-        let beside = area.right().max(dock) + GAP;
+        let beside = right.max(dock) + GAP;
         if beside + CARD <= to {
             card.show(ui, beside, window.h - EDGE);
         } else {
@@ -1505,7 +1510,9 @@ fn sketch_label(ui: &mut Ui, sketch: &Sketch) {
     let angle = angle.map(|n| t!("sketch.angle", n = u32::from(n)));
     let squares = sketch.squares.map(|n| t!("sketch.squares", n = n));
     let slope = (sketch.slope > 0).then(|| t!("sketch.slope", n = sketch.slope));
-    let first = long.into_iter().chain(squares).chain(angle).chain(slope);
+    let high = sketch.high.map(|n| t!("shape.height", n = u32::from(n)));
+    let first = long.into_iter().chain(squares).chain(high).chain(angle);
+    let first = first.chain(slope);
     let first: Vec<String> = first.collect();
     let first = first.join(" · ");
     let cost = grouped(sketch.cost_minor);
@@ -1546,6 +1553,7 @@ fn sketch_label(ui: &mut Ui, sketch: &Sketch) {
     }
     let (why, tone) = match refused {
         Some(why) => (why, theme::BAD),
+        None if sketch.short => (t!("sketch.short"), theme::CAUTION),
         None if sketch.alone => (t!("sketch.alone"), theme::CAUTION),
         None => ("", theme::BAD),
     };

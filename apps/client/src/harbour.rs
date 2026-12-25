@@ -11,13 +11,14 @@ mod work;
 use crate::{
     calls,
     companies::Look,
-    grounds,
+    flora, grounds,
     models::{Catalog, Country, Model},
     paving::{Finish, Paving},
     roads::Plot,
     scene::{self, Aabb, ChunkView, Drawing, Instance, Layer, Pickable, Trees, VisualKey},
     terrain, traffic,
 };
+use bytemuck::{Pod, Zeroable};
 pub use crane::on;
 use game_core::{
     NationId,
@@ -62,6 +63,8 @@ const PARKING: [f32; 4] = [-40.0, -56.0, -72.0, -88.0];
 const RETURN: f32 = -100.0;
 /// The farthest that anything lies from the gate, along either side of the map.
 const REACH: f32 = 220.0;
+/// Where the breakwater begins, along the shore.
+const MOLE: f32 = -95.0;
 
 /// The state of one nation's harbour that its look depends on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,6 +76,20 @@ pub struct Harbour {
     country: Country,
     /// Goals reached.
     goals: u8,
+}
+
+/// The ground that a quay covers, as the shaders know it. Matches `Quay` in
+/// `globals.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct Footprint {
+    /// Its middle.
+    at: V2,
+    /// Straight out to sea.
+    way: V2,
+    /// Half of its size along the shore and out to sea.
+    half: V2,
+    spare: V2,
 }
 
 /// One model of a harbour: its middle along the shore and out to sea, which way
@@ -161,6 +178,50 @@ impl Harbour {
     pub fn shore(&self) -> V2 {
         let (s, c) = self.turn().sin_cos();
         [s, c]
+    }
+
+    /// The ground under the quay.
+    pub fn footprint(&self) -> Footprint {
+        let deep = f32::from(self.lies.depth) / 2.0;
+        Footprint {
+            at: self.point([0.0, FIRST + deep]),
+            way: self.shore(),
+            half: [HALF, deep],
+            spare: [0.0; 2],
+        }
+    }
+
+    /// Metres from a place to the walls of the quay, and less than none on it.
+    pub fn beside(&self, at: V2) -> f32 {
+        let [u, v] = self.plot().within(at);
+        let deep = f32::from(self.lies.depth) / 2.0;
+        let past = [u.abs() - HALF, (v - FIRST - deep).abs() - deep];
+        past[0].max(0.0).hypot(past[1].max(0.0)) + past[0].max(past[1]).min(0.0)
+    }
+
+    /// What grows and lies at the foot of its walls on the land: places on the map
+    /// with a number for each. The ways to the gates stay free.
+    pub fn verge(&self) -> impl Iterator<Item = (V2, u32)> {
+        const STEP: f32 = 1.7;
+        let own = self.plot();
+        let long = 2.0 * HALF;
+        let deep = f32::from(self.lies.depth);
+        let count = ((long + 2.0 * deep) / STEP) as u32;
+        (0..count).filter_map(move |k| {
+            let number = flora::hash([k as f32, 0.0, self.nation.get() as f32]);
+            let part = |n: u32| ((number >> n) & 255) as f32 / 255.0;
+            let on = (k as f32 + part(0)) * STEP;
+            let out = 0.45 + 1.5 * part(8) * part(8);
+            let at = if on < deep {
+                [-HALF - out, FIRST + deep - on]
+            } else if on < deep + long {
+                [on - deep - HALF, FIRST - out]
+            } else {
+                [HALF + out, FIRST + on - deep - long]
+            };
+            let way_in = at[0].abs() < 2.0 * LOT || (at[0] - YARD).abs() < 0.6 * LOT;
+            (at[1] > FIRST || !way_in).then(|| (own.place(at), number))
+        })
     }
 
     /// Whether a place on the land belongs to the streets before its gates.
@@ -252,6 +313,8 @@ impl Harbour {
                 // The cranes stand on rails in the first two rows.
                 (r, 2..) if r == rows - 1 => (Model::HarbourBerth, 0.0),
                 (r, 2..) if r == rows - 2 => (Model::HarbourTrack, 0.0),
+                // Boats land before the shed, and people walk along the rest.
+                (r, -4 | -3) if r == rows - 1 => (Model::HarbourWharf, 0.0),
                 (r, _) if r == rows - 1 => (Model::HarbourEdge, 0.0),
                 (0, 0) => (Model::HarbourGate, PI),
                 (0, -1 | 1) => (Model::HarbourSteps, PI),
@@ -321,9 +384,10 @@ impl Harbour {
                 deck + 0.01,
             ),
             part(Model::HarbourShed, -50.0, edge - 22.0, 0.0, deck),
-            part(Model::HarbourMole, -98.0, edge + 8.0, FRAC_PI_2, wet),
-            part(Model::HarbourMole, -98.0, edge + 24.0, FRAC_PI_2, wet),
-            part(Model::Lighthouse, -98.0, edge + 38.0, PI, wet),
+            part(Model::HarbourMole, MOLE, edge + 7.5, FRAC_PI_2, wet),
+            part(Model::HarbourMole, MOLE, edge + 22.5, FRAC_PI_2, wet),
+            // Its round head begins where the path of the breakwater ends.
+            part(Model::Lighthouse, MOLE, edge + 37.5, PI, wet),
             part(Model::HarbourJetty, -52.0, edge + 12.0, 0.0, wet),
         ];
         // The first crane loads the lorries. They pass between the legs of the others.
@@ -347,11 +411,44 @@ impl Harbour {
         let masts = [-6.5, 6.5].into_iter().take(1 + usize::from(goals >= 4));
         let masts = masts.map(|by| [YARD + by, edge - 27.0]);
         out.extend(masts.map(|[u, v]| part(Model::HarbourMast, u, v, 0.0, deck)));
+        out.extend(self.things());
         out.extend(self.ways());
         out.extend(self.yard());
         out.extend(self.lawns());
         out.extend(self.bounds());
         out
+    }
+
+    /// What lies about where people work: at the wharf before the shed, where the fishers
+    /// have their store, and in the corners of the yard that no lorry needs.
+    fn things(&self) -> Vec<Part> {
+        let (edge, y) = (self.edge(), self.deck());
+        let by_water = [
+            (Model::QuayDerrick, -42.4, 1.2, 0.0),
+            (Model::QuayFish, -46.2, 6.4, 0.1),
+            (Model::QuayRopes, -58.6, 5.4, -0.3),
+            (Model::QuayNets, -61.4, 10.6, 0.15),
+            (Model::QuayTyres, -56.0, 11.6, 0.5),
+            (Model::QuayCrates, -51.4, 10.4, -0.1),
+            (Model::QuayHut, -37.6, 11.2, 0.0),
+            (Model::QuayDrums, -32.0, 11.6, 0.4),
+            // Beside the rails of the cranes.
+            (Model::QuayPallets, 27.6, 12.2, 0.1),
+            (Model::QuayForklift, 28.4, 7.4, 0.7),
+            (Model::QuaySpools, 100.6, 11.8, 0.0),
+            (Model::QuayDrums, 101.2, 7.4, -0.4),
+        ];
+        let by_water = by_water.map(|(model, u, back, turn)| (model, [u, edge - back], turn));
+        // Between the first containers and the next.
+        let by_land = [
+            (Model::QuayAnchors, [33.4, 34.2], 0.2),
+            (Model::QuaySpools, [28.2, 37.4], FRAC_PI_2),
+            (Model::QuayBuoys, [98.6, 36.0], PI - 0.2),
+            (Model::QuayPallets, [93.6, 37.6], PI),
+        ];
+        let all = by_water.into_iter().chain(by_land);
+        all.map(|(model, at, turn)| Part { model, at, turn, y })
+            .collect()
     }
 
     /// The ways for cars. From the loop one leads to the car park, and another one
@@ -664,9 +761,11 @@ impl Harbour {
         self.cover([-HALF, FIRST], [HALF, self.edge()], 0.09, key)
     }
 
-    /// A line of this width around the quay, for one that is selected. It leaves the
-    /// gates and the steps open.
+    /// A line around the quay, for one that is selected. It leaves the gates and the
+    /// steps open. Close up it is thinner than `width`, and flat, or it would look like
+    /// a kerb.
     pub fn outline(&self, width: f32) -> [Instance; 6] {
+        let width = (width - 0.23).max(0.12);
         let (deck, edge) = (self.deck(), self.edge());
         let (steps, gate) = (1.5 * LOT, 0.5 * LOT);
         let front = |a: f32, b: f32| ([a, FIRST - width], [b, FIRST]);
@@ -678,7 +777,7 @@ impl Harbour {
             ([-HALF - width, FIRST], [-HALF, edge]),
             ([HALF, FIRST], [HALF + width, edge]),
         ]
-        .map(|([a, b], [c, d])| self.block([a, deck - 0.1, b], [c, deck + 0.1, d], 0xF2F2EE))
+        .map(|([a, b], [c, d])| self.block([a, deck - 0.02, b], [c, deck + 0.04, d], 0xF2F2EE))
     }
 }
 
@@ -923,7 +1022,8 @@ pub mod tests {
                 assert_eq!(count(&near, model), 1, "{model:?}");
             }
             // People board on one side, and cargo is landed on the other.
-            assert_eq!(count(&near, Model::HarbourEdge), 8);
+            assert_eq!(count(&near, Model::HarbourEdge), 6);
+            assert_eq!(count(&near, Model::HarbourWharf), 2);
             assert_eq!(count(&near, Model::HarbourBerth), 5);
             assert_eq!(count(&near, Model::HarbourTrack), 5);
             assert_eq!(count(&near, Model::HarbourGate), 1);

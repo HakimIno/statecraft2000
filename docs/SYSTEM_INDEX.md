@@ -40,9 +40,9 @@ and source link when a system acquires implementation details worth documenting.
 | Video walls and their clips | [Graphics](agents/GRAPHICS.md) | [Add a video](../assets/README.md#video-walls), [how they play](systems/client.md#video-walls), [decision](adr/0041-video-walls-and-unusual-towers.md) |
 | Gardens, squares, markets and car parks on empty lots | [Graphics](agents/GRAPHICS.md) | [Open ground](systems/client.md#open-ground), [decision](adr/0035-open-ground-on-empty-lots.md) |
 | World map: coasts, rivers, heights, borders, baking a map | [Simulation](agents/SIMULATION.md), [Graphics](agents/GRAPHICS.md) | [World geometry](systems/world.md#ground), [scene](systems/client.md#scene), [decision](adr/0038-a-world-with-seas.md) |
-| How roads and bridges look, and where lots lie beside them | [Graphics](agents/GRAPHICS.md) | [Scene](systems/client.md#scene), [roads](adr/0037-roads-that-run-smoothly.md), [bridges](adr/0040-bridges.md) |
-| Drawing, widening and removing roads with the mouse | [Graphics](agents/GRAPHICS.md) | [Map tools](systems/client.md#map-tools), [decision](adr/0039-roads-of-any-course.md) |
-| Ships that call at the harbours, their routes, hours and wakes | [Graphics](agents/GRAPHICS.md) | [Ships](systems/client.md#ships), [models](../assets/README.md#buildings), [decision](adr/0056-ships-that-sail.md) |
+| How roads and bridges look, and where lots lie beside them | [Graphics](agents/GRAPHICS.md) | [Scene](systems/client.md#scene), [roads](adr/0037-roads-that-run-smoothly.md), [bridges](adr/0040-bridges.md), [raised roads](adr/0078-raised-roads-that-look-built.md) |
+| Drawing, widening and removing roads with the mouse | [Graphics](agents/GRAPHICS.md) | [Map tools](systems/client.md#map-tools), decisions on [courses](adr/0039-roads-of-any-course.md) and [flyovers](adr/0078-raised-roads-that-look-built.md) |
+| Ships that call at the harbours, their routes, hours and wakes | [Graphics](agents/GRAPHICS.md) | [Ships](systems/client.md#ships), [models](../assets/README.md#buildings), decisions on [routes](adr/0056-ships-that-sail.md) and [looks](adr/0076-a-harbour-that-has-seen-work.md) |
 | Street lamps, traffic lights, signs, sidewalks, queues at red | [Graphics](agents/GRAPHICS.md) | [Streets](systems/client.md#streets), [build a model](../assets/README.md#buildings), decisions on [streets](adr/0062-streets-with-lights-and-kerbs.md) and [what they are paved with](adr/0079-ground-that-somebody-poured.md) |
 | Vehicle models and ambient traffic | [Graphics](agents/GRAPHICS.md) | [Build and add a vehicle](../assets/README.md#vehicles), [ambient life](systems/client.md#ambient-life), [decision](adr/0032-traffic-of-own-vehicles.md) |
 | Models of people, how they walk and what they wear | [Graphics](agents/GRAPHICS.md) | [Build and add a person](../assets/README.md#people), [ambient life](systems/client.md#ambient-life), [decision](adr/0044-people-of-our-own.md) |
@@ -140,4 +140,7 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0073 • Shops, hedges and worn edges](adr/0073-shops-hedges-and-worn-edges.md)
 - [0074 • Lots that curve with the road](adr/0074-lots-that-curve-with-the-road.md)
 - [0075 • Sharp grass, trees and moving views](adr/0075-sharp-grass-trees-and-moving-views.md)
+- [0076 • A harbour that has seen work](adr/0076-a-harbour-that-has-seen-work.md)
+- [0077 • Rooms behind the glass](adr/0077-rooms-behind-the-glass.md)
+- [0078 • Raised roads that look built, and are easy to draw](adr/0078-raised-roads-that-look-built.md)
 - [0079 • Ground that somebody poured](adr/0079-ground-that-somebody-poured.md)

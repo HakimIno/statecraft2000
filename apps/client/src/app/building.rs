@@ -182,7 +182,7 @@ impl App {
             && let Some(order) = order.filter(|o| !o.is_start())
             && self.give(order)
         {
-            self.draft.finish(&order, pointer.spot, shape);
+            self.draft.finish(&order, shape, press.dragging);
         }
     }
 

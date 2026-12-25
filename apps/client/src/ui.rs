@@ -138,6 +138,8 @@ pub struct LiveState<'a> {
     pub recent: &'a [Event],
     pub tool: Option<Tool>,
     pub drawing: Drawing,
+    /// Points of a road that are given so far.
+    pub points: usize,
     pub brush: Brush,
     /// The road that the player is drawing.
     pub sketch: Option<Sketch>,
@@ -177,6 +179,10 @@ pub struct Sketch {
     pub squares: Option<u32>,
     /// How far its steepest stretch climbs, in percent.
     pub slope: u32,
+    /// The most metres above the ground that it gets.
+    pub high: Option<u8>,
+    /// It is too short to get as high, or as low, as the player set it.
+    pub short: bool,
     /// Metres of bridge in it.
     pub bridge: u32,
     pub cost_minor: u64,

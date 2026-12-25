@@ -196,6 +196,8 @@ designs! {
     /// landed, for people, for cargo, the steps up from the land, the gate, and
     /// the street behind it.
     HarbourEdge "harbour_edge",
+    /// Where boats land their catch, on old setts.
+    HarbourWharf "harbour_wharf",
     HarbourBerth "harbour_berth",
     HarbourDeck "harbour_deck",
     HarbourYard "harbour_yard",
@@ -243,6 +245,23 @@ designs! {
     HarbourStacker "harbour_stacker",
     HarbourMast "harbour_mast",
     HarbourShed "harbour_shed",
+    // What lies about where people have worked for long: `tools/buildings/quayside.py`.
+    QuayCrates "quay_crates",
+    /// Boxes for the catch, a table and scales.
+    QuayFish "quay_fish",
+    QuayNets "quay_nets",
+    QuayRopes "quay_ropes",
+    QuayDrums "quay_drums",
+    QuayPallets "quay_pallets",
+    QuayBuoys "quay_buoys",
+    QuayAnchors "quay_anchors",
+    QuaySpools "quay_spools",
+    /// The store of those who fish.
+    QuayHut "quay_hut",
+    /// A crane that is turned by hand.
+    QuayDerrick "quay_derrick",
+    QuayForklift "quay_forklift",
+    QuayTyres "quay_tyres",
     Ferry "ferry",
     Freighter "freighter",
     HarbourBoat "harbour_boat",
@@ -354,6 +373,27 @@ designs! {
     /// Poles that carry wires along the smaller streets.
     JapanPole "japan_pole",
     KoreaPole "korea_pole",
+    // What carries a road above the ground: see [`crate::bridgework`]. A girder is as
+    // wide as the road, and a rail keeps its shape at the edge of it.
+    DeckSlim "deck_slim",
+    DeckBox "deck_box",
+    /// Two boxes with a vault between them.
+    DeckTwin "deck_twin",
+    RailTown "rail_town",
+    RailFast "rail_fast",
+    RailPath "rail_path",
+    /// A trough of flowers outside a rail.
+    RailFlowers "rail_flowers",
+    PierSlim "pier_slim",
+    PierBox "pier_box",
+    /// Two arms from one stem.
+    PierTwin "pier_twin",
+    PierFoot "pier_foot",
+    /// A cap on piles, for a pier in water.
+    PierPile "pier_pile",
+    RampWall "ramp_wall",
+    /// The end of a ramp, where the girder begins.
+    Abutment "abutment",
 }
 
 /// What every country has its own design of beside its roads.
@@ -532,12 +572,20 @@ impl Model {
 
     /// What stands beside roads.
     #[cfg(test)]
-    pub const STREETS: &[Model] = Self::ALL.split_at(Self::ChinaLamp as usize).1;
+    pub const STREETS: &[Model] = Self::ALL
+        .split_at(Self::ChinaLamp as usize)
+        .1
+        .split_at(Self::DeckSlim as usize - Self::ChinaLamp as usize)
+        .0;
 
     /// Whether it stands beside a road.
     pub fn is_street(self) -> bool {
-        self >= Self::ChinaLamp
+        (Self::ChinaLamp..Self::DeckSlim).contains(&self)
     }
+
+    /// What carries a road above the ground.
+    #[cfg(test)]
+    pub const VIADUCT: &[Model] = Self::ALL.split_at(Self::DeckSlim as usize).1;
 
     /// Whether it belongs to a [building site](crate::construction).
     #[cfg(test)]
@@ -614,6 +662,8 @@ pub const ROOF: u8 = 2;
 pub const ACCENT: u8 = 3;
 /// Colours hold a room number and the pane's size over 16 m instead.
 pub const GLASS: u8 = 4;
+/// Says of glass that one great hall lies behind it instead of rooms.
+const HALL: u8 = 1;
 /// Shines by itself. In place of red stands what it shows, by halves: a wide
 /// clip, a tall one or running light.
 pub const SCREEN: u8 = 5;
@@ -828,6 +878,8 @@ pub struct Design {
     /// The origin of its file from the middle of its bounds, across the ground. What
     /// stands beside a road stands there on its pole.
     pub foot: [f32; 2],
+    /// Height zero of its file, in metres above its lowest point.
+    pub sunk: f32,
 }
 
 impl Design {
@@ -926,6 +978,9 @@ pub static CATALOG: LazyLock<Option<Catalog>> = LazyLock::new(|| {
 fn finish(name: &str) -> Result<[u8; 4], String> {
     if name == "glass" {
         return Ok([0, GLASS, 0, 0]);
+    }
+    if name == "glass.hall" {
+        return Ok([0, GLASS, HALL, 0]);
     }
     if name == "screen" {
         return Ok([0, SCREEN, 0, 0]);
@@ -1154,6 +1209,7 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
         stack,
         marks,
         foot: [-middle[0], -middle[2]],
+        sunk: -sunk,
     })
 }
 
@@ -1418,6 +1474,7 @@ mod tests {
             use Model::*;
             let quay = [
                 HarbourEdge,
+                HarbourWharf,
                 HarbourBerth,
                 HarbourDeck,
                 HarbourYard,
@@ -1512,6 +1569,26 @@ mod tests {
             assert!((60..=4_000).contains(&triangles), "{model:?} {triangles}");
             assert_eq!(model.use_(), Use::Service);
             assert!(!model.is_harbour() && !model.has_lawn() && !model.is_works());
+        }
+    }
+
+    #[test]
+    fn what_carries_a_road_fits_together() {
+        let catalog = Catalog::load().unwrap();
+        for &model in Model::VIADUCT {
+            let design = catalog.design(model);
+            let mesh = &design.meshes[0];
+            assert!(!model.is_street() && !model.has_lawn() && !model.is_works());
+            let triangles = mesh.indices.len() / 3;
+            // It comes again every few metres of a road. A ramp's wall is plain.
+            assert!((2..=2_000).contains(&triangles), "{model:?} {triangles}");
+            // The road is as far to both sides of it, but for what stands along
+            // one edge.
+            let name = format!("{model:?}");
+            if name.starts_with("Deck") || name.starts_with("Pier") {
+                assert!(design.foot[1].abs() < 0.05, "{name} {:?}", design.foot);
+                assert!(design.sunk > 0.0, "{name} hangs below its road");
+            }
         }
     }
 
@@ -1620,6 +1697,7 @@ mod tests {
         assert_eq!(finish("tiles.roof").unwrap(), [6, ROOF, 0, 0]);
         assert_eq!(finish("ceramic.accent").unwrap(), [15, ACCENT, 0, 0]);
         assert_eq!(finish("glass").unwrap()[1], GLASS);
+        assert_eq!(finish("glass.hall").unwrap(), [0, GLASS, HALL, 0]);
         assert_eq!(finish("screen").unwrap()[1], SCREEN);
         assert_eq!(finish("cloth.hung").unwrap(), [0, CLOTH, 2, 0]);
         assert_eq!(finish("lamp").unwrap(), [0, LAMP, 1, 0]);

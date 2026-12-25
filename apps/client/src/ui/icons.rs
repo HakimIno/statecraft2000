@@ -16,9 +16,11 @@ pub enum Icon {
     Straight,
     Curve,
     Chain,
+    Over,
     Grid,
     Round,
     Replace,
+    Twin,
     Raise,
     Angle,
     Ruler,
@@ -80,16 +82,18 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 66] = [
+    pub const ALL: [Icon; 68] = [
         Icon::Select,
         Icon::Road,
         Icon::Bulldozer,
         Icon::Straight,
         Icon::Curve,
         Icon::Chain,
+        Icon::Over,
         Icon::Grid,
         Icon::Round,
         Icon::Replace,
+        Icon::Twin,
         Icon::Raise,
         Icon::Angle,
         Icon::Ruler,
@@ -183,6 +187,14 @@ impl Icon {
                 "M3 12 A9 9 0 1 1 21 12 A9 9 0 1 1 3 12 Z \
                  M7 12 A5 5 0 1 0 17 12 A5 5 0 1 0 7 12 Z"
             }
+            // A road that rises over another.
+            Icon::Over => {
+                "M1.5 18.5 C6.5 18.5 7 8.5 12 8.5 C17 8.5 17.5 18.5 22.5 18.5 V15.3 \
+                 C19.4 15.3 18.4 5.3 12 5.3 C5.6 5.3 4.6 15.3 1.5 15.3 Z \
+                 M10.4 11.5 H13.6 V21 H10.4 Z"
+            }
+            // Two roads side by side.
+            Icon::Twin => "M5 3 H9.4 V21 H5 Z M14.6 3 H19 V21 H14.6 Z",
             Icon::Replace => "M12 2.5 L20.5 11.5 H15.2 V16 H8.8 V11.5 H3.5 Z M5 18 H19 V21 H5 Z",
             Icon::Raise => "M12 7 L19.5 16.5 H4.5 Z",
             Icon::Angle => {
@@ -460,6 +472,7 @@ impl From<Shape> for Icon {
             Shape::Straight => Icon::Straight,
             Shape::Curve => Icon::Curve,
             Shape::Chain => Icon::Chain,
+            Shape::Over => Icon::Over,
             Shape::Grid => Icon::Grid,
             Shape::Round => Icon::Round,
             Shape::Replace => Icon::Replace,

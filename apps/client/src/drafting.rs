@@ -15,11 +15,14 @@ use game_core::{
     curve::{Curve, Line, ONE, Point, Way, cross, dot, length},
     grid::{Cell, WORLD_METRES},
     net::{Piece, RoadNet, SHORTEST, Segment},
-    road::{Course, HIGHEST, Picked, RoadKind, Tier},
+    road::{Course, HEADROOM, HIGHEST, Picked, RoadKind, Tier},
     squares::{Block, SIDE, Squares},
 };
 use simulation::{LandUse, Snapshot};
+use spans::Flyover;
 use std::collections::{BTreeSet, HashSet};
+
+mod spans;
 
 /// How the points that the player gives make a road.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
@@ -30,6 +33,8 @@ pub enum Shape {
     Curve,
     /// Each piece goes on where the last one ended, and the way it went.
     Chain,
+    /// Up, over whatever lies there, and down again.
+    Over,
     /// Blocks with streets around them.
     Grid,
     /// A one-way ring where roads meet.
@@ -39,10 +44,11 @@ pub enum Shape {
 }
 
 impl Shape {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Straight,
         Self::Curve,
         Self::Chain,
+        Self::Over,
         Self::Grid,
         Self::Round,
         Self::Replace,
@@ -52,9 +58,15 @@ impl Shape {
     fn points(self) -> usize {
         match self {
             Self::Replace => 0,
-            Self::Straight | Self::Chain | Self::Round => 1,
+            Self::Straight | Self::Chain | Self::Over | Self::Round => 1,
             Self::Curve | Self::Grid => 2,
         }
+    }
+
+    /// Whether it runs where the points say, so that the next road can go on
+    /// from its end.
+    fn follows(self) -> bool {
+        matches!(self, Self::Straight | Self::Curve | Self::Chain)
     }
 }
 
@@ -64,6 +76,10 @@ pub struct Drawing {
     pub shape: Shape,
     /// Metres above the ground at the pointer.
     pub level: u8,
+    /// Metres above the ground between the ramps of a flyover.
+    pub span: u8,
+    /// A second road runs beside it.
+    pub twin: bool,
     pub snaps: Snaps,
 }
 
@@ -72,6 +88,8 @@ impl Default for Drawing {
         Self {
             shape: Shape::default(),
             level: 0,
+            span: HEADROOM,
+            twin: false,
             snaps: Snaps::ALL,
         }
     }
@@ -82,19 +100,29 @@ impl Drawing {
     const STEP: u8 = 3;
 
     pub fn raise(&mut self, up: bool) {
-        let level = if up {
-            self.level + Self::STEP
-        } else {
-            self.level.saturating_sub(Self::STEP)
+        let (own, least) = match self.shape {
+            Shape::Over => (&mut self.span, HEADROOM),
+            _ => (&mut self.level, 0),
         };
-        self.level = level.min(HIGHEST);
+        let level = if up {
+            *own + Self::STEP
+        } else {
+            own.saturating_sub(Self::STEP)
+        };
+        *own = level.clamp(least, HIGHEST);
     }
 
-    /// Nothing of a grid or a ring hangs in the air.
-    pub fn level(&self) -> u8 {
+    /// Metres above the ground at the pointer. A flyover ends on the ground, and
+    /// nothing of a grid or a ring hangs in the air.
+    fn level(&self) -> u8 {
+        if self.shape.follows() { self.level } else { 0 }
+    }
+
+    /// How high the road gets, as the player sets it.
+    pub fn height(&self) -> u8 {
         match self.shape {
-            Shape::Straight | Shape::Curve | Shape::Chain => self.level,
-            Shape::Grid | Shape::Round | Shape::Replace => 0,
+            Shape::Over => self.span,
+            _ => self.level(),
         }
     }
 }
@@ -152,6 +180,7 @@ pub enum Work {
     /// The place where a road would begin.
     Start(Spot, RoadKind),
     Road(Course, RoadKind),
+    Over(Flyover, RoadKind),
     /// The corner of the first block, and the ends of both sides.
     Grid([Point; 3], RoadKind),
     /// A ring around a place, so many centimetres away, that takes up the
@@ -177,8 +206,14 @@ pub struct Order {
     pub corners: [Option<Corner>; 3],
     /// The point that pulls it into a bend.
     pub bend: Option<Point>,
-    /// The place that the pointer holds.
+    /// The place that the pointer holds, as high as the road gets there.
     pub tip: Option<Spot>,
+    /// Points that the player gave before.
+    pub points: usize,
+    /// It is too short to get as high, or as low, as the player set it.
+    pub short: bool,
+    /// The roads beside its own, piece by piece.
+    pub twins: [Option<Course>; 3],
 }
 
 /// What the simulation says to an order now, and how the map shows it.
@@ -226,9 +261,26 @@ impl Order {
         matches!(self.work, Work::Start(..))
     }
 
+    /// The most metres above the ground that it gets, where it leaves that.
+    pub fn high(&self) -> Option<u8> {
+        let high = match self.work {
+            Work::Road(course, _) => course.rise[0].max(course.rise[1]),
+            Work::Over(own, _) => own.high(),
+            _ => 0,
+        };
+        (high > 0).then_some(high)
+    }
+
     fn courses(&self) -> (Vec<Course>, RoadKind) {
+        let (mut all, kind) = self.own_courses();
+        all.extend(self.twins.iter().flatten());
+        (all, kind)
+    }
+
+    fn own_courses(&self) -> (Vec<Course>, RoadKind) {
         match self.work {
             Work::Road(course, kind) | Work::Ring { course, kind, .. } => (vec![course], kind),
+            Work::Over(own, kind) => (own.courses(), kind),
             Work::Grid(corners, kind) => (blocks(corners, kind), kind),
             _ => (Vec::new(), RoadKind::default()),
         }
@@ -247,7 +299,7 @@ impl Order {
             },
             Work::Remove(roads) => Command::RemoveRoad { nation, roads },
             Work::Demolish(cell) => Command::Demolish { nation, cell },
-            Work::Road(..) | Work::Grid(..) | Work::Ring { .. } => {
+            Work::Road(..) | Work::Over(..) | Work::Grid(..) | Work::Ring { .. } => {
                 let (courses, kind) = self.courses();
                 // Streets of a grid that are there already are no news.
                 let there = |c: &Course| {
@@ -346,7 +398,7 @@ impl Order {
                 snapshot.plan_change(self.nation, &roads, kind, turn)
             }
             Work::Remove(roads) => snapshot.plan_removal(self.nation, &roads),
-            Work::Road(..) | Work::Grid(..) | Work::Ring { .. } => {
+            Work::Road(..) | Work::Over(..) | Work::Grid(..) | Work::Ring { .. } => {
                 let (courses, kind) = self.courses();
                 snapshot.plan_roads(self.nation, &courses, kind)
             }
@@ -467,7 +519,7 @@ fn point([x, z]: V2) -> Point {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Draft {
     points: Vec<Spot>,
-    /// The way that a chain goes on.
+    /// The way that the last road went, where the next one goes on from it.
     way: Option<Way>,
     /// Roads that a drag has passed over.
     swept: BTreeSet<u32>,
@@ -514,19 +566,15 @@ impl Draft {
         Click::Added
     }
 
-    /// The road was ordered. A chain goes on from its end, unless that met
-    /// another road.
-    pub fn finish(&mut self, order: &Order, end: Spot, how: Shape) {
-        let way = match order.work {
-            Work::Road(course, _) if how == Shape::Chain && end.road.is_none() => {
-                course.curves().last().map(|c| c.way(ONE))
-            }
-            _ => None,
-        };
+    /// The road was ordered. The next one goes on from its end, unless that met
+    /// another road. A drag is a road by itself, but for a chain.
+    pub fn finish(&mut self, order: &Order, how: Shape, dragged: bool) {
+        let on = how == Shape::Chain || (how.follows() && !dragged);
+        let end = order.tip.filter(|end| on && end.road.is_none());
         self.clear();
-        if way.is_some() {
+        if let (Work::Road(course, _), Some(end)) = (order.work, end) {
             self.points.push(end);
-            self.way = way;
+            self.way = course.curves().last().map(|c| c.way(ONE));
         }
     }
 
@@ -606,6 +654,9 @@ impl Draft {
             corners: [None; 3],
             bend: None,
             tip: None,
+            points: self.points.len(),
+            short: false,
+            twins: [None; 3],
         };
         let net = snapshot.land_use().net();
         let picked = || {
@@ -627,18 +678,25 @@ impl Draft {
         if drawing.shape == Shape::Replace {
             return Some(order(Work::Change(picked()?, kind)));
         }
-        let pointer = pointer?.spot;
-        let order = |work| Order {
-            tip: Some(pointer),
+        let mut pointer = pointer?.spot;
+        let order = |work, tip| Order {
+            tip: Some(tip),
             ..order(work)
         };
         let Some(&start) = self.points.first() else {
-            return Some(order(Work::Start(pointer, kind)));
+            return Some(order(Work::Start(pointer, kind), pointer));
         };
         if start.at.square(pointer.at) < LEAST * LEAST {
-            return Some(order(Work::Start(start, kind)));
+            return Some(order(Work::Start(start, kind), pointer));
         }
-        let ends = [start.rise, pointer.rise];
+        // On open ground it gets as high as it can on its way.
+        let mut course = |curves: &[Curve]| {
+            if pointer.road.is_none() {
+                let long = curves.iter().map(|c| c.line().length()).sum();
+                pointer.rise = spans::within_reach(start.rise, pointer.rise, long);
+            }
+            Course::of(curves, [start.rise, pointer.rise])
+        };
         let straight = Curve::straight(start.at, pointer.at);
         let bend = self.points.get(1).map(|s| s.at);
         let work = match (drawing.shape, bend) {
@@ -646,7 +704,12 @@ impl Draft {
                 let way = self.way.or_else(|| goes_on(net, &start));
                 let curves = way.map(|w| arc(start.at, w, pointer.at));
                 let curves = curves.unwrap_or_else(|| vec![straight]);
-                Work::Road(Course::of(&curves, ends)?, kind)
+                Work::Road(course(&curves)?, kind)
+            }
+            (Shape::Over, _) => {
+                let ends = [start.at, pointer.at];
+                let rise = [start.rise, pointer.rise];
+                Work::Over(Flyover::new(ends, rise, drawing.span), kind)
             }
             (Shape::Curve, Some(bend)) => {
                 let own = Curve {
@@ -654,7 +717,7 @@ impl Draft {
                     b: bend,
                     c: pointer.at,
                 };
-                Work::Road(Course::of(&[own], ends)?, kind)
+                Work::Road(course(&[own])?, kind)
             }
             (Shape::Grid, Some(side)) => Work::Grid([start.at, side, pointer.at], kind),
             (Shape::Round, _) => {
@@ -669,11 +732,16 @@ impl Draft {
                     kind,
                 }
             }
-            _ => Work::Road(Course::of(&[straight], ends)?, kind),
+            _ => Work::Road(course(&[straight])?, kind),
         };
         let bend = bend.filter(|_| drawing.shape == Shape::Curve);
         let mut corners = [None; 3];
-        if let Work::Road(course, _) = work {
+        let own = match work {
+            Work::Road(course, _) => Some(course),
+            Work::Over(..) => Course::straight(start.at, pointer.at),
+            _ => None,
+        };
+        if let Some(course) = own {
             let back = |(x, z): Way| (-x, -z);
             let first = course.curves().next().map(|c| c.way(0));
             let end = course.curves().last().map(|c| back(c.way(ONE)));
@@ -683,12 +751,38 @@ impl Draft {
             corners[1] = legs.and_then(|(at, a, c)| Corner::of(at, c, [a]));
             corners[2] = end.and_then(|way| Corner::of(pointer.at, way, ways_at(net, &pointer)));
         }
-        Some(Order {
+        let short = match work {
+            Work::Road(..) => pointer.road.is_none() && pointer.rise != drawing.level(),
+            Work::Over(own, _) => own.high() < drawing.span,
+            _ => false,
+        };
+        let mut order = Order {
             corners,
             bend,
-            ..order(work)
-        })
+            short,
+            ..order(work, pointer)
+        };
+        if drawing.twin && own.is_some() {
+            order.twins = twins(net, &order, Country::of(nation).keeps_left());
+        }
+        Some(order)
     }
+}
+
+/// The roads beside those of an order. Where traffic keeps to the left, what
+/// comes the other way is on the right.
+fn twins(net: &RoadNet, order: &Order, left: bool) -> [Option<Course>; 3] {
+    let (own, kind) = order.own_courses();
+    let off = spans::apart(kind) * if left { 1 } else { -1 };
+    let mut own = own.iter().map(|course| {
+        let beside = spans::beside(net, course, off)?;
+        if kind.is_one_way() {
+            spans::reversed(&beside)
+        } else {
+            Some(beside)
+        }
+    });
+    [0; 3].map(|_| own.next().flatten())
 }
 
 /// What lies under the pointer.

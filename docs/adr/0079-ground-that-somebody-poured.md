@@ -67,6 +67,7 @@ before or less.
 ## Consequences
 
 - `Paving::code` and `finish_of` in `boxes.wgsl` have to agree. A test compares their numbers.
-- The texture `slab` is also on bridges, ramps and steps, which lost their joints with it.
+- The texture `slab` is on the ground alone. Bridges, piers and steps draw a plain concrete of their own
+  ([0078](0078-raised-roads-that-look-built.md)).
 - A long street can change its ground from one quarter to the next, and a street that is cut may take that of the next quarter.
 - Colours of a sidewalk are those of new blocks. What is seen is darker, by age and soil.

@@ -144,6 +144,12 @@ and paved forecourts](adr/0073-shops-hedges-and-worn-edges.md). Awaiting review.
 and outside, where gaps lay before. Views are at protocol 18 and saves at ruleset 14. Awaiting review.
 [Grass, distant trees and a moving view](adr/0075-sharp-grass-trees-and-moving-views.md) keep their fine lines, which used to blur.
 Awaiting review.
+[The harbour looks used but well kept](adr/0076-a-harbour-that-has-seen-work.md), with a new lighthouse, things that lie about on the
+quay, soil and weeds at the foot of its walls, and three new ships. Awaiting review.
+[Cars and terminals have rooms behind their glass](adr/0077-rooms-behind-the-glass.md), vehicles have real lamps, plates and gaps, and the car
+park has tar and paint that have been driven on. Awaiting review.
+[Raised roads](adr/0078-raised-roads-that-look-built.md) stand on modelled girders and piers, meet each other in the air, and are drawn
+as flyovers with two clicks. Saves are at ruleset 15. Awaiting review.
 [Most sidewalks, drives and courts are plain concrete or tar](adr/0079-ground-that-somebody-poured.md) with light wear, where every
 one had a pattern before. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16

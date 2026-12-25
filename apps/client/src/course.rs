@@ -6,7 +6,12 @@ use crate::{
     tools::{Brush, Tool},
     zones,
 };
-use game_core::{NationId, commands::Zone, grid::Density, road::RoadKind};
+use game_core::{
+    NationId,
+    commands::Zone,
+    grid::Density,
+    road::{HEADROOM, RoadKind},
+};
 use std::error::Error;
 
 /// A tool, how roads are drawn and the points that it is given, in metres:
@@ -26,19 +31,27 @@ pub fn course(tool: &str, points: &str) -> Result<Course, Box<dyn Error>> {
         Some(tool) => (tool, true),
         None => (tool, false),
     };
+    let (tool, twin) = match tool.strip_suffix("+twin") {
+        Some(tool) => (tool, true),
+        None => (tool, false),
+    };
     let (tool, level) = tool.split_once('@').unwrap_or((tool, "0"));
     let (tool, shape) = tool.split_once('/').unwrap_or((tool, "straight"));
+    let level: u8 = level.parse()?;
     let drawing = Drawing {
+        twin,
+        span: level.max(HEADROOM),
         shape: match shape {
             "straight" => Shape::Straight,
             "curve" => Shape::Curve,
             "chain" => Shape::Chain,
+            "over" => Shape::Over,
             "grid" => Shape::Grid,
             "round" => Shape::Round,
             "replace" => Shape::Replace,
             _ => return Err(format!("no way to draw {shape}").into()),
         },
-        level: level.parse()?,
+        level,
         // The points say exactly where it goes, unless lines may hold them.
         snaps: if held { Snaps::ALL } else { Snaps::NONE },
     };

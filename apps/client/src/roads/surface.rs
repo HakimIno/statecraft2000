@@ -231,7 +231,7 @@ pub fn paint(net: &Net) -> Painted {
     // Metres from each end of a strand to the edge of its junction.
     let mut approaches = vec![Approach::default(); net.strands.len()];
     // The corners of junctions above the ground.
-    let mut raised: Vec<(V2, Vec<Shape>)> = Vec::new();
+    let mut raised: Vec<bridges::Hub> = Vec::new();
     for node in net.nodes.iter().filter(|n| n.arms.len() > 2) {
         let hub = node.at;
         let mut arms: Vec<Arm> = node.arms.iter().map(|&way| arm(net, way)).collect();
@@ -300,7 +300,11 @@ pub fn paint(net: &Net) -> Painted {
             }
         }
         if node.level > LIFTED {
-            raised.push((hub, corners));
+            raised.push(bridges::Hub {
+                at: hub,
+                level: node.level,
+                corners,
+            });
         }
     }
     for (strand, own) in net.strands.iter().zip(&mut approaches) {
@@ -554,9 +558,19 @@ impl Shape {
         let ([a, b], [c, d]) = (at(from), at(to));
         let [along, out, slope, rest] = self.more;
         let past = long * from;
+        // Its share of a road that grows wider.
+        let [tar, tar_end, border, border_end] = self.bed;
+        let wide = |t: f32| {
+            [
+                tar + (tar_end - tar) * t,
+                border + (border_end - border) * t,
+            ]
+        };
+        let ([tar, border], [tar_end, border_end]) = (wide(from), wide(to));
         Self {
             ends: [a, b, c, d],
             more: [along + past, out + slope * past, slope, rest],
+            bed: [tar, tar_end, border, border_end],
             ..*self
         }
     }

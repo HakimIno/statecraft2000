@@ -1,6 +1,7 @@
 # 0040 • Bridges
 
-**Implemented, awaiting review.** Builds on [0038](0038-a-world-with-seas.md), which left
+**Implemented, awaiting review.** [0078](0078-raised-roads-that-look-built.md) replaces the boxes of point 7 with
+models. Builds on [0038](0038-a-world-with-seas.md), which left
 every shore a dead end, and [0039](0039-roads-of-any-course.md). No package or
 dependency edge changes.
 

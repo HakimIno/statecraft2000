@@ -3,22 +3,26 @@
 ## Buildings
 
 Graphics owns the building models in [runtime/buildings](runtime/buildings/):
-214 GLBs and 47 [materials](runtime/buildings/textures/) (28 at 1024 px, 19 at
+252 GLBs and 57 [materials](runtime/buildings/textures/) (33 at 1024 px, 24 at
 512 px), all made by our own
 [scripts](../tools/buildings) ([ADR 0031](../docs/adr/0031-own-building-models.md),
 [ADR 0033](../docs/adr/0033-stacked-buildings-and-companies.md),
 [ADR 0035](../docs/adr/0035-open-ground-on-empty-lots.md),
 [ADR 0063](../docs/adr/0063-crisp-textures-and-varied-houses.md),
-[ADR 0068](../docs/adr/0068-archviz-buildings-and-materials.md)).
+[ADR 0068](../docs/adr/0068-archviz-buildings-and-materials.md),
+[ADR 0076](../docs/adr/0076-a-harbour-that-has-seen-work.md),
+[ADR 0077](../docs/adr/0077-rooms-behind-the-glass.md)).
 The client embeds them. Do not edit them by hand: the next build overwrites them.
 
 | File | Designs |
 | --- | --- |
 | [china.py](../tools/buildings/china.py), [japan.py](../tools/buildings/japan.py), [korea.py](../tools/buildings/korea.py), [singapore.py](../tools/buildings/singapore.py) | Homes, shops, halls and landmarks of each country |
 | [blocks.py](../tools/buildings/blocks.py), [works.py](../tools/buildings/works.py) | Flats, offices, works, clinics and hospitals found everywhere |
-| [harbour.py](../tools/buildings/harbour.py) | The harbour: a terminal for each country, the quay in pieces, the ways for cars and the bays, the yard with its lanes and hut, both gates, gardens, a lighthouse, cranes, containers |
+| [harbour.py](../tools/buildings/harbour.py) | The harbour: a terminal for each country, the quay in pieces, the ways for cars and the bays, the yard with its lanes and hut, both gates, gardens, cranes, containers |
+| [quayside.py](../tools/buildings/quayside.py) | The breakwater, the lighthouse, the jetty, and what lies about on a quay, from crates to a forklift. [weather.py](../tools/buildings/weather.py) has worn finishes and parts for it |
 | [construction.py](../tools/buildings/construction.py) | Building sites of each country: houses in three stages, scaffolds in bays, masts of cranes, yards and signs |
-| [ships.py](../tools/buildings/ships.py) | A ferry, a freighter and a fishing boat. They float at height zero with the bow toward +X, and `.accent` is the colour of the owner |
+| [ships.py](../tools/buildings/ships.py) | A ferry, a freighter and a fishing boat. They float at height zero with the bow toward +X, and `.accent` is the colour of the owner. Hulls and all that stands on a deck come from [shipyard.py](../tools/buildings/shipyard.py) |
+| [viaduct.py](../tools/buildings/viaduct.py) | What carries a raised road: girders, piers, parapets and walls of ramps, in pieces of 4 m along Y that the client bends |
 | [skyline.py](../tools/buildings/skyline.py) | Towers of unusual shape and buildings with video walls |
 | [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
 | [streets.py](../tools/buildings/streets.py) | What stands beside the roads of each country: lamps, traffic lights, signs, boards, bus stops, benches, bins, places to buy a drink, racks and poles for wires |
@@ -62,6 +66,10 @@ with a tile size in `METRES`, and a line in
 `curtain` lays a glass skin between outlines that may turn or shrink from floor to
 floor. `display` hangs a flat video wall on a front. For a bent one call `screen`
 for each part of it and `shows` for its shape from afar.
+
+`m.hall = (height, depth)` puts one great room, in metres, behind the panes that follow, with rows of seats, desks, boards and
+people that the shader draws. Set it back to `None` for windows of rooms. Paint on tar must lie 6 mm above what is
+below it, or the client lifts it by itself and small strokes sink under large ones.
 
 `cloth` makes a flag, a banner or a piece of washing. Model it flat: the client moves it in
 the wind. `hold` says what carries it: `"flag"` a pole, `"banner"` a pole and a rod along the
@@ -138,9 +146,13 @@ tools/buildings/.venv/bin/python tools/vehicles/build.py kei --far --preview pre
 
 The first line builds everything, the second two designs with a picture of each,
 and the third shows the plain model for the distance. The build fails if a vehicle is
-wider than 2.95 m, longer than 12.5 m or has too many triangles. A viewer of glTF files
+wider than 2.95 m, longer than 12.5 m or has more than 12,000 triangles (950 in the plain model). A viewer of glTF files
 opens the scene with the near model, painted in two sample colours. The plain model is in
 a second scene.
+
+`m.cabin(belt, front, rows, half)` tells the shader where the seats are: how high the windows begin, where the windscreen stands,
+how many rows there are and how wide the room is. This goes into the colour of the glass, so a viewer and the
+previews show green or odd windows. `m.badge` lays a lamp, a gap or a handle on the bent skin of a body, and `m.plate` makes a number plate.
 
 To add one, write a function and add it to its file's `DESIGNS`. Then add a line to
 `designs!` in [vehicles.rs](../apps/client/src/vehicles.rs), and in

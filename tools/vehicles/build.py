@@ -22,7 +22,7 @@ OUT = ROOT / "assets/runtime/vehicles"
 WIDEST, LONGEST = 2.95, 12.5
 # It hangs over the road.
 HANGS = {"crane_trolley", "crane_saddle", "crane_flat", "crane_luffer", "crane_boom", "crane_line", "crane_hook", "site_hatch_wide"}
-MAX_TRIANGLES = (6500, 950)
+MAX_TRIANGLES = (12000, 950)
 
 
 def designs():

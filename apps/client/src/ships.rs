@@ -808,10 +808,11 @@ impl Ships {
     }
 }
 
-/// Bands and funnels of ferries, the sides of freighters, and fishing boats.
-const FERRIES: [u32; 3] = [0x1F5C99, 0x1D7A6C, 0xB4402F];
-const FREIGHTERS: [u32; 5] = [0x24506B, 0x7C2F2A, 0x2C5B46, 0x2E3338, 0x4A6FA0];
-const BOATS: [u32; 4] = [0x2F6FA3, 0x2F7F5C, 0xB2502E, 0x5A6B75];
+/// Bands and funnels of ferries, the sides of freighters, and fishing boats, in paint
+/// that sun and salt have dulled.
+const FERRIES: [u32; 3] = [0x2D5880, 0x2F6B62, 0x994536];
+const FREIGHTERS: [u32; 5] = [0x2B4C60, 0x70342E, 0x34564A, 0x31363A, 0x4E688A];
+const BOATS: [u32; 4] = [0x3C6888, 0x3B7060, 0x9C543D, 0x5A6B75];
 
 fn paints(colours: &[u32], from: usize, count: usize) -> Vec<Paint> {
     let one = |k: usize| Paint {
@@ -1127,6 +1128,27 @@ pub mod tests {
 
     fn moments(step: f32) -> impl Iterator<Item = f32> {
         (0..(ROUND / step) as u32).map(move |k| k as f32 * step)
+    }
+
+    /// The wall around the deck once stopped short of the bow, on every ship.
+    #[test]
+    fn the_wall_of_a_ship_runs_round_its_bow() {
+        let catalog = crate::models::Catalog::load().unwrap();
+        for model in [Model::Ferry, Model::Freighter, Model::HarbourBoat] {
+            let mesh = &catalog.design(model).meshes[0];
+            let corners = || mesh.vertices.iter().map(|v| v.position);
+            let tip = corners().map(|p| p[0]).fold(f32::MIN, f32::max);
+            let ahead = corners().filter(|p| p[0] > tip - 1.0);
+            let rail = ahead.map(|p| p[1]).fold(f32::MIN, f32::max);
+            for aside in [-0.1, 0.0, 0.1] {
+                let ray = camera::Ray {
+                    origin: [tip + 1.0, rail - 0.25, aside],
+                    dir: [-1.0, 0.0, 0.0],
+                };
+                let wall = mesh.hit(&ray);
+                assert!(wall.is_some_and(|d| d < 1.5), "{model:?}: {wall:?}");
+            }
+        }
     }
 
     #[test]

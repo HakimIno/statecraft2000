@@ -15,7 +15,7 @@ from typing import NamedTuple, Optional
 
 import bpy  # Provides bmesh and mathutils, so it comes first.
 import bmesh
-from mathutils import Vector, noise
+from mathutils import Matrix, Vector, noise
 
 from textures import METRES as TILES
 
@@ -114,6 +114,8 @@ def is_green(colour):
 SOIL = Finish("gravel", 0x4E3E30)
 SOLAR = Finish("solar")
 GLASS = "glass"
+# Glass before one great hall, see `Model.hall`.
+HALL = "glass.hall"
 # A surface that shines by itself: see `Model.screen`.
 SCREEN = "screen"
 WIDE, TALL, RIBBON = 0, 1, 2
@@ -266,6 +268,15 @@ class Model:
         # What broad walls are covered with where a design says `smooth`:
         # `painted` render with grooves, or metal `panel`.
         self.cladding = "painted"
+        # What years have done to it: takes a corner, the material and its colour,
+        # and gives that corner another colour. See `weather.py`.
+        self.stain = None
+        # What stands behind panes: a room for each window, or one hall that is as high
+        # and as deep as this in metres.
+        self.hall = None
+        # Whether round parts share their corners. The texture lies on them a little
+        # askew, and they take a third of the room. For designs with many pipes.
+        self.sparing = False
         # What the object is called in the file, for a piece of a stack.
         self.label = ""
         self.random = random.Random(name)
@@ -304,6 +315,12 @@ class Model:
         grain follows the longer side of a face."""
         start = len(self.points)
         self.points.extend(Vector(p) for p in points)
+        if smooth and uv is None and self.sparing and finish.material.split(".")[0] in METRES:
+            own, scale = self.points[start:], METRES[finish.material.split(".")[0]]
+            size = [max(p[a] for p in own) - min(p[a] for p in own) for a in range(3)]
+            a, b, c = sorted(range(3), key=lambda a: -size[a])
+            at = [(p[a] / scale, (p[b] + 0.8 * p[c]) / scale) for p in own]
+            uv = [[at[k] for k in face] for face in faces]
         for i, face in enumerate(faces):
             self.faces.append(
                 ([start + k for k in face], finish, smooth, uv and uv[i], colour, clad)
@@ -501,6 +518,12 @@ class Model:
         """Glass. The client draws a room behind it from the size of the whole
         window (u0, u1, v0, v1) and a random number for the room. No two panes
         of a wall have quite the same tone. Both stand in place of a colour."""
+        if self.hall:
+            # Places in the hall, in metres along its front and above the ground.
+            tall, deep = self.hall
+            pick = self.random.randrange(256) / 255
+            self.face([f.at(u, v, n) for u, v in points], Finish(HALL), list(points), (pick, min(tall / 16, 1), min(deep / 32, 1)))
+            return
         if window is None:
             us, vs = [p[0] for p in points], [p[1] for p in points]
             window = (min(us), max(us), min(vs), max(vs))
@@ -1071,7 +1094,7 @@ class Model:
         colours, or the colour of the finish that covers most of them."""
         areas = {}
         for face, finish, *_ in self.faces:
-            if finish.material in (GLASS, SCREEN) or finish.colour == INSIDE.colour:
+            if finish.material in (GLASS, HALL, SCREEN) or finish.colour == INSIDE.colour:
                 continue
             normal = Vector((0, 0, 0))
             ring = [self.points[i] for i in face]
@@ -1135,7 +1158,7 @@ class Model:
                 u = Vector((1, 0, 0)) if abs(n.z) > 0.999 else UP.cross(n).normalized()
                 v = n.cross(u) if n.z > -0.999 else Vector((0, 1, 0))
                 base = finish.material.split(".")[0]
-                if base == "wood" and not clad:
+                if base in ("wood", "driftwood") and not clad:
                     ring = [self.points[i] for i in polygon.vertices]
                     spans = [max(p.dot(a) for p in ring) - min(p.dot(a) for p in ring) for a in (u, v)]
                     # A large upright face is a clad wall as well.
@@ -1152,7 +1175,9 @@ class Model:
                 ]
             for place in at:
                 places += place
-                tints += (*(own or linear(finish.colour)), 1.0)
+            tint = own or linear(finish.colour)
+            for i in polygon.vertices:
+                tints += (*(self.stain(self.points[i], finish.material, tint) if self.stain else tint), 1.0)
         # Adding a layer moves the others in memory, so each is written whole.
         mesh.polygons.foreach_set("material_index", indices)
         mesh.polygons.foreach_set("use_smooth", smooths)
@@ -1275,7 +1300,7 @@ def material(name):
     out.use_nodes = True
     nodes, links = out.node_tree.nodes, out.node_tree.links
     shader = nodes["Principled BSDF"]
-    if name == GLASS:
+    if name in (GLASS, HALL):
         shader.inputs["Base Color"].default_value = (0.03, 0.055, 0.07, 1)
         shader.inputs["Roughness"].default_value = 0.08
         return out

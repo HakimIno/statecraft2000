@@ -9,7 +9,7 @@ use crate::{
     construction::{self, Tower, Works},
     drafting::Marks,
     flora,
-    harbour::{Harbour, Lorries, Rounds},
+    harbour::{Footprint, Harbour, Lorries, Rounds},
     land::{self, LandCache, Neighbourhood},
     models::{CATALOG, Catalog, Country, Item, Model, Part, Pose, Use},
     paving::Paving,
@@ -86,6 +86,11 @@ pub enum VisualKey {
         steel: bool,
         slope: i16,
     },
+    /// A design that [bends](crate::bridgework) along a piece of road.
+    Bent {
+        model: Model,
+        bend: Bend,
+    },
     /// One of our [plants](crate::plants), in the colours of its leaves and
     /// flowers. Its box stands on the ground.
     Plant {
@@ -142,6 +147,20 @@ pub enum VisualKey {
         pose: Pose,
         turn: u8,
     },
+}
+
+/// How a piece of a bridge follows its road from one end to the other. Its box is as
+/// long as the piece, and its slope is that of the road.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Bend {
+    /// Metres up for each one along, over [`VisualKey::SLOPE`].
+    pub slope: i16,
+    /// Metres that each end leads on for each one to the side, over the same.
+    pub ends: [i16; 2],
+    /// Millimetres at both ends: half of the width that it is stretched to, or how far
+    /// to the side it stands if it keeps its shape.
+    pub aside: [i16; 2],
+    pub stretch: bool,
 }
 
 /// The ground that may lie between sides that lean.
@@ -209,7 +228,7 @@ impl VisualKey {
             Self::Wedge { .. } => self.upright().material(),
             Self::Paving(_) => Self::Paving(Paving::default()),
             Self::Person { .. } => Self::Walker,
-            Self::Building { .. } | Self::Made { .. } => Self::Building {
+            Self::Building { .. } | Self::Made { .. } | Self::Bent { .. } => Self::Building {
                 model: Model::ALL[0],
                 piece: 0,
                 floor: 0,
@@ -545,6 +564,8 @@ pub struct Scene {
     pub ships: Arc<Vec<Line>>,
     /// The lorries of all harbours, and how many of each there is work for.
     pub yards: Arc<Vec<(Arc<Lorries>, usize)>>,
+    /// The ground under the harbours in view.
+    pub quays: Vec<Footprint>,
     /// The cranes of the building sites.
     pub towers: Vec<Tower>,
     pub pickables: Vec<Pickable>,
@@ -572,6 +593,7 @@ impl Scene {
             callers: Vec::new(),
             ships: Arc::default(),
             yards: Arc::default(),
+            quays: Vec::new(),
             towers: Vec::new(),
             pickables,
             chart: None,
@@ -1223,6 +1245,8 @@ impl Inputs {
         let own = |s: &Structure| (s.cell, crate::grounds::part_in_town(s));
         self.selected == other.selected
             && self.paved == other.paved
+            && self.harbours.len() == other.harbours.len()
+            && (self.harbours.iter().zip(&other.harbours)).all(|(a, b)| a.lies_as(b))
             && self.beside == other.beside
             && self.standing.len() == other.standing.len()
             && self.standing().map(own).eq(other.standing().map(own))
@@ -1291,6 +1315,7 @@ fn piece(
                     beside: &made_from.beside,
                     roads,
                     sites: &made_from.sites,
+                    harbours: &made_from.harbours,
                     town,
                 },
                 selected,
@@ -1492,6 +1517,7 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         callers: Vec::new(),
         ships: land.ships.lines().clone(),
         yards: land.yards.all().clone(),
+        quays: Vec::new(),
         towers: Vec::new(),
         pickables: Vec::new(),
         chart: land.atlas.clone().map(|atlas| Chart {
@@ -1502,6 +1528,11 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         town: Some(land.town.cells().clone()),
     };
     for p in pieces() {
+        for own in p.made_from.harbours.iter().map(Harbour::footprint) {
+            if !scene.quays.contains(&own) {
+                scene.quays.push(own);
+            }
+        }
         for part in p.parts() {
             let start = scene.instances.len();
             scene.instances.extend_from_slice(&part.instances);
@@ -1633,7 +1664,13 @@ fn planned_roads(
     roads: &crate::roads::Roads,
     pieces: &[(Stretch, RoadKind, roads::Look)],
 ) {
-    let (patches, spans, shapes) = roads.planned(pieces);
+    let roads::Planned {
+        patches,
+        spans,
+        shapes,
+        bridges,
+        country,
+    } = roads.planned(pieces);
     let first = scene.shapes.len() as u32;
     scene.plan.extend(patches.iter().map(|p| Patch {
         first: p.first + first,
@@ -1644,6 +1681,12 @@ fn planned_roads(
         ..*s
     }));
     scene.shapes.extend(shapes);
+    // With what will carry them, so that one sees where the piers stand.
+    for bridge in &bridges {
+        let own = (CATALOG.as_ref(), country);
+        let here = |at| bridge.is_plan(at);
+        crate::bridgework::build(&mut scene.instances, bridge, own, Detail::Near, here);
+    }
 }
 
 /// Show on the ground what a map tool is about to change.

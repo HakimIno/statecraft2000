@@ -17,10 +17,10 @@ use crate::{
     scene::cell_at,
 };
 use bridges::Decks;
-pub use bridges::{Bridge, End, FOOT, Span};
+pub use bridges::{Bridge, End, FOOT, Rib, Span};
 use game_core::{
     curve::Point,
-    grid::{CHUNK_COUNT, Cell, CellUse},
+    grid::{CELL_METRES, CHUNK_COUNT, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell, CellUse},
     net::{Piece, RoadNet},
     plot::{Plot as Lot, Plots},
     road::RoadKind,
@@ -495,6 +495,16 @@ impl Default for Roads {
     }
 }
 
+/// Roads that are not there yet, as [`Roads::planned`] paints them.
+pub struct Planned {
+    pub patches: Vec<Patch>,
+    pub spans: Vec<Span>,
+    pub shapes: Vec<Shape>,
+    /// What carries them, together with the roads that they go on from.
+    pub bridges: Vec<Bridge>,
+    pub country: Country,
+}
+
 impl Roads {
     /// Roads without a map around them.
     pub fn of(roads: Vec<Road>) -> Self {
@@ -734,10 +744,7 @@ impl Roads {
     /// Planned roads as they would join the ones that are there. `looks` tells
     /// how each piece shows, and `kind` what it would be. The patches and the
     /// spans of bridges count from the first shape.
-    pub fn planned(
-        &self,
-        marks: &[(Piece, RoadKind, Look)],
-    ) -> (Vec<Patch>, Vec<Span>, Vec<Shape>) {
+    pub fn planned(&self, marks: &[(Piece, RoadKind, Look)]) -> Planned {
         // The roads that they meet shape the junctions, and tell the country.
         let ends = |piece: &Piece| [piece.curve.a, piece.curve.c];
         let near: BTreeSet<u32> = marks
@@ -783,7 +790,13 @@ impl Roads {
         let own = |shape: &Shape, _: V2| shape.is_plan();
         let spans = painted.bridges.iter();
         let spans = spans.flat_map(|b| b.spans(&mut shapes, own)).collect();
-        (patches, spans, shapes)
+        Planned {
+            patches,
+            spans,
+            shapes,
+            bridges: painted.bridges,
+            country,
+        }
     }
 
     /// The lots beside roads in other chunks, up to two cells from this one.
@@ -799,6 +812,36 @@ impl Roads {
         };
         let local = &self.locals[cell.chunk_address().0];
         Self::edge_in(local, cell, [x, z]).is_none_or(|d| d > room)
+    }
+
+    /// What hangs over a chunk and up to 40 m beside it: places on roads, half of the
+    /// road there and how high the ground below may reach. Below a pier that is nowhere.
+    /// They run from west to east.
+    pub fn hanging(&self, chunk: usize) -> Vec<(V2, f32, f32)> {
+        /// Metres from the road to the bottom of the deepest girder.
+        const DEEP: f32 = 2.0;
+        let side = CHUNKS_PER_SIDE as usize;
+        let (row, column) = (chunk / side, chunk % side);
+        let around = |i: usize| i.saturating_sub(1)..(i + 2).min(side);
+        let unit = (CHUNK_SIDE * CELL_METRES) as f32;
+        let low = [column, row].map(|i| i as f32 * unit - 40.0);
+        let near = |at: V2| (0..2).all(|k| (low[k]..low[k] + unit + 80.0).contains(&at[k]));
+        let mut seen: Vec<&Arc<Bridge>> = Vec::new();
+        let mut out = Vec::new();
+        for i in around(row).flat_map(|r| around(column).map(move |c| r * side + c)) {
+            for bridge in &self.locals[i].bridges {
+                if seen.iter().any(|b| Arc::ptr_eq(b, bridge)) {
+                    continue;
+                }
+                seen.push(bridge);
+                let ribs = bridge.line.iter().map(|r| (r.at, r.half, r.y - DEEP));
+                let piers = bridge.piers.iter().map(|&p| bridge.place(p).0);
+                let piers = piers.map(|r| (r.at, 2.0, f32::MIN));
+                out.extend(ribs.chain(piers).filter(|p| near(p.0)));
+            }
+        }
+        out.sort_unstable_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+        out
     }
 
     /// Metres from the outer edge of the nearest road in a cell.
@@ -879,7 +922,8 @@ fn classify(snapshot: &Snapshot) -> Vec<Road> {
         let at = |set: &BTreeSet<Point>| road.ends.map(|e| set.contains(&e));
         let own = match is_town {
             Some(own) => *own || (at(&town) == [true; 2] && net::long(road.curve) < GAP),
-            None => at(&country) == [false; 2],
+            // A ramp looks like the bridge that it leads to.
+            None => at(&country) != [true; 2],
         };
         if !own {
             road.class.setting = Setting::Country;
@@ -1409,7 +1453,12 @@ mod tests {
                 rise,
                 kept: false,
             };
-            let (patches, spans, shapes) = roads.planned(&[(piece, RoadKind::Street, Look::New)]);
+            let Planned {
+                patches,
+                spans,
+                shapes,
+                ..
+            } = roads.planned(&[(piece, RoadKind::Street, Look::New)]);
             assert!(!shapes.is_empty());
             assert_eq!(spans.is_empty(), rise == [0, 0]);
             for p in &patches {
