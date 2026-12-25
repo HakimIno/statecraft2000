@@ -179,6 +179,15 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
     let p = world.xz;
     let scale = scale_at(world);
     let n = normalize(i.normal);
+    // Between towers the ground is paved, up to a line of pale stones.
+    let town = town_at(p);
+    let within = town.x - 0.5 + 0.10*(noise(p*0.031) - 0.5);
+    // Metres to that line, near enough.
+    let inside = within*70.;
+    let paved_ = smoothstep(-0.5, 0.5, inside/max(scale, 0.03))*smoothstep(0.70, 0.78, n.y);
+    if paved_ > 0.999 && inside > 0.4 {
+        return soaked(court(p)*light(n, world), world, n, scale);
+    }
     let slope = length(n.xz);
     let above = i.local.x;
     let broad = noise(p*0.0019);
@@ -263,7 +272,7 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
 
     // Grass fades in the cold months, and the ground is darker in the rain.
     var c = land.colour;
-    c = mix(c, vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.36,1.10,0.66), 0.62*g.season.z*(1. - 0.6*max(rock, loose)));
+    c = mix(c, vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.62,1.36,0.80), 0.55*g.season.z*(1. - 0.6*max(rock, loose)));
     c *= 1. - 0.26*g.fall.x;
 
     // Sand by the water, dark where it is wet. The beach ends in tongues and bays,
@@ -300,8 +309,21 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
         *(1. - 0.90*smoothstep(0.36, 0.56, slope))*deep;
     c = mix(c, vec3(0.80,0.84,0.90), snow);
 
+    // Somebody mows the grass around houses.
+    let mown = smoothstep(0.34, 0.62, town.y + 0.22*(clumps - 0.5))*(1. - max(max(rock, loose), sandy))*(1. - 0.6*forest);
+    if mown > 0. {
+        c = mix(c, lawn(p), mown);
+        land.lean *= 1. - 0.7*mown;
+    }
+    if paved_ > 0. {
+        let rim = 1. - smoothstep(0.22, 0.22 + max(scale, 0.02), inside);
+        c = mix(c, mix(court(p), vec3(0.43,0.425,0.40), rim), paved_);
+        land.lean *= 1. - paved_;
+        land.open = mix(land.open, 1., paved_);
+    }
+
     // Light brings out the shape of the land more, the farther one looks.
-    let hilly = mix(1.25, 2.0, smoothstep(0.6, 6., scale));
+    let hilly = mix(mix(1.25, 2.0, smoothstep(0.6, 6., scale)), 1., paved_);
     let up = normalize(vec3(n.x*hilly, n.y, n.z*hilly) + land.lean*(1. - 0.8*snow));
     let vis = visibility(world, n);
     open_sky *= mix(land.open, 1., 0.7*snow);

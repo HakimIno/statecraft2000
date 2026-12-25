@@ -61,9 +61,9 @@ impl Work<'_> {
     pub(super) fn floor(&self) -> Cover {
         let tones: &[u32] = match self.b.country {
             // Waterproof paint in green is the sign of a Korean roof.
-            Country::Korea => &[0x5F8F76, 0x6D9A82, 0x8F928E],
+            Country::Korea => &[0x5F8273, 0x70897B, 0x8F928E],
             Country::Japan => &[0x8B908F, 0x6F7F86, 0xA39E94],
-            Country::China => &[0xA7664C, 0x8C8F8D, 0xB3A48E],
+            Country::China => &[0x94705F, 0x8C8F8D, 0xA89C8A],
             Country::Singapore => &[0xC4C6C2, 0xA9AFAE, 0xB9A894],
         };
         let tone = tones[self.pick(35, tones.len() as u32) as usize];
@@ -375,7 +375,7 @@ impl Work<'_> {
                 top + 4.0
             }
             // A ring of moving light under the sky.
-            4 | 5 if glass && tall => {
+            4 | 5 if glass && tall && self.b.lively => {
                 let high = 5.4;
                 self.m
                     .media(o, &level(o, y), &level(o, y + high), [0.0, high]);
@@ -486,7 +486,7 @@ impl Work<'_> {
                 self.m.sheet(&eaves, y + 3.2, false, PALE.open(130));
                 let ridge = outline::moved(&outline::rect(2.6, 0.1), at[0], at[1]);
                 let tile =
-                    Cover::TILES.colour([0x54595C, 0x7C4434, 0x4E5F63][self.pick(41, 3) as usize]);
+                    Cover::TILES.colour([0x54595C, 0x6E4A3E, 0x4E5F63][self.pick(41, 3) as usize]);
                 self.m.loft(
                     &eaves,
                     &level(&eaves, y + 3.2),

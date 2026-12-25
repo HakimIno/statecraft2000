@@ -26,14 +26,28 @@ const fn mip_bytes(side: u32, levels: u32, count: usize) -> u64 {
 
 const LAND_LEVELS: u32 = ground::SIDE.ilog2() + 1;
 
-/// Total GPU memory of the 512 px and 1024 px colour + surface mip arrays, and of
-/// the land.
+/// The boards of shops, a sheet for each country in the order of `Country`.
+/// `tools/signs/build.py` paints them.
+const SIGNS: [&[u8]; 4] = [
+    include_bytes!("../../../../assets/runtime/signs/china.png"),
+    include_bytes!("../../../../assets/runtime/signs/japan.png"),
+    include_bytes!("../../../../assets/runtime/signs/korea.png"),
+    include_bytes!("../../../../assets/runtime/signs/singapore.png"),
+];
+/// How wide a sheet is, and twice as high as it is.
+const SIGNS_WIDE: u32 = 2048;
+/// Smaller ones would mix one board with the next.
+const SIGN_LEVELS: u32 = 5;
+
+/// Total GPU memory of the 512 px and 1024 px colour + surface mip arrays, of the
+/// land and of the signs.
 pub const BYTES: u64 = 2
     * (mip_bytes(LO_SIDE, LO_LEVELS, LO_COUNT)
         + mip_bytes(HI_SIDE, HI_LEVELS, HI_COUNT)
-        + mip_bytes(ground::SIDE, LAND_LEVELS, ground::COUNT));
+        + mip_bytes(ground::SIDE, LAND_LEVELS, ground::COUNT))
+    + mip_bytes(SIGNS_WIDE, SIGN_LEVELS, SIGNS.len()) / 2;
 
-fn decode_png(bytes: &[u8], expected_side: u32) -> Vec<[u8; 4]> {
+fn decode_png(bytes: &[u8], [wide, high]: [u32; 2]) -> Vec<[u8; 4]> {
     let mut reader = png::Decoder::new(Cursor::new(bytes))
         .read_info()
         .expect("embedded material PNG header");
@@ -41,12 +55,7 @@ fn decode_png(bytes: &[u8], expected_side: u32) -> Vec<[u8; 4]> {
     let info = reader.next_frame(&mut buf).expect("embedded material PNG");
     debug_assert_eq!(
         (info.width, info.height, info.color_type, info.bit_depth),
-        (
-            expected_side,
-            expected_side,
-            png::ColorType::Rgba,
-            png::BitDepth::Eight
-        )
+        (wide, high, png::ColorType::Rgba, png::BitDepth::Eight)
     );
     buf.as_chunks::<4>().0.to_vec()
 }
@@ -103,10 +112,18 @@ fn decode_all() -> ([Vec<u8>; 2], [Vec<u8>; 2]) {
                             let side = side_of(i);
                             let levels = if hi { HI_LEVELS } else { LO_LEVELS };
                             let (c_png, s_png) = TEXTURES[i];
-                            let c =
-                                build_chain(decode_png(c_png, side), side as usize, levels, true);
-                            let s =
-                                build_chain(decode_png(s_png, side), side as usize, levels, false);
+                            let c = build_chain(
+                                decode_png(c_png, [side; 2]),
+                                side as usize,
+                                levels,
+                                true,
+                            );
+                            let s = build_chain(
+                                decode_png(s_png, [side; 2]),
+                                side as usize,
+                                levels,
+                                false,
+                            );
                             (hi, c, s)
                         })
                         .collect()
@@ -137,7 +154,7 @@ fn decode_all() -> ([Vec<u8>; 2], [Vec<u8>; 2]) {
 fn decode_land() -> [Vec<u8>; 2] {
     let layers: Vec<[Vec<u8>; 2]> = std::thread::scope(|scope| {
         let chain = |bytes, color| {
-            let pixels = decode_png(bytes, ground::SIDE);
+            let pixels = decode_png(bytes, [ground::SIDE; 2]);
             build_chain(pixels, ground::SIDE as usize, LAND_LEVELS, color)
         };
         let jobs = ground::LAYERS.map(|[color, surface]| {
@@ -148,21 +165,35 @@ fn decode_land() -> [Vec<u8>; 2] {
     [0, 1].map(|k| layers.iter().flat_map(|l| &l[k]).copied().collect())
 }
 
+fn decode_signs() -> Vec<u8> {
+    let sheets = SIGNS.map(|bytes| {
+        let pixels = decode_png(bytes, [SIGNS_WIDE, SIGNS_WIDE / 2]);
+        build_chain(pixels, SIGNS_WIDE as usize, SIGN_LEVELS, true)
+    });
+    sheets.concat()
+}
+
 pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLayout, BindGroup) {
-    let (([lo_color, lo_surface], [hi_color, hi_surface]), [land_color, land_surface]) =
+    let (([lo_color, lo_surface], [hi_color, hi_surface]), [land_color, land_surface], signs) =
         std::thread::scope(|scope| {
             let land = scope.spawn(decode_land);
-            (decode_all(), land.join().expect("decode"))
+            let signs = scope.spawn(decode_signs);
+            let all = decode_all();
+            (
+                all,
+                land.join().expect("decode"),
+                signs.join().expect("decode"),
+            )
         });
-    let array = |label, format, side, levels, count, bytes: &[u8]| {
+    let sheets = |label, format, [width, height]: [u32; 2], levels, count, bytes: &[u8]| {
         device
             .create_texture_with_data(
                 queue,
                 &TextureDescriptor {
                     label: Some(label),
                     size: Extent3d {
-                        width: side,
-                        height: side,
+                        width,
+                        height,
                         depth_or_array_layers: count as u32,
                     },
                     mip_level_count: levels,
@@ -177,6 +208,17 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
             )
             .create_view(&Default::default())
     };
+    let array = |label, format, side, levels, count, bytes: &[u8]| {
+        sheets(label, format, [side; 2], levels, count, bytes)
+    };
+    let signs = sheets(
+        "signs of shops",
+        TextureFormat::Rgba8UnormSrgb,
+        [SIGNS_WIDE, SIGNS_WIDE / 2],
+        SIGN_LEVELS,
+        SIGNS.len(),
+        &signs,
+    );
     let colors = array(
         "building albedo and AO (512)",
         TextureFormat::Rgba8UnormSrgb,
@@ -262,6 +304,7 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
             binding(6, map),
             binding(7, map),
             binding(8, map),
+            binding(9, map),
         ],
     });
     let group = device.create_bind_group(&BindGroupDescriptor {
@@ -303,6 +346,10 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
             BindGroupEntry {
                 binding: 8,
                 resource: BindingResource::TextureView(&land_surfaces),
+            },
+            BindGroupEntry {
+                binding: 9,
+                resource: BindingResource::TextureView(&signs),
             },
         ],
     });

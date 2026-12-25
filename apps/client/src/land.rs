@@ -8,6 +8,7 @@ use crate::{
     scene::{Instance, Layer, Piece, VisualKey, boxed},
     ships::Ships,
     terrain,
+    town::Town,
 };
 use game_core::{
     NationId,
@@ -301,6 +302,8 @@ pub struct LandCache {
     pub layer: Option<MapLayer>,
     /// Borders and nature, from the first snapshot on this land on.
     pub atlas: Option<Arc<Atlas>>,
+    /// How close buildings stand in the chunks seen so far.
+    pub town: Town,
     /// Show the lots beside roads and their zones, while the player plans.
     pub zones: bool,
     pub roads: Roads,
@@ -325,6 +328,7 @@ impl Default for LandCache {
             value: vec![None; CHUNK_COUNT],
             layer: None,
             atlas: None,
+            town: Town::default(),
             zones: false,
             roads: Roads::default(),
             sites: Sites::default(),

@@ -297,12 +297,23 @@ impl Work<'_> {
         let shops = self.wall.skin(Skin::Shops);
         self.m.volume(o, 0.0, 5.0 * floors as f32);
         self.m.wall(o, 0.0, 5.0, shops);
-        self.m.belt(o, 1.5, 4.7, 5.05, self.trim);
-        self.m.belt(o, 1.56, 4.82, 4.94, GOLD);
+        self.m.belt(o, 0.62, 4.87, 5.05, self.trim);
+        self.m.belt(o, 0.67, 4.91, 4.99, GOLD);
+        self.shopfront(o, 5.0);
+        if self.b.country != Country::Singapore {
+            self.blades(o, 5.35, 1.02, [0.95, 2.85]);
+        }
         let mut y = 5.0;
         let band = self.pick(40, 3);
         for k in 0..floors.saturating_sub(1) {
             let top = y + 5.0;
+            // In Korea every floor of a shopping street has boards of its own.
+            if self.b.country == Country::Korea && band > 0 && !show {
+                self.m.wall(o, y, top, shops);
+                self.m.belt(o, 0.3, top - 0.13, top, self.wall);
+                y = top;
+                continue;
+            }
             match band {
                 // Ribbons of metal, each a little farther out.
                 0 => {
@@ -324,7 +335,7 @@ impl Work<'_> {
             }
             y = top;
         }
-        if show && y > 9.0 {
+        if show && self.b.lively && y > 9.0 {
             // Along the front from its middle and around the right corner.
             let (front, whole) = front(o);
             let long = (y - 6.5) * 16.0 / 9.0;
@@ -363,7 +374,7 @@ impl Work<'_> {
         };
         // A tall video wall under the roof, on glass and frames only.
         let glass = matches!(self.b.skin, Skin::Curtain | Skin::Fins | Skin::Frame);
-        if glass && floors >= 8.0 && self.pick(50, 3) < 2 {
+        if self.b.lively && glass && floors >= 8.0 && self.pick(50, 3) < 2 {
             let ([from, to], _) = front(&o);
             let wide = ((to - from) * 0.66).min(12.0);
             let middle = (from + to) * 0.5;
@@ -781,11 +792,15 @@ impl Work<'_> {
         let x = side * (w * 0.5 - 0.9);
         let z = d * 0.5 + 0.80;
         let end = (top - 1.5).min(4.6 + 9.0 * self.storey());
-        let strip = outline::moved(&outline::rect(0.35, 1.5), x, z);
-        self.m.wall(&strip, 6.2, end, self.trim.skin(Skin::Signs));
-        self.m.sheet(&strip, end, true, DARK);
-        self.m.sheet(&strip, 6.2, false, DARK);
-        if self.b.version.is_multiple_of(2) && w > 13.0 {
+        let mut at = 6.2;
+        while at + 2.9 < end {
+            let word = self.pick(210, 40) + at as u32 / 3;
+            self.m
+                .blade([x, at, z - 0.45], [0.0, 1.0], [0.97, 2.85], word);
+            at += 3.0;
+        }
+        self.shopfront(&o, 4.6);
+        if self.b.lively && w > 13.0 {
             // A board over the roof, held up from behind.
             let foot = top + 1.8;
             let board = outline::moved(&outline::rect(w * 0.8, 0.6), 0.0, d * 0.5 - 1.6);
@@ -829,9 +844,171 @@ impl Work<'_> {
             1 => self.trim,
             _ => Cover::SMOOTH.colour(0x9FB4B8),
         };
+        let country = self.b.country;
+        let own = (a[0] * 7.0 + a[1] * 13.0).round() as i32 as u32;
+        let long = outline::length(a, b);
+        let out = outline::outward(&[a, b], 0);
+        let glass = self.trim.skin(Skin::Doors);
+        // Whole columns of them are closed in Korea, and one here and there in China.
+        let column = country == Country::Korea && self.pick(own ^ 0x51, 5) > 1;
         for k in 0..floors {
             let y = y + k as f32 * 3.0;
+            let luck = self.pick(own.wrapping_mul(31) ^ ((k + 1) * 977), 100);
+            if column || country == Country::China && luck < 30 {
+                self.m
+                    .oriel([a, b], y, deep, k + 1 == floors, [PALE, glass]);
+                continue;
+            }
             self.m.balcony(a, b, y, deep, PALE, rail);
+            // Bedding airs over the rail.
+            let airs = match country {
+                Country::Japan => 24,
+                Country::China => 46,
+                _ => 14,
+            };
+            if luck < airs && self.m.corners() < 13_000 {
+                let t = 0.24 + 0.5 * (luck % 7) as f32 / 7.0;
+                let wide = (long * 0.4).clamp(0.7, 1.3);
+                let place = |c: usize| a[c] + (b[c] - a[c]) * t + out[c] * (deep + 0.035);
+                let tone = [0xE9E4DA, 0xC9D5DE, 0xDDBFB5, 0xE4D7B4][(luck / 7 % 4) as usize];
+                let at = [place(0), y + 0.34, place(1)];
+                self.m
+                    .cloth(at, out, [wide, 0.80], Cover::SMOOTH.colour(tone));
+            }
+        }
+    }
+
+    /// Air conditioners between the windows of flats, floor above floor, on the walls
+    /// that `bare` picks.
+    fn coolers(&mut self, o: &[Point], y: f32, floors: u32, bare: impl Fn(Point, Point) -> bool) {
+        // How many of ten columns and of ten flats have one.
+        let [columns, flats] = match self.b.country {
+            Country::China => [9, 8],
+            Country::Korea => [4, 7],
+            Country::Singapore => [6, 8],
+            Country::Japan => [3, 9],
+        };
+        if self.b.skin != Skin::Homes {
+            return;
+        }
+        let bay = Skin::Homes.layout().bay;
+        for i in 0..o.len() {
+            let (a, b) = (o[i], o[(i + 1) % o.len()]);
+            let long = outline::length(a, b);
+            if long < 2.0 * bay || !bare(a, b) {
+                continue;
+            }
+            let out = outline::outward(o, i);
+            let bays = (long / bay).round() as u32;
+            for j in 1..bays {
+                let own = i as u32 * 64 + j;
+                if self.pick(own ^ 0x2300, 10) >= columns {
+                    continue;
+                }
+                let t = j as f32 / bays as f32;
+                let [x, z] = [0, 1].map(|c| a[c] + (b[c] - a[c]) * t);
+                for k in 0..floors {
+                    let some = self.pick(own * 101 + k * 7, 10) < flats;
+                    if some && self.m.corners() < 13_800 {
+                        let at = [x, y + k as f32 * 3.0 + 0.42, z];
+                        self.m.cooler(at, out, Cover::SMOOTH.colour(0xD5D5CE));
+                    }
+                }
+            }
+        }
+    }
+
+    /// What shops hang over their windows: canvas in the colours of the country, and
+    /// here and there a flat canopy. `high` is how high their floor is.
+    fn shopfront(&mut self, o: &[Point], high: f32) {
+        let tones: &[[u32; 2]] = match self.b.country {
+            Country::China => &[
+                [0x9E2A22, 0x9E2A22],
+                [0x2C5A45, 0x2C5A45],
+                [0xA8792F, 0xA8792F],
+                [0x274A78, 0xE6E2D8],
+            ],
+            Country::Japan => &[
+                [0x23405F, 0x23405F],
+                [0x6E3A2B, 0x6E3A2B],
+                [0x3E5B45, 0xE8E3D6],
+                [0xB7382C, 0xEDE8DC],
+                [0xD8CFBB, 0xD8CFBB],
+            ],
+            Country::Korea => &[
+                [0x2F6B52, 0x2F6B52],
+                [0x2E5FA0, 0xE9E7E0],
+                [0xC7452F, 0xC7452F],
+                [0x54585C, 0x54585C],
+            ],
+            Country::Singapore => &[
+                [0x1F7A6D, 0xEFECE2],
+                [0xC2552E, 0xC2552E],
+                [0x3F6F4A, 0x3F6F4A],
+                [0xD9A23B, 0xEFECE2],
+            ],
+        };
+        let bay = Skin::Shops.layout().bay;
+        // Just above the glass and below the boards.
+        let y = high * 0.782;
+        for i in 0..o.len() {
+            let (a, b) = (o[i], o[(i + 1) % o.len()]);
+            let (long, out) = (outline::length(a, b), outline::outward(o, i));
+            if long < 3.4 || out[1] < -0.5 {
+                continue;
+            }
+            let bays = (long / bay).round().max(1.0) as u32;
+            for k in 0..bays {
+                let own = i as u32 * 32 + k;
+                let [s, t] = [0.05, 0.95].map(|t| (k as f32 + t) / bays as f32);
+                let at = |t: f32| [0, 1].map(|c| a[c] + (b[c] - a[c]) * t);
+                let ends = [at(s), at(t)];
+                match self.pick(own ^ 0x1700, 10) {
+                    0..5 => {
+                        let tones = tones[self.pick(own ^ 0x1800, tones.len() as u32) as usize];
+                        self.m.awning(ends, y, [1.15, 0.52], tones);
+                    }
+                    5..7 => {
+                        let [x, z] = at((s + t) * 0.5);
+                        let half = [outline::length(ends[0], ends[1]) * 0.5, 0.06, 0.55];
+                        let turn = f32::atan2(out[0], out[1]);
+                        let at = [x + out[0] * 0.56, y + 0.02, z + out[1] * 0.56];
+                        self.m.block(at, half, turn, true, DARK);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Upright boards between the shops of the street side, `out` metres before the
+    /// wall.
+    fn blades(&mut self, o: &[Point], y: f32, out: f32, size: Point) {
+        let share = match self.b.country {
+            Country::Japan => 8,
+            Country::Korea => 7,
+            Country::China => 4,
+            Country::Singapore => 3,
+        };
+        let bay = Skin::Shops.layout().bay;
+        for i in 0..o.len() {
+            let (a, b) = (o[i], o[(i + 1) % o.len()]);
+            let (long, way) = (outline::length(a, b), outline::outward(o, i));
+            if long < 3.4 || way[1] < 0.9 {
+                continue;
+            }
+            let bays = (long / bay).round().max(1.0) as u32;
+            for k in 0..=bays {
+                let own = i as u32 * 32 + k;
+                if self.pick(own ^ 0x1900, 10) >= share {
+                    continue;
+                }
+                // A little inside its ends.
+                let t = (k as f32 / bays as f32).clamp(0.5 / long, 1.0 - 0.5 / long);
+                let [x, z] = [0, 1].map(|c| a[c] + (b[c] - a[c]) * t + way[c] * out);
+                self.m
+                    .blade([x, y, z], way, size, self.pick(0x2000, 40) + k);
+            }
         }
     }
 
@@ -840,7 +1017,9 @@ impl Work<'_> {
         // Shops line the street in towns, and a quiet hall stands elsewhere.
         if self.b.version.is_multiple_of(3) {
             self.m.wall(o, 0.0, 4.6, self.trim.skin(Skin::Shops));
-            self.m.belt(o, 0.9, 4.2, 4.52, self.trim);
+            self.m.belt(o, 0.35, 4.44, 4.545, self.trim);
+            self.shopfront(o, 4.6);
+            self.blades(o, 1.95 + 0.5, 0.30, [0.58, 1.72]);
         } else {
             self.m
                 .wall(o, 0.0, 4.6, Cover::STONE.accent().skin(Skin::Slots));
@@ -894,6 +1073,7 @@ impl Work<'_> {
                 self.balconies(a, b, y, floors, deep);
             }
         }
+        self.coolers(&o, y, floors, |a, b| !glazed(a, b));
         self.attic(&o, top);
     }
 
@@ -927,6 +1107,8 @@ impl Work<'_> {
             let (a, b) = ([side * w * 0.5, side * arm], [side * w * 0.5, -side * arm]);
             self.balconies(a, b, y, floors, 1.2);
         }
+        let sides = |a: Point, b: Point| a[0] == b[0] && a[0].abs() < w * 0.5 - 0.1;
+        self.coolers(&o, y, floors, sides);
         self.attic(&o, top);
     }
 
@@ -1048,6 +1230,7 @@ mod tests {
                                 size,
                                 floors,
                                 version,
+                                lively: version == 0,
                             });
                         }
                     }

@@ -49,6 +49,8 @@ pub struct Blueprint {
     pub floors: u8,
     /// Tells buildings of one kind apart.
     pub version: u8,
+    /// Stands in the [lively quarter](choice) of its town and may carry video walls.
+    pub lively: bool,
 }
 
 impl Blueprint {

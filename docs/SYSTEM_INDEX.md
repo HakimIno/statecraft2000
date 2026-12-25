@@ -47,6 +47,7 @@ and source link when a system acquires implementation details worth documenting.
 | Vehicle models and ambient traffic | [Graphics](agents/GRAPHICS.md) | [Build and add a vehicle](../assets/README.md#vehicles), [ambient life](systems/client.md#ambient-life), [decision](adr/0032-traffic-of-own-vehicles.md) |
 | Models of people, how they walk and what they wear | [Graphics](agents/GRAPHICS.md) | [Build and add a person](../assets/README.md#people), [ambient life](systems/client.md#ambient-life), [decision](adr/0044-people-of-our-own.md) |
 | Time of day, weather, seasons, lamps at night | [Graphics](agents/GRAPHICS.md) | [Hours and weather](systems/client.md#hours-and-weather), [decision](adr/0047-hours-weather-and-seasons.md) |
+| Paved and mown ground in towns, hedges, signs of shops, wires, where screens stand | [Graphics](agents/GRAPHICS.md) | [Ground in a town](systems/client.md#ground-in-a-town), [large buildings](systems/client.md#large-buildings), [paint a sign](../assets/README.md#signs-of-shops), [decision](adr/0066-the-look-of-a-city.md) |
 | Ground, cliffs, stones, grass and contour lines | [Graphics](agents/GRAPHICS.md) | [Natural land](systems/client.md#natural-land), [make a layer](../assets/README.md#ground), [decision](adr/0064-land-that-looks-like-land.md) |
 | Trees, shrubs, flowers and pots, and what grows where | [Graphics](agents/GRAPHICS.md) | [Build and add a plant](../assets/README.md#plants), [plants](systems/client.md#plants), [decision](adr/0045-plants-of-our-own.md) |
 | Client, UI, visuals, terrain and picking | [Graphics](agents/GRAPHICS.md) | [Phase 7 brief](PHASE_7.md), [review client](systems/client.md), [views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
@@ -129,4 +130,5 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0063 • Crisp 1024 px materials, real parked cars and varied houses](adr/0063-crisp-textures-and-varied-houses.md)
 - [0064 • Land that looks like land](adr/0064-land-that-looks-like-land.md)
 - [0065 • Modular procedural homes, 3D parallax interiors, and organic Lv.1–Lv.3 residential evolution](adr/0065-modular-homes-and-organic-evolution.md)
+- [0066 • The look of a city](adr/0066-the-look-of-a-city.md)
 - [0067 • Houses that stand on their land](adr/0067-houses-that-stand-on-their-land.md)

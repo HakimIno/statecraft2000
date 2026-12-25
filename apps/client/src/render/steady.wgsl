@@ -136,7 +136,7 @@ fn fs_steady(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
 
 // The brightness that a view should have on average, and how far exposure may
 // move to reach it. A shaded street opens up, and a sunny square stays sunny.
-const MIDDLE: f32 = 0.27;
+const MIDDLE: f32 = 0.19;
 
 // The exposure follows the view slowly, as an eye does. Otherwise every bus and
 // every new scene on a video wall would make the whole picture pulse.
@@ -154,7 +154,7 @@ fn fs_expose() -> @location(0) f32 {
             weights += w;
         }
     }
-    let wanted = clamp(pow(MIDDLE/exp2(total/weights), 0.62), 0.86, 1.9);
+    let wanted = clamp(pow(MIDDLE/exp2(total/weights), 0.62), 0.80, 1.9);
     if g.memory.y >= 1. { return wanted; }
     return mix(textureLoad(exposed, vec2(0), 0).r, wanted, g.memory.y);
 }

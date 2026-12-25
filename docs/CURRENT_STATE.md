@@ -132,6 +132,8 @@ A player can now [set up a new game](adr/0055-maps-made-for-a-new-game.md): one 
 review.
 The land has [layers, cliffs, rocks, wild grass and contour lines](adr/0064-land-that-looks-like-land.md) of its own, and the
 drawn map has cliffs at the sea and in the mountains. Saves are at ruleset 12. Awaiting review.
+Cities have [calmer light, paved ground between towers, street furniture and signs by country, and balconies, canopies and
+air conditioners](adr/0066-the-look-of-a-city.md) on their large buildings. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

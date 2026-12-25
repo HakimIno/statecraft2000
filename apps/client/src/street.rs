@@ -98,6 +98,11 @@ pub fn furnish(out: &mut Vec<Instance>, catalog: Option<&Catalog>, country: Coun
         Furniture::Twin => Model::RoadMast,
         Furniture::Mast => Model::RoadMastSide,
         Furniture::Barrier => return barrier(out, post.at, post.turn),
+        Furniture::Wires => return wires(out, country, post),
+        Furniture::Pole => match country.pole() {
+            Some(pole) => pole,
+            None => return,
+        },
         Furniture::Shrub => {
             let (plant, high, wide) = low(country, post);
             out.push(flora::stand(plant, at, high, wide));
@@ -141,6 +146,61 @@ fn low(country: Country, post: &Post) -> (Plant, f32, f32) {
     let (plant, high, wide) = kinds[(post.line >> 7) as usize % kinds.len()];
     let own = 0.88 + 0.03 * (post.own % 9) as f32;
     (plant, high * own, wide * own)
+}
+
+/// The wires from one pole to the next, which sag between them. `tools/buildings/
+/// streets.py` has the poles: two arms with insulators, and cables for telephones
+/// below them.
+fn wires(out: &mut Vec<Instance>, country: Country, post: &Post) {
+    /// Pieces of one wire.
+    const PIECES: u32 = 6;
+    // Metres to the side of the pole and above its foot, and half as thick.
+    let all: [(f32, f32, f32); 6] = match country {
+        Country::Korea => [
+            (0.75, 11.03, 0.011),
+            (0.19, 11.03, 0.011),
+            (-0.99, 11.03, 0.011),
+            (0.50, 10.03, 0.011),
+            (0.16, 6.75, 0.026),
+            (0.20, 6.10, 0.034),
+        ],
+        _ => [
+            (0.65, 10.23, 0.011),
+            (0.16, 10.23, 0.011),
+            (-0.89, 10.23, 0.011),
+            (0.42, 9.33, 0.011),
+            (0.14, 6.70, 0.022),
+            (0.18, 6.25, 0.030),
+        ],
+    };
+    let long = post.own as f32 / 100.0;
+    let (s, c) = post.turn.sin_cos();
+    let [x, z] = post.at;
+    let ends = [0.0, long].map(|d| terrain::height(x + s * d, z + c * d) + ROAD_TOP);
+    for (k, (aside, high, half)) in all.into_iter().enumerate() {
+        // No two hang alike.
+        let sag = (0.016 + 0.004 * ((post.line >> k & 3) as f32)) * long;
+        let at = |t: f32| ends[0] + (ends[1] - ends[0]) * t + high - 4.0 * sag * t * (1.0 - t);
+        for piece in 0..PIECES {
+            let [a, b] = [piece, piece + 1].map(|n| n as f32 / PIECES as f32);
+            let (from, to) = (at(a), at(b));
+            let middle = (a + b) * 0.5 * long;
+            let reach = (b - a) * 0.5 * long;
+            out.push(Instance {
+                center: [
+                    x + s * middle + c * aside,
+                    (from + to) * 0.5,
+                    z + c * middle - s * aside,
+                ],
+                half: [half, half, reach + 0.004],
+                turn: post.turn,
+                key: K::Wire {
+                    slope: ((to - from) / (2.0 * reach) * K::SLOPE).round() as i16,
+                },
+                layer: Layer::Opaque,
+            });
+        }
+    }
 }
 
 /// A piece of a wall of concrete, wide at its foot, with a rail on it.

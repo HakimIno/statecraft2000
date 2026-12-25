@@ -95,11 +95,16 @@ fn film(x: vec3<f32>) -> vec3<f32> {
 
 fn picture(light: vec3<f32>) -> vec3<f32> {
     let luma = dot(light, vec3(0.2126, 0.7152, 0.0722));
-    // Natural photographic saturation instead of cartoon oversaturation.
-    let c = max(mix(vec3(luma), light, 1.03), vec3(0.));
+    // Natural photographic saturation instead of cartoon oversaturation. What is
+    // loud gives way the most, so one bright roof does not outshout the town.
+    let loud = 1. - min(light.r, min(light.g, light.b))/max(brightest(light), 1e-4);
+    let c = max(mix(vec3(luma), light, mix(0.98, 0.76, smoothstep(0.40, 0.95, loud))), vec3(0.));
     // Very bright colours turn white, as they do on film.
     let b = brightest(c);
-    return film(mix(c, vec3(b), 0.55*smoothstep(1.2, 7., b)));
+    let shot = film(mix(c, vec3(b), 0.55*smoothstep(1.2, 7., b)));
+    // Shade leans to blue and sunlight to gold, as the eye expects them.
+    let bright = dot(shot, vec3(0.2126, 0.7152, 0.0722));
+    return shot*mix(vec3(0.955, 1.0, 1.055), vec3(1.025, 1.0, 0.955), smoothstep(0.04, 0.55, bright));
 }
 
 fn hash(p: vec2<f32>) -> f32 {

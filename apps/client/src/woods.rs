@@ -8,6 +8,7 @@ use crate::{
     roads::{Plot, Roads},
     scene::Instance,
     terrain,
+    town::Town,
 };
 use game_core::grid::{CELL_METRES, CELLS_PER_CHUNK, CHUNK_SIDE, Cell, CellUse};
 use simulation::{Snapshot, Wealth};
@@ -82,6 +83,9 @@ pub struct Ground<'a> {
     pub roads: &'a Roads,
     /// Large buildings, which cover more than their lots.
     pub sites: &'a [Placed],
+    /// Where the ground is paved nothing grows but what somebody
+    /// [planted](crate::margins).
+    pub town: &'a Town,
 }
 
 /// `lots` tells for each cell of the chunk what already uses it. `all` draws
@@ -96,6 +100,7 @@ pub fn populate(
         beside,
         roads,
         sites,
+        town,
     }: Ground<'_>,
     selected: Option<Cell>,
     out: &mut Vec<Instance>,
@@ -122,7 +127,7 @@ pub fn populate(
         let z = oz + i as u32 / CHUNK_SIDE;
         let seed = hash(x, z);
         let cell = Cell::new(x, z).expect("visible chunk");
-        if Some(cell) == selected {
+        if Some(cell) == selected || town.is_paved(cell) {
             continue;
         }
         if lot == Lot::Open {
@@ -159,7 +164,9 @@ pub fn populate(
         };
         let country = Country::of(snapshot.map().land(cell).owner);
         if cover != Cover::Bank {
-            grow(out, [x, z], (country, cover), seed, (all, grass));
+            // Somebody mows around houses.
+            let wild = grass && !town.is_kept(cell);
+            grow(out, [x, z], (country, cover), seed, (all, wild));
             continue;
         }
         // Beaches stay open but for a few palms in the warm south. Elsewhere
@@ -422,6 +429,7 @@ mod tests {
                 beside: &[],
                 roads: &roads,
                 sites: &[],
+                town: &Town::default(),
             };
             let mut out = Vec::new();
             populate(&s, chunk, (false, false), ground, None, &mut out);

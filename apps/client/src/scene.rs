@@ -75,6 +75,10 @@ pub enum VisualKey {
         colour: u32,
     },
     Workplace,
+    /// A wire between two poles, with a slope as a part of a bridge has.
+    Wire {
+        slope: i16,
+    },
     /// A concrete or steel part of a [bridge](crate::bridgework). It climbs
     /// along its length by its slope over [`Self::SLOPE`].
     Bridge {
@@ -160,6 +164,7 @@ impl VisualKey {
                 colour: 0,
             },
             Self::Bridge { steel, .. } => Self::Bridge { steel, slope: 0 },
+            Self::Wire { .. } => Self::Wire { slope: 0 },
             Self::Plant { .. } => Self::Plant {
                 plant: Plant::ALL[0],
                 leaf: 0,
@@ -456,6 +461,8 @@ pub struct Scene {
     pub pickables: Vec<Pickable>,
     /// Borders and what the ground is coloured for. None without a map.
     pub chart: Option<Chart>,
+    /// How close buildings stand, as [`crate::town::Town`] has it. None in a picture.
+    pub town: Option<Arc<Vec<u8>>>,
 }
 
 impl Scene {
@@ -479,6 +486,7 @@ impl Scene {
             towers: Vec::new(),
             pickables,
             chart: None,
+            town: None,
         }
     }
 }
@@ -1011,7 +1019,7 @@ pub struct Drawing {
 /// again only if something that it depends on has changed, so a building that
 /// grows by a storey leaves the streets and trees around it alone.
 pub struct Piece {
-    made_from: Inputs,
+    pub made_from: Inputs,
     /// Land, zones, streets and bridges.
     streets: Drawing,
     buildings: Drawing,
@@ -1054,6 +1062,8 @@ pub struct Inputs {
     sites: Arc<[buildings::Placed]>,
     /// The harbours that reach into it.
     harbours: Vec<Harbour>,
+    /// Which cells are [paved](Town::plan).
+    paved: u64,
 }
 
 impl Inputs {
@@ -1069,6 +1079,11 @@ impl Inputs {
     /// The large buildings of the chunk, which may cover more than their lots.
     pub fn sites(&self) -> &[buildings::Placed] {
         &self.sites
+    }
+
+    /// Built lots of other chunks that may reach into this one.
+    pub fn beside(&self) -> &[Cell] {
+        &self.beside
     }
 
     pub fn standing(&self) -> impl Iterator<Item = &Structure> {
@@ -1115,6 +1130,7 @@ impl Inputs {
     fn same_lots(&self, other: &Self) -> bool {
         let own = |s: &Structure| (s.cell, crate::grounds::part_in_town(s));
         self.selected == other.selected
+            && self.paved == other.paved
             && self.beside == other.beside
             && self.standing.len() == other.standing.len()
             && self.standing().map(own).eq(other.standing().map(own))
@@ -1143,7 +1159,7 @@ fn piece(
         }
     }
     let streets = streets.unwrap_or_else(|| ground(snapshot, land, &made_from, catalog));
-    let roads = &land.roads;
+    let (roads, town) = (&land.roads, &land.town);
     let buildings = buildings.unwrap_or_else(|| {
         let mut out = Drawing::default();
         structures(roads, catalog, &made_from, &mut out);
@@ -1162,7 +1178,12 @@ fn piece(
             [Lot::Open; CELLS_PER_CHUNK]
         } else {
             crate::parks::draw(snapshot, catalog, made_from.view, &mut out);
-            crate::grounds::fill(snapshot, catalog, roads, selected, &made_from, &mut out)
+            let lots =
+                crate::grounds::fill(snapshot, catalog, roads, selected, &made_from, &mut out);
+            if let Some(catalog) = catalog {
+                crate::margins::draw(&made_from, catalog, roads, town, &lots, &mut out);
+            }
+            lots
         };
         (out, lots)
     });
@@ -1178,6 +1199,7 @@ fn piece(
                     beside: &made_from.beside,
                     roads,
                     sites: &made_from.sites,
+                    town,
                 },
                 selected,
                 &mut out.instances,
@@ -1274,6 +1296,9 @@ pub fn gather(
     let mut changed = land.ships.refresh(snapshot, &land.roads, paved);
     changed |= land.yards.refresh(snapshot, &land.roads, paved);
     changed |= listen(snapshot, land);
+    changed |= land
+        .town
+        .survey(snapshot, params.chunks.iter().map(|v| v.index));
     for &view in &params.chunks {
         let chunk = view.index;
         let roads = land.roads.around(chunk);
@@ -1300,6 +1325,7 @@ pub fn gather(
                     .collect()
             },
             harbours: Harbour::of(snapshot, chunk),
+            paved: land.town.plan(chunk),
             standing: world
                 .structures_in_chunk(chunk)
                 .map(|s| {
@@ -1377,6 +1403,7 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
             layer: land.layer,
             lines: land.zones,
         }),
+        town: Some(land.town.cells().clone()),
     };
     for p in pieces() {
         for part in p.parts() {
@@ -1709,7 +1736,7 @@ mod tests {
         type Kept = (
             [*const Instance; 4],
             Vec<(Cell, (bool, bool))>,
-            Vec<Cell>,
+            (Vec<Cell>, u64),
             Vec<Instance>,
         );
         let kept = |land: &LandCache| -> Vec<Kept> {
@@ -1719,7 +1746,8 @@ mod tests {
                 (
                     p.parts().map(|part| part.instances.as_ptr()),
                     p.made_from.standing().map(uses).collect(),
-                    p.made_from.beside.clone(),
+                    // A tower next door may pave the ground here.
+                    (p.made_from.beside.clone(), p.made_from.paved),
                     p.buildings.instances.clone(),
                 )
             };

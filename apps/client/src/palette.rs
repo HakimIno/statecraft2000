@@ -147,6 +147,7 @@ impl Palette {
         for (steel, hex) in [(false, 0xc4c0b6), (true, 0xeceff0)] {
             map.insert(VisualKey::Bridge { steel, slope: 0 }, srgb(hex, 1.0));
         }
+        map.insert(VisualKey::Wire { slope: 0 }, srgb(0x1c1e20, 1.0));
         map.insert(VisualKey::ContactShadow, [0.01, 0.018, 0.025, 0.34]);
         map.insert(VisualKey::Selection, srgb(0xf2f2ee, 1.0));
         map.insert(VisualKey::Road, srgb(0x5d5f61, 1.0));

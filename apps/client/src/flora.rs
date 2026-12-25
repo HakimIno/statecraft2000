@@ -51,13 +51,15 @@ pub fn tree(country: Country, site: Site, grove: f32, own: u32) -> Plant {
         (Country::Japan, Site::Open) => &[Cherry, Zelkova, Pine, Maple, Camphor, Cherry],
         (Country::Korea, Site::Open) => &[Pine, Zelkova, Ginkgo, Cherry, Pine, Willow],
         (Country::Singapore, Site::Open) => &[Coconut, Raintree, Camphor, RoyalPalm],
-        (Country::China, Site::Town) => &[Ginkgo, Camphor, Magnolia, Plane, Camphor, Maple, Willow],
-        (Country::Japan, Site::Town) => &[Cherry, Maple, Zelkova, Pine, Cherry, Ginkgo],
-        (Country::Korea, Site::Town) => &[Zelkova, Cherry, Pine, Ginkgo, Maple],
+        (Country::China, Site::Town) => {
+            &[Camphor, Ginkgo, Camphor, Magnolia, Pine, Camphor, Willow]
+        }
+        (Country::Japan, Site::Town) => &[Pine, Cherry, Camphor, Maple, Camphor, Cherry, Zelkova],
+        (Country::Korea, Site::Town) => &[Pine, Cherry, Pine, Zelkova, Camphor, Maple],
         (Country::Singapore, Site::Town) => &[Raintree, RoyalPalm, Camphor, Coconut, Magnolia],
-        (Country::China, Site::Street) => &[Plane, Ginkgo, Camphor, Plane, Magnolia],
-        (Country::Japan, Site::Street) => &[Ginkgo, Cherry, Zelkova, Ginkgo, Cherry],
-        (Country::Korea, Site::Street) => &[Zelkova, Ginkgo, Cherry, Ginkgo],
+        (Country::China, Site::Street) => &[Plane, Camphor, Camphor, Ginkgo, Camphor],
+        (Country::Japan, Site::Street) => &[Cherry, Camphor, Ginkgo, Camphor, Zelkova],
+        (Country::Korea, Site::Street) => &[Cherry, Pine, Ginkgo, Pine, Zelkova],
         (Country::Singapore, Site::Street) => &[Camphor, RoyalPalm, Raintree, RoyalPalm],
         (Country::China, Site::Shore) => &[Camphor, Pine, Camphor],
         (Country::Japan, Site::Shore) => &[Pine, Camphor, Pine],

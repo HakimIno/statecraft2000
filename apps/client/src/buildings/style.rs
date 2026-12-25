@@ -1,5 +1,6 @@
 //! What each country builds: which forms, in which walls and colours. A scheme
 //! keeps skin, material and colours together, so none of them mix at random.
+use super::choice::LIVELY;
 use super::{
     form::{Form, Stuff},
     site::Purpose,
@@ -292,8 +293,8 @@ const fn offer(form: Form, weight: u32, from: u32, schemes: &'static [&'static S
 static STYLES: [Style; 4] = [
     Style {
         work: &[
-            offer(Form::Beacon, 6, 500, &[&NIGHT]),
-            offer(Form::Orb, 4, 250, &[&NIGHT, &BRIGHT]),
+            offer(Form::Beacon, 8, LIVELY, &[&NIGHT]),
+            offer(Form::Orb, 5, LIVELY, &[&NIGHT, &BRIGHT]),
             offer(Form::Pagoda, 4, 600, &[&JADE, &GOLDEN, &CURTAIN]),
             offer(Form::Portal, 4, 500, &[&BRIGHT, &CURTAIN]),
             offer(Form::Sail, 3, 600, &[&BRIGHT, &RIBBONS]),
@@ -342,8 +343,8 @@ static STYLES: [Style; 4] = [
             offer(Form::Pencil, 5, 0, &[&SLOTS, &LOFT, &KILN, &PIXELS]),
             offer(Form::Slab, 4, 0, &[&FRAMES, &KILN, &CURTAIN, &LANTERN]),
             offer(Form::Capsule, 4, 0, &[&CAPSULES]),
-            offer(Form::Beacon, 4, 500, &[&NIGHT]),
-            offer(Form::Orb, 2, 400, &[&NIGHT]),
+            offer(Form::Beacon, 8, LIVELY, &[&NIGHT]),
+            offer(Form::Orb, 4, LIVELY, &[&NIGHT]),
             offer(Form::Waist, 2, 500, &[&TUBES]),
             offer(Form::Stack, 2, 300, &[&LANTERN, &PIXELS]),
             offer(Form::Podium, 2, 500, &[&BLADES, &LANTERN]),
@@ -362,11 +363,11 @@ static STYLES: [Style; 4] = [
     },
     Style {
         work: &[
-            offer(Form::Beacon, 5, 450, &[&NIGHT]),
+            offer(Form::Beacon, 8, LIVELY, &[&NIGHT]),
             offer(Form::Sail, 3, 500, &[&BRIGHT, &CURTAIN]),
             offer(Form::Portal, 3, 500, &[&BRIGHT, &RIBBONS]),
             offer(Form::Swirl, 2, 300, &[&BRIGHT]),
-            offer(Form::Orb, 1, 400, &[&NIGHT]),
+            offer(Form::Orb, 4, LIVELY, &[&NIGHT]),
             offer(Form::Podium, 4, 0, &[&CURTAIN, &GRANITE, &PIXELS]),
             offer(Form::Slab, 4, 0, &[&CURTAIN, &GRANITE, &LANTERN]),
             offer(Form::Mall, 3, 0, &[&RIBBONS, &STONE]),
@@ -391,8 +392,8 @@ static STYLES: [Style; 4] = [
             offer(Form::Garden, 5, 0, &[&CURTAIN, &RIBBONS, &BLADES]),
             offer(Form::Skydeck, 8, 400, &[&BRIGHT, &RIBBONS]),
             offer(Form::Swirl, 5, 200, &[&BRIGHT, &RIBBONS]),
-            offer(Form::Beacon, 3, 500, &[&NIGHT]),
-            offer(Form::Orb, 3, 300, &[&NIGHT, &BRIGHT]),
+            offer(Form::Beacon, 9, LIVELY, &[&NIGHT]),
+            offer(Form::Orb, 6, LIVELY, &[&NIGHT, &BRIGHT]),
             offer(Form::Sail, 2, 500, &[&BRIGHT]),
             offer(Form::Taper, 2, 500, &[&CURTAIN]),
             offer(Form::Crystal, 2, 700, &[&CURTAIN]),

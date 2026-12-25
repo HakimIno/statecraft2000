@@ -1119,8 +1119,275 @@ def tree_pit(m):
     far(m, w, w, 0.05)
 
 
+# What people use on the way: drinks, parcels and a snack
+
+
+def drinks_machine(m, x, body, front, words, tones):
+    """A machine that sells cans, lit behind its glass."""
+    m.box(x, 0.05, 0.06, 0.98, 0.62, 1.76, body)
+    m.box(x, 0.05, 0, 0.9, 0.5, 0.06, BLACK)
+    f = Frame((x, -0.26, 0), 0)
+    flat(m, f, rect(0, 1.31, 0.88, 0.82), Finish("smooth", 0x20262B), 0.004)
+    for row in range(3):
+        v = 0.98 + 0.27 * row
+        m.bar(f, -0.42, 0.42, v - 0.03, v - 0.012, 0.004, 0.05, SNOW)
+        flat(m, f, rect(0, v - 0.045, 0.82, 0.022), Finish("lamp", 0xF6F4E8), 0.052)
+        for k in range(6):
+            m.lathe(x - 0.35 + 0.14 * k, -0.29, [(0.03, v), (0.032, v + 0.12), (0.014, v + 0.165), (0, v + 0.165)], Finish("lamp", tones[(k * 3 + row * 2) % len(tones)]), 6)
+    flat(m, f, rect(0, 0.62, 0.88, 0.34), front, 0.004)
+    write(m, f, -0.1, 0.62, 0.15, words, SNOW if front is not SNOW else RED, 0.008, 0.56)
+    flat(m, f, rect(0, 0.28, 0.62, 0.18), BLACK, 0.004)
+    m.bar(f, 0.3, 0.41, 0.52, 0.76, 0.004, 0.02, SILVER)
+
+
+def japan_kiosk(m):
+    """Two machines side by side, and the round holes of the bin beside them."""
+    drinks_machine(m, -0.78, RED, SNOW, "あったか～い", (0xD8352F, 0x2F73B5, 0x3C9A5B, 0xF0BE1E, 0x6A4A38, 0xF1F0EB))
+    drinks_machine(m, 0.24, SNOW, BLUE, "つめた～い", (0x2F73B5, 0xF1F0EB, 0x3C9A5B, 0xE0751F, 0x6A4A38))
+    m.box(1.0, 0.05, 0, 0.42, 0.42, 0.98, Finish("smooth", 0x2F73B5))
+    f = Frame((1.0, -0.16, 0), 0)
+    for u in (-0.09, 0.09):
+        flat(m, f, disc(u, 0.8, 0.066, 14), BLACK, 0.004)
+    write(m, f, 0, 0.55, 0.09, "あきカン", SNOW, 0.005, 0.34)
+    far(m, 2.6, 0.62, 1.82)
+
+
+def china_kiosk(m):
+    """Lockers where parcels wait, under a little roof with a line of light."""
+    w = 2.7
+    m.box(0, 0.05, 0.08, w, 0.5, 1.92, Finish("smooth", 0xE9EDE6))
+    m.box(0, 0.05, 0, w - 0.08, 0.42, 0.08, CHARCOAL)
+    f = Frame((0, -0.2, 0), 0)
+    tone = Finish("smooth", 0x2FA06A)
+    for k in range(6):
+        u = -w / 2 + 0.24 + 0.445 * k
+        if k == 3:
+            # The screen that asks for the number.
+            flat(m, f, rect(u, 1.32, 0.34, 0.26), Finish("lamp", 0xBFE3F5), 0.006)
+            flat(m, f, rect(u, 0.98, 0.3, 0.2), CHARCOAL, 0.006)
+            flat(m, f, rect(u, 0.5, 0.38, 0.62), tone, 0.004)
+            write(m, f, u, 1.62, 0.12, "取件", tone, 0.006, 0.3)
+            continue
+        high = 0.14
+        for j, size in enumerate((0.42, 0.26, 0.2, 0.2, 0.26, 0.32)):
+            flat(m, f, rect(u, high + size / 2, 0.4, size - 0.025), Finish("smooth", 0xF7F8F4) if (j + k) % 5 else tone, 0.006)
+            m.bar(f, u + 0.13, u + 0.16, high + size / 2 - 0.03, high + size / 2 + 0.03, 0.006, 0.02, CHARCOAL)
+            high += size
+    m.slab(rect(0, -0.08, w + 0.24, 0.95), 2.06, 2.13, tone, tone, SNOW)
+    m.bar(f, -w / 2, w / 2, 1.86, 2.05, 0, 0.03, tone)
+    write(m, f, 0, 1.955, 0.13, "智能快递柜  24小时自助", SNOW, 0.034, 2.4)
+    m.slab(rect(0, -0.42, w, 0.05), 2.045, 2.06, COOL_LAMP, None, COOL_LAMP)
+    far(m, w, 0.6, 2.1)
+
+
+def korea_kiosk(m):
+    """A stall on wheels under a red awning: rice cakes, fish cakes and steam."""
+    m.box(0, 0.02, 0.16, 1.9, 0.8, 0.72, Finish("smooth", 0xD9DCDB), Finish("smooth", 0xBFC4C6))
+    f = Frame((0, -0.38, 0), 0)
+    flat(m, f, rect(0, 0.52, 1.86, 0.62), Finish("smooth", 0xD8412F), 0.004)
+    write(m, f, 0, 0.56, 0.3, "떡볶이 · 어묵", SNOW, 0.008, 1.6)
+    for x in (-0.7, 0.7):
+        for y in (-0.25, 0.3):
+            m.lathe(x, y, [(0.05, 0), (0.05, 0.16)], BLACK, 8)
+    for x, y in ((-0.92, -0.36), (0.92, -0.36), (0.92, 0.4), (-0.92, 0.4)):
+        m.tube([(x, y, 0.88), (x, y, 2.12 if y < 0 else 2.2)], 0.018, SILVER, 6)
+    # Trays with the food.
+    for x, tone in ((-0.6, 0xC23A1E), (0.0, 0xE2B46A), (0.58, 0xD9A24A)):
+        m.slab(rect(x, 0.0, 0.52, 0.5), 0.88, 0.94, SILVER, Finish("gravel", tone))
+    for k in range(6):
+        x = 0.38 + 0.08 * k
+        m.tube([(x, 0.05, 0.94), (x + 0.02, 0.16, 1.16)], 0.008, TEAK, 4)
+    red, white = Finish("smooth", 0xC9352A), Finish("smooth", 0xF3EFE6)
+    for k in range(8):
+        a, b = -1.05 + 0.2625 * k, -1.05 + 0.2625 * (k + 1)
+        tone = red if k % 2 else white
+        m.face([(a, -0.72, 1.98), (b, -0.72, 1.98), (b, 0.1, 2.36), (a, 0.1, 2.36)], tone)
+        m.face([(b, 0.55, 2.16), (a, 0.55, 2.16), (a, 0.1, 2.36), (b, 0.1, 2.36)], tone)
+        m.face([(a, -0.72, 1.82), (b, -0.72, 1.82), (b, -0.72, 1.98), (a, -0.72, 1.98)], tone)
+        m.face([(b, -0.715, 1.975), (a, -0.715, 1.975), (a, 0.1, 2.35), (b, 0.1, 2.35)], tone)
+    m.lathe(0, 0.0, [(0, 1.72), (0.07, 1.74), (0.09, 1.82), (0.02, 1.92), (0.01, 2.2)], Finish("lamp", 0xFFD9A0), 10)
+    far(m, 2.1, 1.2, 2.3)
+
+
+def singapore_kiosk(m):
+    """The cart of an ice cream seller, under a wide umbrella."""
+    m.box(0, 0.05, 0.34, 1.25, 0.66, 0.62, Finish("smooth", 0xF2EFE6), SILVER)
+    f = Frame((0, -0.28, 0), 0)
+    flat(m, f, rect(0, 0.64, 1.18, 0.5), Finish("smooth", 0xF7D44C), 0.004)
+    write(m, f, 0, 0.72, 0.17, "ICE CREAM", Finish("smooth", 0xC4312A), 0.008, 1.0)
+    write(m, f, 0, 0.5, 0.11, "雪糕  $1.50", Finish("smooth", 0x1C56A8), 0.008, 0.9)
+    for x in (-0.42, 0.42):
+        m.tube([(x - 0.02, 0.4 + 0.27 * math.cos(a), 0.3 + 0.27 * math.sin(a)) for a in [2 * math.pi * k / 16 for k in range(17)]], 0.022, BLACK, 5)
+    m.lathe(0.2, 0.05, [(0.12, 0.96), (0.12, 1.0), (0.04, 1.03), (0, 1.03)], SILVER, 12)
+    m.lathe(-0.25, 0.05, [(0.09, 0.96), (0.09, 1.0), (0.03, 1.03), (0, 1.03)], SILVER, 12)
+    m.tube([(0, 0.05, 0.96), (0, 0.05, 2.35)], 0.02, SILVER, 6)
+    tones = (Finish("smooth", 0xD8352F), Finish("smooth", 0xF1F0EB), Finish("smooth", 0x2F73B5), Finish("smooth", 0xF0BE1E))
+    for k in range(8):
+        a, b = 2 * math.pi * k / 8, 2 * math.pi * (k + 1) / 8
+        p, q = ((1.15 * math.cos(t), 0.05 + 1.15 * math.sin(t), 2.02) for t in (a, b))
+        m.face([p, q, (0, 0.05, 2.42)], tones[k % 4])
+        m.face([q, p, (0, 0.05, 2.41)], tones[k % 4])
+    far(m, 1.7, 1.2, 2.4)
+
+
+def ring(m, x, y, r, along, finish, thick=0.018, steps=12):
+    """An upright wheel at a place, in the plane of a way on the ground."""
+    c, s = along
+    points = [(x + c * r * math.cos(t), y + s * r * math.cos(t), r + 0.01 + r * math.sin(t)) for t in (2 * math.pi * k / steps for k in range(steps + 1))]
+    m.tube(points, thick, finish, 4)
+
+
+def bicycle(m, x, y, turn, tone, basket=None, solid=False):
+    """A city bicycle on its stand, its nose toward `turn` degrees from the front."""
+    a = math.radians(turn)
+    along = (math.sin(a), -math.cos(a))
+    at = lambda d, z, e=0.0: (x + along[0] * d - along[1] * e, y + along[1] * d + along[0] * e, z)
+    for d in (-0.52, 0.52):
+        ring(m, *at(d, 0)[:2], 0.32, along, BLACK)
+        if solid:
+            ring(m, *at(d, 0)[:2], 0.17, along, tone, 0.03, 8)
+        for k in range(3):
+            t = math.pi * k / 3
+            m.tube([at(d - 0.3 * math.cos(t), 0.33 - 0.3 * math.sin(t)), at(d + 0.3 * math.cos(t), 0.33 + 0.3 * math.sin(t))], 0.005, SILVER, 3)
+    pipe = lambda path, r=0.02: m.tube(path, r, tone, 5)
+    pipe([at(0.52, 0.33), at(0.36, 0.86)])
+    pipe([at(0.38, 0.78), at(-0.08, 0.32)], 0.026)
+    pipe([at(-0.08, 0.32), at(-0.24, 0.8)])
+    pipe([at(-0.52, 0.33), at(-0.08, 0.32)], 0.014)
+    pipe([at(-0.52, 0.33), at(-0.22, 0.7)], 0.014)
+    m.tube([at(0.34, 0.96, -0.24), at(0.4, 1.0, -0.1), at(0.4, 1.0, 0.1), at(0.34, 0.96, 0.24)], 0.014, BLACK, 5)
+    m.tube([at(0.37, 0.84), at(0.4, 1.0)], 0.014, SILVER, 5)
+    hull(m, [[at(-0.36, 0.86, e) for e in (-0.09, 0.09)] + [at(-0.36, 0.9, e) for e in (0.09, -0.09)], [at(-0.1, 0.87, e) for e in (-0.025, 0.025)] + [at(-0.1, 0.9, e) for e in (0.025, -0.025)]], BLACK, False)
+    m.tube([at(-0.24, 0.8), at(-0.25, 0.87)], 0.014, SILVER, 4)
+    # A mudguard, and the basket before the bars.
+    m.tube([at(-0.52 + 0.36 * math.cos(t), 0.33 + 0.36 * math.sin(t)) for t in (0.4, 1.1, 1.8, 2.5)], 0.02, tone, 4)
+    if basket:
+        low = [at(d, 0.72, e) for d, e in ((0.46, -0.11), (0.46, 0.11), (0.7, 0.11), (0.7, -0.11))]
+        top = [at(d, 0.95, e) for d, e in ((0.42, -0.16), (0.42, 0.16), (0.78, 0.16), (0.78, -0.16))]
+        hull(m, [low, top], basket, False)
+
+
+def china_rack(m):
+    """Bicycles for everybody, in the colours of three companies."""
+    tones = (Finish("smooth", 0xF2C21E), Finish("smooth", 0x2E86D2), Finish("smooth", 0x3FB56A))
+    for k in range(6):
+        tone = tones[(0, 0, 1, 1, 0, 2)[k]]
+        bicycle(m, -1.75 + 0.7 * k, 0.0, 32 + m.random.uniform(-4, 4), tone, CHARCOAL, True)
+    far(m, 4.6, 1.5, 1.0)
+
+
+def japan_rack(m):
+    """Bicycles with baskets, before the station and every shop."""
+    tones = (SILVER, Finish("smooth", 0x7A1F2B), Finish("smooth", 0x24375C), SNOW, Finish("smooth", 0x2F6B55), SILVER)
+    for k in range(6):
+        bicycle(m, -1.6 + 0.64 * k, 0.0, 30 + m.random.uniform(-5, 5), tones[k], SILVER)
+    m.tube([(-1.95, 0.36, 0.22), (2.05, 0.36, 0.22)], 0.018, SILVER, 5)
+    for x in (-1.95, 0.05, 2.05):
+        m.tube([(x, 0.36, 0), (x, 0.36, 0.22)], 0.018, SILVER, 5)
+    far(m, 4.4, 1.5, 1.0)
+
+
+def moped(m, x, y, turn, tone, box):
+    """The machine that brings supper to every flat."""
+    a = math.radians(turn)
+    along = (math.sin(a), -math.cos(a))
+    at = lambda d, z, e=0.0: (x + along[0] * d - along[1] * e, y + along[1] * d + along[0] * e, z)
+    for d in (-0.6, 0.62):
+        ring(m, *at(d, 0)[:2], 0.21, along, BLACK, 0.055, 10)
+        ring(m, *at(d, 0)[:2], 0.09, along, SILVER, 0.04, 8)
+    section = lambda d, low, high, w: [at(d, low, -w), at(d, low, w), at(d, high, w), at(d, high, -w)]
+    hull(m, [section(-0.85, 0.5, 0.66, 0.1), section(-0.6, 0.42, 0.74, 0.16), section(-0.1, 0.3, 0.72, 0.17), section(0.02, 0.24, 0.34, 0.16), section(0.38, 0.24, 0.32, 0.16)], tone)
+    hull(m, [section(0.36, 0.26, 0.4, 0.19), section(0.46, 0.4, 0.98, 0.18), section(0.5, 0.8, 1.02, 0.08)], tone)
+    hull(m, [section(-0.72, 0.74, 0.8, 0.13), section(-0.05, 0.72, 0.8, 0.12)], BLACK)
+    m.tube([at(0.62, 0.22), at(0.44, 0.98)], 0.03, SILVER, 6)
+    m.tube([at(0.36, 1.05, -0.3), at(0.44, 1.04, 0), at(0.36, 1.05, 0.3)], 0.02, BLACK, 5)
+    hull(m, [section(-0.98, 0.82, 1.24, 0.22), section(-0.54, 0.82, 1.24, 0.22)], box, False)
+
+
+def korea_rack(m):
+    """Three mopeds with boxes that wait for the next order."""
+    for k, (tone, box) in enumerate(((SNOW, Finish("smooth", 0x35B5AC)), (CHARCOAL, Finish("smooth", 0x2B2F33)), (RED, Finish("smooth", 0x35B5AC)))):
+        moped(m, -1.15 + 1.15 * k, 0.0, 34 + 5 * (k - 1), tone, box)
+    far(m, 3.8, 1.8, 1.2)
+
+
+def singapore_rack(m):
+    """Bicycles inside a yellow box on the ground, under a blue sign."""
+    for a, b, c, d in ((0, -0.72, 4.3, 0.07), (0, 0.72, 4.3, 0.07), (-2.12, 0, 0.07, 1.5), (2.12, 0, 0.07, 1.5)):
+        m.slab(rect(a, b, c, d), 0, 0.012, YELLOW, YELLOW)
+    tones = (Finish("smooth", 0xE3692B), Finish("smooth", 0x2F6B55), SILVER, Finish("smooth", 0xE3692B), CHARCOAL)
+    for k in range(5):
+        bicycle(m, -1.5 + 0.72 * k, 0.0, 26 + m.random.uniform(-4, 4), tones[k], SILVER if k in (1, 2) else None)
+    stand(m, 2.3)
+    for turn in (0, 180):
+        f = Frame((0, 0, 0), turn).moved(n=0.04)
+        plate(m, f, soft(0, 2.05, 0.42, 0.42, 0.03), BLUE)
+        write(m, f, 0, 2.05, 0.24, "P", SNOW, 0.024, 0.3)
+    far(m, 4.4, 1.6, 2.3)
+
+
+# Poles with wires. The client hangs the wires, see `wires` in `street.rs`.
+
+
+def power_pole(m, high, arms, cans, box, stripes):
+    """A pole of concrete with cross arms, insulators and transformers. The wires
+    run along X, past the pole."""
+    concrete = Finish("concrete", 0xB9B6AE)
+    m.lathe(0, 0, [(0.17, 0), (0.095, high), (0, high)], concrete, 12)
+    # Steps for whoever climbs it, one side after the other.
+    for k in range(9):
+        z, s = 2.2 + 0.45 * k, 1 if k % 2 else -1
+        m.tube([(0, 0, z), (0.27 * s, 0, z)], 0.011, BOLT, 4)
+    for k in range(6):
+        low = 0.35 + 0.24 * k
+        r = 0.178 - 0.0068 * low
+        m.lathe(0, 0, [(r, low), (r - 0.0016, low + 0.24)], stripes[k % 2], 12)
+    for z, half in arms:
+        m.box(0, 0.12, z, 0.07, 2 * half, 0.075, GALVANISED)
+        m.box(0.0, 0.12, z, 0.24, 0.1, 0.05, GALVANISED)
+        for y in (-half + 0.08, 0.0 if half < 0.7 else -half * 0.33, half - 0.08):
+            y = y if abs(y) > 0.05 else 0.2
+            m.lathe(0, 0.12 + y, [(0.03, z + 0.075), (0.055, z + 0.12), (0.035, z + 0.15), (0.055, z + 0.18), (0.03, z + 0.22), (0, z + 0.23)], SNOW, 8)
+    for x, y, z in cans:
+        m.lathe(x, y, [(0, z), (0.2, z + 0.02), (0.22, z + 0.06), (0.22, z + 0.66), (0.19, z + 0.72), (0, z + 0.74)], Finish("smooth", 0xA9AEAD), 14)
+        for k in (-1, 1):
+            m.lathe(x + 0.09 * k, y, [(0.028, z + 0.72), (0.04, z + 0.78), (0.024, z + 0.86), (0, z + 0.86)], SNOW, 7)
+        m.box(x / 2, y / 2 + 0.05, z + 0.3, abs(x) + 0.05, abs(y) + 0.05, 0.06, GALVANISED)
+    for z in box:
+        m.box(0, -0.2, z, 0.42, 0.2, 0.3, CHARCOAL)
+        m.tube([(0.2, -0.2, z + 0.1), (0.3, -0.1, z + 0.4), (0.12, 0, z + 0.7)], 0.014, BLACK, 5)
+        m.tube([(-0.2, -0.2, z + 0.12), (-0.34, -0.14, z + 0.32), (-0.1, 0, z + 0.62)], 0.012, BLACK, 5)
+
+
+def japan_pole(m):
+    """On every street of a Japanese town, with the name of the block on it."""
+    power_pole(m, 10.6, ((10.0, 0.85), (9.1, 0.62)), ((0.0, -0.42, 7.5), (0.0, 0.5, 7.5)), (5.9,), (BLACK, YELLOW))
+    f = Frame((0, -0.17, 0), 0)
+    flat(m, f, rect(0, 2.55, 0.2, 0.86), Finish("smooth", 0x1F6B4E), 0.006)
+    for k, letter in enumerate("本町三丁目"):
+        write(m, f, 0, 2.89 - 0.17 * k, 0.12, letter, SNOW, 0.01, 0.14)
+    # A lamp on an arm, as most have there.
+    m.tube([(0, -0.1, 4.7), (0, -0.7, 4.95), (0, -1.0, 4.95)], 0.024, GALVANISED, 6)
+    led(m, (0, -0.95, 4.95), (0, -1, -0.08), 0.5, 0.2, GALVANISED, reach=9)
+    far(m, 0.4, 1.8, 10.6)
+
+
+def korea_pole(m):
+    """Taller and thicker, with a knot of cables that every flat adds to."""
+    power_pole(m, 11.4, ((10.8, 0.95), (9.8, 0.7)), ((0.0, -0.46, 7.9), (0.0, 0.52, 7.9), (0.46, 0.0, 7.9)), (5.7, 6.3), (BLACK, YELLOW))
+    for k in range(5):
+        r, z = 0.2 + 0.03 * k, 6.0 + 0.16 * k
+        points = [(r * 1.5 * math.cos(t), r * math.sin(t) * 0.8, z + 0.14 * math.sin(2 * t + k)) for t in (2 * math.pi * j / 10 for j in range(11))]
+        m.tube(points, 0.012, BLACK, 4)
+    f = Frame((0, -0.172, 0), 0)
+    flat(m, f, rect(0, 2.3, 0.22, 0.5), Finish("smooth", 0xF7D44C), 0.006)
+    write(m, f, 0, 2.38, 0.09, "주차", BLACK, 0.01, 0.18)
+    write(m, f, 0, 2.22, 0.09, "금지", RED, 0.01, 0.18)
+    far(m, 0.5, 2.0, 11.4)
+
+
 DESIGNS = [
     globals()[f"{country}_{what}"]
     for country in ("china", "japan", "korea", "singapore")
-    for what in ("lamp", "lamp_tall", "lantern", "signal", "stop", "crossing", "limit", "board", "shelter", "bench", "bin")
-] + [road_mast, road_mast_side, tree_pit]
+    for what in ("lamp", "lamp_tall", "lantern", "signal", "stop", "crossing", "limit", "board", "shelter", "bench", "bin", "kiosk", "rack")
+] + [road_mast, road_mast_side, tree_pit, japan_pole, korea_pole]

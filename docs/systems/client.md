@@ -332,6 +332,9 @@ cycle takes 45 s: 16.5 s of green, amber up to 19 s, and red. The other way star
 3.5 s between them. People may start to cross in the first 8 s. The junctions that harbour lorries pass have none. At
 the others the smaller road gets a stop sign, which nobody obeys yet.
 
+**Wires.** Smaller streets of Japanese and Korean towns have a pole about every 30 m on one side, with six wires that
+sag between them. They show at near detail. In China and Singapore wires lie in the ground.
+
 **Lots.** A lot beside a road turns to face it, and takes as many squares as the
 [rules](land-use.md#squares-and-lots) give it. A house, a pair or a terrace
 stands at the road on a lawn with a path to its street. Other buildings stand on paving. What is left behind them is
@@ -342,6 +345,23 @@ After solid geometry a full-screen pass fills the uncovered pixels with sky,
 and with muted country below the horizon around the map. Colour fades into the horizon with distance from
 the eye, completely before the view distance. Facade, water and grass detail
 follow the scale at each fragment.
+
+### Ground in a town
+
+[Town](../../apps/client/src/town.rs) says for each cell how close buildings stand around it, by a bell over five cells to
+each side ([ADR 0066](../adr/0066-the-look-of-a-city.md)). Presentation only.
+
+| Around a place | The ground |
+| --- | --- |
+| Towers: homes of more than 7 households, work of more than 20 jobs | Paved as the sidewalks of the country, up to a line of pale stones |
+| Houses | Mown lawn, pale straw in winter |
+| Neither | Wild, as [natural land](#natural-land) says |
+
+A chunk is worked out again when something is finished or torn down in it or next to it. The shader reads all cells
+from one buffer, eight bits for each. On paved cells nothing grows but what
+[margins](../../apps/client/src/margins.rs) plants: trees in gratings, and around each large building hedges,
+bicycles, parked cars and [places to buy a drink](../../assets/README.md#buildings). They keep off roads, built
+lots and each other.
 
 ### Drawing a frame
 
@@ -383,8 +403,8 @@ country in the middle of the view, and hands the renderer one `Look` per frame.
 
 | What | Follows from |
 | --- | --- |
-| Hour | A clock of its own: 45 s of play for an hour by day and 25 s by night, so a day takes 15 minutes at 1×. It stops on pause. A game opens at 8:30 |
-| Season | The date. Trees blossom in April, turn in October and are bare in winter; grass fades. Not in Singapore |
+| Hour | A clock of its own: 45 s of play for an hour by day and 25 s by night, so a day takes 15 minutes at 1×. It stops on pause. A game opens at 9:00, with the sun aslant |
+| Season | The date. Trees blossom in April, turn in October and are bare in winter, but for those that keep their leaves; grass fades. Not in Singapore |
 | Weather | The country, the month and the number of the spell, each of 2.5 hours: clear, cloudy, rain, storm, fog or snow |
 | Degrees | The country, the month and the hour. Below 1.5 °C it snows |
 | Wet ground and lying snow | What has fallen. Streets dry and snow thaws in time |
@@ -809,6 +829,11 @@ cargo run --release -p client -- --forms --capture forms
 - **If it fails:** without the catalog of designs there are no sites, and detailed boxes stand
   on the lots. Without the thread each frame makes what it shows, and halts for it.
 
+- **Before the walls:** [canvas and flat canopies over shops, upright boards, closed balconies, bedding over rails and air
+  conditioners](../../apps/client/src/buildings/form.rs), each by the habits of the country.
+- **Signs of shops:** one sheet of 32 boards for each country, painted by [a script](../../assets/README.md#signs-of-shops). The
+  shader picks by the bay, so neighbours never sell the same.
+
 To add a form, extend `Form` with its `least` size and a function that builds it, then name it
 in a country's list. The tests build every form in every wall that a list names and check that
 it stays on its ground. A new wall needs only a row in `Skin::layout`, but all 16 numbers that a
@@ -816,7 +841,7 @@ vertex can hold are taken.
 
 ### Video walls
 
-Some offices, malls and towers carry screens
+Some offices, malls and towers in the busiest quarter of a town, or in one quarter of three where no jobs are counted, carry screens
 ([ADR 0041](../adr/0041-video-walls-and-unusual-towers.md)).
 [screens](../../apps/client/src/render/screens.rs) plays short clips in a loop on
 them, and thin lines of light run along edges and grooves. A clip follows the

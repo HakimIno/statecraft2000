@@ -20,6 +20,11 @@ pub enum Furniture {
     Shrub,
     /// A piece of the wall between the two ways of a fast road.
     Barrier,
+    /// Carries wires, where a country has them over its streets.
+    Pole,
+    /// The wires from a pole to the next. They run along the turn of the post, as
+    /// many centimetres as its own number says.
+    Wires,
 }
 
 /// Something that stands beside a road, or between its two ways.
@@ -143,6 +148,8 @@ impl Posts {
     /// between two pieces of a barrier.
     const ROW: f32 = 4.25;
     pub const BARRIER: f32 = 4.0;
+    /// Metres from one pole with wires to the next, at most.
+    const POLES: f32 = 31.0;
     /// Metres to keep from a crossing, and from the place where a road ends.
     const CLEAR: f32 = 6.6;
     const END: f32 = 9.0;
@@ -213,6 +220,7 @@ impl Posts {
             (own ^ own >> 13).wrapping_mul(0x2c1b_3c6d) >> 12
         };
         let mut kerbs = Kerbs(Vec::new());
+        let mut spans: Vec<(V2, V2)> = Vec::new();
         // Lights and signs for whoever comes to a junction.
         for (end, own) in approach.ends.iter().enumerate() {
             let Some(mouth) = own.mouth else { continue };
@@ -278,6 +286,41 @@ impl Posts {
                     let off = class.border() - 0.76;
                     put(Furniture::Street(Street::Shelter), along, off, side, own);
                 }
+            }
+        }
+        // Poles keep to one side of the smaller streets of a town.
+        if first.country.pole().is_some() {
+            let side = if line >> 9 & 1 == 0 { near } else { -near };
+            let carries = |along: f32| {
+                let class = at(along).2;
+                let small = matches!(
+                    class.kind,
+                    RoadKind::Lane | RoadKind::Street | RoadKind::OneWay
+                );
+                small && class.has_sidewalk() && !class.bridge && !class.is_plan()
+            };
+            let whole = long - 2.0 * Self::END;
+            // One alone has nothing to carry.
+            let count = (whole / Self::POLES).ceil();
+            let step = whole / count.max(1.0);
+            let count = if whole < 14.0 { -1 } else { count as i32 };
+            let mut last: Option<V2> = None;
+            for k in 0..=count {
+                let place = Self::END + 0.5 + k as f32 * step;
+                let place = [0.0, 2.2, -2.2, 4.4, -4.4].into_iter().map(|by| place + by);
+                let mut place = place.filter(|&a| clear(a, 3.4) && carries(a));
+                let Some(along) = place.find(|&a| kerbs.take(side, a, 0.7)) else {
+                    last = None;
+                    continue;
+                };
+                put(Furniture::Pole, along, KERB - 0.06, side, k as u32);
+                let (p, way, _, tar, _) = at(along);
+                let off = tar + KERB - 0.06;
+                let here = [p[0] - way[1] * side * off, p[1] + way[0] * side * off];
+                if let Some(from) = last {
+                    spans.push((from, here));
+                }
+                last = Some(here);
             }
         }
         let (mut along, mut count) = (Self::END + 3.0, 0_u32);
@@ -356,5 +399,14 @@ impl Posts {
                 put(Furniture::Barrier, along, 0.0, 1.0, i);
             }
         }
+        self.0.extend(spans.into_iter().map(|(a, b)| Post {
+            what: Furniture::Wires,
+            at: a,
+            turn: (b[0] - a[0]).atan2(b[1] - a[1]),
+            own: (distance(a, b) * 100.0) as u32,
+            line,
+            middle: false,
+            paved: false,
+        }));
     }
 }

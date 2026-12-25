@@ -15,6 +15,8 @@ struct Shape {
 @group(0) @binding(2) var<storage, read> shapes: array<Shape>;
 // What each cell is, by its middle. Matches `Atlas::facts`.
 @group(0) @binding(3) var<storage, read> facts: array<u32>;
+// How close buildings stand, four cells to a number. Matches `Town::cells`.
+@group(0) @binding(4) var<storage, read> towns: array<u32>;
 @group(2) @binding(0) var albedo_ao: texture_2d_array<f32>;
 @group(2) @binding(1) var normal_rm: texture_2d_array<f32>;
 @group(2) @binding(2) var material_filter: sampler;
@@ -24,6 +26,8 @@ struct Shape {
 // High-resolution (1024 px) core building, roof, timber, masonry and yard arrays.
 @group(2) @binding(5) var albedo_ao_hi: texture_2d_array<f32>;
 @group(2) @binding(6) var normal_rm_hi: texture_2d_array<f32>;
+// The boards of shops, a sheet for each country.
+@group(2) @binding(9) var signs: texture_2d_array<f32>;
 
 // The low half of `kind` tells what it is, and the high half how far it is
 // turned about the vertical. `half_size` is measured before the turn.
@@ -941,18 +945,19 @@ fn arched(p: vec2<f32>, low: vec2<f32>, high: vec2<f32>, w: f32) -> f32 {
     return mix(select(inside, 1., q.y < 0.), 0.93, smoothstep(0.6, 2.0, w));
 }
 
-// Blocks that read as writing from a street away.
-fn writing(p: vec2<f32>, seed: f32) -> f32 {
-    let cell = floor(p*vec2(5., 5.));
-    let word = step(0.25, hash(floor(p) + seed*7.));
-    let edge = min(fract(p.x), 1. - fract(p.x));
-    return step(0.42, hash(cell + floor(seed*91.)))*step(0.14, edge)*word;
-}
-
-fn sign_colour(pick: f32) -> vec3<f32> {
-    var tones = array(vec3(0.62,0.04,0.03), vec3(0.03,0.11,0.32), vec3(0.80,0.78,0.72), vec3(0.02,0.20,0.13),
-                      vec3(0.85,0.42,0.04), vec3(0.05,0.05,0.06), vec3(0.80,0.78,0.72), vec3(0.35,0.03,0.10));
-    return tones[u32(pick*7.99)];
+// A board of a shop, by a number from 0 to 1. `p` runs over it from its lower left
+// corner, and `w` is how much of it a pixel covers. `tools/signs/build.py` lays out
+// the sheets: 20 wide boards in the upper half, and 12 upright ones below them.
+fn sign_at(nation: u32, upright: bool, pick: f32, p: vec2<f32>, w: vec2<f32>) -> vec3<f32> {
+    let k = u32(pick*select(19.99, 11.99, upright));
+    let size = select(vec2(0.25, 0.1), vec2(1./12., 0.5), upright);
+    let corner = select(vec2(f32(k % 4u), f32(k/4u))*size, vec2(f32(k)*size.x, 0.5), upright);
+    let texels = vec2(2048., 1024.);
+    // The smallest pictures would mix it with its neighbours.
+    let reach = min(w*size, 16./texels);
+    let rim = max(reach, 1./texels)*0.6;
+    let at = clamp(corner + vec2(p.x, 1. - p.y)*size, corner + rim, corner + size - rim);
+    return textureSampleGrad(signs, material_filter, at, nation, vec2(reach.x, 0.), vec2(0., reach.y)).rgb;
 }
 
 // The wall of a building that is one screen: rows of lamps on the frames before
@@ -1065,7 +1070,7 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     let shop = s.glow*vec3(1.05,0.80,0.52)*(0.45 + 0.75*hash(cell + 17.3 + i.seed*3.));
     // What stands in it shows against the light.
     let goods = 0.25 + 2.6*dot(inside, vec3(0.4))/max(daylight().g, 0.05);
-    inside += shop*mix(1., min(goods, 1.35)*smoothstep(0.02, 0.24, g.lamps.z), g.lamps.x);
+    inside += shop*mix(0.42, 1., g.lamps.x)*mix(1., min(goods, 1.35)*smoothstep(0.02, 0.24, g.lamps.z), g.lamps.x);
 
     let glare = g.tone.rgb*g.sun.w*lit*1.6*pow(max(dot(ray,g.sun.xyz),0.),500.);
     var out: Wall;
@@ -1091,15 +1096,19 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     }
     // Shops carry boards above their windows, each in its own colours.
     if which == SHOPS || which == SIGNS {
-        let top = vec4(0.25, select(high.y + 0.18, 0.10, which == SIGNS), step.x - 0.25, step.y - 0.18);
-        let board = within(at, top.xy, top.zw, w, step)*step2(hash(cell + i.seed*77.) - select(0.16, 0., which == SIGNS));
-        let who = hash(cell*2.3 + i.seed*19.);
-        let back = sign_colour(who);
-        let ink = select(vec3(0.95,0.93,0.86), vec3(0.09,0.05,0.04), dot(back, vec3(0.33)) > 0.45);
-        let p = (at - top.xy)/max(top.w - top.y, 0.1);
-        let text = select(writing(p*vec2(1.25,1.) - vec2(0.3,0.), who), writing(p.yx*vec2(3.,1.), who), which == SIGNS);
-        let mark = mix(text*step2(p.y - 0.18)*step2(0.84 - p.y), 0.35, smoothstep(0.06, 0.3, w.x));
-        out.behind = mix(out.behind, mix(back, ink, mark)*(ambient(n)*0.6 + sunshine(n, vis)*0.7 + 0.45), board);
+        let upright = which == SIGNS;
+        let top = select(vec4(0.20, high.y + 0.13, step.x - 0.20, step.y - 0.14), vec4(0.03, 0.05, step.x - 0.03, step.y - 0.05), upright);
+        let board = within(at, top.xy, top.zw, w, step)*step2(hash(cell + i.seed*77.) - select(0.12, -1., upright));
+        // Neighbours never sell the same: 7 and 20 share no factor, nor 5 and 12.
+        // The two sides of an upright board differ by where they face. Shops count
+        // on around their building, since the wall of a round one faces everywhere.
+        let begins = i.seed*3.7 + select(0., hash(round(n.xz*3.) + 5.), upright);
+        let who = fract(begins + select(cell.x*7./20. + cell.y*3./20., cell.x*5./12., upright));
+        let size = top.zw - top.xy;
+        let paint = sign_at(nation_at(i.world.xz), upright, who, (at - top.xy)/size, w/size)*0.82;
+        // After dark most of them are lit from behind.
+        let lit_ = mix(0.05, select(0.10, 1.25, hash(cell*3.1 + i.seed*23.) > 0.22), g.lamps.x);
+        out.behind = mix(out.behind, paint*(ambient(n) + sunshine(n, vis) + lit_), board);
         out.glass = max(out.glass, board);
     }
     return out;
@@ -1451,7 +1460,7 @@ fn plant_vertex(v: ModelIn) -> PlantOut {
     }
     if v.finish.y == POT || v.finish.y == ROCK { sway = 0.; }
     // The heart of a crown shrinks when its leaves are gone.
-    let wide = select(1., 1. - 0.45*bareness(v), v.finish.y == CROWN);
+    let wide = select(1., 1. - 0.72*bareness(v), v.finish.y == CROWN);
     let own = turned(vec3(p.x*v.half_size.x, 0., p.z*v.half_size.z)*wide, turn);
     let xz = v.center.xz + own.xz + WIND.xz*sway + stir;
     let world = vec3(xz.x, v.center.y - v.half_size.y + p.y*high + stir, xz.y);
@@ -1469,7 +1478,7 @@ fn plant_vertex(v: ModelIn) -> PlantOut {
             let tone = tones[u32(v.color.z) - 1u]*mix(vec3(0.82,0.66,0.70), vec3(1.14,1.34,1.30), fract(own*31.3));
             let late = fract(own*7.7);
             let turned_ = smoothstep(late*0.55, late*0.55 + 0.4, g.season.y);
-            let brown = vec3(0.142,0.114,0.088)*(0.8 + 0.4*own);
+            let brown = vec3(0.205,0.168,0.132)*(0.8 + 0.4*own);
             leaf = mix(mix(leaf, tone, turned_), brown, 0.94*bare);
             petal = mix(leaf, petal, g.spring.x);
         }
@@ -1778,6 +1787,50 @@ fn fact_at(p: vec2<f32>) -> Fact {
     let woods = dot(w, vec4<f32>(v & vec4(0xffu)))/255.;
     let much = dot(w, vec4<f32>((v >> vec4(8u)) & vec4(0xffu)))/255.;
     return Fact(woods, much, abs(way), own);
+}
+
+fn town_of(cell: vec2<u32>) -> vec2<f32> {
+    let i = cell.y*1000u + cell.x;
+    let own = (towns[i/4u] >> ((i & 3u)*8u)) & 0xffu;
+    return vec2(f32(own & 15u), f32(own >> 4u))/15.;
+}
+
+// How paved the ground is between buildings, and how well kept around them.
+fn town_at(p: vec2<f32>) -> vec2<f32> {
+    let q = clamp(p/16. - 0.5, vec2(0.), vec2(998.999));
+    let k = vec2<u32>(q);
+    let t = fract(q);
+    let near = mix(town_of(k), town_of(k + vec2(1u, 0u)), t.x);
+    return mix(near, mix(town_of(k + vec2(0u, 1u)), town_of(k + vec2(1u, 1u)), t.x), t.y);
+}
+
+fn nation_at(p: vec2<f32>) -> u32 {
+    let k = vec2<u32>(clamp(p/16., vec2(0.), vec2(999.)));
+    return min(facts[k.y*1000u + k.x] >> 28u, 3u);
+}
+
+// The paved ground of a lot and between towers, as the sidewalks of its country.
+// Some fields were laid later than others, and trodden places are darker.
+fn court(p: vec2<f32>) -> vec3<f32> {
+    let nation = nation_at(p);
+    let metres = select(1.6, 2.4, nation == CHINA || nation == SINGAPORE);
+    var c = sidewalk(nation)*0.86*laid(p, FLAGS + nation, metres);
+    c *= 0.86 + 0.16*noise(p*0.35) + 0.12*noise(p*0.061 + 7.);
+    return snowed(c, 1., p, 0.8)*(1. - 0.36*g.fall.x);
+}
+
+// Turf that is mown: patches of it are dry, and soil shows in deep shade.
+fn lawn(p: vec2<f32>) -> vec3<f32> {
+    let broad = noise(p*0.075);
+    let patch_ = noise(p*0.24 + 5.7);
+    let blade = 0.90 + 0.20*noise(p*1.85);
+    var c = mix(vec3(0.080,0.128,0.046), vec3(0.122,0.162,0.060), broad*0.65 + patch_*0.35);
+    c *= turf_at(p)*blade;
+    c = mix(vec3(0.115,0.095,0.068), c, smoothstep(0.12, 0.58, open_sky));
+    // What is mown turns to pale straw in winter, and stays greener in the lee.
+    let straw = vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.95,1.62,0.92);
+    c = mix(c, straw, (0.42 + 0.30*broad)*g.season.z);
+    return snowed(c, 1., p, 1.)*(1. - 0.26*g.fall.x);
 }
 
 // The colours that the player asks the map for, and the borders, over the lit
@@ -2455,24 +2508,8 @@ fn road(i: VertexOut) -> vec4<f32> {
 // The ground of a lot: paving or lawn.
 fn lot(i: VertexOut) -> vec4<f32> {
     let pos = i.world.xz;
-    var c = vec3(0.445,0.436,0.410)*0.86;
-    if i.kind == 14u {
-        // Natural, varied turf: multi-scale rotated grass blades, subtle dry/lush
-        // patches and darker earthy tone under shaded eaves/fences/trees.
-        let broad = noise(pos*0.075);
-        let patch_ = noise(pos*0.24 + 5.7);
-        let blade = 0.90 + 0.20*noise(pos*1.85);
-        c = mix(vec3(0.072,0.132,0.054), vec3(0.118,0.168,0.068), broad*0.65 + patch_*0.35);
-        c *= turf_at(pos)*blade;
-        // Soil peeks slightly under deep shade (trees, fences, wall bases).
-        let soil = vec3(0.115,0.095,0.068);
-        c = mix(soil, c, smoothstep(0.12, 0.58, open_sky));
-        c = mix(c, vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.32,1.06,0.64), 0.58*g.season.z);
-        c = snowed(c, 1., pos, 1.)*(1. - 0.26*g.fall.x);
-    } else {
-        c *= laid(pos, PAVING, 2.4)*(0.92+0.14*noise(pos*0.35));
-        c = snowed(c, 1., pos, 0.8)*(1. - 0.36*g.fall.x);
-    }
+    var c: vec3<f32>;
+    if i.kind == 14u { c = lawn(pos); } else { c = court(pos); }
     let n = normalize(i.normal);
     c *= light(n,i.world);
     if i.kind != 14u { c = soaked(c, i.world, n, scale_at(i.world)); }

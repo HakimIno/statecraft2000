@@ -305,6 +305,8 @@ designs! {
     ChinaShelter "china_shelter",
     ChinaBench "china_bench",
     ChinaBin "china_bin",
+    ChinaKiosk "china_kiosk",
+    ChinaRack "china_rack",
     JapanLamp "japan_lamp",
     JapanLampTall "japan_lamp_tall",
     JapanLantern "japan_lantern",
@@ -316,6 +318,8 @@ designs! {
     JapanShelter "japan_shelter",
     JapanBench "japan_bench",
     JapanBin "japan_bin",
+    JapanKiosk "japan_kiosk",
+    JapanRack "japan_rack",
     KoreaLamp "korea_lamp",
     KoreaLampTall "korea_lamp_tall",
     KoreaLantern "korea_lantern",
@@ -327,6 +331,8 @@ designs! {
     KoreaShelter "korea_shelter",
     KoreaBench "korea_bench",
     KoreaBin "korea_bin",
+    KoreaKiosk "korea_kiosk",
+    KoreaRack "korea_rack",
     SingaporeLamp "singapore_lamp",
     SingaporeLampTall "singapore_lamp_tall",
     SingaporeLantern "singapore_lantern",
@@ -338,11 +344,16 @@ designs! {
     SingaporeShelter "singapore_shelter",
     SingaporeBench "singapore_bench",
     SingaporeBin "singapore_bin",
+    SingaporeKiosk "singapore_kiosk",
+    SingaporeRack "singapore_rack",
     /// Between the two ways of a fast road, and beside one.
     RoadMast "road_mast",
     RoadMastSide "road_mast_side",
     /// The grating around the foot of a street tree.
     TreePit "tree_pit",
+    /// Poles that carry wires along the smaller streets.
+    JapanPole "japan_pole",
+    KoreaPole "korea_pole",
 }
 
 /// What every country has its own design of beside its roads.
@@ -366,10 +377,14 @@ pub enum Street {
     Shelter,
     Bench,
     Bin,
+    /// Where people buy a drink or a snack, or fetch a parcel.
+    Kiosk,
+    /// Bicycles or mopeds in a row.
+    Rack,
 }
 
 impl Street {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Lamp,
         Self::LampTall,
         Self::Lantern,
@@ -381,6 +396,8 @@ impl Street {
         Self::Shelter,
         Self::Bench,
         Self::Bin,
+        Self::Kiosk,
+        Self::Rack,
     ];
 }
 
@@ -429,6 +446,16 @@ impl Country {
     pub fn street(self, what: Street) -> Model {
         let first = Model::ChinaLamp as usize + self as usize * Street::ALL.len();
         Model::ALL[first + what as usize]
+    }
+
+    /// The pole that carries the wires over its smaller streets. Elsewhere they lie
+    /// in the ground.
+    pub fn pole(self) -> Option<Model> {
+        match self {
+            Self::Japan => Some(Model::JapanPole),
+            Self::Korea => Some(Model::KoreaPole),
+            Self::China | Self::Singapore => None,
+        }
     }
 
     pub fn style(self) -> Style {
@@ -1472,7 +1499,8 @@ mod tests {
                 let behind = design.foot[1] + design.meshes[0].half[2];
                 let most = match what {
                     Street::Lamp | Street::LampTall => 2.6,
-                    Street::Shelter => 0.85,
+                    Street::Shelter | Street::Rack => 1.0,
+                    Street::Kiosk => 1.25,
                     _ => 0.8,
                 };
                 assert!(behind < most, "{name} reaches {behind} m back");

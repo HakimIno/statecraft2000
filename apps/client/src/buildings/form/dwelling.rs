@@ -139,6 +139,7 @@ impl Work<'_> {
                 let back = z - (d - 1.8) * 0.5;
                 self.balconies([x + b, back], [x + a, back], y, own, 1.0);
             }
+            self.coolers(&o, y, own, |a, b| a[0] == b[0]);
             self.attic(&o, top);
             lowest = lowest.min(top);
         }
@@ -204,6 +205,7 @@ impl Work<'_> {
                 self.balconies([from, d * 0.5], [to, d * 0.5], y, own, deep);
                 self.balconies([to, -d * 0.5], [from, -d * 0.5], y, own, 1.1);
             }
+            self.coolers(&next, y, own, |a, b| a[0] == b[0]);
             y = top;
             o = next;
         }

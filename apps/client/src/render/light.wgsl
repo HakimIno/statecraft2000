@@ -145,7 +145,8 @@ fn look_around(clip: vec4<f32>) {
 fn ambient(n: vec3<f32>) -> vec3<f32> {
     let sun_dir = normalize(g.sun.xz + vec2(1e-4, 0.));
     let sunny = 1. + 0.20*dot(n.xz, sun_dir);
-    let hemi = mix(g.ground.rgb, g.sky.rgb, n.y*0.5 + 0.5)*sunny;
+    // Shade stays deep enough to tell the shape of a street from the air.
+    let hemi = 0.74*mix(g.ground.rgb, g.sky.rgb, n.y*0.5 + 0.5)*sunny;
     // Warm sunlit ground bounce catches soffits, eaves and shadowed facades.
     let bounce_dir = max(-n.y, 0.)*0.42 + (1. - abs(n.y))*0.14*(0.55 - 0.45*dot(n.xz, sun_dir));
     let ground_bounce = g.tone.rgb*vec3(0.95, 0.86, 0.72)*g.sun.w*0.26*bounce_dir;

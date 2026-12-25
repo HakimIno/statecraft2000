@@ -369,14 +369,23 @@ mod tests {
             let catalog = CATALOG.as_ref();
             let scene = scene::build_with(&snapshot, &mut land, &params, selected, catalog);
             let lots = filled(&scene, &land.roads);
+            for car in &scene.parked {
+                let [x, _, z] = car.position;
+                assert!(
+                    land.roads.free(x, z, 0.9),
+                    "parked car on a road at {x} {z}"
+                );
+            }
             let built: Vec<Plot> = scene
                 .pickables
                 .iter()
                 .map(|p| scene::plot(&land.roads, p.cell))
                 .collect();
-            (scene, lots, built)
+            let pieces = land.pieces.values().flat_map(|p| p.made_from.sites());
+            let sites: Vec<Plot> = pieces.map(|s| s.ground.plot()).collect();
+            (scene, lots, built, sites)
         };
-        let (town, lots, built_plots) = draw(None);
+        let (town, lots, built_plots, sites) = draw(None);
         let kinds: std::collections::BTreeSet<_> = lots.values().map(|(_, m)| m).collect();
         assert!(
             lots.len() > 60 && kinds.len() >= 8,
@@ -394,14 +403,18 @@ mod tests {
             );
             assert!(town.pickables.iter().all(|p| p.cell != cell), "{cell:?}");
         }
-        // Cars and people stand on the car parks or built lots that hold them.
+        // Cars and people stand on the car parks or built lots that hold them, and
+        // cars also along the ground of large buildings.
         assert!(town.parked.len() > 20);
         for car in &town.parked {
             let at = [car.position[0], car.position[2]];
             let mut parks = lots.values().filter(|(_, m)| *m == Model::CarPark);
             assert!(
                 parks.any(|(p, _)| p.covers(at, 0.0))
-                    || built_plots.iter().any(|p| p.covers(at, 0.5)),
+                    || built_plots.iter().any(|p| p.covers(at, 0.5))
+                    || sites
+                        .iter()
+                        .any(|p| p.covers(at, 3.6) && !p.covers(at, 0.5)),
                 "parked car outside lot at {at:?}"
             );
         }
@@ -414,7 +427,7 @@ mod tests {
         }));
         // Selecting one clears it and leaves the others alone.
         let (&(x, z), _) = lots.iter().next().unwrap();
-        let (_, bare, _) = draw(Cell::new(x, z));
+        let (_, bare, ..) = draw(Cell::new(x, z));
         assert!(!bare.contains_key(&(x, z)));
         assert_eq!(bare.len(), lots.len() - 1);
         assert_eq!(draw(None).1, lots);

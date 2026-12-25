@@ -22,6 +22,13 @@ const NEAR: f32 = 110.0;
 /// Neighbours may be this much alike.
 const ALIKE: f32 = 0.42;
 const TRIES: u32 = 12;
+/// So many jobs around make a place lively. Video walls and buildings that are
+/// one screen stand there and nowhere else: a town has one bright heart, which
+/// quiet streets around it set off.
+pub const LIVELY: u32 = 1000;
+/// Cells along each side of a quarter. One in three of a town that a player
+/// builds is lively.
+const QUARTER: u32 = 12;
 /// Storeys come in steps, so that buildings can share meshes. The most of them
 /// still stay below what culling allows for.
 pub const STOREYS: [u8; 10] = [3, 4, 6, 8, 11, 14, 18, 21, 24, 28];
@@ -148,9 +155,19 @@ pub fn sample(country: Country, offer: &Offer, k: usize) -> Choice {
                 _ => [14, 8][k % 2],
             },
             version: (k % 2) as u8,
+            lively: k == 0,
         },
         paint: colours(scheme, h),
     }
+}
+
+/// Whether a workplace stands in a lively quarter. A lot that is built on during
+/// the game does not know what will stand around it, and it keeps its building
+/// for ever, so there the place alone decides.
+fn lively(site: &Site) -> bool {
+    let (x, z) = site.cells[0].coordinates();
+    let chosen = || hash(x / QUARTER, z / QUARTER, 31).is_multiple_of(3);
+    site.purpose == Purpose::Work && (site.around[0] >= LIVELY || site.around == [0; 2] && chosen())
 }
 
 /// One building for a site. `salt` asks for another one.
@@ -162,7 +179,9 @@ fn propose(site: &Site, country: Country, salt: u32) -> Choice {
     let homes = site.purpose == Purpose::Homes;
     let shared = |k: u32| if homes { estate(k) } else { own(k) };
     let [w, d] = site.ground.size;
+    let lively = lively(site);
     let busy = site.around[0] + if homes { site.around[1] / 2 } else { 0 };
+    let busy = if lively { busy.max(LIVELY) } else { busy };
     let fits: Vec<&'static Offer> = style::of(country)
         .offers(site.purpose)
         .iter()
@@ -184,6 +203,7 @@ fn propose(site: &Site, country: Country, salt: u32) -> Choice {
             size: [w as u8, d as u8],
             floors: storeys(site, offer.form, scheme.skin.storey(), own(3)),
             version: (shared(4) % 2) as u8,
+            lively,
         },
         paint: Paint {
             show: own(6) as u8,

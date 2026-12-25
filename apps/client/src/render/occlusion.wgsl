@@ -74,7 +74,8 @@ fn fs_search(@builtin(position) at: vec4<f32>) -> @location(0) f32 {
         let size = length(flat);
         let cos_n = clamp(dot(flat, v)/max(size, 1e-4), 0., 1.);
         let tilt = select(-1., 1., dot(across, flat) >= 0.)*acos(cos_n);
-        let floor_ = vec2(cos(tilt + PI/2.), cos(tilt - PI/2.));
+        // The surface itself, behind the line and ahead along it.
+        let floor_ = vec2(cos(tilt - PI/2.), cos(tilt + PI/2.));
         var high = floor_;
         for (var j = 0u; j < STEPS; j++) {
             let t = (f32(j) + start + 0.1)/f32(STEPS);

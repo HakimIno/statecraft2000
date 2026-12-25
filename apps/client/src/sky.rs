@@ -18,7 +18,7 @@ const HOUR: [f32; 2] = [45.0, 25.0];
 /// Nights are over at the first of these hours and begin at the second.
 const NIGHT: [f32; 2] = [5.0, 20.0];
 /// The hour at which a game opens.
-const OPENING: f64 = 8.5;
+const OPENING: f64 = 9.0;
 /// Hours for which one kind of weather holds, unless the season changes it.
 const SPELL: f64 = 2.5;
 /// Below this many degrees it snows instead of raining, and snow stays.
@@ -466,12 +466,13 @@ impl Sky {
                 1.0 / (1.0 + 2.2 * air.rain + 2.6 * air.snow + 5.0 * air.fog),
             ),
             fall: [self.wet, self.white, air.rain, air.snow],
-            // Video walls follow the light around them.
+            // Video walls follow the light around them. By day the sun outshines
+            // them, and they come into their own at dusk.
             lamps: [
                 dark,
                 homes,
                 work,
-                1.0 - 0.62 * dark.max(1.0 - smooth(-2.0, 24.0, elevation)),
+                0.56 - 0.18 * dark.max(1.0 - smooth(-2.0, 24.0, elevation)),
             ],
             season: [
                 0.55 + 1.5 * air.wind,
@@ -521,16 +522,27 @@ fn windows(hour: f32) -> [f32; 2] {
     [at(HOMES), at(WORK)]
 }
 
+/// How high the sun climbs: as if the town lay so many degrees north. A sun that
+/// stays under 45 degrees gives every wall and every tree a long shadow.
+const NORTH: f32 = 50.0;
+/// The sun is so many degrees ahead of the compass. The game opens with a view
+/// from the southeast, and in the morning the sun would stand right behind it,
+/// where all shadows hide behind the buildings that cast them. Now it comes from
+/// the side, and in the evening from ahead.
+const AHEAD: f32 = 25.0;
+
 /// Where the sun stands at an hour, X east, Y up and Z south. It takes the same
 /// way all year: with a year in three minutes its shadows would dance.
 fn aloft(hour: f32) -> Vec3 {
-    let (lat, tilt) = (39.0_f32.to_radians(), 4.0_f32.to_radians());
+    let (lat, tilt) = (NORTH.to_radians(), 4.0_f32.to_radians());
     let turn = (hour - 12.0) / 12.0 * PI;
-    [
+    let [x, y, z] = [
         -tilt.cos() * turn.sin(),
         lat.sin() * tilt.sin() + lat.cos() * tilt.cos() * turn.cos(),
         lat.sin() * tilt.cos() * turn.cos() - lat.cos() * tilt.sin(),
-    ]
+    ];
+    let (s, c) = AHEAD.to_radians().sin_cos();
+    [x * c - z * s, y, z * c + x * s]
 }
 
 /// The moon is always full and takes the sun's way half a day later.
@@ -649,10 +661,10 @@ const TONES: [Tone; 8] = [
         horizon: [0.33, 0.38, 0.53],
         glow: [1.40, 0.72, 0.32],
         near: 0.95,
-        above: [0.300, 0.350, 0.520],
-        below: [0.250, 0.195, 0.165],
-        light: [1.0, 0.56, 0.27],
-        strength: 2.15,
+        above: [0.250, 0.300, 0.460],
+        below: [0.205, 0.160, 0.135],
+        light: [1.0, 0.57, 0.28],
+        strength: 2.35,
     },
     Tone {
         elevation: 12.0,
@@ -660,10 +672,10 @@ const TONES: [Tone; 8] = [
         horizon: [0.45, 0.54, 0.68],
         glow: [1.25, 0.88, 0.54],
         near: 0.8,
-        above: [0.435, 0.500, 0.640],
-        below: [0.355, 0.300, 0.240],
-        light: [1.0, 0.68, 0.40],
-        strength: 2.45,
+        above: [0.330, 0.390, 0.520],
+        below: [0.270, 0.225, 0.175],
+        light: [1.0, 0.70, 0.43],
+        strength: 2.75,
     },
     Tone {
         elevation: 26.0,
@@ -671,12 +683,19 @@ const TONES: [Tone; 8] = [
         horizon: [0.52, 0.63, 0.78],
         glow: [1.02, 0.87, 0.67],
         near: 0.6,
-        above: [0.485, 0.570, 0.720],
-        below: [0.380, 0.340, 0.285],
-        light: [1.0, 0.86, 0.68],
-        strength: 2.25,
+        above: [0.350, 0.425, 0.560],
+        below: [0.280, 0.245, 0.200],
+        light: [1.0, 0.83, 0.62],
+        strength: 2.70,
     },
-    NOON,
+    Tone {
+        elevation: 46.0,
+        above: [0.375, 0.460, 0.600],
+        below: [0.295, 0.262, 0.215],
+        light: [1.0, 0.885, 0.735],
+        strength: 2.60,
+        ..NOON
+    },
 ];
 
 impl Tone {
@@ -781,7 +800,9 @@ mod tests {
     #[test]
     fn the_sun_rises_in_the_east_and_sets_in_the_west() {
         assert!(aloft(7.0)[0] > 0.5 && aloft(17.0)[0] < -0.5);
-        assert!(aloft(12.0)[2] > 0.3 && aloft(12.0)[1] > 0.75);
+        assert!(aloft(12.0)[2] > 0.3 && aloft(12.0)[1] > 0.6);
+        // Low enough for shadows at noon, too.
+        assert!(aloft(12.0)[1].asin().to_degrees() < 45.0);
         assert!(aloft(0.0)[1] < -0.5);
         let up = |h: f32| aloft(h)[1] > 0.0;
         assert!(!up(5.5) && up(6.0) && up(18.0) && !up(18.5));

@@ -236,13 +236,30 @@ impl Mason {
             Some(s) => fitted(rise, s.storey) * s.storey / rise,
             None => 1.0 / c.unit(),
         };
+        // Shops count their bays on around the building. By that number the shader
+        // finds the board of each, which on a round wall no direction could tell.
+        let starts: Vec<(usize, f32)> = match &skin {
+            Some(s) if usize::from(c.skin & 15) == Skin::Shops as usize => runs(o)
+                .iter()
+                .scan(0.0, |at, run| {
+                    let start = *at;
+                    *at += fitted(run.length(), s.bay) * s.bay;
+                    Some((run.corners[0], start))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         self.strip(o, low, high, c, |run, along, [up, slope]| {
             let wide = match &skin {
                 Some(s) => fitted(run.length(), s.bay) * s.bay / run.length().max(0.01),
                 None => 1.0 / c.unit(),
             };
+            let start = starts.iter().find(|s| s.0 == run.corners[0]);
             // Bare walls and roofs keep their texture at its size on a slope.
-            [along * wide, tall * if skin.is_some() { up } else { slope }]
+            [
+                start.map_or(0.0, |s| s.1) + along * wide,
+                tall * if skin.is_some() { up } else { slope },
+            ]
         });
     }
 
@@ -648,6 +665,174 @@ impl Mason {
                 );
             }
         }
+    }
+
+    /// How many corners there are so far.
+    pub fn corners(&self) -> usize {
+        self.vertices.len()
+    }
+
+    /// A box before the wall from `a` to `b`, a floor high: a balcony that somebody
+    /// has closed with windows. `lid` covers the last of them.
+    pub fn oriel(&mut self, [a, b]: [Point; 2], y: f32, deep: f32, lid: bool, covers: [Cover; 2]) {
+        let [slab, glass] = covers;
+        let out = outline::outward(&[a, b], 0);
+        let side = [-out[1] * 0.06, out[0] * 0.06];
+        let a = [a[0] - side[0], a[1] - side[1]];
+        let b = [b[0] + side[0], b[1] + side[1]];
+        let far = |p: Point| [p[0] + out[0] * deep, p[1] + out[1] * deep];
+        let (c, d) = (far(a), far(b));
+        self.sheet(&[c, d, b, a], y - 0.18, false, slab.open(140));
+        if lid {
+            self.sheet(&[c, d, b, a], y + 2.81, true, slab);
+        }
+        for (cover, low, high) in [(slab, -0.18, 0.10), (glass, 0.10, 2.81)] {
+            for pair in [a, c, d, b].windows(2) {
+                let [p, q] = [pair[0], pair[1]];
+                let corners = [(p, low), (q, low), (q, high), (p, high)];
+                let corners = corners.map(|(p, h)| [p[0], y + h, p[1]]);
+                self.side([p, q], corners, cover);
+            }
+        }
+    }
+
+    /// Something that hangs over a rail: `at` is the middle of its lower edge.
+    pub fn cloth(&mut self, at: Vec3, out: Point, [wide, high]: Point, c: Cover) {
+        self.face(at, out, [wide, high], c);
+    }
+
+    /// An upright plate that faces `out`, from the middle of its lower edge.
+    fn face(&mut self, [x, y, z]: Vec3, out: Point, [wide, high]: Point, c: Cover) {
+        let right = [out[1] * wide * 0.5, -out[0] * wide * 0.5];
+        let at = |s: f32, h: f32| [x + right[0] * s, y + h, z + right[1] * s];
+        self.quad(
+            [at(-1.0, 0.0), at(1.0, 0.0), at(1.0, high), at(-1.0, high)],
+            c,
+        );
+    }
+
+    /// The outer part of an air conditioner on a wall. `at` is where the middle of
+    /// its lower edge meets the wall.
+    pub fn cooler(&mut self, at: Vec3, out: Point, c: Cover) {
+        const SIZE: Vec3 = [0.82, 0.60, 0.34];
+        let [w, h, d] = SIZE;
+        let right = [out[1], -out[0]];
+        let place = |s: f32, e: f32| {
+            let [x, z] = [0, 1].map(|k| right[k] * s + out[k] * e);
+            [at[0] + x, at[1], at[2] + z]
+        };
+        self.face(place(0.0, d), out, [w, h], c);
+        for s in [-1.0, 1.0] {
+            self.face(place(s * w * 0.5, d * 0.5), right.map(|v| v * s), [d, h], c);
+        }
+        let top = |s: f32, e: f32| {
+            let p = place(s * w * 0.5, e);
+            [p[0], p[1] + h, p[2]]
+        };
+        self.quad(
+            [top(-1.0, d), top(1.0, d), top(1.0, 0.0), top(-1.0, 0.0)],
+            c,
+        );
+        let mut grille = place(-0.13, d + 0.012);
+        grille[1] += 0.08;
+        self.face(grille, out, [0.46, 0.44], Cover::SMOOTH.colour(0x54585A));
+    }
+
+    /// A board with writing on both of its sides that stands out of a wall. `foot`
+    /// is the end of its lower edge at the wall, and `word` tells which it is.
+    pub fn blade(&mut self, foot: Vec3, out: Point, [wide, high]: Point, word: u32) {
+        const HALF: f32 = 0.09;
+        let signs = Cover::SMOOTH.skin(Skin::Signs);
+        let edge = Cover::SMOOTH.colour(0x34383A);
+        let right = [out[1], -out[0]];
+        let place = |s: f32, e: f32, h: f32| {
+            let [x, z] = [0, 1].map(|k| right[k] * s + out[k] * e);
+            [foot[0] + x, foot[1] + h, foot[2] + z]
+        };
+        let u = (word % 64) as f32;
+        for s in [-1.0, 1.0] {
+            // Letters run from left to right on either side of it.
+            let (from, to) = if s > 0.0 { (wide, 0.0) } else { (0.0, wide) };
+            let corners = [
+                place(s * HALF, from, 0.0),
+                place(s * HALF, to, 0.0),
+                place(s * HALF, to, high),
+                place(s * HALF, from, high),
+            ];
+            let normal = [right[0] * s, 0.0, right[1] * s];
+            let uv = [[u, 0.0], [u + 1.0, 0.0], [u + 1.0, 3.0], [u, 3.0]];
+            self.pane(corners, normal, uv, signs);
+        }
+        for (e, way) in [(wide, 1.0), (0.0, -1.0)] {
+            self.face(
+                place(0.0, e, 0.0),
+                out.map(|v| v * way),
+                [2.0 * HALF, high],
+                edge,
+            );
+        }
+        for (h, way) in [(high, 1.0), (0.0, -1.0)] {
+            let at = |s: f32, e: f32| place(s * HALF * way, e, h);
+            self.quad(
+                [at(-1.0, wide), at(1.0, wide), at(1.0, 0.0), at(-1.0, 0.0)],
+                edge,
+            );
+        }
+        // Two arms hold it.
+        for h in [0.22, 0.82] {
+            let (from, to) = (place(0.0, -0.45, high * h), place(0.0, 0.0, high * h));
+            self.beam(from, to, 0.06, [0.0, 1.0, 0.0], edge);
+        }
+    }
+
+    /// Canvas over a shop window from `a` to `b`, in one colour or in two by turns.
+    /// It hangs from `y` and falls by `drop` metres on its way out.
+    pub fn awning(&mut self, [a, b]: [Point; 2], y: f32, [deep, drop]: Point, tones: [u32; 2]) {
+        let out = outline::outward(&[a, b], 0);
+        let long = outline::length(a, b);
+        let parts = if tones[0] == tones[1] {
+            1
+        } else {
+            (long / 0.55).round().max(2.0) as u32
+        };
+        let at = |t: f32, e: f32, y: f32| {
+            let [x, z] = [0, 1].map(|k| a[k] + (b[k] - a[k]) * t + out[k] * e);
+            [x, y, z]
+        };
+        let front = y - drop;
+        for k in 0..parts {
+            let [s, t] = [k, k + 1].map(|k| k as f32 / parts as f32);
+            let c = Cover::SMOOTH.colour(tones[k as usize % 2]);
+            self.quad(
+                [
+                    at(s, deep, front),
+                    at(t, deep, front),
+                    at(t, 0.0, y),
+                    at(s, 0.0, y),
+                ],
+                c,
+            );
+            let low = front - 0.20;
+            self.quad(
+                [
+                    at(s, deep, low),
+                    at(t, deep, low),
+                    at(t, deep, front),
+                    at(s, deep, front),
+                ],
+                c,
+            );
+        }
+        let under = Cover::SMOOTH.colour(tones[1]).open(130);
+        self.quad(
+            [
+                at(0.0, 0.0, y - 0.03),
+                at(1.0, 0.0, y - 0.03),
+                at(1.0, deep, front - 0.03),
+                at(0.0, deep, front - 0.03),
+            ],
+            under,
+        );
     }
 
     /// A video wall that follows the outline from `from` to `to` metres along

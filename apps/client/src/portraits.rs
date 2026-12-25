@@ -185,6 +185,7 @@ impl Picture {
             towers: Vec::new(),
             pickables: Vec::new(),
             chart: None,
+            town: None,
         };
         (scene, framed(bounds))
     }

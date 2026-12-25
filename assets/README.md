@@ -20,7 +20,7 @@ The client embeds them. Do not edit them by hand: the next build overwrites them
 | [ships.py](../tools/buildings/ships.py) | A ferry, a freighter and a fishing boat. They float at height zero with the bow toward +X, and `.accent` is the colour of the owner |
 | [skyline.py](../tools/buildings/skyline.py) | Towers of unusual shape and buildings with video walls |
 | [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
-| [streets.py](../tools/buildings/streets.py) | What stands beside the roads of each country: lamps, traffic lights, signs, boards, bus stops, benches and bins |
+| [streets.py](../tools/buildings/streets.py) | What stands beside the roads of each country: lamps, traffic lights, signs, boards, bus stops, benches, bins, places to buy a drink, racks and poles for wires |
 | [homes.py](../tools/buildings/homes.py) | Spare designs that the game does not use |
 
 In towns the client now [makes](../docs/systems/client.md#large-buildings) homes for more
@@ -71,6 +71,19 @@ A design for the [street](../docs/systems/client.md#streets) has its pole at the
 lamps use the finishes `lamp`, `lamp.red`, `lamp.amber`, `lamp.green`, `lamp.wait` and `lamp.walk`, which the client
 switches on and off. `mark("lamp REACH HEX")` says where light falls on the ground, how far and in which colour. Add
 the design to `designs!` and to `Country::street` in [models.rs](../apps/client/src/models.rs).
+
+## Signs of shops
+
+[build.py](../tools/signs/build.py) paints one sheet for each country into `runtime/signs/`, 2048 × 1024 px: 20 wide
+boards above and 12 upright ones below. The letters are set in Noto Sans CJK and Noto Serif CJK (SIL Open Font
+License) as Fedora installs them. The names are made up and say what is sold; none is a real brand.
+
+```sh
+python tools/signs/build.py
+```
+
+To change a board, edit `WORDS` there. The numbers of boards are also in `sign_at` in
+[boxes.wgsl](../apps/client/src/boxes.wgsl). It needs Pillow.
 
 ## Video walls
 

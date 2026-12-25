@@ -912,6 +912,49 @@ mod tests {
     }
 
     #[test]
+    fn poles_carry_wires_where_the_country_has_them() {
+        let snapshot = town();
+        let mut roads = Roads::default();
+        roads.refresh(&snapshot);
+        let country = |p: &Post| {
+            Country::of(
+                snapshot
+                    .map()
+                    .land(cell_at(p.at[0], p.at[1]).unwrap())
+                    .owner,
+            )
+        };
+        let poles = furniture(&roads, Furniture::Pole);
+        let wires = furniture(&roads, Furniture::Wires);
+        for some in [Country::Japan, Country::Korea] {
+            let count = poles.iter().filter(|p| country(p) == some).count();
+            assert!(count > 100, "{some:?} {count}");
+        }
+        assert!(
+            poles
+                .iter()
+                .chain(&wires)
+                .all(|p| country(p).pole().is_some())
+        );
+        assert!(
+            wires.len() > poles.len() / 2,
+            "{} {}",
+            wires.len(),
+            poles.len()
+        );
+        // Each hangs from one pole to another, over no more than a few houses.
+        for wire in &wires {
+            let long = wire.own as f32 / 100.0;
+            assert!((5.0..45.0).contains(&long), "{long}");
+            let (s, c) = wire.turn.sin_cos();
+            let ends = [0.0, long].map(|d| [wire.at[0] + s * d, wire.at[1] + c * d]);
+            for end in ends {
+                assert!(poles.iter().any(|p| distance(p.at, end) < 0.1), "{end:?}");
+            }
+        }
+    }
+
+    #[test]
     fn trees_grow_between_the_ways_of_a_park_avenue() {
         let park = Class::town(RoadKind::ParkAvenue);
         let roads = Roads::of(vec![road(0, park, (100, 100), (130, 100), [0; 2])]);

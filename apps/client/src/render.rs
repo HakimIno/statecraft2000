@@ -192,7 +192,9 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             | VisualKey::Frame
             | VisualKey::Scaffold
             | VisualKey::Apartment => 1.0,
-            VisualKey::Bridge { slope, .. } => f32::from(slope) / VisualKey::SLOPE,
+            VisualKey::Bridge { slope, .. } | VisualKey::Wire { slope } => {
+                f32::from(slope) / VisualKey::SLOPE
+            }
             _ => 0.0,
         },
         half: i.half,
@@ -235,7 +237,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Lot { .. } => LOT,
             VisualKey::Apartment => 5,
             VisualKey::Workplace => 6,
-            VisualKey::Bridge { .. } => SLOPING,
+            VisualKey::Bridge { .. } | VisualKey::Wire { .. } => SLOPING,
             VisualKey::Distant { face, .. } => match face {
                 Face::Homes => 5,
                 Face::Work => 6,
@@ -723,6 +725,9 @@ pub struct Renderer {
     paved: Vec<u8>,
     /// Borders and nature of each cell, and what they were sent for.
     facts: wgpu::Buffer,
+    /// How close buildings stand in each cell, and what it holds.
+    towns: wgpu::Buffer,
+    town: Option<Arc<Vec<u8>>>,
     /// The map whose ground is in `heights`.
     ground: u32,
     chart: Option<Chart>,
@@ -833,6 +838,16 @@ impl Renderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let shapes = Self::shape_buffer(device, 1024);
@@ -843,7 +858,17 @@ impl Renderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bind_group = Self::bind(device, &layout, [&globals, &heights, &shapes, &facts]);
+        let towns = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("towns"),
+            size: u64::from(CELLS_PER_SIDE * CELLS_PER_SIDE),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = Self::bind(
+            device,
+            &layout,
+            [&globals, &heights, &shapes, &facts, &towns],
+        );
         let shadows = Shadows::new(device, quality.shadow_size());
         let frame = Frame::new(device, &layout, format, quality);
         let screens = Screens::new(device);
@@ -1051,6 +1076,8 @@ impl Renderer {
             shapes,
             paved: Vec::new(),
             facts,
+            towns,
+            town: None,
             ground: terrain::turn(),
             chart: None,
             layout,
@@ -1118,6 +1145,7 @@ impl Renderer {
             + self.crags.bytes()
             + self.shapes.size()
             + self.facts.size()
+            + self.towns.size()
             + size_of::<Globals>() as u64
             + self.heights.size();
         instances
@@ -1132,7 +1160,7 @@ impl Renderer {
     fn bind(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
-        buffers: [&wgpu::Buffer; 4],
+        buffers: [&wgpu::Buffer; 5],
     ) -> wgpu::BindGroup {
         let mut binding = 0..;
         let entries = buffers.map(|b| wgpu::BindGroupEntry {
@@ -1192,7 +1220,13 @@ impl Renderer {
         let shapes: &[u8] = bytemuck::cast_slice(&scene.shapes);
         if shapes.len() as u64 > self.shapes.size() {
             self.shapes = Self::shape_buffer(device, scene.shapes.len().next_power_of_two());
-            let buffers = [&self.globals, &self.heights, &self.shapes, &self.facts];
+            let buffers = [
+                &self.globals,
+                &self.heights,
+                &self.shapes,
+                &self.facts,
+                &self.towns,
+            ];
             self.bind_group = Self::bind(device, &self.layout, buffers);
         }
         if self.paved != shapes {
@@ -1206,6 +1240,15 @@ impl Renderer {
             self.crags.survey(device);
         }
         self.unroll(queue, scene.chart.as_ref());
+        if let Some(town) = &scene.town
+            && !self
+                .town
+                .as_ref()
+                .is_some_and(|held| Arc::ptr_eq(held, town))
+        {
+            queue.write_buffer(&self.towns, 0, town);
+            self.town = Some(town.clone());
+        }
         self.lamps.stand(device, queue, scene);
         self.solids = Solids::new(&boxes, &batches);
         self.batches = batches;
