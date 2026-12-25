@@ -120,6 +120,13 @@ pub enum VisualKey {
     },
     /// Over a building that goes when the order is given.
     Razed,
+    /// Ground between two sides that lean, as along a bend. On the east and on the
+    /// west of ground that faces south they lead outward from the front to the back,
+    /// by `lean` over [`Self::LEAN`] for each metre.
+    Wedge {
+        ground: Flat,
+        lean: [i16; 2],
+    },
     /// The rectangle of a drag that paints zones.
     Marquee,
     /// The paint of [traffic](crate::traffic). Vehicles are not instances of
@@ -134,6 +141,16 @@ pub enum VisualKey {
         pose: Pose,
         turn: u8,
     },
+}
+
+/// The ground that may lie between sides that lean.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Flat {
+    Paving,
+    Lawn,
+    Lot { zone: Zone, lit: bool },
+    Preview,
+    Razed,
 }
 
 /// What the shader draws on a distant block.
@@ -153,10 +170,42 @@ pub enum Face {
 
 impl VisualKey {
     pub const SLOPE: f32 = 8192.0;
+    pub const LEAN: f32 = 2048.0;
+
+    /// The same ground between sides that lead outward by so many metres for each
+    /// metre from its front to its back.
+    pub fn leaning(self, lean: [f32; 2]) -> Self {
+        let ground = match self {
+            Self::Paving => Flat::Paving,
+            Self::Lawn => Flat::Lawn,
+            Self::Lot { zone, lit } => Flat::Lot { zone, lit },
+            Self::Preview => Flat::Preview,
+            Self::Razed => Flat::Razed,
+            _ => return self,
+        };
+        // Twelve bits for each side reach the shader.
+        let lean = lean.map(|l| (l * Self::LEAN).round().clamp(-2047.0, 2047.0) as i16);
+        Self::Wedge { ground, lean }
+    }
+
+    /// The same ground between parallel sides.
+    pub fn upright(self) -> Self {
+        match self {
+            Self::Wedge { ground, .. } => match ground {
+                Flat::Paving => Self::Paving,
+                Flat::Lawn => Self::Lawn,
+                Flat::Lot { zone, lit } => Self::Lot { zone, lit },
+                Flat::Preview => Self::Preview,
+                Flat::Razed => Self::Razed,
+            },
+            key => key,
+        }
+    }
 
     /// The key without what only the shader needs, such as its colours.
     pub fn material(self) -> Self {
         match self {
+            Self::Wedge { .. } => self.upright(),
             Self::Person { .. } => Self::Walker,
             Self::Building { .. } | Self::Made { .. } => Self::Building {
                 model: Model::ALL[0],
@@ -810,7 +859,10 @@ pub fn large(
 
 /// How many halls stand side by side on a lot.
 pub fn halls(lot: Plot) -> u32 {
-    (lot.size[0] / Plot::PAD).floor().max(1.0) as u32
+    // Their walls end this far behind the front of a lot, and half a metre from the
+    // sides of their ground.
+    let [_, wide] = lot.room(15.0);
+    ((wide + 1.0) / Plot::PAD).floor().max(1.0) as u32
 }
 
 /// The box around these parts of a building.
@@ -1495,28 +1547,32 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
     } else if let Some(cell) = selected {
         // The ring grows outward so it never covers the parcel it marks.
         let plot = plot(&land.roads, cell);
-        let [x, z] = plot.at;
         // Long grass would hide one on the ground.
         let long = land.town.is_wild(cell) && params.chunks.iter().any(|c| c.grass);
         let y0 = if long { 0.42 } else { 0.0 };
         let (y1, w) = (y0 + 0.08, params.outline);
-        let [a, b] = plot.size.map(|s| s / 2.0);
-        let (c, d) = (a + w, b + w);
-        let start = scene.instances.len();
-        for (min, max) in [
-            ([-c, -d], [c, -b]),
-            ([-c, b], [c, d]),
-            ([-c, -b], [-a, b]),
-            ([a, -b], [c, b]),
-        ] {
-            scene.instances.push(boxed(
-                [x + min[0], y0, z + min[1]],
-                [x + max[0], y1, z + max[1]],
-                VisualKey::Selection,
-                Layer::Opaque,
-            ));
+        let corners = plot.corners(0.0);
+        for (i, from) in corners.iter().enumerate() {
+            let to = corners[(i + 1) % 4];
+            let way = [to[0] - from[0], to[1] - from[1]];
+            let long = way[0].hypot(way[1]);
+            let out = [way[1] / long, -way[0] / long];
+            // Before and behind the lot it goes on around the corners. A side that
+            // leans reaches a little into that.
+            let more = match i {
+                0 | 2 => w,
+                1 => w * plot.lean[1].abs() / plot.size[1],
+                _ => w * plot.lean[0].abs() / plot.size[1],
+            };
+            let [x, z] = [0, 1].map(|a| (from[a] + to[a] + out[a] * w) / 2.0);
+            scene.instances.push(Instance {
+                center: [x, (y0 + y1) / 2.0, z],
+                half: [long / 2.0 + more, (y1 - y0) / 2.0, w / 2.0],
+                turn: out[0].atan2(out[1]),
+                key: VisualKey::Selection,
+                layer: Layer::Opaque,
+            });
         }
-        turn(&mut scene.instances[start..], plot);
     }
     scene
 }
@@ -1666,48 +1722,78 @@ pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, params: &ViewPara
             return;
         }
     };
-    let half = frame.size.map(|s| s / 2.0);
-    let (low, high) = (half.map(|h| -h), half);
-    let at = (frame.plot(), [0.07, 0.09]);
-    drape(&mut scene.instances, at, low, high, VisualKey::Marquee);
+    let layer = [0.07, 0.09];
+    drape(
+        &mut scene.instances,
+        &frame.plot(),
+        layer,
+        VisualKey::Marquee,
+    );
 }
 
 /// Colour the ground of a whole lot.
 fn cover(out: &mut Vec<Instance>, lot: Plot, key: VisualKey) {
-    let (half, (bottom, top)) = (lot.size.map(|s| s / 2.0), crate::zones::LAYER);
-    drape(out, (lot, [bottom, top]), half.map(|h| -h), half, key);
+    drape(out, &lot, crate::zones::LAYER, key);
 }
 
-/// Lay a rectangle of a lot on the ground, between two of its own points. Each
-/// part of it fits the small corner of the shared grid however it is turned.
-pub fn drape(
-    out: &mut Vec<Instance>,
-    (plot, [bottom, top]): (Plot, [f32; 2]),
-    low: [f32; 2],
-    high: [f32; 2],
-    key: VisualKey,
-) {
-    const PART: [f32; 2] = [20.0, 24.0];
-    let start = out.len();
-    let [x, z] = plot.at;
-    let size = [0, 1].map(|a| high[a] - low[a]);
-    let count = [0, 1].map(|a| (size[a] / PART[a] - 0.01).ceil().max(1.0));
-    let step = [0, 1].map(|a| size[a] / count[a]);
+/// Lay some ground on the land. Each part of it fits the small corner of the shared
+/// grid however it is turned.
+pub fn drape(out: &mut Vec<Instance>, ground: &Plot, layer: [f32; 2], key: VisualKey) {
+    let [wide, deep] = ground.size;
+    let aside = ground.lean.map(f32::abs);
+    // A part whose sides lean reaches aside as well.
+    let most = if aside == [0.0; 2] {
+        [20.0, 24.0]
+    } else {
+        [20.0, 15.0]
+    };
+    let count = [(wide + aside[0] + aside[1]) / most[0], deep / most[1]];
+    let count = count.map(|parts| (parts - 0.01).ceil().max(1.0));
+    let share = |i: u32, a: usize| i as f32 / count[a];
     for k in 0..count[1] as u32 {
         for i in 0..count[0] as u32 {
-            let from = [
-                x + low[0] + i as f32 * step[0],
-                z + low[1] + k as f32 * step[1],
-            ];
-            out.push(boxed(
-                [from[0], bottom, from[1]],
-                [from[0] + step[0], top, from[1] + step[1]],
-                key,
-                Layer::Overlay,
-            ));
+            let across = [i, i + 1].map(|i| share(i, 0));
+            let ahead = [k, k + 1].map(|k| (share(k, 1) - 0.5) * deep);
+            out.push(flat(&ground.part(across, ahead), layer, key));
         }
     }
-    turn(&mut out[start..], plot);
+}
+
+/// One piece of flat ground. Its box holds all of it, however its sides lean.
+pub fn flat(ground: &Plot, [bottom, top]: [f32; 2], key: VisualKey) -> Instance {
+    let deep = ground.size[1];
+    let [front, back] = [0.5, -0.5].map(|part| ground.sides(part * deep));
+    let [east, west] = [0, 1].map(|side| front[side].max(back[side]));
+    let [x, z] = ground.place([(east - west) / 2.0, 0.0]);
+    Instance {
+        center: [x, (bottom + top) / 2.0, z],
+        half: [(east + west) / 2.0, (top - bottom) / 2.0, deep / 2.0],
+        turn: ground.turn,
+        key: if ground.lean == [0.0; 2] {
+            key
+        } else {
+            key.leaning(ground.lean.map(|lean| lean / deep))
+        },
+        layer: Layer::Overlay,
+    }
+}
+
+/// The ground that a piece made by [`flat`] shows.
+#[cfg(test)]
+pub fn shown(piece: &Instance) -> Plot {
+    let [wide, deep] = [piece.half[0], piece.half[2]].map(|s| s * 2.0);
+    let lean = match piece.key {
+        VisualKey::Wedge { lean, .. } => lean.map(|l| f32::from(l) / VisualKey::LEAN * deep),
+        _ => [0.0; 2],
+    };
+    let [east, west] = lean.map(f32::abs);
+    let box_ = Plot::pad([piece.center[0], piece.center[2]], piece.turn);
+    Plot {
+        at: box_.place([(west - east) / 2.0, 0.0]),
+        size: [wide - east - west, deep],
+        lean,
+        ..box_
+    }
 }
 
 /// Convert a ground point in metres to a cell. Off-map points are rejected.
@@ -2179,6 +2265,55 @@ mod tests {
     }
 
     #[test]
+    fn flat_ground_covers_a_lot_along_a_bend_once_and_fits_the_shared_grid() {
+        for lot in crate::roads::leaning().iter().map(Plot::from) {
+            let mut parts = Vec::new();
+            drape(&mut parts, &lot, [0.0, 0.1], VisualKey::Lawn);
+            for part in &parts {
+                assert!(part.half[0].hypot(part.half[2]) < 16.0, "{part:?}");
+            }
+            let parts: Vec<Plot> = parts.iter().map(shown).collect();
+            for i in 0..2_500 {
+                let [x, z] = [i % 50, i / 50].map(|v| (v as f32 - 24.5) * 1.07);
+                let p = [lot.at[0] + x, lot.at[1] + z];
+                // The edge between two parts is known to a centimetre.
+                let on = |room: f32| parts.iter().filter(|part| part.covers(p, room)).count();
+                assert!(on(-0.02) <= 1, "{lot:?} is covered twice at {p:?}");
+                if lot.covers(p, -0.02) {
+                    assert!(on(0.02) > 0, "{lot:?} is bare at {p:?}");
+                } else if !lot.covers(p, 0.02) {
+                    assert_eq!(on(-0.02), 0, "{lot:?} is left at {p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn halls_stand_between_the_sides_of_a_lot_along_a_bend() {
+        let mut seen = 0;
+        for lot in crate::roads::leaning().iter().map(Plot::from) {
+            let count = halls(lot);
+            let front = lot.front(count);
+            seen += u32::from(count > 1);
+            // Their walls, which no model has any wider.
+            let [w, d] = [f32::from(count as u16) * Plot::PAD / 2.0 - 0.5, 7.5];
+            let room = lot.room(15.0)[1];
+            for corner in [[-w, -d], [w, -d], [-w, d], [w, d]] {
+                let near = lot.covers(front.place(corner), 0.1);
+                assert!(near || room < 15.0, "{lot:?} {corner:?}");
+            }
+        }
+        assert!(seen > 0);
+        for wide in [16.0, 24.0, 32.0, 40.0, 48.0] {
+            let even = Plot {
+                size: [wide, 24.0],
+                ..Plot::pad([500.0; 2], 1.0)
+            };
+            assert_eq!(halls(even), (wide / Plot::PAD) as u32);
+        }
+    }
+
+    #[test]
     fn finished_buildings_use_models_inside_their_lots_facing_the_street() {
         let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
         let snapshot = sim.snapshot();
@@ -2209,7 +2344,7 @@ mod tests {
                         ..
                     } => {
                         seen.insert(model);
-                        let own = plot(&cache.roads, p.cell);
+                        let own = plot(&cache.roads, p.cell).front(1);
                         assert_eq!(([i.center[0], i.center[2]], i.turn), (own.at, own.turn));
                         assert_eq!(i.half, catalog.mesh(model, piece).half);
                         assert!(

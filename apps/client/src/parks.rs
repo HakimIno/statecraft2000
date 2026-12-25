@@ -41,12 +41,10 @@ pub fn draw(snapshot: &Snapshot, view: ChunkView, out: &mut Drawing) {
                     Country::of(snapshot.map().land(cell).owner)
                 };
                 let country = country(at);
-                let whole = own.len() == 4;
+                // Along a bend no two columns lie alike.
+                let whole = own.len() == 4 && !block.is_bent();
                 let lawn = |out: &mut Drawing, p: &Plot| {
-                    let half = p.size.map(|s| s / 2.0);
-                    let at = (*p, [0.0, 0.012]);
-                    let low = half.map(|h| -h);
-                    scene::drape(&mut out.instances, at, low, half, VisualKey::Lawn);
+                    scene::drape(&mut out.instances, p, [0.0, 0.012], VisualKey::Lawn);
                 };
                 if whole {
                     lawn(out, &pad);

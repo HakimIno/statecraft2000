@@ -14,7 +14,7 @@ use crate::{
     models::{Coat, Country, Part},
 };
 use game_core::grid::Cell;
-use ground::Look;
+use ground::{AHEAD, BEHIND, Look};
 use kit::{HomeKit, Mat, Opening, Side, WallFrame};
 
 /// Key identifying a cached modular residential mesh.
@@ -477,9 +477,8 @@ impl Top {
 fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, lot_d: f32) {
     let hw = lot_w * 0.5;
     let hd = lot_d * 0.5;
-    let fence_x = hw - 0.14;
-    let fence_back = -(hd - 0.28);
-    let fence_front = hd - 0.45;
+    let fence_back = BEHIND - hd;
+    let fence_front = hd - AHEAD;
     let drive_right = b.variant.is_multiple_of(2);
     let drive_sign = if drive_right { 1.0_f32 } else { -1.0 };
 
@@ -1072,34 +1071,14 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
         2 => 1.45,
         _ => 1.65,
     };
-    // Rear & side fences run right to the lot boundaries (`±fence_x`) for continuous neighborhood blocks!
-    let corners = [
-        [-fence_x, fence_front],
-        [-fence_x, fence_back],
-        [fence_x, fence_back],
-        [fence_x, fence_front],
-    ];
-    k.fence(&corners, fence_h, false);
-
-    // Front fence segments leaving clean openings for both the pedestrian gate and the driveway!
+    // Clean openings for both the pedestrian gate and the driveway!
     let gate_lo = walk_x - walk_w * 0.5 - 0.28;
     let gate_hi = walk_x + walk_w * 0.5 + 0.28;
     let drv_lo = drive_x - drive_w * 0.5 - 0.24;
     let drv_hi = drive_x + drive_w * 0.5 + 0.24;
-    let mut gaps = [(gate_lo, gate_hi), (drv_lo, drv_hi)];
-    gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut fx = -fence_x;
-    for (g0, g1) in gaps {
-        if g0 > fx + 0.55 {
-            // The first post is that of the corner or beside the last gap.
-            let (from, to) = ([g0, fence_front], [fx, fence_front]);
-            k.fence(&[from, to], fence_h, fx <= -fence_x);
-        }
-        fx = fx.max(g1);
-    }
-    if fence_x > fx + 0.55 {
-        k.fence(&[[fx, fence_front], [fence_x, fence_front]], fence_h, true);
-    }
+    let mut gates = vec![[gate_lo, gate_hi], [drv_lo, drv_hi]];
+    gates.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    k.fence(fence_h, Some(gates));
 
     // Glowing dusk gate piers flanking the front walkway
     let pier_h = fence_h + 0.22;
@@ -1122,7 +1101,6 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
 
 /// Compact narrow-lot urban home (`8×16 m` / `10×16 m` starter or urban slim townhouse).
 fn compose_narrow(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, lot_d: f32) {
-    let hw = lot_w * 0.5;
     let hd = lot_d * 0.5;
     let w = (lot_w - 1.1).clamp(5.6, 8.8);
     let d = (lot_d * 0.50).clamp(6.4, 8.8);
@@ -1286,15 +1264,12 @@ fn compose_narrow(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, 
         k.driveway(w * 0.18, front_z, 2.75, (car, true));
     }
     k.walkway(door_u, front_z + 0.8, hd - 0.3, 1.10, !garage);
-    let fx = hw - 0.14;
-    let fz_back = -(hd - 0.28);
-    k.fence(&[[-fx, fz_back], [fx, fz_back]], 1.15, false);
+    k.fence(1.15, None);
 }
 
 /// Multi-unit staggered terrace / row houses scaling cleanly across ANY lot width
 /// (e.g. 2 units on 10 m, 3 units on 16 m, 4–5 units on 24 m) and across Lv.1–3!
 fn compose_row(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, lot_d: f32) {
-    let hw = lot_w * 0.5;
     let hd = lot_d * 0.5;
     let units = ((lot_w / 5.0).round() as usize).clamp(2, 5);
     let usable_w = lot_w - 0.40;
@@ -1308,8 +1283,7 @@ fn compose_row(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, lot
     };
     let plinth_h = 0.38;
     let floor_h = if b.level == 3 { 3.05 } else { 2.90 };
-    let fence_x = hw - 0.14;
-    let fence_back = -(hd - 0.28);
+    let fence_back = BEHIND - hd;
     let fence_front = hd - 0.42;
 
     // A terrace is built at once, of one wall. Some have gables to the street.
@@ -1537,11 +1511,7 @@ fn compose_row(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, lot
     }
 
     // Continuous rear fence & rear trees
-    k.fence(
-        &[[-fence_x, fence_back], [fence_x, fence_back]],
-        1.22,
-        false,
-    );
+    k.fence(1.22, None);
 }
 
 #[cfg(test)]

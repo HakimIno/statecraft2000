@@ -224,6 +224,12 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Bridge { slope, .. } | VisualKey::Wire { slope } => {
                 f32::from(slope) / VisualKey::SLOPE
             }
+            // Twelve bits for each side, and one more than nothing. A float holds that
+            // exactly.
+            VisualKey::Wedge { lean, .. } => {
+                let [east, west] = lean.map(|l| l as u32 & 0xfff);
+                (1 + (east | west << 12)) as f32
+            }
             _ => 0.0,
         },
         half: i.half,
@@ -252,7 +258,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             }
             (colour, _) => colour,
         },
-        kind: match i.key {
+        kind: match i.key.upright() {
             VisualKey::Land {
                 buildable: true, ..
             } => 1,
@@ -281,7 +287,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             _ => 0,
         } | quantized(i.turn) << 16,
     };
-    let group = |i: &crate::scene::Instance| match i.key {
+    let group = |i: &crate::scene::Instance| match i.key.upright() {
         VisualKey::Building { .. } | VisualKey::Made { .. } => MODELS,
         VisualKey::Land { .. } | VisualKey::Water | VisualKey::Selection => 2,
         VisualKey::Lawn => 4,
@@ -2184,6 +2190,41 @@ mod tests {
                 super::super::camera::dot(vertex.position, vertex.normal),
                 1.0
             );
+        }
+    }
+
+    #[test]
+    fn the_shader_reads_how_the_sides_of_flat_ground_lean() {
+        let mut pieces = Vec::new();
+        for lot in crate::roads::leaning().iter().map(crate::roads::Plot::from) {
+            crate::scene::drape(&mut pieces, &lot, [0.0, 0.1], VisualKey::Lawn);
+        }
+        for lean in [[-9.0, 9.0], [0.0; 2]] {
+            let key = VisualKey::Lawn.leaning(lean);
+            pieces.push(Instance { key, ..pieces[0] });
+        }
+        let boxes = |pieces: &[Instance]| {
+            gpu_instances(&Scene::of(pieces.to_vec(), vec![]), &Palette::placeholder())
+        };
+        let upright = |piece: &Instance| Instance {
+            key: piece.key.upright(),
+            ..*piece
+        };
+        let plain: Vec<Instance> = pieces.iter().map(upright).collect();
+        let ((own, batches), (plain, others)) = (boxes(&pieces), boxes(&plain));
+        assert_eq!(batches, others);
+        for ((own, plain), piece) in own.iter().zip(&plain).zip(&pieces) {
+            assert_eq!((own.kind, own.color), (plain.kind, plain.color));
+            assert_eq!(plain.contact, 0.0);
+            let VisualKey::Wedge { lean, .. } = piece.key else {
+                assert_eq!(own.contact, 0.0, "its sides are parallel");
+                continue;
+            };
+            // As `room_in` does it.
+            assert!(own.contact > 0.0);
+            let packed = own.contact as u32 - 1;
+            let read = [packed << 20, packed << 8].map(|bits| bits as i32 >> 20);
+            assert_eq!(read, lean.map(i32::from));
         }
     }
 

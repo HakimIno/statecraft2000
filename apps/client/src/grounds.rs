@@ -87,7 +87,12 @@ pub fn fill(
             _ => (street && (x + 2 * z).is_multiple_of(5)).then_some(Model::BuildingPlot),
         };
         let Some(model) = model else { continue };
-        let plot = scene::plot(roads, cell).front(1);
+        let own = scene::plot(roads, cell);
+        // Inside a bend one may be too narrow behind.
+        if own.size[0] < Plot::PAD - 1.0 {
+            continue;
+        }
+        let plot = own.front(1);
         // Lots along a bend may have stepped back into the one behind them, and
         // where there is little room a building comes first. Asking who stands
         // on a lot is slow, so only those that are near enough are asked for.

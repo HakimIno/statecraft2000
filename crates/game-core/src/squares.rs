@@ -1,15 +1,17 @@
-//! The squares beside the roads, on which zones are painted. They lie in blocks
-//! of straight columns that follow a road on both sides, up to six deep, and a
-//! building takes as many of them as it needs ([`crate::plot`]).
+//! The squares beside the roads, on which zones are painted. They lie in columns
+//! that stand square to a road on both sides, up to six deep, and a building takes
+//! as many of them as it needs ([`crate::plot`]). Along a bend the columns share
+//! the lines between them, so they are narrower behind on its inside and wider on
+//! its outside.
 //!
 //! Where they lie follows from the roads and the land alone, so nobody has to
 //! send or save them.
 use crate::{
     NationId,
-    curve::{Line, Point, Way, dot, length, rounded},
+    curve::{Line, Point, Way, cross, dot, length, rounded},
     grid::Cell,
     net::{RoadNet, Segment, cell_of, taken},
-    plot::{BULB, Plot},
+    plot::{BULB, Flare, Plot},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -21,12 +23,19 @@ pub const SIDE: i64 = 800;
 /// Rows of squares beside a road, at most.
 pub const DEEP: u8 = 6;
 /// Half of the side that no other square may take. A little less than half, so
-/// that rows on the inside of a bend may touch.
+/// that the squares of two roads may touch.
 const HALF: i64 = 360;
 /// Centimetres from the middle of a square to where the land must be free.
 const GROUND: i64 = 350;
-/// Centimetres that a bend may lie off the straight front of a block.
-const BULGE: i64 = 100;
+/// Inside a bend a column is wide enough for half of the least building, whose back
+/// lies this far behind the front.
+const BACK: [i64; 2] = [700, 1_400];
+/// Centimetres across the middle of a square along a bend, at least: any less and
+/// two of them could share a tile of paint. And at most, behind the first rows.
+const ACROSS: [i64; 2] = [580, 1_200];
+/// The most that a bend may turn along one column, as a part of [`UNIT`]: about 24
+/// degrees. Inside a sharper corner a lot would be a triangle.
+const TURN: i64 = UNIT * 2 / 5;
 /// Where two roads want the same ground the older one takes this many rows
 /// before the other one: no building stands on fewer.
 const LEAST: u8 = 2;
@@ -36,8 +45,9 @@ const UNIT: i64 = 1 << 20;
 pub const OUT: i64 = 6_800;
 /// Blocks may begin this much later, in steps, if more of them fit then.
 const STEP: i64 = 200;
-/// Side of the boxes that squares are looked up by.
-const BIN: i32 = 1_600;
+/// Side of the boxes that squares are looked up by. Two that touch lie in boxes that
+/// touch.
+const BIN: i32 = 1_700;
 
 /// What the layout has to know about the land.
 pub trait Ground {
@@ -59,28 +69,92 @@ fn unit(way: Way) -> Way {
     (rounded(x * UNIT, long), rounded(z * UNIT, long))
 }
 
-/// A straight stretch of squares beside a road.
+/// A line between two columns along a bend.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Ray {
+    /// Where it leaves the front.
+    at: Point,
+    /// Away from the road and square to it, [`UNIT`] long.
+    out: Way,
+}
+
+/// The lines between the columns of a block.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Block {
-    /// The front corner of the first column.
-    corner: Point,
+enum Lines {
+    /// All of them parallel and one square apart, from the front corner of the
+    /// first column.
+    Even { corner: Point, along: Way, out: Way },
+    /// One on each side of every column.
+    Bent(Vec<Ray>),
+}
+
+/// The ground between two of those lines, measured from the middle of the straight
+/// line between the points where they leave the front.
+#[derive(Clone, Copy)]
+struct Wedge {
+    middle: Point,
+    /// To the right hand of who looks at the road, and away from it.
     along: Way,
     out: Way,
+    /// Where its left and its right side begin.
+    start: [i64; 2],
+    /// How far they lean to the right, as a part of [`UNIT`].
+    lean: [i64; 2],
+}
+
+impl Wedge {
+    fn new(a: Ray, b: Ray) -> Self {
+        let (x, z) = unit(a.at.to(b.at));
+        let ((x, z), sides) = if dot((-z, x), a.out) > 0 {
+            ((x, z), [a, b])
+        } else {
+            ((-x, -z), [b, a])
+        };
+        let (along, out) = ((x, z), (-z, x));
+        let middle = a.at.middle(b.at);
+        // Round the inside of the sharpest corners a line may lead sideways, or even
+        // back to the road. No squares are laid there, but others ask where they would
+        // be.
+        let away = |ray: Ray| dot(ray.out, out).max(UNIT * UNIT / 16);
+        Self {
+            middle,
+            along,
+            out,
+            start: sides.map(|ray| dot(middle.to(ray.at), along) / UNIT),
+            lean: sides.map(|ray| dot(ray.out, along) * UNIT / away(ray)),
+        }
+    }
+
+    /// Where its sides are at some distance from the front.
+    fn sides(&self, away: i64) -> [i64; 2] {
+        [0, 1].map(|k| self.start[k] + self.lean[k] * away / UNIT)
+    }
+
+    fn at(&self, aside: i64, away: i64) -> Point {
+        moved(self.middle, (self.along, aside), (self.out, away))
+    }
+}
+
+/// A stretch of squares on one side of a road.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Block {
+    lines: Lines,
     /// Centimetres from the front to the middle of the road.
     edge: i64,
     /// How many squares each column has, from the road outward.
     deep: Vec<u8>,
 }
 
-impl Block {
-    fn point(&self, along: i64, out: i64) -> Point {
-        let to = |a: i64, b: i64| rounded(a * along + b * out, UNIT) as i32;
-        Point::new(
-            self.corner.x + to(self.along.0, self.out.0),
-            self.corner.z + to(self.along.1, self.out.1),
-        )
-    }
+/// A point so many centimetres along two ways that are [`UNIT`] long.
+fn moved(from: Point, along: (Way, i64), out: (Way, i64)) -> Point {
+    let to = |a: i64, b: i64| rounded(a * along.1 + b * out.1, UNIT) as i32;
+    Point::new(
+        from.x + to(along.0.0, out.0.0),
+        from.z + to(along.0.1, out.0.1),
+    )
+}
 
+impl Block {
     pub fn columns(&self) -> usize {
         self.deep.len()
     }
@@ -90,30 +164,88 @@ impl Block {
         self.deep[column]
     }
 
+    /// Whether it lies along a bend. No two of its columns have the same shape then.
+    pub fn is_bent(&self) -> bool {
+        matches!(self.lines, Lines::Bent(_))
+    }
+
     /// The ground of some columns from the road to a depth.
-    pub fn lot(&self, column: usize, [wide, deep]: [u8; 2]) -> Plot {
-        let across = column as i64 * SIDE + i64::from(wide) * SIDE / 2;
+    pub fn lot(&self, column: usize, size: [u8; 2]) -> Plot {
+        self.ground(column, size, 0)
+    }
+
+    /// How far the bend lies off the straight front of some columns. More than
+    /// nothing where the front is on its outside.
+    pub fn bulge(&self, column: usize, wide: u8) -> i64 {
+        let Lines::Bent(rays) = &self.lines else {
+            return 0;
+        };
+        let own = &rays[column..=column + usize::from(wide)];
+        let [first, between @ .., last] = own else {
+            return 0;
+        };
+        if between.is_empty() {
+            return 0;
+        }
+        let wedge = Wedge::new(*first, *last);
+        let off = |ray: &Ray| dot(first.at.to(ray.at), wedge.out) / UNIT;
+        let off = between.iter().map(off).max_by_key(|off| off.abs());
+        off.unwrap_or(0)
+    }
+
+    /// Some columns from a distance behind the front on.
+    fn ground(&self, column: usize, size: [u8; 2], from: i64) -> Plot {
+        let [wide, deep] = size.map(|n| i64::from(n) * SIDE);
+        let rays = match &self.lines {
+            Lines::Even { corner, along, out } => {
+                let across = (*along, column as i64 * SIDE + wide / 2);
+                return Plot::even(
+                    moved(*corner, across, (*out, from + deep / 2)),
+                    moved(*corner, across, (*out, -self.edge)),
+                    size,
+                );
+            }
+            Lines::Bent(rays) => rays,
+        };
+        let wedge = Wedge::new(rays[column], rays[column + usize::from(size[0])]);
+        // The front is straight, and nowhere nearer to the road than the bend is.
+        let bulge = self.bulge(column, size[0]);
+        let near = from + bulge.max(0);
+        let [front, back] = [near, near + deep].map(|away| wedge.sides(away));
+        let aside = (front[0] + front[1]) / 2;
+        let short = |v: i64| v.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
         Plot {
-            at: self.point(across, i64::from(deep) * SIDE / 2),
-            front: self.point(across, -self.edge),
-            size: [wide, deep],
+            at: wedge.at(aside, near + deep / 2),
+            front: wedge.at(aside, bulge - self.edge),
+            size,
+            flare: Flare {
+                front: short(front[1] - front[0] - wide),
+                back: [short(front[0] - back[0]), short(back[1] - front[1])],
+            },
         }
     }
 
     pub fn middle(&self, column: usize, row: u8) -> Point {
-        let half = |v: i64| v * SIDE + SIDE / 2;
-        self.point(half(column as i64), half(row.into()))
+        match &self.lines {
+            Lines::Even { corner, along, out } => {
+                let half = |v: i64| v * SIDE + SIDE / 2;
+                let across = (*along, half(column as i64));
+                moved(*corner, across, (*out, half(row.into())))
+            }
+            Lines::Bent(_) => self.square(column, row).at,
+        }
     }
 
     /// One square, as ground that looks at the road.
     pub fn square(&self, column: usize, row: u8) -> Plot {
-        let half = |v: i64| v * SIDE + SIDE / 2;
-        let across = half(column as i64);
-        Plot {
-            at: self.middle(column, row),
-            front: self.point(across, -self.edge),
-            size: [1, 1],
-        }
+        self.group(column, row, [1, 1])
+    }
+
+    /// Squares that lie together, as ground that looks at the road, from the column and
+    /// the row of the first of them on. `size` counts them along the road and away
+    /// from it.
+    pub fn group(&self, column: usize, row: u8, size: [u8; 2]) -> Plot {
+        self.ground(column, size, i64::from(row) * SIDE)
     }
 
     /// Every square as its column and its row, column by column.
@@ -124,11 +256,114 @@ impl Block {
 
     /// The least box around it.
     pub fn bounds(&self) -> [Point; 2] {
-        let long = self.deep.len() as i64 * SIDE;
         let deep = i64::from(DEEP) * SIDE;
-        let corners = [(0, 0), (long, 0), (0, deep), (long, deep)];
-        let corners = corners.map(|(a, b)| self.point(a, b));
-        crate::plot::around(corners).expect("four corners")
+        let corners: Vec<Point> = match &self.lines {
+            Lines::Even { corner, along, out } => {
+                let long = self.deep.len() as i64 * SIDE;
+                let corners = [(0, 0), (long, 0), (0, deep), (long, deep)];
+                let corner = |(a, b)| moved(*corner, (*along, a), (*out, b));
+                corners.map(corner).to_vec()
+            }
+            Lines::Bent(rays) => {
+                let ends = |ray: &Ray| [0, deep].map(|b| ray.at.along(ray.out, b));
+                rays.iter().flat_map(ends).collect()
+            }
+        };
+        crate::plot::around(corners).expect("corners")
+    }
+
+    /// The squares of a column that go so deep, from the road outward.
+    fn patches(&self, column: usize, deep: u8) -> impl Iterator<Item = Patch> + '_ {
+        let wedge = match &self.lines {
+            Lines::Even { .. } => None,
+            Lines::Bent(rays) => Some(Wedge::new(rays[column], rays[column + 1])),
+        };
+        (0..deep).map(move |row| match (&self.lines, wedge) {
+            (Lines::Even { along, out, .. }, _) => {
+                Patch::even(self.middle(column, row), *along, *out)
+            }
+            (_, wedge) => Patch::wedge(&wedge.expect("between two lines"), row),
+        })
+    }
+}
+
+/// The ground of one square, as the layout looks at it.
+#[derive(Clone, Copy)]
+struct Patch {
+    at: Point,
+    along: Way,
+    out: Way,
+    /// From its middle to its corners along a bend, in order around it. All others
+    /// are square.
+    corners: Option<[Way; 4]>,
+    /// Centimetres from its middle to where nothing of it lies any more.
+    far: i64,
+}
+
+impl Patch {
+    fn even(at: Point, along: Way, out: Way) -> Self {
+        Self {
+            at,
+            along,
+            out,
+            corners: None,
+            far: 2 * HALF,
+        }
+    }
+
+    fn wedge(own: &Wedge, row: u8) -> Self {
+        let near = i64::from(row) * SIDE;
+        let [front, back] = [near, near + SIDE].map(|away| own.sides(away));
+        let aside = (front[0] + front[1]) / 2;
+        let at = own.at(aside, near + SIDE / 2);
+        let corners = [
+            (front[0], near),
+            (front[1], near),
+            (back[1], near + SIDE),
+            (back[0], near + SIDE),
+        ];
+        let corners = corners.map(|(aside, away)| at.to(own.at(aside, away)));
+        let far = corners.map(|way| dot(way, way)).into_iter().max();
+        Self {
+            at,
+            along: own.along,
+            out: own.out,
+            corners: Some(corners),
+            far: far.expect("four corners").isqrt() + 1,
+        }
+    }
+
+    /// Its corners, or those of a smaller one in its middle, whose sides are twice
+    /// `half` where this one has eight metres.
+    fn within(&self, half: i64) -> [Point; 4] {
+        match self.corners {
+            None => {
+                let ways = [(-1, -1), (1, -1), (1, 1), (-1, 1)];
+                ways.map(|(a, b)| moved(self.at, (self.along, a * half), (self.out, b * half)))
+            }
+            Some(corners) => corners.map(|(x, z)| {
+                let to = |v: i64| rounded(v * half, SIDE / 2) as i32;
+                Point::new(self.at.x + to(x), self.at.z + to(z))
+            }),
+        }
+    }
+
+    /// Centimetres that it takes from its middle back along a way.
+    fn reach(&self, gap: Way) -> i64 {
+        let long = length(gap).max(1);
+        match self.corners {
+            None => {
+                // Its corners reach further than its sides, towards a road that
+                // passes at a slant.
+                let turned = (dot(gap, self.along).abs() + dot(gap, self.out).abs()) / UNIT;
+                (HALF * turned / long).max(HALF)
+            }
+            Some(corners) => {
+                let back = corners.map(|corner| -dot(corner, gap));
+                let most = back.into_iter().max().expect("four corners");
+                most / long * HALF / (SIDE / 2)
+            }
+        }
     }
 }
 
@@ -268,234 +503,243 @@ fn strip(net: &RoadNet, id: u32, ground: &impl Ground) -> Vec<Block> {
             }
         }
     }
-    let fits = |block: &Block, column: usize, row: u8| {
-        let at = block.middle(column, row);
-        let corner = |a: i64, b: i64| {
-            let to = |p: i64, q: i64| rounded((p * a + q * b) * GROUND, UNIT) as i32;
-            let (x, z) = (
-                to(block.along.0, block.out.0),
-                to(block.along.1, block.out.1),
-            );
-            Point::new(at.x + x, at.z + z)
-        };
+    let fits = |patch: &Patch| {
         let own_land = |p: Point| cell_of(p).and_then(|c| ground.owner(c)) == Some(own.owner);
-        [(1, 1), (1, -1), (-1, 1), (-1, -1)]
-            .into_iter()
-            .all(|(a, b)| own_land(corner(a, b)))
-            && kerbs.iter().all(|kerb| kerb.spares(at, block))
+        patch.within(GROUND).into_iter().all(own_land)
+            && kerbs.iter().all(|kerb| kerb.spares(patch))
     };
     let mut out = Vec::new();
     for left in [true, false] {
-        let front = Front::new(own, line, left);
+        let front = Front { own, line, left };
+        if line.points().len() > 2 {
+            let Some(mut block) = front.bent() else {
+                continue;
+            };
+            for column in 0..block.deep.len() {
+                if block.turn(column) > TURN {
+                    continue;
+                }
+                let there = |(row, patch): &(u8, Patch)| {
+                    let across = block.across(column, *row);
+                    let [least, most] = ACROSS;
+                    let most = if *row < LEAST { i64::MAX } else { most };
+                    (least..=most).contains(&across) && fits(patch)
+                };
+                let rows = (0..).zip(block.patches(column, DEEP));
+                block.deep[column] = rows.take_while(there).count() as u8;
+            }
+            out.extend(block.useful());
+            continue;
+        }
         let lay = |begin: i64| {
-            let mut blocks = front.blocks(begin);
+            let mut block = front.even(begin)?;
             // Lots of the usual width that fit, and then single columns.
             let mut front = (0, 0);
-            for block in &mut blocks {
-                let mut run = 0;
-                for column in 0..block.deep.len() {
-                    let there = fits(block, column, 0);
-                    block.deep[column] = u8::from(there);
-                    run = if there { run + 1 } else { 0 };
-                    front.0 += usize::from(run > 0 && run % 2 == 0);
-                    front.1 += usize::from(there);
-                }
+            let mut run = 0;
+            for column in 0..block.deep.len() {
+                let there = block.patches(column, 1).all(|patch| fits(&patch));
+                block.deep[column] = u8::from(there);
+                run = if there { run + 1 } else { 0 };
+                front.0 += usize::from(run > 0 && run % 2 == 0);
+                front.1 += usize::from(there);
             }
-            (front, blocks)
+            Some((front, block))
         };
         let mut best = lay(0);
         for begin in (1..SIDE / STEP).map(|k| k * STEP) {
             let other = lay(begin);
-            if other.0 > best.0 {
+            let count = |own: &Option<((usize, usize), Block)>| own.as_ref().map(|o| o.0);
+            if count(&other) > count(&best) {
                 best = other;
             }
         }
-        for mut block in best.1 {
-            for column in 0..block.deep.len() {
-                while (1..DEEP).contains(&block.deep[column])
-                    && fits(&block, column, block.deep[column])
-                {
-                    block.deep[column] += 1;
-                }
-            }
-            if block.deep.iter().any(|&d| d > 0) {
-                out.push(block);
+        let Some((_, mut block)) = best else { continue };
+        for column in 0..block.deep.len() {
+            if block.deep[column] > 0 {
+                let rows = block.patches(column, DEEP).skip(1);
+                block.deep[column] += rows.take_while(&fits).count() as u8;
             }
         }
+        out.extend(block.useful());
     }
     out
 }
 
 impl Kerb<'_> {
     /// Whether a square keeps off it.
-    fn spares(&self, at: Point, block: &Block) -> bool {
-        let far = (self.clear + 2 * HALF) as i32;
+    fn spares(&self, patch: &Patch) -> bool {
+        let at = patch.at;
+        let far = (self.clear + patch.far) as i32;
         let [low, high] = self.bounds;
         if at.x + far < low.x || at.x - far > high.x || at.z + far < low.z || at.z - far > high.z {
             return true;
         }
         let foot = self.line.nearest(at);
-        let gap = foot.at.to(at);
-        // Its corners reach further than its sides, towards a road that passes
-        // at a slant.
-        let turned = (dot(gap, block.along).abs() + dot(gap, block.out).abs()) / UNIT;
-        let reach = (HALF * turned / length(gap).max(1)).max(HALF);
-        foot.square >= (self.clear + reach).pow(2)
+        foot.square >= (self.clear + patch.reach(foot.at.to(at))).pow(2)
     }
 }
 
-/// Where the squares on one side of a road begin.
-struct Front {
+/// One side of a road, where its squares begin.
+struct Front<'a> {
+    own: &'a Segment,
+    line: &'a Line,
     left: bool,
-    /// Centimetres from the middle of the road.
-    edge: i64,
-    long: i64,
-    /// A point at every [`Self::GAP`] along the road, and one at its end.
-    points: Vec<Point>,
 }
 
-impl Front {
+impl Front<'_> {
+    /// Centimetres from one look at a bend to the next.
     const GAP: i64 = 200;
-
-    fn new(own: &Segment, line: &Line, left: bool) -> Self {
-        let (edge, long) = (taken(own.kind), line.length());
-        let point = |along: i64| {
-            let share = line.share(along);
-            let (x, z) = own.curve.way(share);
-            let out = if left { (z, -x) } else { (-z, x) };
-            own.curve.at(share).along(out, edge)
-        };
-        // A straight one needs no points between its ends.
-        let gap = if line.points().len() == 2 {
-            long.max(1)
-        } else {
-            Self::GAP
-        };
-        let along = (0..(long + gap - 1) / gap).map(|k| k * gap).chain([long]);
-        Self {
-            left,
-            edge,
-            long,
-            points: along.map(point).collect(),
-        }
-    }
-
-    fn is_straight(&self) -> bool {
-        self.points.len() == 2
-    }
-
-    fn at(&self, along: i64) -> Point {
-        let gap = if self.is_straight() {
-            self.long
-        } else {
-            Self::GAP
-        };
-        let k = (along / gap).min(self.points.len() as i64 - 2);
-        let (a, b) = (self.points[k as usize], self.points[k as usize + 1]);
-        let (from, whole) = (along - k * gap, gap.min(self.long - k * gap).max(1));
-        let (x, z) = a.to(b);
-        let part = |v: i64| rounded(v * from, whole) as i32;
-        Point::new(a.x + part(x), a.z + part(z))
-    }
-
-    fn block(&self, corner: Point, way: Way, bulge: i64, columns: i64) -> Block {
-        let along = unit(way);
-        let mut block = Block {
-            corner,
-            along,
-            out: self.aside(along),
-            edge: self.edge + bulge,
-            deep: vec![0; columns as usize],
-        };
-        block.corner = block.point(0, bulge);
-        block
-    }
 
     fn aside(&self, (x, z): Way) -> Way {
         if self.left { (z, -x) } else { (-z, x) }
     }
 
-    /// Columns from a place on. A bend gets one block after the other, each as
-    /// long as the bend stays close to it.
-    fn blocks(&self, begin: i64) -> Vec<Block> {
-        if self.is_straight() {
-            let columns = (self.long - begin) / SIDE;
-            let way = self.points[0].to(self.points[1]);
-            let block = (columns > 0).then(|| self.block(self.at(begin), way, 0, columns));
-            return block.into_iter().collect();
-        }
-        let mut out = Vec::new();
-        let mut from = begin;
-        while from < self.long {
-            let corner = self.at(from);
-            // The last end that fits: where it is, how many columns, the bulge.
-            let mut held: Option<(i64, i64, i64)> = None;
-            let mut to = from;
-            for columns in 1.. {
-                let Some(end) = self.reached(corner, columns * SIDE, to) else {
-                    break;
-                };
-                to = end;
-                let along = unit(corner.to(self.at(to)));
-                let half = corner.to(self.at((from + to) / 2));
-                let bulge = dot(half, self.aside(along)) / UNIT;
-                if columns > 2 && bulge.abs() > BULGE {
-                    break;
-                }
-                // An odd one is left over only at the end.
-                if columns == 1 || columns % 2 == 0 || to + SIDE > self.long {
-                    held = Some((to, columns, bulge.max(0)));
-                }
-            }
-            let Some((to, columns, bulge)) = held else {
-                break;
-            };
-            out.push(self.block(corner, corner.to(self.at(to)), bulge, columns));
-            from = to;
-        }
-        out
+    /// The columns along a straight road, from a place on.
+    fn even(&self, begin: i64) -> Option<Block> {
+        let edge = taken(self.own.kind);
+        let [a, c] = [0, self.line.length()].map(|along| {
+            let share = self.line.share(along);
+            let out = self.aside(self.own.curve.way(share));
+            self.own.curve.at(share).along(out, edge)
+        });
+        let long = self.line.length();
+        let columns = (long - begin) / SIDE;
+        let (x, z) = a.to(c);
+        let part = |v: i64| rounded(v * begin, long.max(1)) as i32;
+        let along = unit((x, z));
+        (columns > 0).then(|| Block {
+            lines: Lines::Even {
+                corner: Point::new(a.x + part(x), a.z + part(z)),
+                along,
+                out: self.aside(along),
+            },
+            edge,
+            deep: vec![0; columns as usize],
+        })
     }
 
-    /// Where it has gone so far from a point, looking from `after` on.
-    fn reached(&self, from: Point, far: i64, after: i64) -> Option<i64> {
-        let is_far = |along: i64| from.square(self.at(along)) >= far * far;
-        let mut low = after;
-        let mut high = (after + SIDE).min(self.long);
-        while !is_far(high) {
-            if high == self.long {
-                return None;
+    fn ray(&self, along: i64) -> Ray {
+        let share = self.line.share(along);
+        let out = unit(self.aside(self.own.curve.way(share)));
+        let at = self.own.curve.at(share).along(out, taken(self.own.kind));
+        Ray { at, out }
+    }
+
+    /// The columns along a bend, from one end of it to the other. They are as wide
+    /// as a square at the front. Inside a tight bend they are wider there, so that
+    /// a building still finds room behind it.
+    fn bent(&self) -> Option<Block> {
+        // A column, in parts that both of its widths are whole numbers of.
+        const WHOLE: i64 = 7 * SIDE;
+        let long = self.line.length();
+        let count = (long / Self::GAP).max(1);
+        let looks: Vec<i64> = (0..=count).map(|k| long * k / count).collect();
+        let mut marks = vec![0];
+        let mut last: Option<[Point; 3]> = None;
+        for &along in &looks {
+            let ray = self.ray(along);
+            let now = [-taken(self.own.kind), 0, BACK[1]].map(|far| ray.at.along(ray.out, far));
+            if let Some(last) = last {
+                let on = last[0].to(now[0]);
+                // Less than nothing beyond the middle of a bend.
+                let [front, back] = [1, 2].map(|k| dot(last[k].to(now[k]), on) / length(on).max(1));
+                let part = (front * WHOLE / SIDE).min(back * WHOLE / BACK[0]);
+                // No square is wider than two.
+                let least = front.max(0) * WHOLE / (2 * SIDE);
+                marks.push(marks[marks.len() - 1] + part.max(least));
             }
-            low = high;
-            high = (high + SIDE).min(self.long);
+            last = Some(now);
         }
-        while high - low > 1 {
-            let half = (low + high) / 2;
-            if is_far(half) {
-                high = half;
-            } else {
-                low = half;
-            }
+        let all = marks[marks.len() - 1];
+        // One more if all of them are only a little narrower for it.
+        let columns = all / (WHOLE * 15 / 16);
+        if columns == 0 {
+            return None;
         }
-        Some(high)
+        // What is left over goes to all of them, unless that is much for a few.
+        let each = (all / columns).min(WHOLE * 5 / 4);
+        let begin = (all - columns * each) / 2;
+        let place = |mark: i64| {
+            let k = marks
+                .partition_point(|&m| m <= mark)
+                .clamp(1, marks.len() - 1);
+            let (from, to) = (marks[k - 1], marks[k]);
+            let step = looks[k] - looks[k - 1];
+            looks[k - 1] + rounded((mark - from) * step, (to - from).max(1))
+        };
+        let rays = (0..=columns).map(|k| self.ray(place(begin + k * each)));
+        Some(Block {
+            lines: Lines::Bent(rays.collect()),
+            edge: taken(self.own.kind),
+            deep: vec![0; columns as usize],
+        })
+    }
+}
+
+impl Block {
+    /// How much the road turns along a column: the sine of the angle between its
+    /// sides, as a part of [`UNIT`].
+    fn turn(&self, column: usize) -> i64 {
+        let Lines::Bent(rays) = &self.lines else {
+            return 0;
+        };
+        let (a, b) = (rays[column].out, rays[column + 1].out);
+        if dot(a, b) > 0 {
+            cross(a, b).abs() / UNIT
+        } else {
+            UNIT
+        }
+    }
+
+    /// Centimetres across the middle of a square.
+    fn across(&self, column: usize, row: u8) -> i64 {
+        let Lines::Bent(rays) = &self.lines else {
+            return SIDE;
+        };
+        let own = |far: i64| {
+            let [a, b] = [column, column + 1].map(|i| rays[i].at.along(rays[i].out, far));
+            a.to(b)
+        };
+        // Beyond the middle of a tight bend they cross, and it is less than nothing.
+        let way = own(-self.edge);
+        dot(own(i64::from(row) * SIDE + SIDE / 2), way) / length(way).max(1)
+    }
+
+    /// None if it has no squares. Along a bend a column that no building could
+    /// stand on is left out.
+    fn useful(mut self) -> Option<Self> {
+        if self.is_bent() {
+            let short = self.deep.iter_mut().filter(|deep| **deep < LEAST);
+            short.for_each(|deep| *deep = 0);
+        }
+        self.deep.iter().any(|&deep| deep > 0).then_some(self)
     }
 }
 
 /// A square that wants its ground, and what decides whether it gets it.
 #[derive(Clone, Copy)]
 struct Claim {
-    at: Point,
-    along: Way,
-    out: Way,
+    ground: Patch,
     row: u8,
     laid: u32,
     road: u32,
     block: u32,
+    column: u32,
 }
 
-impl Claim {
+impl Patch {
+    /// Whether two of them are near enough to touch at all.
+    fn is_near(&self, other: &Self) -> bool {
+        debug_assert!(2 * self.far * HALF / (SIDE / 2) <= BIN.into());
+        self.at.square(other.at) < (self.far + other.far).pow(2)
+    }
+
     fn overlaps(&self, other: &Self) -> bool {
         let gap = self.at.to(other.at);
         let far = dot(gap, gap);
+        if self.corners.is_some() || other.corners.is_some() {
+            return crate::plot::meet(&self.within(HALF), &other.within(HALF), 0);
+        }
         if far >= 8 * HALF * HALF {
             return false;
         }
@@ -510,12 +754,21 @@ impl Claim {
             .into_iter()
             .all(|way| dot(gap, way).abs() < reach)
     }
+}
+
+impl Claim {
+    /// Squares of one road that cannot lie on each other: all of a straight one, and
+    /// along a bend those of columns that share the line between them.
+    fn is_beside(&self, other: &Self) -> bool {
+        (self.road, self.block) == (other.road, other.block)
+            && (self.ground.corners.is_none() || self.column.abs_diff(other.column) <= 1)
+    }
 
     /// Whether it keeps the ground that both want. Between two roads each takes
     /// what is nearer to it. At a corner the older one takes all that is behind
     /// the first rows, so that lots there are not cut along a slant.
     fn beats(&self, other: &Self) -> bool {
-        let facing = dot(self.out, other.out).abs() / UNIT;
+        let facing = dot(self.ground.out, other.ground.out).abs() / UNIT;
         let corner = facing < UNIT / 2;
         let rank = |c: &Self| {
             let row = if corner {
@@ -523,7 +776,7 @@ impl Claim {
             } else {
                 c.row.max(LEAST - 1)
             };
-            (row, c.laid, c.road, c.block)
+            (row, c.laid, c.road, c.block, c.column)
         };
         rank(self) < rank(other)
     }
@@ -539,14 +792,16 @@ fn bin(p: Point) -> (i32, i32) {
 fn claims<'a>(own: &Segment, road: u32, blocks: &'a [Block]) -> impl Iterator<Item = Claim> + 'a {
     let laid = own.laid;
     blocks.iter().enumerate().flat_map(move |(k, block)| {
-        block.squares().map(move |(column, row)| Claim {
-            at: block.middle(column, row),
-            along: block.along,
-            out: block.out,
-            row,
-            laid,
-            road,
-            block: k as u32,
+        (0..block.columns()).flat_map(move |column| {
+            let rows = (0..).zip(block.patches(column, block.deep(column)));
+            rows.map(move |(row, ground)| Claim {
+                ground,
+                row,
+                laid,
+                road,
+                block: k as u32,
+                column: column as u32,
+            })
         })
     })
 }
@@ -560,7 +815,7 @@ impl Bins {
         let mut out: HashMap<(i32, i32), Vec<Claim>> = HashMap::new();
         for id in around {
             for claim in claims(net.get(id).expect("near"), id, &alone[&id]) {
-                out.entry(bin(claim.at)).or_default().push(claim);
+                out.entry(bin(claim.ground.at)).or_default().push(claim);
             }
         }
         Self(out)
@@ -580,18 +835,17 @@ impl Bins {
                 }
             }
         }
-        out.retain(|b| b.deep.iter().any(|&d| d > 0));
-        out
+        out.into_iter().filter_map(Block::useful).collect()
     }
 
     fn is_lost(&self, own: &Claim) -> bool {
-        let (x, z) = bin(own.at);
+        let (x, z) = bin(own.ground.at);
         let mut near = (z - 1..=z + 1).flat_map(|z| (x - 1..=x + 1).map(move |x| (x, z)));
         near.any(|at| {
             let others = self.0.get(&at).into_iter().flatten();
             others
-                .filter(|c| (c.road, c.block) != (own.road, own.block))
-                .any(|c| c.beats(own) && c.overlaps(own))
+                .filter(|c| c.ground.is_near(&own.ground) && !c.is_beside(own))
+                .any(|c| c.beats(own) && c.ground.overlaps(&own.ground))
         })
     }
 }
@@ -641,6 +895,40 @@ mod tests {
         ]
     }
 
+    /// Single bends from a wide one to a street corner, each at some angle to the map.
+    fn bends() -> Vec<Course> {
+        let mut out = Vec::new();
+        for (turn, legs) in [
+            (30, [45, 150]),
+            (60, [60, 200]),
+            (90, [60, 110]),
+            (90, [45, 220]),
+            (120, [80, 300]),
+            (150, [150, 300]),
+        ] {
+            for (k, leg) in legs.into_iter().enumerate() {
+                let at = |from: Point, degrees: i32| {
+                    let (s, c) = f64::from(degrees).to_radians().sin_cos();
+                    let far = f64::from(leg) * 100.0;
+                    Point::new(from.x + (far * c) as i32, from.z + (far * s) as i32)
+                };
+                let (from, first) = (p(0, 0), turn + 37 * k as i32);
+                let corner = at(from, first);
+                let course = Course::new(from, &[[corner, at(corner, first + turn)]], [0, 0]);
+                out.push(course.unwrap());
+            }
+        }
+        out
+    }
+
+    fn along(course: Course) -> (RoadNet, Squares) {
+        let mut net = RoadNet::default();
+        let boxes = lay(&mut net, course, RoadKind::Street);
+        let mut squares = Squares::default();
+        squares.update(&net, &boxes, &Open);
+        (net, squares)
+    }
+
     fn all(squares: &Squares) -> Vec<Plot> {
         let blocks = squares.iter().flat_map(|(_, blocks)| blocks);
         blocks
@@ -672,42 +960,137 @@ mod tests {
         assert!(!lot.covers(block.middle(5, 0)) && !lot.covers(block.middle(3, 4)));
     }
 
-    #[test]
-    fn squares_keep_off_each_other_and_off_the_roads() {
+    /// The squares of a town with roads of all sorts, and those of single bends.
+    fn towns() -> Vec<(RoadNet, Squares)> {
         let mut net = RoadNet::default();
         let boxes = (courses().into_iter()).flat_map(|(c, kind)| lay(&mut net, c, kind));
         let boxes: Vec<_> = boxes.collect();
         let mut squares = Squares::default();
         squares.update(&net, &boxes, &Open);
-        let all = all(&squares);
-        assert!(all.len() > 1_500, "{}", all.len());
-        for (i, one) in all.iter().enumerate() {
-            let near = all[..i].iter().filter(|o| o.at.distance(one.at) < 700);
-            assert_eq!(near.count(), 0, "{one:?}");
-            for id in net.near([one.at; 2], 2_000) {
-                let gap = net.line(id).unwrap().nearest(one.at).square.isqrt();
-                let tar = net.get(id).unwrap().kind.spec().tar;
-                assert!(gap >= tar + 360, "{one:?} is on road {id}");
+        assert!(all(&squares).len() > 1_500, "{}", all(&squares).len());
+        let mut out = vec![(net, squares)];
+        out.extend(bends().into_iter().map(along));
+        out
+    }
+
+    #[test]
+    fn squares_keep_off_each_other_and_off_the_roads() {
+        for (net, squares) in towns() {
+            let all = all(&squares);
+            for (i, one) in all.iter().enumerate() {
+                // No tile has the middles of two.
+                let near = all[..i].iter().filter(|o| o.at.distance(one.at) < 566);
+                assert_eq!(near.count(), 0, "{one:?}");
+                let near = all[..i].iter().filter(|o| o.at.distance(one.at) < 2_400);
+                let near = near.filter(|o| crate::plot::meet(&o.corners(), &one.corners(), 85));
+                assert_eq!(near.count(), 0, "{one:?}");
+                for id in net.near([one.at; 2], 2_000) {
+                    let gap = net.line(id).unwrap().nearest(one.at).square.isqrt();
+                    let tar = net.get(id).unwrap().kind.spec().tar;
+                    assert!(gap >= tar + 360, "{one:?} is on road {id}");
+                }
             }
         }
     }
 
     #[test]
     fn painting_one_square_paints_no_other() {
-        let mut net = RoadNet::default();
-        let boxes = (courses().into_iter()).flat_map(|(c, kind)| lay(&mut net, c, kind));
-        let boxes: Vec<_> = boxes.collect();
-        let mut squares = Squares::default();
-        squares.update(&net, &boxes, &Open);
-        let all = all(&squares);
-        let door = |one: &Plot| Tile::of(one.at).unwrap();
-        let doors: BTreeSet<Tile> = all.iter().map(door).collect();
-        assert_eq!(doors.len(), all.len());
-        for one in &all {
-            let own: BTreeSet<Tile> = one.tiles().intersection(&doors).copied().collect();
-            assert_eq!(own, BTreeSet::from([door(one)]));
-            assert!(one.tiles().len() >= 2);
+        for (_, squares) in towns() {
+            let all = all(&squares);
+            let door = |one: &Plot| Tile::of(one.at).unwrap();
+            let doors: BTreeSet<Tile> = all.iter().map(door).collect();
+            assert_eq!(doors.len(), all.len());
+            for one in &all {
+                let own: BTreeSet<Tile> = one.tiles().intersection(&doors).copied().collect();
+                assert_eq!(own, BTreeSet::from([door(one)]));
+                assert!(one.tiles().len() >= 2);
+            }
         }
+    }
+
+    #[test]
+    fn columns_along_a_bend_share_the_lines_between_them() {
+        for course in bends() {
+            let (net, squares) = along(course);
+            let blocks = squares.of(0);
+            assert_eq!(blocks.len(), 2, "one on each side");
+            let mut wider = [0, 0];
+            for (side, block) in blocks.iter().enumerate() {
+                assert!(block.is_bent());
+                let columns = (0..block.columns()).filter(|&c| block.deep(c) > 1);
+                for column in columns {
+                    let first = block.square(column, 0);
+                    // It stands square to the road, right beside the verge.
+                    let foot = net.line(0).unwrap().nearest(first.front);
+                    assert!(foot.square <= 60 * 60, "{first:?}");
+                    let front = first.at.distance(first.front) - SIDE / 2;
+                    assert!((taken(RoadKind::Street) - 2..=802).contains(&front));
+                    // The next row goes on between the same lines.
+                    let [_, _, right, left] = first.corners();
+                    let [a, b, ..] = block.square(column, 1).corners();
+                    assert!(a.distance(left) <= 5 && b.distance(right) <= 5);
+                    wider[side] += first.flare.turn();
+                    if column + 1 < block.columns() && block.deep(column + 1) > 1 {
+                        let next = block.square(column + 1, 0).corners();
+                        let one = first.corners();
+                        let shared = |a: usize, b: usize| one[a].distance(next[b]);
+                        // Which of them is on the left depends on the side.
+                        let near = shared(1, 0).min(shared(0, 1));
+                        assert!(near <= 5, "{first:?}");
+                    }
+                }
+            }
+            wider.sort_unstable();
+            assert!(wider[0] < 0 && wider[1] > 0, "narrow inside, wide outside");
+        }
+    }
+
+    #[test]
+    fn the_sharpest_corners_of_every_kind_of_road_leave_sound_lots() {
+        let kinds = RoadKind::ALL.into_iter().filter(|kind| kind.spec().lots);
+        let mut seen = 0;
+        for (kind, turn) in kinds.flat_map(|kind| (30..=170).step_by(20).map(move |t| (kind, t))) {
+            for legs in [[12, 12], [20, 20], [20, 45], [70, 25], [30, 160], [90, 90]] {
+                let (s, c) = f64::from(turn + 11).to_radians().sin_cos();
+                let (t, d) = 11_f64.to_radians().sin_cos();
+                let far = legs.map(|leg| f64::from(leg) * 100.0);
+                let by =
+                    |from: Point, x: f64, z: f64| Point::new(from.x + x as i32, from.z + z as i32);
+                let corner = by(p(0, 0), far[0] * d, far[0] * t);
+                let end = by(corner, far[1] * c, far[1] * s);
+                let mut net = RoadNet::default();
+                let course = Course::new(p(0, 0), &[[corner, end]], [0, 0]).unwrap();
+                if net.trace(&course, kind).refused.is_some() {
+                    continue;
+                }
+                let boxes = lay(&mut net, course, kind);
+                let mut squares = Squares::default();
+                squares.update(&net, &boxes, &Open);
+                for block in squares.of(0) {
+                    seen += 1;
+                    for column in 0..block.columns() {
+                        // Rules ask for these before they know whether there is room.
+                        for wide in 1..=(block.columns() - column).min(5) {
+                            block.lot(column, [wide as u8, DEEP]);
+                        }
+                        for row in 0..DEEP {
+                            block.middle(column, row);
+                        }
+                        for row in 0..block.deep(column) {
+                            let own = block.square(column, row).corners();
+                            let side = |i: usize| own[i].to(own[(i + 1) % 4]);
+                            let turns = (0..4).map(|i| cross(side(i), side((i + 1) % 4)));
+                            let turns: Vec<i64> = turns.collect();
+                            assert!(
+                                turns.iter().all(|&t| t > 0),
+                                "{kind:?} {turn} {legs:?} {own:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen > 300, "{seen}");
     }
 
     #[test]

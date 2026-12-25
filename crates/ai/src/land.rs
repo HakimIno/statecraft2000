@@ -297,11 +297,7 @@ impl<'a> Land<'a> {
         let places = line.steps(CELL).filter(|&(_, along)| along >= 2 * CELL);
         let lots = places.flat_map(|(front, along)| {
             let (x, z) = curve.way(line.share(along));
-            [(z, -x), (-z, x)].map(|out| Plot {
-                at: front.along(out, BESIDE),
-                front,
-                size: USUAL,
-            })
+            [(z, -x), (-z, x)].map(|out| Plot::even(front.along(out, BESIDE), front, USUAL))
         });
         let plots = self.land.plots();
         let open = lots.filter(|lot| {

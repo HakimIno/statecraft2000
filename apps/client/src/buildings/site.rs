@@ -21,6 +21,7 @@ pub struct Ground {
 }
 
 impl Ground {
+    /// What a building may take of a lot.
     pub fn of(plot: Plot) -> Self {
         Self {
             at: plot.at,
@@ -29,17 +30,44 @@ impl Ground {
         }
     }
 
-    pub fn plot(&self) -> Plot {
-        Plot {
-            at: self.at,
-            turn: self.turn,
-            size: self.size,
+    /// The same if it goes no farther than some metres behind the front. That may be
+    /// wider where a lot narrows behind.
+    fn first(lot: Plot, deep: f32) -> Self {
+        let [aside, wide] = lot.room(deep);
+        Self::of(Plot {
+            size: [wide, deep],
+            ..Plot::pad(lot.place([aside, (lot.size[1] - deep) * 0.5]), lot.turn)
+        })
+    }
+
+    /// All that a lot takes, and a little more where its sides lean.
+    pub fn around(plot: Plot) -> Self {
+        let own = Self::of(plot);
+        let [wide, deep] = own.size;
+        let aside = plot.lean[0].abs().max(plot.lean[1].abs());
+        Self {
+            size: [wide + 2.0 * aside, deep],
+            ..own
         }
     }
 
-    /// What a tall building takes of a lot that is its own.
+    pub fn plot(&self) -> Plot {
+        Plot {
+            size: self.size,
+            ..Plot::pad(self.at, self.turn)
+        }
+    }
+
+    /// What a tall building takes of a lot that is its own: the most that fits.
     pub fn standing(lot: Plot) -> Self {
-        stepped(Self::of(lot))
+        let shallow = DEPTHS.iter().map(|deep| deep + RIM + 0.01);
+        let depths = shallow.filter(|&deep| deep < lot.size[1]);
+        let all = depths.chain([lot.size[1]]);
+        let fits = all.map(|deep| Self::first(lot, deep));
+        let fits = fits.filter(|own| own.size[0] >= WIDTHS[WIDTHS.len() - 1]);
+        let area = |own: &Self| own.size[0] * own.size[1];
+        let best = fits.map(stepped).max_by(|a, b| area(a).total_cmp(&area(b)));
+        best.unwrap_or_else(|| stepped(Self::first(lot, Plot::PAD)))
     }
 
     /// Whether a point lies on it or within some metres of it.
@@ -455,6 +483,30 @@ mod tests {
                 of(s, roads, chunk, &beside)
             })
             .collect()
+    }
+
+    #[test]
+    fn a_tower_stands_between_the_sides_of_its_lot() {
+        for lot in crate::roads::leaning().iter().map(Plot::from) {
+            let ground = Ground::standing(lot);
+            let half = ground.size.map(|s| s * 0.5);
+            // The smallest one is wider than what the narrowest lots have behind.
+            let room = lot.room(Plot::PAD)[1] - ground.size[0];
+            for (x, z) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let corner = ground.plot().place([x * half[0], z * half[1]]);
+                let inside = lot.covers(corner, 0.0);
+                assert!(inside || room < 0.0, "{lot:?} {ground:?}");
+            }
+        }
+        for wide in [16.0, 24.0, 32.0, 40.0] {
+            for deep in [16.0, 24.0, 32.0, 40.0] {
+                let lot = Plot {
+                    size: [wide, deep],
+                    ..Plot::pad([500.0; 2], 1.0)
+                };
+                assert_eq!(Ground::standing(lot), stepped(Ground::of(lot)));
+            }
+        }
     }
 
     #[test]

@@ -24,8 +24,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 /// lots in any shape and the founding of a town. Version 15 makes roads curves of
 /// many kinds, tells of every road and lot, and adds demolition. Version 16 paints
 /// zones on tiles of four metres and gives lots a size. Version 17 adds the
-/// refusal of a town that lies too far from the sea.
-pub const PROTOCOL_VERSION: u16 = 17;
+/// refusal of a town that lies too far from the sea. Version 18 lets lots along a
+/// bend be narrower or wider behind than at the road.
+pub const PROTOCOL_VERSION: u16 = 18;
 /// Larger frames are refused before decoding.
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 
@@ -146,13 +147,13 @@ mod tests {
         assert_eq!(decode::<ToHost>(&bytes), Ok(ToHost::Submit(request)));
         let future = String::from_utf8(bytes)
             .unwrap()
-            .replace("\"version\":17", "\"version\":13");
+            .replace("\"version\":18", "\"version\":13");
         assert_eq!(
             decode::<ToHost>(future.as_bytes()),
             Err(DecodeError::Version(13))
         );
         assert!(matches!(
-            decode::<ToHost>(b"{\"version\":17,\"body\":{\"Submit\":{}}}"),
+            decode::<ToHost>(b"{\"version\":18,\"body\":{\"Submit\":{}}}"),
             Err(DecodeError::Malformed(_))
         ));
         assert!(matches!(
@@ -163,7 +164,7 @@ mod tests {
 
     #[test]
     fn a_submission_cannot_name_an_actor() {
-        let forged = br#"{"version":17,"body":{"Submit":{"actor":102,"sequence":1,"execute_at":5,"command":{"SetPermitFee":{"nation":2,"fee_minor":2000}}}}}"#;
+        let forged = br#"{"version":18,"body":{"Submit":{"actor":102,"sequence":1,"execute_at":5,"command":{"SetPermitFee":{"nation":2,"fee_minor":2000}}}}}"#;
         assert!(matches!(
             decode::<ToHost>(forged),
             Err(DecodeError::Malformed(_))

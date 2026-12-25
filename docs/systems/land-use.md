@@ -6,7 +6,8 @@ defines them. See [ADR 0016](../adr/0016-roads-and-zoning.md),
 [0039](../adr/0039-roads-of-any-course.md) for the course and width of
 [roads](../../crates/simulation/src/roads.rs), [0040](../adr/0040-bridges.md) for bridges and
 [0049](../adr/0049-zones-beside-roads-and-a-city-from-nothing.md) and
-[0052](../adr/0052-fine-zoning-squares.md) for zones.
+[0052](../adr/0052-fine-zoning-squares.md) for zones, and [0074](../adr/0074-lots-that-curve-with-the-road.md) for lots
+along a bend.
 
 | | |
 | --- | --- |
@@ -34,11 +35,17 @@ which is public land that no command here changes, and the first two roads.
 | Layer | Unit | Kept as |
 | --- | --- | --- |
 | Paint | Tile of 4 m | State. `SetZone` alone writes it |
-| [Squares](../../crates/game-core/src/squares.rs) | 8 m, turned with the road, up to six deep on both sides | Derived from the roads, the borders and buildable land |
-| [Lots](../../crates/game-core/src/plot.rs) | A rectangle of squares, known by one cell, its address | State. Views and saves carry the ones that changed |
+| [Squares](../../crates/game-core/src/squares.rs) | 8 m, turned with the road, up to six deep on both sides. Wider or narrower along a bend | Derived from the roads, the borders and buildable land |
+| [Lots](../../crates/game-core/src/plot.rs) | A few columns of squares to one depth, known by one cell, its address | State. Views carry the ones that changed. Saves replay the orders that they follow from |
 
-- Squares lie beside roads that serve lots and lead to the town. Blocks of them are straight, and no two squares
-  overlap. Between two roads the older one takes two rows first.
+- Squares lie beside roads that serve lots and lead to the town. No two squares overlap. Between two roads the older one
+  takes two rows first.
+- Beside a straight road squares form one straight block. Along a bend their columns lie between lines that leave the road
+  square to it, so neighbours touch and no gap is left. A column is at least 7 m wide 14 m behind the front. It ends where a
+  square would be less than 5.8 m across or, behind the second row, more than 12 m. A road that turns more than about 24°
+  within one column has none there, as inside a sharp corner.
+- So a lot along a bend has a straight front and two sides that lean: outward on the outside of the bend, inward on its
+  inside. One of more than two columns needs a bend that strays at most 2 m from its front.
 - A square has the zone of the tile at its middle.
 - Free squares of one zone side by side are cut into lots of the sizes in `[zoning.lots]`. The place decides which,
   so the same roads and paint always give the same lots. A lot has the zone of the square at its door.
@@ -127,6 +134,9 @@ those rows.
 
 [Road tests](../../crates/simulation/tests/roads.rs) cover bent and slanting roads, widths,
 widening, distances, queues, removal, bridges, that every plan agrees with its order, and replay.
+
+Tests beside [squares](../../crates/game-core/src/squares.rs) and [lots](../../crates/game-core/src/plot.rs) lay every kind of road at
+its sharpest and gentler bends. Neighbours touch and do not overlap, and each lot has the zone that it was cut for.
 
 [New city tests](../../crates/simulation/tests/new_city.rs) cover a town
 that its governor founds, zones that wait for a milestone or for land value, and offices beside shops.

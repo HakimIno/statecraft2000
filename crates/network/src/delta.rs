@@ -251,10 +251,10 @@ mod tests {
             cell: Cell::new(x, 4).unwrap(),
             plot,
         };
-        let plot = Plot {
-            at: Point::new(1_600, 1_600),
-            front: Point::new(1_600, 0),
-            size: [2, 2],
+        let plot = Plot::even(Point::new(1_600, 1_600), Point::new(1_600, 0), [2, 2]);
+        let along_a_bend = Plot {
+            flare: [12, -80, 75].into(),
+            ..plot
         };
         let mut old = view(4, 90, &[1, 2, 3]);
         old.roads = vec![road(4, 100), road(5, 100)];
@@ -262,7 +262,7 @@ mod tests {
         let mut new = view(5, 90, &[1, 3]);
         new.roads = vec![road(5, 200), road(9, 100)];
         new.roads_gone = vec![2];
-        new.lots = vec![lot(1, None), lot(7, Some(plot))];
+        new.lots = vec![lot(1, None), lot(7, Some(along_a_bend))];
         new.cleared = vec![Cell::new(9, 9).unwrap()];
         for (a, b) in [(&old, &new), (&new, &view(6, 90, &[]))] {
             // Opening roads and structures never come back.
@@ -272,6 +272,7 @@ mod tests {
             }
             let delta = Delta::between(a, &b);
             assert!(!delta.is_empty());
+            let delta: Delta = crate::decode(&crate::encode(&delta)).unwrap();
             let mut copy = a.clone();
             delta.apply(&mut copy).unwrap();
             assert_eq!(copy, b);

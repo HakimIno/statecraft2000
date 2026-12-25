@@ -1,7 +1,7 @@
 //! Where the lots beside the roads lie. Every rule knows a lot by one cell, its
 //! address. On the ground it takes some of the squares beside a road
 //! ([`crate::squares`]), as many as what stands on it needs, and looks at that
-//! road.
+//! road. Along a bend neighbours share the line between them.
 use crate::{
     NationId,
     commands::Zone,
@@ -21,6 +21,8 @@ use std::{
 const SEAM: i64 = 30;
 /// Half of a square that no tar may reach.
 const WALLS: i64 = 370;
+/// Centimetres that a bend may lie off the front of a lot that is wider than usual.
+const BULGE: i64 = 200;
 /// Centimetres from the end of a road for cars to the edge of the place where
 /// they turn round. New lots keep off it.
 pub const BULB: i64 = 600;
@@ -37,25 +39,83 @@ const STRAY: u32 = 2;
 /// it. As large as a cell.
 pub const USUAL: [u8; 2] = [2, 2];
 
+/// How the ground of a lot along a bend differs from a rectangle, in centimetres.
+/// Its sides stand square to the road, so inside a bend it is narrower behind than
+/// at the road, and on the outside wider.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(from = "[i16; 3]", into = "[i16; 3]")]
+pub struct Flare {
+    /// How much wider its front is than its squares are.
+    pub front: i16,
+    /// How much farther out its back corners lie than those at the road, on the left
+    /// and on the right of who looks at the road.
+    pub back: [i16; 2],
+}
+
+impl From<[i16; 3]> for Flare {
+    fn from([front, left, right]: [i16; 3]) -> Self {
+        Self {
+            front,
+            back: [left, right],
+        }
+    }
+}
+
+impl From<Flare> for [i16; 3] {
+    fn from(own: Flare) -> Self {
+        [own.front, own.back[0], own.back[1]]
+    }
+}
+
+impl Flare {
+    fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// How much wider the ground is behind than at the road.
+    pub(crate) fn turn(&self) -> i64 {
+        self.back.into_iter().map(i64::from).sum()
+    }
+}
+
 /// The ground of one lot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plot {
+    /// Half its depth behind the middle of its front.
     pub at: Point,
     /// The point in the middle of the road that its front looks at.
     pub front: Point,
     /// Squares along the road and away from it.
     pub size: [u8; 2],
+    #[serde(default, skip_serializing_if = "Flare::is_none")]
+    pub flare: Flare,
 }
 
 impl Plot {
+    /// A rectangle, as beside a straight road.
+    pub fn even(at: Point, front: Point, size: [u8; 2]) -> Self {
+        Self {
+            at,
+            front,
+            size,
+            flare: Flare::default(),
+        }
+    }
+
     fn way(&self) -> Way {
         self.at.to(self.front)
     }
 
-    /// Centimetres along the road and away from it.
+    /// Centimetres along its front and away from the road.
     pub fn sides(&self) -> [i64; 2] {
-        self.size.map(|n| i64::from(n) * SIDE)
+        let [wide, deep] = self.size.map(|n| i64::from(n) * SIDE);
+        [wide + i64::from(self.flare.front), deep]
+    }
+
+    /// Centimetres between its sides, half way between its front and its back.
+    pub fn across(&self) -> i64 {
+        self.sides()[0] + self.flare.turn() / 2
     }
 
     /// How many squares it takes.
@@ -65,7 +125,78 @@ impl Plot {
 
     /// Centimetres from its middle to its corners.
     fn reach(&self) -> i64 {
-        length((self.sides()[0], self.sides()[1])) / 2
+        let [wide, deep] = self.sides();
+        let back = self.flare.back.into_iter().max().unwrap_or(0);
+        length((wide + 2 * i64::from(back.max(0)), deep)) / 2
+    }
+
+    /// Centimetres from its middle line to its sides, on the left and on the right
+    /// of who looks at the road, at some distance behind its front.
+    fn halves(&self, behind: i64) -> [i64; 2] {
+        let [wide, deep] = self.sides();
+        let out = |back: i16| wide / 2 + i64::from(back) * behind / deep;
+        self.flare.back.map(out)
+    }
+
+    /// Its corners, in order around it. The first two are at the road.
+    pub fn corners(&self) -> [Point; 4] {
+        let deep = self.sides()[1];
+        let [front, back] = [0, deep].map(|behind| self.halves(behind));
+        [
+            self.place(-front[0], -deep / 2),
+            self.place(front[1], -deep / 2),
+            self.place(back[1], deep / 2),
+            self.place(-back[0], deep / 2),
+        ]
+    }
+
+    /// How far a bend lies from the straight line between two sides that are so far
+    /// apart, in the middle between them.
+    fn bow(&self, across: i64) -> i64 {
+        across * self.flare.turn().abs() / (8 * self.sides()[1])
+    }
+
+    /// How much nearer to the road the squares of a column lie along a bend than
+    /// they would behind a straight front.
+    fn ahead(&self, column: i64, across: i64) -> i64 {
+        let wide = i64::from(self.size[0]);
+        let (all, off) = (wide * wide, (2 * column + 1 - wide).pow(2));
+        let part = if self.flare.turn() > 0 {
+            off + 1 - wide % 2
+        } else {
+            all - 1 - off
+        };
+        self.bow(across) * part / all
+    }
+
+    /// Centimetres from its front to the bend that the front is inside of, and
+    /// nothing elsewhere.
+    fn hollow(&self) -> i64 {
+        let wide = i64::from(self.size[0]);
+        if self.flare.turn() > 0 {
+            return 0;
+        }
+        self.bow(self.sides()[0]) * (wide * wide - wide % 2) / (wide * wide)
+    }
+
+    /// The ground between the same two sides so many centimetres farther from the
+    /// road.
+    fn pushed(&self, by: i64) -> Self {
+        let deep = self.sides()[1];
+        let [left, right] = self.flare.back.map(|back| i64::from(back) * by / deep);
+        let (x, z) = self.way();
+        let front = self.front.along((-z, x), (right - left) / 2);
+        let far = self.front.distance(self.at) + by;
+        let wide = i64::from(self.flare.front) + left + right;
+        Self {
+            at: front.along((-x, -z), far),
+            front,
+            flare: Flare {
+                front: wide.clamp(i16::MIN.into(), i16::MAX.into()) as i16,
+                ..self.flare
+            },
+            ..*self
+        }
     }
 
     /// A point some centimetres from the middle: along the road, and away from
@@ -78,9 +209,15 @@ impl Plot {
     /// The middles of its squares, the row at the road first.
     pub fn middles(&self) -> impl Iterator<Item = Point> + '_ {
         let [wide, deep] = self.size.map(i64::from);
-        let at = |k: i64, of: i64| (2 * k + 1 - of) * SIDE / 2;
-        (0..deep)
-            .flat_map(move |row| (0..wide).map(move |k| self.place(at(k, wide), at(row, deep))))
+        (0..deep).flat_map(move |row| {
+            let behind = (2 * row + 1) * SIDE / 2;
+            let [left, right] = self.halves(behind);
+            (0..wide).map(move |column| {
+                let along = (2 * column + 1) * (left + right) / (2 * wide) - left;
+                let ahead = self.ahead(column, left + right);
+                self.place(along, behind - ahead - deep * SIDE / 2)
+            })
+        })
     }
 
     /// The middle of the square at the road that its door is in. Its zone is the
@@ -95,7 +232,15 @@ impl Plot {
         let (gap, way) = (self.at.to(p), self.way());
         let long = length(way).max(1);
         let [wide, deep] = self.sides();
-        2 * cross(gap, way).abs() <= wide * long && 2 * dot(gap, way).abs() <= deep * long
+        let toward = dot(gap, way);
+        if 2 * toward.abs() > deep * long {
+            return false;
+        }
+        if self.flare.is_none() {
+            return 2 * cross(gap, way).abs() <= wide * long;
+        }
+        let [left, right] = self.halves(deep / 2 - toward / long);
+        (-left * long..=right * long).contains(&cross(way, gap))
     }
 
     /// The tiles to paint so that all its squares get a zone and no other does.
@@ -115,6 +260,9 @@ impl Plot {
         let far = self.reach() + other.reach();
         if dot(gap, gap) >= far * far {
             return false;
+        }
+        if !self.flare.is_none() || !other.flare.is_none() {
+            return meet(&self.corners(), &other.corners(), 2 * SEAM);
         }
         let half = |p: &Self| p.sides().map(|s| s / 2 - SEAM);
         let (a, b) = (self.way(), other.way());
@@ -138,18 +286,38 @@ impl Plot {
             if line.nearest(self.at).square >= (tar + reach) * (tar + reach) {
                 return true;
             }
-            self.middles().all(|at| {
+            let wide = i64::from(self.size[0]);
+            self.middles().enumerate().all(|(i, at)| {
                 let foot = line.nearest(at);
                 let gap = foot.at.to(at);
+                // Along a bend squares are wider or narrower than elsewhere.
+                let behind = (2 * (i as i64 / wide) + 1) * SIDE / 2;
+                let across: i64 = self.halves(behind).into_iter().sum();
+                let walls = across / (2 * wide) - (SIDE / 2 - WALLS);
                 // The corners of a square reach further than its sides, towards
                 // a road that passes at a slant.
-                let turned = dot(gap, way).abs() + cross(gap, way).abs();
+                let turned = WALLS * dot(gap, way).abs() + walls * cross(gap, way).abs();
                 let long = (length(gap) * length(way)).max(1);
-                let clear = tar + (WALLS * turned / long).max(WALLS);
+                let clear = tar + (turned / long).max(WALLS.min(walls));
                 foot.square >= clear * clear
             })
         })
     }
+}
+
+/// Whether two pieces of ground with four straight sides lie more than so many
+/// centimetres deep in each other.
+pub(crate) fn meet(a: &[Point; 4], b: &[Point; 4], slack: i64) -> bool {
+    let apart = |a: &[Point; 4], b: &[Point; 4]| {
+        (0..4).any(|i| {
+            let (from, side) = (a[i], a[i].to(a[(i + 1) % 4]));
+            let inside = cross(side, from.to(a[(i + 2) % 4])).signum();
+            let most = slack * length(side);
+            // One that has no length keeps nothing apart.
+            side != (0, 0) && b.iter().all(|&p| cross(side, from.to(p)) * inside <= most)
+        })
+    };
+    !apart(a, b) && !apart(b, a)
 }
 
 type Local = BTreeMap<usize, Plot>;
@@ -190,6 +358,11 @@ pub struct Plots {
 }
 
 impl Plots {
+    /// Whether another copy holds the very same lots, without a look at them.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.chunks, &other.chunks)
+    }
+
     pub fn at(&self, cell: Cell) -> Option<&Plot> {
         let (chunk, offset) = cell.chunk_address();
         self.chunks.get(&chunk)?.get(&offset)
@@ -458,7 +631,10 @@ impl Plots {
                     let own = column..column + usize::from(size[0]);
                     let plot = block.lot(column, size);
                     let far = plot.at.square(from);
-                    if far < most * most && own.into_iter().all(|c| block.deep(c) >= size[1]) {
+                    let holds = |mut own: std::ops::Range<usize>| {
+                        own.all(|c| block.deep(c) >= size[1]) && suits(block, column, size[0])
+                    };
+                    if far < most * most && holds(own) {
                         offers.push((far, road.map(|r| r.laid), id, k, column, plot));
                     }
                 }
@@ -515,6 +691,7 @@ impl Plots {
                 let fits = |&[wide, deep]: &[u8; 2]| {
                     let own = columns[at..end].get(..usize::from(wide));
                     own.is_some_and(|own| own.iter().all(|&(_, d)| d >= deep))
+                        && suits(block, at, wide)
                 };
                 let Some(size) = choose(rules.sizes(zone), end - at, block.middle(at, 0), fits)
                 else {
@@ -544,6 +721,12 @@ impl Plots {
                 && !rules.keeps(c)
         })
     }
+}
+
+/// Whether a road runs straight enough before some columns for a building as wide
+/// as they are.
+fn suits(block: &Block, column: usize, wide: u8) -> bool {
+    wide <= USUAL[0] || block.bulge(column, wide).abs() <= BULGE
 }
 
 /// One of the sizes that fit, mixed by the place so that neighbours differ. It
@@ -582,11 +765,7 @@ fn key(cell: &Cell) -> (u32, u32) {
 /// Whether a road takes ground that something without a lot stands on.
 fn is_paved(net: &RoadNet, cell: Cell) -> bool {
     let at = middle(cell);
-    let bare = Plot {
-        at,
-        front: Point::new(at.x, at.z + 1),
-        size: USUAL,
-    };
+    let bare = Plot::even(at, Point::new(at.x, at.z + 1), USUAL);
     net.cover(cell).is_some() || !bare.is_clear(&tars(net, at))
 }
 
@@ -627,15 +806,14 @@ fn stepped_back(net: &RoadNet, plot: Plot, rules: &impl Rules) -> Option<Plot> {
     });
     let kinds = own.map(|id| net.get(id).expect("near").kind);
     let edge = kinds.map(taken).min()?;
-    // Fronts lie a little further out on the outside of a bend.
-    let now = plot.front.distance(plot.at) - plot.sides()[1] / 2;
-    let mut moved = plot;
-    if !(edge - 2..=edge + 100).contains(&now) {
-        moved.at = plot
-            .front
-            .along(plot.front.to(plot.at), edge + plot.sides()[1] / 2);
+    let now = plot.front.distance(plot.at) - plot.sides()[1] / 2 - plot.hollow();
+    // How far a bend lies off the front is only known within some centimetres.
+    let least = if plot.flare.is_none() { 2 } else { SEAM };
+    if (edge - least..=edge + 100).contains(&now) {
+        Some(plot)
+    } else {
+        Some(plot.pushed(edge - now))
     }
-    Some(moved)
 }
 
 /// The least box around some points.
@@ -767,6 +945,165 @@ mod tests {
             .iter()
             .count();
         assert!((30..=56).contains(&count), "{count}");
+    }
+
+    /// A road with one bend that turns by some degrees, and how many metres it is
+    /// from either end to where its two ways cross.
+    fn bend(degrees: i32, leg: f64) -> Course {
+        let (s, c) = f64::from(degrees).to_radians().sin_cos();
+        let corner = p(leg, 0.0);
+        let legs = [[corner, p(leg + leg * c, leg * s)]];
+        Course::new(p(0.0, 0.0), &legs, [0, 0]).unwrap()
+    }
+
+    #[test]
+    fn lots_fill_both_sides_of_a_bend_without_a_gap_between_them() {
+        // From a wide bend to one with a radius of 56 metres.
+        for (degrees, leg) in [
+            (30, 200.0),
+            (60, 150.0),
+            (90, 200.0),
+            (90, 110.0),
+            (90, 80.0),
+        ] {
+            let mut net = RoadNet::default();
+            let own = lay(&mut net, bend(degrees, leg), RoadKind::Street);
+            let mut squares = Squares::default();
+            let mut plots = Plots::default();
+            plots.update(&net, &mut squares, &[own], &OPEN);
+            assert_apart(&plots, &net);
+            for (side, block) in squares.of(0).iter().enumerate() {
+                let first = |plot: &Plot| {
+                    let mut columns = 0..block.columns();
+                    columns.find(|&c| plot.covers(block.middle(c, 0)))
+                };
+                let row = plots.iter().map(|(_, plot)| (first(plot), plot));
+                let mut row: Vec<_> = row.filter(|(at, _)| at.is_some()).collect();
+                row.sort_unstable_by_key(|(at, _)| *at);
+                // One column may be left over.
+                assert_eq!(row.len(), block.columns() / 2, "{degrees} {leg} {side}");
+                for pair in row.windows(2) {
+                    let [one, two] = [pair[0].1.corners(), pair[1].1.corners()];
+                    let sides = [(one[0], one[3]), (one[1], one[2])];
+                    let next = [(two[1], two[2]), (two[0], two[3])];
+                    let shared = sides.iter().zip(next).any(|(own, next)| {
+                        // Fronts lie further out where a bend turns more.
+                        own.1.distance(next.1) <= 60 && own.0.distance(next.0) <= 60
+                    });
+                    assert!(shared, "{degrees} {leg}: {pair:?}");
+                }
+            }
+        }
+    }
+
+    /// Land where every tile has the zone that it was painted in.
+    struct Painted(BTreeMap<(u32, u32), Zone>);
+
+    impl Ground for Painted {
+        fn owner(&self, _: Cell) -> Option<NationId> {
+            Some(home())
+        }
+        fn serves(&self, _: u32) -> bool {
+            true
+        }
+    }
+
+    impl Rules for Painted {
+        fn keeps(&self, _: Cell) -> bool {
+            false
+        }
+        fn is_open(&self, _: Cell) -> bool {
+            true
+        }
+        fn zone(&self, at: Point) -> Zone {
+            let tile = Tile::of(at).unwrap().coordinates();
+            self.0.get(&tile).copied().unwrap_or(Zone::Unzoned)
+        }
+        fn sizes(&self, zone: Zone) -> &[[u8; 2]] {
+            match zone {
+                Zone::Unzoned => &[],
+                _ => &[[2, 2], [3, 3], [2, 4], [4, 3], [3, 4], [5, 4]],
+            }
+        }
+    }
+
+    #[test]
+    fn a_lot_along_a_bend_has_the_zone_that_it_was_cut_for() {
+        let zones = [Zone::Industrial, Zone::Offices, Zone::Mixed];
+        let mut wide = 0;
+        for (degrees, leg) in [
+            (60, 150.0),
+            (90, 150.0),
+            (90, 60.0),
+            (120, 110.0),
+            (150, 200.0),
+        ] {
+            let mut net = RoadNet::default();
+            let own = lay(&mut net, bend(degrees, leg), RoadKind::Street);
+            let mut squares = Squares::default();
+            squares.update(&net, &[own], &OPEN);
+            // One zone after the other along the road, and no two as long.
+            let mut land = Painted(BTreeMap::new());
+            let zone = |column: usize| zones[(column * column / 40) % zones.len()];
+            for block in squares.of(0) {
+                for (column, row) in block.squares() {
+                    let tiles = block.square(column, row).tiles();
+                    let tiles = tiles.into_iter().map(|t| (t.coordinates(), zone(column)));
+                    land.0.extend(tiles);
+                }
+            }
+            let mut plots = Plots::default();
+            plots.recut(&net, &squares, &BTreeSet::from([0]), &land);
+            assert_apart(&plots, &net);
+            assert!(plots.iter().count() >= 6, "{degrees} {leg}");
+            for (_, plot) in plots.iter() {
+                let own = land.zone(plot.door());
+                wide += u32::from(plot.size[0] > 2);
+                let mut columns = 0;
+                for block in squares.of(0) {
+                    let under = (0..block.columns()).filter(|&c| block.deep(c) > 0);
+                    let under = under.filter(|&c| plot.covers(block.middle(c, 0)));
+                    for column in under {
+                        assert_eq!(zone(column), own, "{degrees} {leg}: {plot:?}");
+                        columns += 1;
+                    }
+                }
+                assert_eq!(columns, plot.size[0], "{degrees} {leg}: {plot:?}");
+            }
+        }
+        assert!(wide > 10, "{wide}");
+    }
+
+    #[test]
+    fn a_house_along_a_bend_steps_back_between_its_own_sides() {
+        let mut net = RoadNet::default();
+        let own = lay(&mut net, bend(90, 110.0), RoadKind::Street);
+        let before = all(&net, own);
+        // Nothing moves when a road is laid again as it was.
+        let mut after = before.clone();
+        let changes = after.update(&net, &mut Squares::default(), &[own], &Full(&before));
+        assert_eq!(changes, Changes::default());
+        for (id, _) in net.clone().iter() {
+            net.change(id, RoadKind::Boulevard, false);
+        }
+        let changes = after.update(&net, &mut Squares::default(), &[own], &Full(&before));
+        assert!(changes.lost.len() <= 2, "{changes:?}");
+        assert_apart(&after, &net);
+        let mut turned = [0, 0];
+        for (cell, now) in after.iter() {
+            let Some(was) = before.at(cell) else { continue };
+            // Its back corners lie farther out on the same two lines.
+            let moved = now.at.distance(was.at);
+            assert!((445..=455).contains(&moved), "{cell:?}: {moved}");
+            let ([a, b, c, d], [near, other, ..]) = (was.corners(), now.corners());
+            for (from, to, p) in [(a, d, near), (b, c, other)] {
+                let side = from.to(to);
+                let off = cross(side, from.to(p)).abs() / length(side);
+                assert!(off <= 3, "{cell:?}: {off}");
+            }
+            turned[usize::from(was.flare.turn() > 0)] += 1;
+        }
+        assert!(turned.iter().all(|&n| n > 5), "{turned:?}");
     }
 
     /// Something stands on every lot there is, and nowhere else.

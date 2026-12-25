@@ -21,7 +21,7 @@ use crate::{
 };
 use game_core::grid::Cell;
 use std::{
-    f32::consts::{FRAC_PI_2, PI, TAU},
+    f32::consts::{PI, TAU},
     sync::Arc,
 };
 
@@ -99,6 +99,23 @@ fn tilt([x, _, z]: Vec3, heading: f32) -> [Vec3; 2] {
     [ahead, normalize(cross(ahead, aside))]
 }
 
+/// The rectangle at the road that a house is made for: how far aside its middle lies,
+/// and its size. Where a lot narrows behind, the house is one for a shallower lot and
+/// has a garden behind it.
+fn room(lot: &Plot) -> (f32, [f32; 2]) {
+    /// Metres that two squares have at the back of a house at least.
+    const WIDE: f32 = 14.0;
+    let mut deep = lot.size[1];
+    loop {
+        // No wall of a house stands farther from the road.
+        let [aside, wide] = lot.room((deep * 0.875).min(deep * 0.5 + 10.0));
+        if wide >= WIDE || deep <= Plot::PAD {
+            return (aside, [wide, deep]);
+        }
+        deep -= 8.0;
+    }
+}
+
 /// A house with its lot. Says how deep the ground is that it takes from the road.
 pub fn draw(
     out: &mut Drawing,
@@ -107,15 +124,21 @@ pub fn draw(
     (country, tier, slots): (Country, u8, u32),
     view: ChunkView,
 ) -> f32 {
-    let bp = HomeBlueprint::pick(country, tier, slots, lot.size, cell);
+    let (aside, size) = room(&lot);
+    let bp = HomeBlueprint::pick(country, tier, slots, size, cell);
     let paint = paint_of(bp, cell);
     let number = buildings::home_shape(bp);
     let shape = buildings::shape(number);
     let size = bp.size.map(f32::from);
+    let behind = lot.size[1] - size[1];
     let plot = Plot {
-        at: lot.place([0.0, (lot.size[1] - size[1]) * 0.5]),
         size,
-        ..lot
+        ..Plot::pad(lot.place([aside, behind * 0.5]), lot.turn)
+    };
+    // How far the lot goes on beside the middle of the house, to the east and west.
+    let sides = |z: f32| {
+        let [east, west] = lot.sides(z + behind * 0.5);
+        [east - aside, west + aside]
     };
     let [cx, cz] = plot.at;
     let grounds = &shape.grounds;
@@ -198,9 +221,11 @@ pub fn draw(
     for e in &grounds.entries {
         way_down(instances, plot, high, e);
     }
+    let ends = [size[1] * 0.5, size[1] * 0.5 + behind];
+    let fence = grounds.fence.iter().flat_map(|f| f.stands(ends, sides));
     // The lengths of a fence are mostly alike, and follow each other.
     let mut last: Option<(Piece, u16, Arc<Shape>)> = None;
-    for s in &grounds.stands {
+    for s in grounds.stands.iter().copied().chain(fence) {
         if last.as_ref().is_none_or(|(piece, ..)| *piece != s.piece) {
             let number = buildings::piece_shape(s.piece);
             last = Some((s.piece, number, buildings::shape(number)));
@@ -213,7 +238,7 @@ pub fn draw(
         instances.push(Instance {
             center: [x, terrain::height(x, z) + mesh.rise, z],
             half: mesh.half,
-            turn: plot.turn + f32::from(s.quarters) * FRAC_PI_2,
+            turn: plot.turn + s.turn,
             key: VisualKey::Made {
                 shape: number,
                 paint,
@@ -222,9 +247,26 @@ pub fn draw(
         });
     }
     for (i, mark) in shape.marks.iter().enumerate() {
-        furnish(out, plot, (country, cell, i as u32), mark);
+        let mut mark = *mark;
+        if let Item::Tree { .. } | Item::Plant(_) = mark.item {
+            mark.at[0] = beside(mark.at[0], size[0] * 0.5, sides(mark.at[2]));
+        }
+        furnish(out, plot, (country, cell, i as u32), &mark);
     }
     size[1]
+}
+
+/// What grows along a side of the garden is as near to it where the lot is wider or
+/// narrower than the ground that the house is made for.
+fn beside(x: f32, half: f32, [east, west]: [f32; 2]) -> f32 {
+    const BED: f32 = 1.2;
+    if x > half - BED {
+        x + east - half
+    } else if x < BED - half {
+        x - west + half
+    } else {
+        x
+    }
 }
 
 /// What grows and stands in the yard.
@@ -278,16 +320,22 @@ fn furnish(out: &mut Drawing, plot: Plot, (country, cell, i): (Country, Cell, u3
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::cell_at;
+    use crate::{
+        homes::{
+            ground::{Kind, Look},
+            kit::HomeKit,
+        },
+        roads,
+        scene::cell_at,
+    };
 
     /// Lots on flat land and on hills, by how far the ground falls across them.
     fn lots() -> Vec<(Plot, f32)> {
         let places = (0..4000_u32).map(|i| {
             let at = [i % 63, i / 63].map(|k| 900.0 + k as f32 * 225.0);
             let plot = Plot {
-                at,
-                turn: i as f32 * 0.7,
                 size: [16.0, 24.0],
+                ..Plot::pad(at, i as f32 * 0.7)
             };
             let (low, high) = relief_within(plot, [8.0, 12.0]);
             (plot, high - low)
@@ -336,6 +384,71 @@ mod tests {
                 if !e.cars && room {
                     let drop = foot - ground(plot, [e.at[0], end + TREAD]);
                     assert!(drop < RISER * 1.3, "{bp:?} ends {drop} m above the ground");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_garden_wall_follows_the_edge_of_a_lot_along_a_bend() {
+        let look = |level| Look {
+            country: Country::Japan,
+            level,
+            variant: 0,
+        };
+        for lot in roads::leaning().iter().map(Plot::from) {
+            let d = lot.size[1] * 0.5;
+            let mut kit = HomeKit::new(0, look(2));
+            kit.fence(1.4, Some(vec![[-2.0, -0.6], [2.0, 5.0]]));
+            let fence = kit.grounds.fence.unwrap();
+            let walls = fence.stands([d, d], |z| lot.sides(z));
+            let mut sides = [0; 4];
+            for wall in &walls {
+                let Kind::Wall { long, .. } = wall.piece.kind else {
+                    continue;
+                };
+                let half = f32::from(long) * 0.05 - 0.05;
+                let (s, c) = wall.turn.sin_cos();
+                for end in [-half, half] {
+                    let at = [wall.at[0] + end * c, wall.at[1] - end * s];
+                    let p = lot.place(at);
+                    // As near to the edge as it stands at the road, and never outside.
+                    assert!(
+                        lot.covers(p, -0.08) && !lot.covers(p, -0.5),
+                        "{lot:?} {at:?}"
+                    );
+                    let gate = at[1] > d - 0.5 && (2.05..4.95).contains(&at[0]);
+                    assert!(!gate, "{at:?} is in the way");
+                }
+                let [east, west] = lot.sides(wall.at[1]);
+                let gaps = [
+                    east - wall.at[0],
+                    west + wall.at[0],
+                    d - wall.at[1],
+                    d + wall.at[1],
+                ];
+                let near = (0..4).min_by(|&a, &b| gaps[a].total_cmp(&gaps[b])).unwrap();
+                sides[near] += 1;
+            }
+            assert!(sides.iter().all(|&n| n > 0), "open on a side: {sides:?}");
+        }
+    }
+
+    #[test]
+    fn a_house_stands_between_the_sides_of_its_lot() {
+        for (i, lot) in roads::leaning().iter().map(Plot::from).enumerate() {
+            for (tier, slots) in [(1, 1), (2, 2), (3, 2), (2, 5)] {
+                let cell = Cell::new(300 + i as u32, 300).unwrap();
+                let (aside, size) = room(&lot);
+                let bp = HomeBlueprint::pick(Country::ALL[i % 4], tier, slots, size, cell);
+                let shape = buildings::shape(buildings::home_shape(bp));
+                let ahead = (lot.size[1] - f32::from(bp.size[1])) * 0.5;
+                for block in shape.mesh.far.iter().filter(|b| b.part == Part::Wall) {
+                    for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                        let x = aside + block.center[0] + a * block.half[0];
+                        let z = ahead + block.center[2] + b * block.half[2];
+                        assert!(lot.covers(lot.place([x, z]), 0.0), "{lot:?} {bp:?}");
+                    }
                 }
             }
         }

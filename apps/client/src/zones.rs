@@ -7,12 +7,12 @@ use crate::{
     buildings::site::Ground,
     review::Plan,
     roads::{Plot, V2, metres},
-    scene::{Instance, Layer, VisualKey, boxed, cell_at},
+    scene::{Instance, VisualKey, cell_at, flat},
 };
 use game_core::{
     NationId,
     commands::{Command, Zone},
-    curve::{Point, dot, length},
+    curve::{Point, cross, dot, length},
     grid::{CHUNK_SIDE, CellUse},
     lots::Lots,
     plot::{Plot as Lot, around},
@@ -22,14 +22,16 @@ use simulation::Snapshot;
 use std::collections::{HashMap, HashSet};
 
 /// Bottom and top of a square, over the paving and below a planned road.
-pub const LAYER: (f32, f32) = (0.004, 0.05);
+pub const LAYER: [f32; 2] = [0.004, 0.05];
 /// How far a click fills the side of a road, in centimetres each way.
 const FILL: i64 = 16_000;
 /// Metres along each side of the largest drag.
 const WIDEST: f32 = 320.0;
 /// Squares that share one draped rectangle: columns and rows. Turned any way,
 /// it still fits the small corner of the shared grid.
-const SHARED: (usize, u8) = (3, 2);
+const SHARED: [u8; 2] = [3, 2];
+/// The same along a bend, where no two columns have the same shape.
+const BENT: [u8; 2] = [1, 3];
 
 /// The zone of a cell that a zone can lie on.
 pub fn zone_of(used: CellUse) -> Option<Zone> {
@@ -88,15 +90,13 @@ fn blocks(snapshot: &Snapshot, [low, high]: [Point; 2]) -> impl Iterator<Item = 
 
 /// A few squares that look the same.
 pub fn marked(plot: Plot, key: VisualKey) -> Instance {
-    let ([x, z], [w, d]) = (plot.at, plot.size.map(|s| s / 2.0));
-    let mut square = boxed(
-        [x - w, LAYER.0, z - d],
-        [x + w, LAYER.1, z + d],
-        key,
-        Layer::Overlay,
-    );
-    square.turn = plot.turn;
-    square
+    let mut own = flat(&plot, LAYER, key);
+    // Where a road hardly bends their sides do not lean, but they are not eight
+    // metres wide.
+    if own.key == key && plot.size[0] % 8.0 != 0.0 {
+        own.key = key.leaning([0.0; 2]);
+    }
+    own
 }
 
 fn box_of(chunk: usize) -> [Point; 2] {
@@ -124,33 +124,30 @@ pub fn squares(snapshot: &Snapshot, chunk: usize) -> Vec<Instance> {
             let zone = land.zone_at(at);
             (zone != Zone::Unzoned || !built.stands_on(at)).then_some(zone)
         };
-        for first in (0..block.columns()).step_by(SHARED.0) {
-            let columns = first..(first + SHARED.0).min(block.columns());
-            for top in (0..game_core::squares::DEEP).step_by(SHARED.1.into()) {
-                let rows = top..top + SHARED.1;
+        let shared = if block.is_bent() { BENT } else { SHARED };
+        for first in (0..block.columns()).step_by(shared[0].into()) {
+            let columns = first..(first + usize::from(shared[0])).min(block.columns());
+            for top in (0..game_core::squares::DEEP).step_by(shared[1].into()) {
+                let rows = top..top + shared[1];
                 let each: Vec<_> = (rows.clone())
                     .flat_map(|row| columns.clone().map(move |column| (column, row)))
-                    .map(|(column, row)| (block.square(column, row), shown(column, row)))
+                    .map(|(column, row)| (column, row, shown(column, row)))
                     .collect();
-                let mut mark = |plot: Plot, zone| {
+                let mut mark = |lot: Lot, zone| {
+                    let plot = Plot::from(&lot);
                     if here(plot.at) {
                         out.push(marked(plot, VisualKey::Lot { zone, lit: false }));
                     }
                 };
-                let same = |zone: &Zone| each.iter().all(|(_, other)| *other == Some(*zone));
-                if let Some(zone) = each[0].1.filter(same) {
-                    let ends = [&each[0].0, &each[each.len() - 1].0].map(Plot::from);
-                    let whole = Plot {
-                        at: [0, 1].map(|a| (ends[0].at[a] + ends[1].at[a]) / 2.0),
-                        turn: ends[0].turn,
-                        size: [columns.len(), rows.len()].map(|n| (n as i64 * SIDE) as f32 / 100.0),
-                    };
-                    mark(whole, zone);
+                let same = |zone: &Zone| each.iter().all(|(.., other)| *other == Some(*zone));
+                if let Some(zone) = each[0].2.filter(same) {
+                    let size = [columns.len() as u8, shared[1]];
+                    mark(block.group(first, top, size), zone);
                     continue;
                 }
-                for (lot, zone) in &each {
+                for &(column, row, zone) in &each {
                     if let Some(zone) = zone {
-                        mark(lot.into(), *zone);
+                        mark(block.square(column, row), zone);
                     }
                 }
             }
@@ -191,8 +188,9 @@ impl<'a> Field<'a> {
     }
 
     fn bin(p: Point) -> (i32, i32) {
-        // Two squares that touch lie in bins that touch.
-        const WIDE: i32 = SIDE as i32 * 3 / 2;
+        // Two squares that touch lie in bins that touch. Outside a sharp bend they are
+        // almost twice as wide as elsewhere.
+        const WIDE: i32 = 1_700;
         (p.x.div_euclid(WIDE), p.z.div_euclid(WIDE))
     }
 
@@ -240,7 +238,11 @@ impl<'a> Field<'a> {
         let [a, b] = [a, b].map(|i| &self.all[i]);
         let (one, other) = (a.at.to(a.front), b.at.to(b.front));
         let turned = dot(one, other) * 5 > length(one) * length(other) * 4;
-        turned && a.at.square(b.at) < NEAR
+        // Along a bend they are wider or narrower than elsewhere.
+        let wide = (a.across() + b.across()) / 2;
+        let (gap, long) = (a.at.to(b.at), length(one).max(1));
+        let (aside, away) = (cross(gap, one) / long, dot(gap, one) / long);
+        turned && (aside * SIDE / wide).pow(2) + away.pow(2) < NEAR
     }
 
     fn plan(&self, squares: impl IntoIterator<Item = usize>, frame: Option<Ground>) -> Plan {
@@ -358,13 +360,15 @@ pub fn stroke(snapshot: &Snapshot, nation: NationId, zone: Zone, path: &[V2], re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drafting::straight_road;
+    use crate::{drafting::straight_road, roads::Roads, scene};
     use game_core::{
         commands::Request,
         grid::{Area, Cell, Density},
-        road::RoadKind,
+        plot::USUAL,
+        road::{Course, RoadKind},
     };
     use simulation::Simulation;
+    use std::collections::BTreeSet;
 
     fn c(x: u32, z: u32) -> Cell {
         Cell::new(x, z).unwrap()
@@ -410,13 +414,16 @@ mod tests {
         [x * 16.0, z * 16.0]
     }
 
-    /// The rectangles of the chunks around the harbour.
-    fn shown(s: &Snapshot) -> Vec<Instance> {
+    /// The chunks around the harbour.
+    fn land_around() -> BTreeSet<usize> {
         let around = Area::spanning(c(14, 73), c(38, 97)).cells();
-        let chunks: HashSet<usize> = around.map(|c| c.chunk_address().0).collect();
-        let mut chunks: Vec<usize> = chunks.into_iter().collect();
-        chunks.sort_unstable();
-        chunks.into_iter().flat_map(|i| squares(s, i)).collect()
+        around.map(|c| c.chunk_address().0).collect()
+    }
+
+    /// The squares of the chunks around the harbour.
+    fn shown(s: &Snapshot) -> Vec<Instance> {
+        let chunks = land_around().into_iter();
+        chunks.flat_map(|i| squares(s, i)).collect()
     }
 
     /// How many squares of a zone they show.
@@ -425,9 +432,13 @@ mod tests {
             zone: of,
             lit: false,
         };
-        let own = shown.iter().filter(|i| i.key == key);
-        let area: f32 = own.map(|i| 4.0 * i.half[0] * i.half[2]).sum();
-        (area / 64.0).round() as usize
+        let own = shown.iter().filter(|i| i.key.upright() == key);
+        let squares = own.map(|i| {
+            // Along a bend it is one column of them, as wide as that is.
+            let columns = if i.key == key { i.half[0] / 4.0 } else { 1.0 };
+            columns * i.half[2] / 4.0
+        });
+        squares.sum::<f32>().round() as usize
     }
 
     #[test]
@@ -440,9 +451,8 @@ mod tests {
         assert!(before.len() * 5 < open * 2, "{} for {open}", before.len());
         let plots: Vec<Plot> = (before.iter())
             .map(|i| Plot {
-                at: [i.center[0], i.center[2]],
-                turn: i.turn,
                 size: [2.0 * i.half[0], 2.0 * i.half[2]],
+                ..Plot::pad([i.center[0], i.center[2]], i.turn)
             })
             .collect();
         for (i, a) in plots.iter().enumerate() {
@@ -458,6 +468,66 @@ mod tests {
         let after = sim.snapshot();
         assert!(after.land_use().at(c(32, 93)).is_paved());
         assert!(count(&shown(&after), Zone::Unzoned) >= open + 60);
+    }
+
+    #[test]
+    fn the_squares_of_a_bent_road_are_drawn_once_each() {
+        let mut sim = new_city();
+        let nation = sim.snapshot().nations()[0];
+        let before = count(&shown(&sim.snapshot()), Zone::Unzoned);
+        let [a, b, d] = [m(32.0, 85.0), m(32.0, 97.0), m(42.0, 97.0)].map(point);
+        let course = Course::new(a, &[[b, d]], [0; 2]).unwrap();
+        let kind = RoadKind::Street;
+        order(
+            &mut sim,
+            nation,
+            Command::BuildRoad {
+                nation,
+                course,
+                kind,
+            },
+        );
+        let s = sim.snapshot();
+        let after = shown(&s);
+        assert!(count(&after, Zone::Unzoned) > before + 80);
+        let bent = after.iter().filter(|i| i.key != i.key.upright());
+        assert!(bent.count() > 20);
+        let pieces: Vec<Plot> = after.iter().map(scene::shown).collect();
+        let around = land_around();
+        let mut drawn = 0;
+        for (road, blocks) in s.land_use().squares().iter() {
+            for (at, block) in blocks
+                .iter()
+                .flat_map(|b| b.squares().map(move |at| (at, b)))
+            {
+                let p = metres(block.square(at.0, at.1).at);
+                if !around.contains(&cell_at(p[0], p[1]).unwrap().chunk_address().0) {
+                    continue;
+                }
+                let on = pieces.iter().filter(|piece| piece.covers(p, 0.0));
+                assert_eq!(on.count(), 1, "road {road} {at:?} at {p:?}");
+                drawn += 1;
+            }
+        }
+        assert!(drawn > 280, "{drawn}");
+    }
+
+    #[test]
+    fn the_map_follows_when_a_new_zone_cuts_other_lots() {
+        let mut sim = new_city();
+        let nation = sim.snapshot().nations()[0];
+        let mut roads = Roads::default();
+        roads.refresh(&sim.snapshot());
+        let homes = Zone::Residential(Density::Low);
+        let plan = within(&sim.snapshot(), nation, homes, m(19.0, 78.0), m(34.0, 93.0));
+        carry_out(&mut sim, nation, plan);
+        let s = sim.snapshot();
+        roads.refresh(&s);
+        let lots = s.land_use().plots();
+        assert!(lots.iter().any(|(_, lot)| lot.size != USUAL));
+        for (cell, lot) in lots.iter() {
+            assert_eq!(roads.plot(cell), Some(Plot::from(lot)), "{cell:?}");
+        }
     }
 
     #[test]

@@ -304,7 +304,7 @@ cells are road. The client works out the rest in this order:
 | [lights](../../apps/client/src/roads/lights.rs) | Which junctions have traffic lights, and who waits at the others |
 | [posts](../../apps/client/src/roads/posts.rs) | Where lamps, signs, trees and benches stand |
 | [streams](../../apps/client/src/roads/streams.rs) | Who follows whom, for cars and walkers, and where they stop and cross |
-| [plots](../../apps/client/src/roads.rs) | Where the lots of the [simulation](land-use.md#squares-and-lots) lie and which way they face |
+| [plots](../../apps/client/src/roads.rs) | Where the lots of the [simulation](land-use.md#squares-and-lots) lie, which way they face and how their sides lean |
 | [bridges](../../apps/client/src/roads/bridges.rs) | How high a road over water lies, from shore to shore |
 
 A road is as wide as its order says: a lane without a middle line, a street of two lanes or an
@@ -350,6 +350,9 @@ sag between them. They show at near detail. In China and Singapore wires lie in 
 [rules](land-use.md#squares-and-lots) give it. A house, a pair or a terrace
 stands at the road on a lawn with a path to its street. Other buildings stand on paving. What is left behind them is
 a [yard](../../apps/client/src/yard.rs): a garden, a playground, parked cars or trees, chosen by the place.
+Along a bend the sides of a lot lean ([ADR 0074](../adr/0074-lots-that-curve-with-the-road.md)). A building stands in the largest
+rectangle between them, and lawns, paving, fences and beds follow the sides. The card gets such a ground as the box around it and
+how far each side leans, and `room_in` in `boxes.wgsl` cuts it.
 [Green areas](../../apps/client/src/parks.rs) are lawns with trees, gardens, playgrounds and ball courts. The land value map follows the squares of the map.
 
 After solid geometry a full-screen pass fills the uncovered pixels with sky,
@@ -714,7 +717,8 @@ The medium brush is in hand at first. A ring on the ground shows how far the med
 The label says how many squares will change, and they light up before the button is released and stay lit behind the brush. Built ground
 and other nations' land are left out. A gesture sends as few commands as its ground takes, and none if nothing changes.
 
-Neighbours of the same zone share a draped rectangle of 3 by 2 squares, and the shader draws the lines between them.
+Neighbours of the same zone share a draped rectangle of 3 by 2 squares, or three squares of one column along a bend, and the shader
+draws the lines between them.
 From afar the lines fade and the colour stays.
 
 **Drawing roads** ([drafting](../../apps/client/src/drafting.rs), [guides](../../apps/client/src/guides.rs),
@@ -1552,7 +1556,10 @@ For step 21 the [road tests](../../apps/client/src/roads.rs) check that a stairc
 cells becomes a smooth road, that corners are round, that every
 stream hands its cars on to the next cell, that lots face their road and nearly all keep
 clear of roads and other lots, that a point belongs to the road or lot seen there, and
-that a new road changes only the chunks near it. [Drafting tests](../../apps/client/src/drafting.rs)
+that a new road changes only the chunks near it. For lots along a bend they check that each lies where the rules put it, and that
+neighbours touch and do not overlap. [Zone tests](../../apps/client/src/zones.rs) check that every square there is drawn once, and
+that the map follows when a zone cuts other lots. Tests beside lawns, houses, garden walls, halls and towers check that each stays
+between the sides of its lot. [Drafting tests](../../apps/client/src/drafting.rs)
 check drags at any angle, curves through every point, ends at other roads, widening, removal and
 colours, and [mouse tests](../../apps/client/src/app/tests.rs) draw roads by pressing, moving and
 releasing without a window. [Bridge tests](../../apps/client/src/roads/bridges.rs) check that both ends

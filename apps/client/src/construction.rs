@@ -263,8 +263,8 @@ impl Plan {
             lot,
             walls: Plot {
                 at: stands.place([0, 1].map(|i| (low[i] + high[i]) * 0.5)),
-                turn: lot.turn,
                 size: [high[0] - low[0] + along, high[1] - low[1]],
+                ..stands
             },
             stands,
             height,
@@ -632,7 +632,9 @@ impl Site<'_> {
 
     /// Whether a scaffold has room beside the building. In a row it has none.
     fn sides(&self, w: f32) -> bool {
-        w + 2.0 * MIDDLE <= self.plan.lot.size[0] / 2.0 + 0.8
+        let lot = self.plan.lot;
+        let [_, wide] = lot.room(lot.size[1] - self.left().max(0.0));
+        w + 2.0 * MIDDLE <= wide / 2.0 + 0.8
     }
 
     fn bays(&self, out: &mut Vec<Instance>, [w, d]: [f32; 2], s: &Scaffold) {
@@ -768,9 +770,9 @@ impl Site<'_> {
     /// yard.
     fn beside(&self, part: &mut Drawing) {
         let lot = self.plan.lot;
-        let yard = self.left() >= Plot::PAD + 3.4;
+        let yard = self.left() >= Plot::PAD + 3.4 && lot.size[0] >= Plot::PAD - 1.0;
         if yard && self.view.trees != Trees::None {
-            let columns = scene::halls(lot);
+            let columns = (lot.size[0] / Plot::PAD).floor().max(1.0) as u32;
             for k in 0..columns {
                 let x = ((k as f32 + 0.5) / columns as f32 - 0.5) * lot.size[0];
                 let at = lot.place([x, (Plot::PAD - lot.size[1]) / 2.0]);

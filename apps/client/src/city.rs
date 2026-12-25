@@ -104,9 +104,9 @@ pub fn lot(out: &mut Vec<Instance>, plot: Plot, lawn: bool) {
     } else {
         (K::Paving, 0.02)
     };
-    let [w, d] = plot.size.map(|s| s / 2.0);
-    let (low, high) = ([-w, -d], [w, d + 7.0]);
-    crate::scene::drape(out, (plot, [0.0, y]), low, high, key);
+    let d = plot.size[1] / 2.0;
+    let whole = plot.part([0.0, 1.0], [-d, d + 7.0]);
+    crate::scene::drape(out, &whole, [0.0, y], key);
 }
 
 /// A paved driveway or garden path running from a building on a lawn out to the
@@ -123,8 +123,8 @@ pub fn paved(out: &mut Vec<Instance>, plot: Plot, x: f32, ends: [Option<f32>; 2]
     let street = plot.size[1] * 0.5 + 7.0;
     let [from, to] = ends.map(|z| z.unwrap_or(street));
     if to > from {
-        let (low, high) = ([x - half, from], [x + half, to]);
-        crate::scene::drape(out, (plot, [0.0, 0.02]), low, high, K::Paving);
+        let strip = plot.between([x - half, from], [x + half, to]);
+        crate::scene::drape(out, &strip, [0.0, 0.02], K::Paving);
     }
 }
 

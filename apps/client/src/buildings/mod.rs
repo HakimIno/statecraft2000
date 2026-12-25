@@ -383,7 +383,7 @@ fn place(
     let others: Vec<Ground> = claims
         .lots
         .iter()
-        .map(|&c| Ground::of(scene::plot(roads, c)))
+        .map(|&c| Ground::around(scene::plot(roads, c)))
         .collect();
     let new = claims.flats.iter().filter_map(|s| site::single(s, roads));
     let new: Vec<_> = new.map(|site| (choice::alone(&site), site)).collect();

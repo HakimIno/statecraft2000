@@ -2931,10 +2931,24 @@ fn lot(i: VertexOut) -> vec4<f32> {
     return vec4(air(c,i.world), 1.);
 }
 
+// Metres from a point of flat ground to the nearer one of its two sides, and to its
+// front or its back. The sides of a lot along a bend lean: `contact` holds how far each
+// of them leads outward for a metre from the front to the back, as `render.rs` packs it.
+fn room_in(i: VertexOut) -> vec2<f32> {
+    var edge = i.size.xx;
+    if i.contact > 0. {
+        let packed = u32(i.contact) - 1u;
+        let lean = vec2<f32>(bitcast<vec2<i32>>(vec2(packed << 20u, packed << 8u)) >> vec2(20u))/2048.;
+        // The box holds the whole of it, so each side touches it at one end.
+        edge -= max(lean*(i.local.z + i.size.z), lean*(i.local.z - i.size.z));
+    }
+    return vec2(min(edge.x - i.local.x, edge.y + i.local.x), i.size.z - abs(i.local.z));
+}
+
 // The outline of a lot covers part of the grid that it is drawn with.
 @fragment
 fn fs_cut(i: VertexOut) {
-    if i.kind == 0u && any(abs(i.local.xz) > i.size.xz) { discard; }
+    if i.kind == 0u && any(room_in(i) < vec2(0.)) { discard; }
 }
 
 @fragment
@@ -2944,7 +2958,7 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
     step_y = dpdy(i.world);
     let across = fwidth(i.local.xz);
     let ground = i.kind == 7u || i.kind == 14u;
-    if (i.kind == 0u || ground) && any(abs(i.local.xz) > i.size.xz) { discard; }
+    if (i.kind == 0u || ground) && any(room_in(i) < vec2(0.)) { discard; }
     if missing(i.color) { return i.color; }
     if (i.kind == 1u || i.kind == 2u) && i.local.x < -5. {
         let deep = sea(Water(i.world, OFFSHORE, i.world.y, vec2(0.)), 1.);
@@ -2969,9 +2983,11 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
         // It holds squares of eight metres. Metres in from the edge of the one
         // here, round at the corners.
         // The grid that carries it is wider than the squares are.
-        let past = abs(i.local.xz) - i.size.xz;
-        if max(past.x, past.y) > 0. { discard; }
-        let at = abs(fract((i.local.xz + i.size.xz)/8.) - 0.5)*8.;
+        let room = room_in(i);
+        if min(room.x, room.y) < 0. { discard; }
+        var at = abs(fract((i.local.xz + i.size.xz)/8.) - 0.5)*8.;
+        // Along a bend it is one column of them, as wide as that is.
+        if i.contact > 0. { at.x = 4. - room.x; }
         let out = at - 3.8 + 0.7;
         let inside = 0.7 - length(max(out, vec2(0.))) - min(max(out.x, out.y), 0.);
         let pixel = select(across.y, across.x, out.x > out.y);

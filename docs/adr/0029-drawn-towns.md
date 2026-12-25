@@ -49,7 +49,8 @@ since the towns have more streets.
 
 - **Free curves and lots of any shape** would replace the cell in picking,
   zoning, reachability, saves and network views. The staircase drawn as a curve
-  looks close to it at a fraction of the work.
+  looks close to it at a fraction of the work. (Since then [0050](0050-free-roads.md) brought
+  free curves and [0074](0074-lots-that-curve-with-the-road.md) lots that follow them.)
 - **Towns generated from a seed** need a generator that is good every time.
   Four drawn plans are easier to judge and to change.
 - **Zones by density**, as in other city builders, would add a choice for the

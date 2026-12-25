@@ -2,7 +2,8 @@
 
 **Implemented, awaiting review.** Goes on from [0050](0050-free-roads.md), which left finer zones as a decision
 of its own, and replaces the lots of one cell in
-[0049](0049-zones-beside-roads-and-a-city-from-nothing.md).
+[0049](0049-zones-beside-roads-and-a-city-from-nothing.md). The straight blocks along a bend and the gaps between them
+gave way to [0074](0074-lots-that-curve-with-the-road.md).
 
 The project owner compared the game with Cities: Skylines 2 and asked why the ground is not planned as finely
 there. Land was counted in cells of 16 m. One cell held one zone and one building, and a road had a single row

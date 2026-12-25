@@ -33,7 +33,9 @@ submits a gameplay command or emits a gameplay event.
   ([ADR 0053](../adr/0053-a-town-begins-at-its-harbour.md)), and ruleset 10 one to four nations and maps of their own
   ([ADR 0055](../adr/0055-maps-made-for-a-new-game.md)). Ruleset 11 has larger harbours with a second road
   ([ADR 0058](../adr/0058-lorries-have-a-gate-of-their-own.md)), and ruleset 12 a drawn map with cliffs
-  ([ADR 0064](../adr/0064-land-that-looks-like-land.md)). Older saves are refused.
+  ([ADR 0064](../adr/0064-land-that-looks-like-land.md)). Ruleset 13 has homes that move up
+  ([ADR 0065](../adr/0065-modular-homes-and-organic-evolution.md)), and ruleset 14 lots that curve with the road
+  ([ADR 0074](../adr/0074-lots-that-curve-with-the-road.md)). Older saves are refused.
 - A made map is text of 1.4 to 1.6 MB: differences between neighbours, packed. One that is damaged or of the wrong size is
   refused.
 

@@ -140,6 +140,8 @@ distance, and [long grass stands in closed fields](adr/0070-meadows-of-single-bl
 [Glass, water and shade show the real town](adr/0071-the-town-in-its-glass.md) on graphics cards of their own, [scenes are made on a
 thread beside the frame](adr/0072-scenes-made-beside-the-frame.md), and large buildings have [shops with goods, planted beds, worn edges
 and paved forecourts](adr/0073-shops-hedges-and-worn-edges.md). Awaiting review.
+[Lots curve with the road](adr/0074-lots-that-curve-with-the-road.md): along a bend neighbours share the line between them, inside
+and outside, where gaps lay before. Views are at protocol 18 and saves at ruleset 14. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

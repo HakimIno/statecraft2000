@@ -53,9 +53,27 @@ pub enum Kind {
 pub struct Stand {
     pub piece: Piece,
     pub at: [f32; 2],
-    /// Quarter turns from the front toward the east.
-    pub quarters: u8,
+    /// From the front toward the east, in radians.
+    pub turn: f32,
 }
+
+/// The wall around a garden. It follows the edge of the lot, which may be wider or
+/// narrower behind than at the road.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fence {
+    look: Look,
+    /// Centimetres.
+    high: u8,
+    /// The openings at the road, from west to east. None if it stands behind the
+    /// garden only.
+    gates: Option<Vec<[f32; 2]>>,
+}
+
+/// Metres from the edge of the lot to the middle of a wall: at the sides, behind and at
+/// the road.
+pub const ASIDE: f32 = 0.14;
+pub const BEHIND: f32 = 0.28;
+pub const AHEAD: f32 = 0.45;
 
 /// Paving that lies on the ground, between two distances from the middle of the lot.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +99,7 @@ pub struct Entry {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Grounds {
     pub stands: Vec<Stand>,
+    pub fence: Option<Fence>,
     pub strips: Vec<Strip>,
     pub entries: Vec<Entry>,
     /// The rectangle under the walls: west, north, east and south.
@@ -99,24 +118,47 @@ impl Grounds {
 /// Metres of wall from one post to the next, at most.
 const BAY: f32 = 2.0;
 
-impl HomeKit {
-    fn stand(&mut self, kind: Kind, at: [f32; 2], back: bool, along: bool) {
-        let piece = Piece {
-            look: self.look(),
-            kind,
+impl Fence {
+    /// Its lengths and posts on ground that ends so far ahead of the middle of the
+    /// house and so far behind it. `sides` tells how far it goes to the east and to
+    /// the west at some distance ahead.
+    pub fn stands(&self, ends: [f32; 2], sides: impl Fn(f32) -> [f32; 2]) -> Vec<Stand> {
+        let mut out = Vec::new();
+        let (front, back) = (ends[0] - AHEAD, BEHIND - ends[1]);
+        let corners = |z: f32| {
+            let [east, west] = sides(z).map(|side| side - ASIDE);
+            [[-west, z], [east, z]]
         };
-        let quarters = 2 * u8::from(back) + u8::from(along);
-        self.grounds.stands.push(Stand {
-            piece,
-            at,
-            quarters,
-        });
+        let behind = corners(back);
+        let Some(gates) = &self.gates else {
+            self.lay(&mut out, &behind, false);
+            return out;
+        };
+        let [west, east] = corners(front);
+        self.lay(&mut out, &[west, behind[0], behind[1], east], false);
+        let mut from = west[0];
+        for &[low, high] in gates {
+            if low > from + 0.55 {
+                // The first post is that of the corner or beside the last gap.
+                self.lay(&mut out, &[[low, front], [from, front]], from <= west[0]);
+            }
+            from = from.max(high);
+        }
+        if east[0] > from + 0.55 {
+            self.lay(&mut out, &[[from, front], east], true);
+        }
+        out
     }
 
-    /// A garden wall from corner to corner. It climbs with the ground from post to
-    /// post. `open` leaves out the last post, where another wall has one.
-    pub fn fence(&mut self, corners: &[[f32; 2]], h: f32, open: bool) {
-        let high = (h * 100.0).round() as u8;
+    /// A wall from corner to corner. It climbs with the ground from post to post.
+    /// `open` leaves out the last post, where another wall has one.
+    fn lay(&self, out: &mut Vec<Stand>, corners: &[[f32; 2]], open: bool) {
+        let high = self.high;
+        let mut stand = |kind, at, turn| {
+            let look = self.look;
+            let piece = Piece { look, kind };
+            out.push(Stand { piece, at, turn });
+        };
         for pair in corners.windows(2) {
             let [from, to] = [pair[0], pair[1]];
             let way = [to[0] - from[0], to[1] - from[1]];
@@ -131,21 +173,40 @@ impl HomeKit {
                 high,
             };
             // Turned so that the post of a length is where it starts.
-            let along = way[1].abs() > way[0].abs();
+            let turn = (-way[1]).atan2(way[0]);
             for i in 0..count as u32 {
                 let t = (i as f32 + 0.5) / count;
-                let at = [from[0] + way[0] * t, from[1] + way[1] * t];
-                self.stand(bay, at, way[0] - way[1] < 0.0, along);
+                stand(bay, [from[0] + way[0] * t, from[1] + way[1] * t], turn);
             }
         }
         if let (Some(&end), false) = (corners.last(), open) {
-            self.stand(Kind::Post { high }, end, false, false);
+            stand(Kind::Post { high }, end, 0.0);
         }
+    }
+}
+
+impl HomeKit {
+    fn stand(&mut self, kind: Kind, at: [f32; 2]) {
+        let piece = Piece {
+            look: self.look(),
+            kind,
+        };
+        let turn = 0.0;
+        self.grounds.stands.push(Stand { piece, at, turn });
+    }
+
+    /// A wall around the garden with openings at the road, or only one behind it.
+    pub fn fence(&mut self, h: f32, gates: Option<Vec<[f32; 2]>>) {
+        self.grounds.fence = Some(Fence {
+            look: self.look(),
+            high: (h * 100.0).round() as u8,
+            gates,
+        });
     }
 
     pub fn gate_pier(&mut self, at: [f32; 2], h: f32, letters: bool) {
         let high = (h * 100.0).round() as u8;
-        self.stand(Kind::Pier { high, letters }, at, false, false);
+        self.stand(Kind::Pier { high, letters }, at);
     }
 
     /// A drive from the house to the street, with a car on it.
@@ -167,12 +228,12 @@ impl HomeKit {
 
     pub fn carport(&mut self, at: [f32; 2], size: [f32; 2], posts_right: bool) {
         let size = size.map(|m| (m * 10.0).round() as u8);
-        self.stand(Kind::Carport { size, posts_right }, at, false, false);
+        self.stand(Kind::Carport { size, posts_right }, at);
     }
 
     /// A pool, or a pond where fish swim.
     pub fn water_feature(&mut self, at: [f32; 2], pool: bool) {
-        self.stand(Kind::Pond { pool }, at, false, false);
+        self.stand(Kind::Pond { pool }, at);
     }
 
     fn strip(&mut self, x: f32, from: f32, to: Option<f32>, width: f32) {

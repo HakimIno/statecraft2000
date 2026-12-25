@@ -163,7 +163,7 @@ fn a_town_is_a_harbour_and_two_roads_that_the_player_takes_further() {
     }
     assert_eq!(land.at(c(TOWN.0 - 1, TOWN.1)), CellUse::Square, "the gate");
     let lots = land.plots().iter().count();
-    assert!((14..24).contains(&lots), "{lots} lots to begin with");
+    assert!((18..30).contains(&lots), "{lots} lots to begin with");
     // Founding is free. The road costs its upkeep from now on.
     let money = |s: &Snapshot| s.nation(nation).unwrap().treasury_minor;
     assert_eq!(money(&s), money(&before));

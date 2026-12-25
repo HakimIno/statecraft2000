@@ -5,9 +5,12 @@ use game_core::{
     curve::Point,
     grid::{Cell, CellUse},
     net::middle,
+    plot::Flare,
     road::{Course, Picked, RoadKind},
 };
-use simulation::{GRID_SCENARIO, LONGEST_BRIDGE, RoadPlan, Simulation, Snapshot, TERM_SCENARIO};
+use simulation::{
+    GRID_SCENARIO, LONGEST_BRIDGE, LandUse, RoadPlan, Simulation, Snapshot, TERM_SCENARIO,
+};
 
 const STREET: RoadKind = RoadKind::Street;
 
@@ -151,8 +154,14 @@ fn a_curved_road_is_open_at_once_and_so_are_the_lots_beside_it() {
     let lots = |s: &Snapshot| s.land_use().plots().iter().count();
     let more = lots(&s) - lots(&before);
     // Two sides of 350 m, without the start at the street of the town, and with
-    // gaps in the bend.
-    assert!((28..=44).contains(&more), "{more}");
+    // no gaps in the bend.
+    assert!((40..=48).contains(&more), "{more}");
+    // Most of them lean with the bend, for a guest as well.
+    let plots = s.land_use().plots().iter();
+    let leaning = plots.filter(|(_, lot)| lot.flare != Flare::default());
+    assert!(leaning.count() > 24);
+    let known = LandUse::from_view(&before.opening_land_use(), &s.view_for(None));
+    assert_eq!(&known, s.land_use());
     // The street it leaves was cut in two there.
     let [old, new] = [&before, &s].map(|s| s.land_use().net().len());
     assert_eq!(new, old + 2);
@@ -461,7 +470,7 @@ fn a_plan_answers_as_the_order_does() {
     assert_eq!(again.snapshot(), sim.snapshot());
     // A client that knows the opening plan learns the same land from a view.
     let s = sim.snapshot();
-    let known = simulation::LandUse::from_view(&start.opening_land_use(), &s.view_for(None));
+    let known = LandUse::from_view(&start.opening_land_use(), &s.view_for(None));
     assert_eq!(&known, s.land_use());
 }
 
