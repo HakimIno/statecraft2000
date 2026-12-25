@@ -332,6 +332,15 @@ fn private(country: Country) -> impl Iterator<Item = &'static (Vehicle, u8)> + C
     })
 }
 
+/// Smaller private cars that fit comfortably in tight urban carports.
+fn private_compact(country: Country) -> impl Iterator<Item = &'static (Vehicle, u8)> + Clone {
+    use Vehicle::*;
+    country
+        .vehicles()
+        .iter()
+        .filter(|(v, _)| matches!(v, Kei | Hatch | Coupe | Sedan | Microvan))
+}
+
 /// Who comes to a harbour with an errand. `own` picks which.
 pub fn caller(country: Country, errand: Errand, own: u64) -> (Vehicle, Livery) {
     use Vehicle::*;
@@ -359,6 +368,20 @@ pub fn lorry(nation: NationId, number: usize) -> (Vehicle, Livery) {
 pub fn parked(country: Country, own: u32, position: Vec3, turn: f32) -> Driven {
     let own = scramble(u64::from(own) + 1);
     let (vehicle, livery) = pick(country, private(country), own);
+    Driven {
+        vehicle,
+        livery,
+        position,
+        forward: [turn.sin(), 0.0, turn.cos()],
+        up: [0.0, 1.0, 0.0],
+        size: 1.0,
+    }
+}
+
+/// A compact private car left in a narrow residential carport. `own` picks which.
+pub fn parked_compact(country: Country, own: u32, position: Vec3, turn: f32) -> Driven {
+    let own = scramble(u64::from(own) + 1);
+    let (vehicle, livery) = pick(country, private_compact(country), own);
     Driven {
         vehicle,
         livery,

@@ -1,52 +1,47 @@
-//! Bake shared, layer-major mip chains. The client never decodes a PNG at runtime.
+//! Validate shared material PNGs and generate embedded byte tables.
+//! Keeping PNGs compressed until startup avoids bloating the client binary with
+//! hundreds of megabytes of uncompressed RGBA mip chains.
+#[allow(dead_code)]
 #[path = "src/material_maps.rs"]
 mod material_maps;
-use material_maps::{LEVELS, MATERIALS, SIDE};
-use std::{env, fs, io::BufReader, path::PathBuf};
+use material_maps::{MATERIALS, side_of};
+use std::{env, fs, path::PathBuf};
 
-fn read(name: &str, kind: &str) -> Vec<[u8; 4]> {
-    let path = format!("../../assets/runtime/buildings/textures/{name}_{kind}.png");
+/// Check the 29-byte PNG IHDR header without decoding the image.
+fn check_png(path: &str, expected_side: u32) {
     println!("cargo:rerun-if-changed={path}");
-    let file = fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let mut reader = png::Decoder::new(BufReader::new(file)).read_info().unwrap();
-    let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
-    let info = reader.next_frame(&mut bytes).unwrap();
-    assert_eq!(
-        (info.width, info.height, info.color_type, info.bit_depth),
-        (SIDE, SIDE, png::ColorType::Rgba, png::BitDepth::Eight),
-        "{path}"
+    let head = fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    assert!(
+        head.len() >= 33 && &head[..8] == b"\x89PNG\r\n\x1a\n" && &head[12..16] == b"IHDR",
+        "{path}: not a valid PNG"
     );
-    bytes.as_chunks().0.to_vec()
+    let width = u32::from_be_bytes(head[16..20].try_into().unwrap());
+    let height = u32::from_be_bytes(head[20..24].try_into().unwrap());
+    let bit_depth = head[24];
+    let color_type = head[25];
+    assert_eq!(
+        (width, height, bit_depth, color_type),
+        (expected_side, expected_side, 8, 6),
+        "{path}: expected {expected_side}x{expected_side} 8-bit RGBA"
+    );
 }
 
-// Filter colour approximately in linear light (gamma 2), other channels linearly.
-fn half(data: &[[u8; 4]], side: usize, color: bool) -> Vec<[u8; 4]> {
-    let mut out = Vec::with_capacity(side * side / 4);
-    for rows in data.chunks_exact(2 * side) {
-        for x in (0..side).step_by(2) {
-            let [a, b, c, d] = [x, x + 1, x + side, x + side + 1].map(|i| rows[i]);
-            out.push(std::array::from_fn(|j| {
-                let [a, b, c, d] = [a[j], b[j], c[j], d[j]].map(u32::from);
-                if color && j < 3 {
-                    (((a * a + b * b + c * c + d * d) as f32 * 0.25).sqrt() + 0.5) as u8
-                } else {
-                    ((a + b + c + d + 2) / 4) as u8
-                }
-            }));
-        }
+fn textures() -> String {
+    let mut out = String::from("const TEXTURES: &[(&[u8], &[u8])] = &[\n");
+    for (i, name) in MATERIALS.iter().enumerate() {
+        let side = side_of(i);
+        let color = format!("../../assets/runtime/buildings/textures/{name}_color.png");
+        let surface = format!("../../assets/runtime/buildings/textures/{name}_surface.png");
+        check_png(&color, side);
+        check_png(&surface, side);
+        let color = fs::canonicalize(&color).expect("color png");
+        let surface = fs::canonicalize(&surface).expect("surface png");
+        out.push_str(&format!(
+            "    (include_bytes!({color:?}), include_bytes!({surface:?})),\n"
+        ));
     }
+    out.push_str("];\n");
     out
-}
-
-fn chain(out: &mut Vec<u8>, mut data: Vec<[u8; 4]>, color: bool) {
-    let mut side = SIDE as usize;
-    for level in 0..LEVELS {
-        out.extend_from_slice(data.as_flattened());
-        if level + 1 < LEVELS {
-            data = half(&data, side, color);
-            side /= 2;
-        }
-    }
 }
 
 /// A list of every clip for the video walls, so that a new file needs no code.
@@ -71,13 +66,6 @@ fn reels() -> String {
 fn main() {
     println!("cargo:rerun-if-changed=src/material_maps.rs");
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let mut color = Vec::new();
-    let mut surface = Vec::new();
-    for name in MATERIALS {
-        chain(&mut color, read(name, "color"), true);
-        chain(&mut surface, read(name, "surface"), false);
-    }
-    fs::write(dir.join("color.bin"), color).unwrap();
-    fs::write(dir.join("surface.bin"), surface).unwrap();
+    fs::write(dir.join("textures.rs"), textures()).unwrap();
     fs::write(dir.join("reels.rs"), reels()).unwrap();
 }

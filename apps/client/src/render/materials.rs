@@ -1,29 +1,146 @@
-//! Two filtered arrays shared by every building model, and the clips on the
-//! video walls.
+//! Two filtered dual-resolution arrays (512 px and 1024 px) shared by every
+//! building, ground, road and plant model, plus the clips on video walls.
 use super::screens::Screens;
-use crate::material_maps::{LEVELS, MATERIALS, SIDE};
+use crate::material_maps::{
+    HI_COUNT, HI_FLAGS, HI_LEVELS, HI_SIDE, LO_COUNT, LO_LEVELS, LO_SIDE, MATERIALS, side_of,
+};
+use std::io::Cursor;
 use wgpu::{
     util::{DeviceExt, TextureDataOrder},
     *,
 };
 
-const COLOR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/color.bin"));
-const DETAIL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/surface.bin"));
-pub const BYTES: u64 = (COLOR.len() + DETAIL.len()) as u64;
+include!(concat!(env!("OUT_DIR"), "/textures.rs"));
+
+const fn mip_bytes(side: u32, levels: u32, count: usize) -> u64 {
+    let mut texels = 0u64;
+    let mut i = 0;
+    while i < levels {
+        let s = (side >> i) as u64;
+        texels += s * s;
+        i += 1;
+    }
+    texels * 4 * count as u64
+}
+
+/// Total GPU memory of the 512 px and 1024 px colour + surface mip arrays.
+pub const BYTES: u64 =
+    2 * (mip_bytes(LO_SIDE, LO_LEVELS, LO_COUNT) + mip_bytes(HI_SIDE, HI_LEVELS, HI_COUNT));
+
+fn decode_png(bytes: &[u8], expected_side: u32) -> Vec<[u8; 4]> {
+    let mut reader = png::Decoder::new(Cursor::new(bytes))
+        .read_info()
+        .expect("embedded material PNG header");
+    let mut buf = vec![0u8; reader.output_buffer_size().expect("PNG buffer size")];
+    let info = reader.next_frame(&mut buf).expect("embedded material PNG");
+    debug_assert_eq!(
+        (info.width, info.height, info.color_type, info.bit_depth),
+        (
+            expected_side,
+            expected_side,
+            png::ColorType::Rgba,
+            png::BitDepth::Eight
+        )
+    );
+    buf.as_chunks::<4>().0.to_vec()
+}
+
+// Filter colour approximately in linear light (gamma 2), other channels linearly.
+fn half(data: &[[u8; 4]], side: usize, color: bool) -> Vec<[u8; 4]> {
+    let mut out = Vec::with_capacity(side * side / 4);
+    for rows in data.chunks_exact(2 * side) {
+        for x in (0..side).step_by(2) {
+            let [a, b, c, d] = [x, x + 1, x + side, x + side + 1].map(|i| rows[i]);
+            out.push(std::array::from_fn(|j| {
+                let [a, b, c, d] = [a[j], b[j], c[j], d[j]].map(u32::from);
+                if color && j < 3 {
+                    (((a * a + b * b + c * c + d * d) as f32 * 0.25).sqrt() + 0.5) as u8
+                } else {
+                    ((a + b + c + d + 2) / 4) as u8
+                }
+            }));
+        }
+    }
+    out
+}
+
+fn build_chain(mut data: Vec<[u8; 4]>, mut side: usize, levels: u32, color: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(side * side * 4 * 4 / 3 + 64);
+    for level in 0..levels {
+        out.extend_from_slice(data.as_flattened());
+        if level + 1 < levels {
+            data = half(&data, side, color);
+            side /= 2;
+        }
+    }
+    out
+}
+
+/// Decode all embedded material PNGs and generate complete mip chains in parallel.
+fn decode_all() -> ([Vec<u8>; 2], [Vec<u8>; 2]) {
+    let hands = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(MATERIALS.len());
+    let share = MATERIALS.len().div_ceil(hands);
+    type DecodedLayer = (bool, Vec<u8>, Vec<u8>);
+    let parts: Vec<Vec<DecodedLayer>> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..MATERIALS.len())
+            .collect::<Vec<_>>()
+            .chunks(share)
+            .map(|slice| {
+                let indices = slice.to_vec();
+                scope.spawn(move || {
+                    indices
+                        .into_iter()
+                        .map(|i| {
+                            let hi = HI_FLAGS[i];
+                            let side = side_of(i);
+                            let levels = if hi { HI_LEVELS } else { LO_LEVELS };
+                            let (c_png, s_png) = TEXTURES[i];
+                            let c =
+                                build_chain(decode_png(c_png, side), side as usize, levels, true);
+                            let s =
+                                build_chain(decode_png(s_png, side), side as usize, levels, false);
+                            (hi, c, s)
+                        })
+                        .collect()
+                })
+            })
+            .collect();
+        jobs.into_iter()
+            .map(|j| j.join().expect("decode"))
+            .collect()
+    });
+    let mut lo_color = Vec::with_capacity(mip_bytes(LO_SIDE, LO_LEVELS, LO_COUNT) as usize);
+    let mut lo_surface = Vec::with_capacity(mip_bytes(LO_SIDE, LO_LEVELS, LO_COUNT) as usize);
+    let mut hi_color = Vec::with_capacity(mip_bytes(HI_SIDE, HI_LEVELS, HI_COUNT) as usize);
+    let mut hi_surface = Vec::with_capacity(mip_bytes(HI_SIDE, HI_LEVELS, HI_COUNT) as usize);
+    for (hi, c, s) in parts.into_iter().flatten() {
+        if hi {
+            hi_color.extend_from_slice(&c);
+            hi_surface.extend_from_slice(&s);
+        } else {
+            lo_color.extend_from_slice(&c);
+            lo_surface.extend_from_slice(&s);
+        }
+    }
+    ([lo_color, lo_surface], [hi_color, hi_surface])
+}
 
 pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLayout, BindGroup) {
-    let array = |label, format, bytes: &[u8]| {
+    let ([lo_color, lo_surface], [hi_color, hi_surface]) = decode_all();
+    let array = |label, format, side, levels, count, bytes: &[u8]| {
         device
             .create_texture_with_data(
                 queue,
                 &TextureDescriptor {
                     label: Some(label),
                     size: Extent3d {
-                        width: SIDE,
-                        height: SIDE,
-                        depth_or_array_layers: MATERIALS.len() as u32,
+                        width: side,
+                        height: side,
+                        depth_or_array_layers: count as u32,
                     },
-                    mip_level_count: LEVELS,
+                    mip_level_count: levels,
                     sample_count: 1,
                     dimension: TextureDimension::D2,
                     format,
@@ -36,14 +153,36 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
             .create_view(&Default::default())
     };
     let colors = array(
-        "building albedo and AO",
+        "building albedo and AO (512)",
         TextureFormat::Rgba8UnormSrgb,
-        COLOR,
+        LO_SIDE,
+        LO_LEVELS,
+        LO_COUNT,
+        &lo_color,
     );
     let surfaces = array(
-        "building normals, roughness and tint mask",
+        "building normals, roughness and tint mask (512)",
         TextureFormat::Rgba8Unorm,
-        DETAIL,
+        LO_SIDE,
+        LO_LEVELS,
+        LO_COUNT,
+        &lo_surface,
+    );
+    let colors_hi = array(
+        "building albedo and AO (1024)",
+        TextureFormat::Rgba8UnormSrgb,
+        HI_SIDE,
+        HI_LEVELS,
+        HI_COUNT,
+        &hi_color,
+    );
+    let surfaces_hi = array(
+        "building normals, roughness and tint mask (1024)",
+        TextureFormat::Rgba8Unorm,
+        HI_SIDE,
+        HI_LEVELS,
+        HI_COUNT,
+        &hi_surface,
     );
     let sampler = device.create_sampler(&SamplerDescriptor {
         address_mode_u: AddressMode::Repeat,
@@ -51,7 +190,7 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
         mag_filter: FilterMode::Linear,
         min_filter: FilterMode::Linear,
         mipmap_filter: MipmapFilterMode::Linear,
-        // Streets are seen at a slant, where plain mipmaps blur the courses.
+        // Streets and roofs are seen at a slant, where plain mipmaps blur courses.
         anisotropy_clamp: 8,
         ..Default::default()
     });
@@ -75,6 +214,8 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
             binding(2, BindingType::Sampler(SamplerBindingType::Filtering)),
             binding(3, map),
             binding(4, map),
+            binding(5, map),
+            binding(6, map),
         ],
     });
     let group = device.create_bind_group(&BindGroupDescriptor {
@@ -101,6 +242,14 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
                 binding: 4,
                 resource: BindingResource::TextureView(&tall),
             },
+            BindGroupEntry {
+                binding: 5,
+                resource: BindingResource::TextureView(&colors_hi),
+            },
+            BindGroupEntry {
+                binding: 6,
+                resource: BindingResource::TextureView(&surfaces_hi),
+            },
         ],
     });
     (layout, group)
@@ -109,12 +258,31 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::material_maps::{HI_BIT, SLOTS};
 
     #[test]
-    fn complete_mip_chain_for_each_material() {
-        let texels: u32 = (0..LEVELS).map(|i| (SIDE >> i).pow(2)).sum();
-        for data in [COLOR, DETAIL] {
-            assert_eq!(data.len(), texels as usize * 4 * MATERIALS.len());
+    fn complete_mip_chain_for_each_material_and_shader_slots_match() {
+        let ([lo_c, lo_s], [hi_c, hi_s]) = decode_all();
+        assert_eq!(lo_c.len() as u64, mip_bytes(LO_SIDE, LO_LEVELS, LO_COUNT));
+        assert_eq!(lo_s.len() as u64, mip_bytes(LO_SIDE, LO_LEVELS, LO_COUNT));
+        assert_eq!(hi_c.len() as u64, mip_bytes(HI_SIDE, HI_LEVELS, HI_COUNT));
+        assert_eq!(hi_s.len() as u64, mip_bytes(HI_SIDE, HI_LEVELS, HI_COUNT));
+        // Verify WGSL MATERIAL_SLOT matches `material_maps::SLOTS` exactly.
+        let wgsl = include_str!("../boxes.wgsl");
+        let start = wgsl
+            .find("const MATERIAL_SLOT")
+            .expect("MATERIAL_SLOT in boxes.wgsl");
+        let body = &wgsl[start..];
+        let body = &body[body.find('(').unwrap() + 1..body.find(");").unwrap()];
+        let parsed: Vec<u8> = body
+            .split(',')
+            .filter_map(|s| s.trim().strip_suffix('u')?.parse().ok())
+            .collect();
+        assert_eq!(parsed, SLOTS);
+        // Every plant atlas sits in the 512 px array.
+        for name in ["sprigs", "boughs", "strands", "blooms", "beds"] {
+            let idx = MATERIALS.iter().position(|&m| m == name).unwrap();
+            assert_eq!(SLOTS[idx] & HI_BIT, 0, "{name} must stay in LO array");
         }
     }
 }

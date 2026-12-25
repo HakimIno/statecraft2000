@@ -109,6 +109,23 @@ pub fn lot(out: &mut Vec<Instance>, plot: Plot, lawn: bool) {
     crate::scene::drape(out, (plot, [0.0, y]), low, high, key);
 }
 
+/// A paved driveway or garden path running from a building on a lawn out to the
+/// street before it. Drawn over the lawn and under the road surface so it meets
+/// any road width cleanly at the sidewalk edge.
+pub fn approach(out: &mut Vec<Instance>, plot: Plot, x: f32, from_z: f32, width: f32) {
+    let half = width * 0.5;
+    let to_z = plot.size[1] * 0.5 + 7.0;
+    if to_z > from_z {
+        crate::scene::drape(
+            out,
+            (plot, [0.0, 0.02]),
+            [x - half, from_z],
+            [x + half, to_z],
+            K::Paving,
+        );
+    }
+}
+
 /// Metres from one walker in a stream to the next, on average. Busier chunks are
 /// denser.
 pub fn spacing(activity: usize) -> u8 {

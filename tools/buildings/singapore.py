@@ -24,57 +24,66 @@ def shutters(m, f, u, v, w, h, paint, arch=0.0):
 
 
 def singapore_house(m):
-    """A black-and-white bungalow: deep tiled eaves around cool verandas."""
-    m.box(0, 0, 0, 15.6, 15.2, 0.06, Finish("grass", 0x6C9A40))
-    m.yard(1.0, -5.6, 3.2, 4.0, Finish("gravel", 0xC9A98A), 0.09)
-    x, y, w, d, base, one, two = 0, 1.2, 11.6, 9.4, 0.6, 3.9, 7.0
-    m.box(x, y, 0, w, d, base, LIME)
+    """A colonial black-and-white tropical bungalow: deep terracotta eaves,
+    airy two-storey verandas, bamboo blinds, porte-cochere with real car and palms."""
+    lime = Finish("plaster.wall", 0xFFFFFF)
+    roof = Finish("tiles.roof", 0xFFFFFF)
+    driveway(m, 1.0, -5.2, 3.5, 4.4, Finish("gravel", 0xC6B094), GREY_STONE, 0.06)
+    x, y, w, d, base, one, two = 0, 1.2, 11.4, 9.2, 0.6, 3.9, 7.0
+    m.box(x, y, 0, w, d, base, lime)
     inner = rect(x, y + 0.3, w - 2.6, d - 2.8)
     m.core(x, y + 0.3, w - 3.4, d - 3.6, base, two, 0.4)
     for k, (v0, v1) in enumerate(((base, one), (one, two))):
         for i, f in enumerate(edges(inner)):
-            with m.facade(f, v0, v1, LIME) as g:
+            with m.facade(f, v0, v1, lime) as g:
                 for u in spread(4 if i % 2 == 0 else 3, f.half, 0.2):
                     g.door(u, v0 + 0.08, 1.2, 2.25, TIMBER, leaves=2, fanlight=0.35)
-        # The veranda's posts, rail and split-bamboo blinds.
         out = rect(x, y, w - 0.3, d - 0.3)
         for i, f in enumerate(edges(out)):
             bays = 5 if i % 2 == 0 else 4
             marks = [-f.half + 2 * f.half * n / bays for n in range(bays + 1)]
             for u in marks:
                 p = f.at(u, 0, 0)
-                m.post(p.x, p.y, v0, v1, 0.22, LIME if k == 0 else TIMBER)
+                m.post(p.x, p.y, v0, v1, 0.22, lime if k == 0 else TIMBER)
             m.bar(f, -f.half, f.half, v1 - 0.35, v1 - 0.12, -0.08, 0.1, TIMBER, back=True)
             for n, (a, b) in enumerate(zip(marks, marks[1:])):
                 if k == 1:
                     lattice(m, f, a + 0.1, b - 0.1, v0 + 0.1, v0 + 0.95, TIMBER, 0.0, 0.2, 1, 0.045)
                     drop = [0.55, 1.35, 0.9, 1.6, 0.7][(n * 3 + i) % 5]
-                    m.bar(f, a + 0.12, b - 0.12, v1 - 0.35 - drop, v1 - 0.35, 0.02, 0.06, LIME if n % 2 else CHICK, back=True)
+                    m.bar(f, a + 0.12, b - 0.12, v1 - 0.35 - drop, v1 - 0.35, 0.02, 0.06, lime if n % 2 else CHICK, back=True)
                 else:
-                    m.bar(f, a + 0.11, b - 0.11, one - 0.75, one - 0.35, -0.02, 0.06, LIME, back=True)
-        m.slab(rect(x, y, w, d), v1 - 0.12, v1 + 0.02, TIMBER, Finish("wood", 0x8A5A38), LIME)
-    skirt_roof(m, rect(x, y, w - 0.2, d - 0.2), one - 0.05, 1.0, 0.45, TERRACOTTA, TIMBER, 0.0)
-    m.hip(x, y, w, d, two, 3.4, TERRACOTTA, 1.0, TIMBER)
-    # The porch thrusts out over the drive.
+                    m.bar(f, a + 0.11, b - 0.11, one - 0.75, one - 0.35, -0.02, 0.06, lime, back=True)
+        m.slab(rect(x, y, w, d), v1 - 0.12, v1 + 0.02, TIMBER, Finish("wood", 0x8A5A38), lime)
+    skirt_roof(m, rect(x, y, w - 0.2, d - 0.2), one - 0.05, 1.0, 0.45, roof, TIMBER, 0.0)
+    m.hip(x, y, w, d, two, 3.3, roof, 1.0, TIMBER)
+    # Porte-cochere porch over the drive with real car & warm sconces.
     for s in (-1, 1):
-        for b in (-6.0, -3.6):
-            m.post(1.0 + s * 1.7, b, 0, 3.1, 0.3, LIME)
-    m.box(1.0, -4.9, 3.1, 4.0, 3.2, 0.25, TIMBER)
-    m.hip(1.0, -4.9, 3.9, 3.0, 3.3, 1.2, TERRACOTTA, 0.35, TIMBER)
-    m.steps(Frame((1.0, -3.55, 0), 0), 0, 2.4, base, 3, 0.3, LIMESTONE)
-    palm(m, -5.8, -5.6, 5.2)
-    palm(m, 6.0, -5.4, 4.4)
-    tree(m, -5.9, 5.6, 4.2, 1.4)
-    for a, b, r in ((-4.0, -4.6, 0.7), (-2.4, -4.8, 0.55), (4.6, -4.5, 0.65), (6.6, -1.5, 0.7), (-6.8, 0.0, 0.75), (-6.9, 2.5, 0.65)):
+        for b in (-6.1, -3.5):
+            m.post(1.0 + s * 1.85, b, 0, 3.1, 0.3, lime)
+    m.box(1.0, -4.8, 3.1, 4.3, 3.4, 0.25, TIMBER)
+    m.hip(1.0, -4.8, 4.1, 3.2, 3.3, 1.25, roof, 0.35, TIMBER)
+    m.steps(Frame((1.0, -3.45, 0), 0), 0, 2.4, base, 3, 0.3, LIMESTONE)
+    porch_lamp(m, Frame((1.0, -6.25, 0), 0), -1.85, 2.15, 0.04, TIMBER)
+    porch_lamp(m, Frame((1.0, -6.25, 0), 0), 1.85, 2.15, 0.04, TIMBER)
+    car(m, 1.0, -5.0, z=0.06, small=False)
+    m.hedge(-4.2, -7.2, 5.2, 0.55, 0.9)
+    m.hedge(5.2, -7.2, 3.8, 0.55, 0.9)
+    palm(m, -5.8, -5.5, 5.2)
+    palm(m, 6.0, -5.3, 4.5)
+    tree(m, -5.8, 5.6, 4.2, 1.4)
+    tree(m, 5.8, 5.6, 4.0, 1.3)
+    for a, b, r in ((-4.0, -4.6, 0.7), (-2.4, -4.8, 0.55), (4.6, -4.5, 0.65), (6.5, -1.5, 0.7), (-6.7, 0.0, 0.75), (-6.7, 2.5, 0.65)):
         m.blob(a, b, r * 0.75, r, SHRUB if a > 0 else HEDGE, 0.85)
     for a in (-3.2, 5.4):
         m.blob(a, -5.6, 0.35, 0.36, Finish("leaves", 0xD8577A), 0.9)
 
 
 def singapore_row(m):
-    """Peranakan shophouses: pastel fronts over a covered footway."""
-    wide, d, y, one, two = 3.92, 11.0, 1.1, 3.7, 7.3
-    m.yard(0, -0.2, 15.8, 14.9, Finish("paving", 0xB9A894), 0.12)
+    """Peranakan shophouses: pastel fronts, five-foot way arcade, arched
+    louvred shutters, jack roofs and detailed rear airwell facades."""
+    wide, d, y, one, two = 3.92, 10.6, 0.9, 3.7, 7.3
+    m.yard(0, -0.3, 15.8, 14.4, Finish("paving", 0xB9A894), 0.12)
+    roof = Finish("tiles.roof", 0xFFFFFF)
     schemes = [(0x8FC1B5, 0x2F6B5B, 0xF3D7D9), (0xE9B9B4, 0x7A2F3A, 0xBFDCE6), (0xF0D58C, 0x2F5F7A, 0xE7E0F0), (0xA9C3E0, 0x35456F, 0xF6E3B4)]
     for i, (paint, wood, tile) in enumerate(schemes):
         x = (i - 1.5) * wide
@@ -82,13 +91,11 @@ def singapore_row(m):
         top = two + (0.0 if i % 2 else 0.35)
         front, right, back, left = sides(x, y, wide, d)
         m.core(x, y + 1.2, wide - 0.5, d - 3.4, 0, top, 0.2)
-        # The five-foot way: an open arcade with the shop set back.
         shop = front.moved(n=-1.6)
         with m.facade(shop, 0, one, glazed) as g:
             g.door(0, 0.14, 1.5, 2.4, leaf, leaves=2, fanlight=0.4)
             g.row([-1.35, 1.35], 1.15, Window(0.8, 1.4, cols=2, rows=2, frame=leaf, sill=None))
         for s in (-1, 1):
-            # Clear of the side wall, or the shared face turns black.
             m.box(x + s * (wide / 2 - 0.27), y - d / 2 + 0.28, 0, 0.42, 0.5, one - 0.95, wall)
             m.box(x + s * (wide / 2 - 0.27), y - d / 2 + 0.28, 0, 0.48, 0.56, 1.0, glazed)
             m.wall(Frame((x + s * (wide / 2 - 0.01), y - d / 2 + 0.8, 0), -90 * s), -0.8, 0.8, 0, one, wall)
@@ -97,7 +104,7 @@ def singapore_row(m):
         m.face([front.at(-wide / 2, one - 0.02, -1.6), front.at(wide / 2, one - 0.02, -1.6), front.at(wide / 2, one - 0.02, 0), front.at(-wide / 2, one - 0.02, 0)], WHITE)
         m.face([front.at(-wide / 2, 0.14, 0), front.at(wide / 2, 0.14, 0), front.at(wide / 2, 0.14, -1.6), front.at(-wide / 2, 0.14, -1.6)], Finish("ceramic", 0xB5624A))
         sign(m, front, 0, one - 0.3, 2.3, 0.5, leaf, GOLD, 0.12)
-        # Three tall windows between pilasters, under plaster garlands.
+        porch_lamp(m, shop, 0.95, 2.35, 0.02, leaf)
         m.wall(front, -wide / 2, wide / 2, one, top, wall)
         for u in (-1.16, 0, 1.16):
             shutters(m, front, u, one + 0.75, 0.82, 1.65, leaf, 0.38)
@@ -114,7 +121,6 @@ def singapore_row(m):
                 if (f is left and i == 0) or (f is right and i == 3):
                     g.row([-3.3, 0.0, 3.3], 4.6, Window(0.9, 1.4, cols=2, frame=leaf, shutters=leaf))
                     g.row([-1.7, 1.7], 1.3, Window(0.9, 1.3, cols=2, frame=leaf, shutters=leaf))
-                    # A dark foot, a moulding between the floors and piers.
                     m.bar(f, -f.half, f.half, 0, 0.9, 0, 0.05, glazed)
                     for v in (one, top - 0.2):
                         m.bar(f, -f.half, f.half, v, v + 0.2, 0, 0.12, WHITE)
@@ -122,13 +128,20 @@ def singapore_row(m):
                         for low, high in ((0.9, one), (one + 0.2, top - 0.2)):
                             m.bar(f, u - 0.2, u + 0.2, low, high, 0, 0.08, WHITE, under=False)
                     downpipe(m, f, 4.9, top - 0.3)
-        with m.facade(back, 0, top, LIME) as g:
-            g.row([-0.9, 0.9], 1.2, Window(0.8, 1.2, cols=2, frame=leaf))
-            g.row([-0.9, 0.9], 4.6, Window(0.8, 1.2, cols=2, frame=leaf))
-        # Ridge along the street, party walls and a jack roof.
-        m.gable(x, y, wide - 0.26, d, top, 2.5, TERRACOTTA, wall, over=0.35, verge=0.0, trim=WHITE)
+        # Detailed rear elevation: timber doors, shuttered upper windows, rear sun visors & balconies.
+        with m.facade(back, 0, one, wall) as g:
+            g.door(-0.75, 0.14, 1.05, 2.25, leaf)
+            g.window(0.85, 1.15, Window(0.95, 1.3, cols=2, frame=leaf, shutters=leaf))
+        with m.facade(back, one, top, wall) as g:
+            g.row([-0.95, 0.95], 4.55, Window(0.9, 1.45, cols=2, frame=leaf, shutters=leaf, sill=WHITE))
+        m.bar(back, -wide / 2, wide / 2, one - 0.08, one + 0.14, 0, 0.16, WHITE)
+        visor(m, back, -0.75, 2.55, 1.45, 0.6, 0.08, roof)
+        if i in (0, 2):
+            m.balcony(back, 0.0, one + 0.14, 2.6, 0.8, "bars", WHITE, leaf, 0.12)
+        ac_stack(m, back, 1.35, one + 0.2, 1)
+        m.gable(x, y, wide - 0.26, d, top, 2.5, roof, wall, over=0.35, verge=0.0, trim=WHITE)
         m.box(x, y + 0.4, top + 1.9, 2.3, 2.6, 0.85, LIME)
-        m.gable(x, y + 0.4, 2.3, 2.6, top + 2.75, 0.75, TERRACOTTA, LIME, over=0.3, verge=0.2, trim=WHITE)
+        m.gable(x, y + 0.4, 2.3, 2.6, top + 2.75, 0.75, roof, LIME, over=0.3, verge=0.2, trim=WHITE)
         for f in sides(x, y + 0.4, 2.3, 2.6)[:2]:
             lattice(m, f, -0.9, 0.9, top + 2.2, top + 2.68, leaf, 0.0, 0.2, 1, 0.05)
         for s in (-1, 1):
@@ -140,6 +153,7 @@ def singapore_row(m):
                 lid = [end.at(a, top + 0.35, 0.07), end.at(b, top + 2.95, 0.07), end.at(b, top + 2.95, -0.07), end.at(a, top + 0.35, -0.07)]
                 m.face(lid if q < 0 else lid[::-1], WHITE)
         pots(m, front, (-1.3, 1.3) if i % 2 else (1.3,), 0.12, 0.45, 0.28)
+    fence_wall(m, -7.6, 6.8, 7.6, 6.8, 1.25, LIME, roof)
     lantern(m, -5.9, -5.0, 3.2, 0.24)
     lantern(m, 2.0, -5.0, 3.2, 0.24)
 
@@ -274,11 +288,11 @@ def singapore_hall(m):
 
 
 def singapore_semi(m):
-    """A pair of family houses under one ridge, each with a car porch."""
-    m.box(0, 0, 0, 15.6, 15.0, 0.06, Finish("grass", 0x6C9A40))
-    y, w, d, one, two = 2.2, 14.0, 8.4, 3.2, 6.3
-    white, screen = Finish("plaster.wall", 0xFFFFFF), Finish("wood", 0x9A6238)
-    m.core(0, y, w - 0.9, d - 0.9, 0, two)
+    """A pair of Singapore semi-detached family homes under one tiled hip roof,
+    each with a covered car porch, real parked car, sun terrace and rear deck."""
+    y, w, d, one, two = 2.0, 13.8, 8.2, 3.25, 6.35
+    white, screen, roof = Finish("plaster.wall", 0xFFFFFF), Finish("wood", 0x9A6238), Finish("tiles.roof", 0xFFFFFF)
+    m.core(0, y, w - 0.8, d - 0.8, 0, two)
     body = rect(0, y, w, d)
     front, right, back, left = edges(body)
     for i, f in enumerate(edges(body)):
@@ -287,37 +301,47 @@ def singapore_semi(m):
                 if i == 0:
                     for s in (-1, 1):
                         if k == 0:
-                            g.door(s * 4.6, 0.15, 3.0, 2.4, BLACK, leaves=3, glazed=True)
-                            g.door(s * 1.5, 0.15, 1.1, 2.3, screen)
+                            g.door(s * 4.5, 0.14, 3.0, 2.4, BLACK, leaves=3, glazed=True)
+                            g.door(s * 1.45, 0.14, 1.15, 2.35, screen)
                         else:
-                            g.window(s * 5.1, a + 0.85, Window(2.0, 1.5, cols=3, frame=BLACK, sill=None))
-                            g.door(s * 2.0, a + 0.12, 2.2, 2.2, BLACK, leaves=2, glazed=True)
+                            g.window(s * 5.0, a + 0.85, Window(2.0, 1.5, cols=3, frame=BLACK, sill=None))
+                            g.door(s * 1.95, a + 0.12, 2.2, 2.2, BLACK, leaves=2, glazed=True)
+                elif i == 2:
+                    for s in (-1, 1):
+                        if k == 0:
+                            g.door(s * 3.8, 0.16, 2.6, 2.25, BLACK, leaves=2, glazed=True)
+                            g.window(s * 1.2, 1.0, Window(1.3, 1.35, cols=2, frame=BLACK, sill=None))
+                        else:
+                            g.row([s * 4.4, s * 1.6], a + 0.95, Window(1.6, 1.4, cols=2, frame=BLACK, sill=None))
                 else:
-                    g.row(spread(3, f.half, 0.6), a + 1.0, Window(1.2, 1.3, cols=2, frame=BLACK, sill=None))
-    m.hip(0, y, w, d, two, 2.7, TERRACOTTA, 0.75, WHITE)
+                    g.row([-1.9, 1.8], a + 1.0, Window(1.25, 1.3, cols=2, frame=BLACK, sill=None))
+    m.hip(0, y, w, d, two, 2.65, roof, 0.78, WHITE)
+    gutter_eave(m, front, -w / 2 - 0.65, w / 2 + 0.65, two - 0.02, 0.78, DARK, drop_u=-w / 2 + 0.18)
+    gutter_eave(m, back, -w / 2 - 0.65, w / 2 + 0.65, two - 0.02, 0.78, DARK, drop_u=w / 2 - 0.18)
     m.bar(front, -0.12, 0.12, 0, two + 0.4, 0, 1.1, WHITE)
     for s in (-1, 1):
         tone = Finish("ceramic", 0xCBB79A) if s < 0 else Finish("ceramic", 0x9FB3A6)
-        # The porch roof is a terrace with timber screens.
-        m.yard(s * 4.6, -4.6, 5.0, 5.4, tone, 0.1)
-        for a in (2.4, 6.9):
-            m.post(s * a, -6.2, 0, one - 0.25, 0.26, WHITE)
-        m.box(s * 4.6, -4.1, one - 0.25, 5.2, 4.6, 0.25, WHITE, tone)
-        edge = [(s * 2.1, -1.9), (s * 2.1, -6.3), (s * 7.1, -6.3), (s * 7.1, -1.9)]
+        driveway(m, s * 4.5, -4.4, 4.6, 5.4, tone, GREY_STONE, 0.08)
+        for a in (2.35, 6.65):
+            m.post(s * a, -6.1, 0.08, one - 0.25, 0.26, WHITE)
+        m.box(s * 4.5, -4.0, one - 0.25, 5.0, 4.5, 0.25, WHITE, tone)
+        edge = [(s * 2.05, -1.9), (s * 2.05, -6.2), (s * 6.95, -6.2), (s * 6.95, -1.9)]
         m.railing(edge if s > 0 else edge[::-1], one, "glass", INOX, 0.95)
-        lattice(m, front.moved(u=s * 5.1), -1.25, 1.25, one + 0.7, one + 2.5, screen, 0.12, 0.2, 2)
-        m.bar(front, s * 2.0 - 1.3, s * 2.0 + 1.3, one + 2.5, one + 2.62, 0, 1.2, WHITE)
-        car(m, s * 4.7, -4.4, Finish("smooth", 0xD8DADB) if s < 0 else Finish("smooth", 0x8E2F2B), 0.08)
+        lattice(m, front.moved(u=s * 5.0), -1.25, 1.25, one + 0.7, one + 2.5, screen, 0.12, 0.18, 2)
+        m.bar(front, s * 1.95 - 1.3, s * 1.95 + 1.3, one + 2.5, one + 2.62, 0, 1.2, WHITE)
+        porch_lamp(m, front, s * 2.25, 2.2, 0.02, BLACK)
+        car(m, s * 4.5, -4.4, z=0.08, small=False)
         pots(m, front, (s * 2.7, s * 0.7), one if s < 0 else 0.06, 1.0, 0.3)
-        m.railing([(min(s * 2.0, s * 7.4), -7.1), (max(s * 2.0, s * 7.4), -7.1)], 0.05, "bars", BLACK, 1.5)
-        for a in (0.5, 1.9, 7.5):
-            m.box(s * a, -7.1, 0, 0.3, 0.3, 1.7, WHITE)
-        m.bar(Frame((0, -7.0, 0), 0), min(s * 0.6, s * 1.8), max(s * 0.6, s * 1.8), 0, 1.3, -0.12, 0.05, Finish("stone", 0x9C968A), back=True)
-        unit(m, right if s > 0 else left, 0.0, one + 0.1)
+        patio_deck(m, s * 3.8, y + d / 2 + 0.50, 4.2, 0.95, 0.22, screen, GREY_STONE)
+        gate_post(m, s * 1.9, -7.05, 1.65, 0.34, WHITE, DARK, lamp_top=True, mailbox=True)
+        gate_post(m, s * 7.2, -7.05, 1.65, 0.34, WHITE, DARK, lamp_top=False)
+        fence_wall(m, min(s * 0.2, s * 1.7), -7.05, max(s * 0.2, s * 1.7), -7.05, 1.35, Finish("stone", 0x9C968A), WHITE)
+        ac_stack(m, right if s > 0 else left, 0.2, one + 0.1, 1)
     m.bar(Frame((0, -4.0, 0), 90), -3.0, 2.0, 0, 1.5, -0.08, 0.08, WHITE, back=True)
-    palm(m, 0.9, -5.4, 3.7)
+    fence_wall(m, -7.3, 7.3, 7.3, 7.3, 1.25, WHITE, DARK, slats=screen, base_h=0.5)
+    palm(m, 0.8, -5.4, 3.7)
     m.blob(-1.0, -5.4, 0.45, 0.55, Finish("leaves", 0xD8577A), 0.95, 1)
-    for a, b in ((-0.9, -3.4), (1.0, -3.2), (-7.2, 3.0), (7.2, 3.0)):
+    for a, b in ((-0.9, -3.4), (1.0, -3.2), (-6.8, 6.4), (6.8, 6.4)):
         m.blob(a, b, 0.4, 0.45, HEDGE, 0.95, 1)
 
 
@@ -383,58 +407,313 @@ def singapore_spire(m):
 
 
 def singapore_modern(m):
-    """A new tropical bungalow: stacked flat roofs with deep eaves, timber
-    screens, stone walls and a pool."""
-    m.box(0, 0, 0, 15.6, 15.2, 0.06, Finish("grass", 0x6C9A40))
-    white, stone, teak = Finish("plaster.wall"), Finish("rubble", 0x8E877C), Finish("wood", 0x9A6238)
-    m.yard(4.4, -4.8, 5.4, 5.6, Finish("stone", 0xC9C2B4), 0.1)
-    x, y, w, d, one = 0.4, 2.2, 13.4, 8.0, 3.4
-    m.core(x + 1.2, y, w - 3.6, d - 1.2, 0, one, 0.5)
-    front = Frame((x - 1.4, y - 3.6, 0), 0, 5.0)
-    # The living room opens on the pool with glass from floor to ceiling.
-    m.glazing(front, -4.6, 3.0, 0.12, one - 0.2, 0, 5, 1, BLACK, 0.08, 0.08, 2)
-    m.bar(front, 3.0, 4.8, 0, one, -0.3, 0.25, stone, back=True)
-    for f, u in ((Frame((x + 6.2, y, 0), 90, 3.9), 0), (Frame((x - 5.9, y, 0), -90, 3.9), 0), (Frame((x, y + 3.8, 0), 180, 6.0), 1)):
+    """A modern tropical resort bungalow: deep overhanging flat roofs with teak
+    soffits, rubble stone feature wall, turquoise lap pool, real carport car and palms."""
+    white, stone, teak = Finish("plaster.wall", 0xFFFFFF), Finish("rubble", 0x8E877C), Finish("wood", 0x9A6238)
+    driveway(m, 4.9, -4.6, 4.0, 5.4, Finish("stone", 0xC9C2B4), GREY_STONE, 0.08)
+    x, y, w, d, one = 0.2, 2.0, 13.0, 7.8, 3.4
+    m.core(x + 1.1, y, w - 3.6, d - 1.2, 0, one, 0.5)
+    front = Frame((x - 1.4, y - 3.5, 0), 0, 4.9)
+    m.glazing(front, -4.5, 2.9, 0.12, one - 0.2, 0, 5, 1, BLACK, 0.08, 0.08, 2)
+    m.bar(front, 2.9, 4.7, 0, one, -0.3, 0.25, stone, back=True)
+    for f, u in ((Frame((x + 6.0, y, 0), 90, 3.8), 0), (Frame((x - 5.7, y, 0), -90, 3.8), 0), (Frame((x, y + 3.7, 0), 180, 5.9), 1)):
         with m.facade(f, 0, one, stone if not u else white) as g:
-            g.row([-2.2, 1.4], 1.0, Window(1.6, 1.4, cols=2, frame=BLACK, sill=None))
-    porch = Frame((x + 4.9, y - 3.6, 0), 0, 1.5)
+            if u:
+                g.door(-1.8, 0.14, 3.0, 2.35, BLACK, leaves=3, glazed=True)
+                g.window(2.4, 1.0, Window(2.0, 1.5, cols=2, frame=BLACK, sill=None))
+            else:
+                g.row([-2.0, 1.4], 1.0, Window(1.6, 1.4, cols=2, frame=BLACK, sill=None))
+    porch = Frame((x + 4.7, y - 3.5, 0), 0, 1.5)
     with m.facade(porch, 0, one, white) as g:
         g.door(0, 0.12, 1.4, 2.5, teak, leaves=2)
+    porch_lamp(m, porch, -0.95, 2.25, 0.02, BLACK)
+    porch_lamp(m, porch, 0.95, 2.25, 0.02, BLACK)
     m.slab(rect(x, y - 0.8, w + 0.6, d + 1.8), one, one + 0.35, STONE, Finish("gravel", 0xB9B3A6), teak)
-    for a in (-6.2, 6.6):
-        m.post(x + a, y - 5.2, 0, one, 0.16, BLACK)
-    # Upstairs: a long box behind sliding screens.
-    ux, uy, uw, ud, high = -0.6, 2.8, 10.6, 6.4, 6.8
-    m.core(ux, uy, uw - 0.9, ud - 0.9, one + 0.3, high, 0.45)
+    for a in (-6.0, 6.4):
+        m.post(x + a, y - 5.1, 0, one, 0.16, BLACK)
+    ux, uy, uw, ud, high = -0.6, 2.6, 10.4, 6.2, 6.8
+    m.core(ux, uy, uw - 0.8, ud - 0.8, one + 0.3, high, 0.45)
     for i, f in enumerate(sides(ux, uy, uw, ud)):
         with m.facade(f, one + 0.35, high, white) as g:
             if i == 0:
-                g.door(-2.4, one + 0.45, 4.6, 2.5, BLACK, leaves=4, glazed=True)
-                g.door(2.8, one + 0.45, 3.4, 2.5, BLACK, leaves=3, glazed=True)
+                g.door(-2.3, one + 0.45, 4.4, 2.5, BLACK, leaves=4, glazed=True)
+                g.door(2.7, one + 0.45, 3.2, 2.5, BLACK, leaves=3, glazed=True)
             else:
-                g.row(spread(2, f.half, 0.6), one + 1.3, Window(1.5, 1.4, cols=2, frame=BLACK, sill=None))
+                g.row(spread(2, f.half, 0.6), one + 1.3, Window(1.6, 1.4, cols=2, frame=BLACK, sill=None))
     up = sides(ux, uy, uw, ud)[0]
-    for a, b in ((-4.9, -3.1), (-0.6, 1.0), (3.0, 4.9)):
+    for a, b in ((-4.7, -3.0), (-0.6, 1.0), (2.9, 4.7)):
         lattice(m, up, a, b, one + 0.4, high - 0.1, teak, 0.25, 0.14, 2, 0.07)
-    m.slab(rect(ux + 0.4, uy - 0.5, uw + 2.6, ud + 2.4), high, high + 0.3, STONE, DECK, teak)
+    m.slab(rect(ux + 0.4, uy - 0.5, uw + 2.4, ud + 2.2), high, high + 0.3, STONE, DECK, teak)
     m.solar(ux + 1.0, uy + 0.4, high + 0.3, 5, 2, 10)
-    m.railing([(x - 6.6, y - 4.9), (x + 6.9, y - 4.9)], one + 0.35, "glass", INOX, 1.0)
-    for a in (-5.4, 5.6):
-        m.planter(x + a, y - 4.2, one + 0.35, 1.8, 0.7, 0.4, BLACK)
-    # The pool with a timber deck, loungers, palms and a carport.
-    m.box(-3.1, -4.6, 0, 7.4, 3.6, 0.14, STONE, STONE)
-    m.box(-3.1, -4.6, 0.02, 6.7, 2.9, 0.14, Finish("smooth", 0x4FB3BF), Finish("smooth", 0x4FB3BF))
-    m.box(-3.1, -2.4, 0, 7.4, 0.9, 0.18, teak)
-    for a in (-5.0, -3.4):
+    m.railing([(x - 6.4, y - 4.8), (x + 6.7, y - 4.8)], one + 0.35, "glass", INOX, 1.0)
+    for a in (-5.2, 5.4):
+        m.planter(x + a, y - 4.1, one + 0.35, 1.8, 0.7, 0.4, BLACK)
+    # Lap pool with timber deck, loungers, palms and real parked car.
+    m.box(-3.1, -4.6, 0, 7.2, 3.6, 0.14, STONE, STONE)
+    m.box(-3.1, -4.6, 0.02, 6.5, 2.9, 0.14, Finish("smooth", 0x4FB3BF), Finish("smooth", 0x4FB3BF))
+    m.box(-3.1, -2.4, 0, 7.2, 0.9, 0.18, teak)
+    for a in (-4.9, -3.4):
         m.box(a, -2.35, 0.18, 0.6, 0.7, 0.3, WHITE)
         m.box(a, -2.1, 0.48, 0.6, 0.2, 0.3, WHITE)
     parasol(m, -1.9, -2.2, STONE, 1.2, 0.18)
-    car(m, 5.4, -4.9, Finish("smooth", 0x2B3138), 0.1)
-    palm(m, -5.7, -5.7, 4.6)
-    palm(m, 1.5, -5.7, 4.0)
-    m.hedge(-2.4, -7.2, 7.6, 0.5, 0.9)
-    for a, b in ((-7.1, 3.0), (-7.0, 5.4), (7.2, 5.8)):
+    patio_deck(m, x - 1.6, y + d / 2 + 0.8, 4.6, 1.5, 0.20, teak, stone)
+    car(m, 4.9, -4.8, z=0.08, small=False)
+    gate_post(m, 2.6, -7.1, 1.55, 0.36, stone, BLACK, lamp_top=True, mailbox=True)
+    palm(m, -5.6, -5.6, 4.6)
+    palm(m, 1.4, -5.6, 4.0)
+    m.hedge(-2.4, -7.1, 7.4, 0.5, 0.9)
+    for a, b in ((-6.8, 3.0), (-6.8, 5.4), (6.8, 5.6)):
         m.blob(a, b, 0.5, 0.55, SHRUB, 1.0)
+
+
+def singapore_courtyard(m):
+    """A contemporary Singapore tropical twin-pavilion courtyard villa: two
+    pitched slate-roof wings linked by a timber-louvered skybridge over a
+    central lush court, jack roof ventilation and left carport."""
+    wall = Finish("plaster.wall", 0xFFFFFF)
+    teak = Finish("wood", 0x8F5A32)
+    roof = Finish("slate.roof", 0xFFFFFF)
+    one, top = 3.25, 6.3
+    # Left & right pavilions framing an open tropical courtyard in the middle!
+    lx, ly, lw, ld = -3.8, 1.8, 5.2, 8.6
+    rx, ry, rw, rd = 3.8, 1.4, 5.2, 9.0
+    m.core(lx, ly, lw - 0.7, ld - 0.8, 0, top)
+    m.core(rx, ry, rw - 0.7, rd - 0.8, 0, top)
+    # Upper skybridge linking both wings above the garden pool court.
+    m.core(0.0, 2.2, 3.0, 3.2, one + 0.1, top - 0.2, 0.3)
+    m.slab(rect(0.0, 2.2, 3.2, 3.6), one, one + 0.25, WHITE, teak, teak)
+    m.slab(rect(0.0, 2.2, 3.4, 4.0), top - 0.2, top + 0.08, WHITE, DECK, teak)
+    for f in (Frame((0.0, 0.4, 0), 0, 1.6), Frame((0.0, 4.0, 0), 180, 1.6)):
+        m.glazing(f, -1.5, 1.5, one + 0.25, top - 0.2, 0, 3, 1, BLACK, 0.06, 0.05)
+        lattice(m, f, -1.45, 1.45, one + 0.28, top - 0.22, teak, 0.14, 0.18, 1, 0.04)
+    # Central water court & timber walkway underneath the skybridge.
+    m.box(0.0, -0.4, 0, 2.6, 5.8, 0.12, Finish("stone", 0xC4BEB0), Finish("smooth", 0x4EAAB6))
+    walkway(m, 0.0, -7.1, 0.8, 1.35, teak, stones=False, z=0.16)
+    for (px, py, pw, pd, is_left) in ((lx, ly, lw, ld, True), (rx, ry, rw, rd, False)):
+        front, right, back, left = sides(px, py, pw, pd)
+        for i, f in enumerate((front, right, back, left)):
+            with m.facade(f, 0, one, wall) as g:
+                if i == 0:
+                    g.door(0, 0.16, 2.6, 2.4, BLACK, leaves=3, glazed=True)
+                elif i == 2:
+                    g.door(0, 0.16, 2.4, 2.3, BLACK, leaves=2, glazed=True)
+                elif (is_left and i == 1) or (not is_left and i == 3):
+                    g.row([-1.8, 1.8], 0.35, Window(2.0, 2.2, cols=2, frame=BLACK, sill=None))
+                else:
+                    g.row([-1.9, 1.9], 1.0, Window(1.4, 1.4, cols=2, frame=BLACK, sill=None))
+            with m.facade(f, one, top, wall) as g:
+                if i == 0:
+                    g.door(0, one + 0.14, 2.4, 2.25, BLACK, leaves=2, glazed=True)
+                elif i == 2:
+                    g.window(0, one + 0.85, Window(2.2, 1.45, cols=2, frame=BLACK, sill=None))
+                else:
+                    g.row([-1.9, 1.9], one + 0.9, Window(1.4, 1.35, cols=2, frame=BLACK, sill=None))
+        m.balcony(front, 0, one + 0.14, 3.6, 1.05, "glass", WHITE, BLACK, 0.14)
+        lattice(m, front, -1.9, -0.9 if is_left else -1.2, one + 0.25, top - 0.15, teak, 0.2, 0.14, 1, 0.045)
+        porch_lamp(m, front, 1.8 if is_left else -1.8, 2.25, 0.02, BLACK)
+        m.gable(px, py, pd, pw, top, 2.0, roof, wall, "y", over=0.72, verge=0.65, thick=0.14, trim=teak)
+        # Raised tropical ventilation jack-roof ridge cap.
+        m.gable(px, py, pd * 0.6, pw * 0.42, top + 1.65, 0.72, roof, teak, "y", over=0.22, verge=0.2, thick=0.09, trim=teak)
+        patio_deck(m, px, py + pd / 2 + 0.75, 3.6, 1.3, 0.22, teak, GREY_STONE)
+    # Left carport (real car!), perimeter hedge, illuminated gate pillars & tropical palms.
+    carport(m, -4.4, -4.8, 3.5, 4.8, 2.55, DARK, Finish("seam", 0x3D4248), side="left", small=False)
+    gate_post(m, -1.2, -7.05, 1.6, 0.36, Finish("stone", 0xA8A298), DARK, lamp_top=True, mailbox=True)
+    gate_post(m, 1.2, -7.05, 1.6, 0.36, Finish("stone", 0xA8A298), DARK, lamp_top=True)
+    m.hedge(4.4, -7.0, 5.4, 0.55, 0.95)
+    fence_wall(m, -7.2, 7.1, 7.2, 7.1, 1.25, wall, teak, slats=teak, base_h=0.5)
+    palm(m, 5.6, -5.2, 4.4)
+    palm(m, -6.2, 5.6, 4.1)
+    tree(m, 6.2, 5.6, 3.6, 1.15)
+    for a, b, r in ((2.6, -5.4, 0.52), (4.0, -5.8, 0.48), (-1.9, -4.6, 0.45)):
+        m.blob(a, b, r * 0.7, r, Finish("leaves", 0xD8577A) if a > 3 else SHRUB, 0.85)
+
+
+def singapore_terrace_home(m):
+    """A classic Singapore 1970s-90s landed bungalow/terrace home: pastel
+    stucco, terracotta hipped roof, white breeze-block screens, wide cantilevered
+    car porch canopy with real car and hanging bougainvillea."""
+    wall = Finish("plaster.wall", 0xFFFFFF)
+    roof = Finish("tiles.roof", 0xFFFFFF)
+    accent = Finish("smooth.accent")
+    one, top = 3.2, 6.25
+    x, y, w, d = -0.3, 1.9, 11.4, 8.2
+    m.core(x, y, w - 0.8, d - 0.8, 0, top)
+    front, right, back, left = sides(x, y, w, d)
+    win = Window(1.65, 1.45, cols=3, frame=WHITE, sill=WHITE, head=WHITE)
+    for i, f in enumerate((front, right, back, left)):
+        with m.facade(f, 0, one, wall) as g:
+            if i == 0:
+                g.door(-2.4, 0.14, 1.5, 2.35, Finish("wood", 0x7A4B2A), leaves=2, fanlight=0.35)
+                g.window(1.8, 0.85, Window(3.2, 1.65, cols=4, frame=WHITE, sill=WHITE))
+            elif i == 2:
+                g.door(-1.8, 0.16, 2.4, 2.2, WHITE, leaves=2, glazed=True)
+                g.window(2.4, 0.95, win.but(w=2.0))
+            else:
+                g.row([-1.9, 1.8], 1.0, win.but(w=1.35))
+        with m.facade(f, one, top, wall) as g:
+            if i == 0:
+                g.door(-1.8, one + 0.14, 3.0, 2.2, WHITE, leaves=3, glazed=True)
+                g.window(3.0, one + 0.85, win.but(w=2.2))
+            elif i == 2:
+                g.row([-2.8, 0.4, 3.2], one + 0.85, win.but(w=1.6))
+            else:
+                g.row([-1.9, 1.8], one + 0.95, win.but(w=1.35))
+        m.bar(f, -f.half, f.half, one - 0.10, one + 0.10, 0, 0.14, WHITE)
+    # Iconic Singapore cantilevered car-porch roof + geometric breeze-block screen wall.
+    driveway(m, 2.6, -4.4, 4.6, 5.4, Finish("ceramic", 0xC8B59B), GREY_STONE, 0.08)
+    m.box(2.5, -4.0, one - 0.14, 5.2, 4.4, 0.26, WHITE, Finish("felt", 0x9C9890))
+    for px in (0.1, 4.85):
+        m.post(px, -6.0, 0.08, one - 0.14, 0.28, Finish("ceramic", 0xB89F84))
+    # Breeze block ventilation screen flanking the front patio.
+    breeze(m, Frame((-5.5, -3.5, 0), 90, 1.4), -1.3, 1.3, 0.1, one - 0.1, WHITE, 0.32)
+    breeze(m, front, 2.0, 4.6, one + 0.2, one + 1.2, WHITE, 0.28)
+    m.balcony(front, -1.8, one + 0.14, 4.8, 1.25, "bars", WHITE, accent, 0.15)
+    m.trail(front, -3.6, one + 1.05, 1.25, 0.55)
+    m.trail(front, 0.1, one + 1.05, 1.25, 0.50)
+    porch_lamp(m, front, -1.35, 2.2, 0.02, BLACK)
+    porch_lamp(m, front, -3.45, 2.2, 0.02, BLACK)
+    # Broad terracotta hipped roof with deep tropical rain overhang & gutters.
+    m.hip(x, y, w, d, top, 2.75, roof, over=0.95, trim=WHITE)
+    gutter_eave(m, front, -w / 2 - 0.85, w / 2 + 0.85, top - 0.02, 0.95, DARK, drop_u=-w / 2 + 0.15)
+    gutter_eave(m, back, -w / 2 - 0.85, w / 2 + 0.85, top - 0.02, 0.95, DARK, drop_u=w / 2 - 0.15)
+    patio_deck(m, x - 1.6, y + d / 2 + 0.50, 4.4, 0.98, 0.22, Finish("wood", 0x8F5E38), GREY_STONE)
+    ac_stack(m, left, 1.6, 0.1, 2)
+    car(m, 2.6, -4.4, z=0.08, small=False)
+    # Classic tiled pillar front gate, wrought-iron rails, palms & bougainvillea.
+    walkway(m, -2.7, -7.1, -2.2, 1.5, Finish("ceramic", 0xC8B59B), stones=False, z=0.08)
+    fence_wall(m, -7.2, -7.05, -3.8, -7.05, 1.35, wall, WHITE, slats=BLACK, base_h=0.65)
+    fence_wall(m, -1.6, -7.05, 0.2, -7.05, 1.35, wall, WHITE, slats=BLACK, base_h=0.65)
+    fence_wall(m, 5.2, -7.05, 7.2, -7.05, 1.35, wall, WHITE, slats=BLACK, base_h=0.65)
+    fence_wall(m, -7.2, 7.3, 7.2, 7.3, 1.3, wall, WHITE)
+    gate_post(m, 0.25, -7.05, 1.75, 0.42, Finish("ceramic", 0xB89F84), WHITE, lamp_top=True, mailbox=True)
+    gate_post(m, 5.1, -7.05, 1.75, 0.42, Finish("ceramic", 0xB89F84), WHITE, lamp_top=True)
+    palm(m, -5.6, -5.3, 4.4)
+    palm(m, 6.2, -4.8, 3.8)
+    tree(m, 5.8, 5.6, 3.6, 1.2)
+    for a, b, r in ((-4.2, -5.8, 0.55), (-0.8, -5.7, 0.45), (-6.3, 2.4, 0.55)):
+        m.blob(a, b, r * 0.7, r, Finish("leaves", 0xD8577A) if a < -3 else SHRUB, 0.85)
+
+
+def singapore_timber(m):
+    """A modern tropical raised-deck pavilion house: natural rubble stone base,
+    cantilevered clapboard & teak upper box under a sweeping standing-seam shed
+    roof, overhanging foliage and right-side carport."""
+    wall = Finish("clapboard.wall", 0xFFFFFF)
+    stone = Finish("rubble", 0x8A8378)
+    teak = Finish("wood", 0x8B5830)
+    roof = Finish("seam.roof", 0xFFFFFF)
+    one, top = 3.2, 6.35
+    # Ground stone core on the left; open breezeway carport on the right.
+    gx, gy, gw, gd = -1.8, 1.8, 8.6, 7.8
+    m.core(gx, gy, gw - 0.8, gd - 0.8, 0, one)
+    gfront, gright, gback, gleft = sides(gx, gy, gw, gd)
+    for i, f in enumerate((gfront, gright, gback, gleft)):
+        with m.facade(f, 0, one, stone) as g:
+            if i == 0:
+                g.door(-1.8, 0.16, 3.0, 2.4, BLACK, leaves=3, glazed=True)
+                g.door(2.2, 0.16, 1.35, 2.45, teak, leaves=2, frame=BLACK)
+            elif i == 2:
+                g.door(-1.2, 0.16, 2.8, 2.3, BLACK, leaves=3, glazed=True)
+                g.window(2.2, 0.95, Window(1.6, 1.4, cols=2, frame=BLACK, sill=None))
+            else:
+                g.row([-1.8, 1.8], 0.95, Window(1.4, 1.45, cols=2, frame=BLACK, sill=None))
+    porch_lamp(m, gfront, 3.15, 2.2, 0.02, BLACK)
+    # Upper pavilion cantilevers boldly to the right over the driveway & forward over the porch!
+    ux, uy, uw, ud = 0.2, 1.2, 12.6, 7.4
+    m.core(ux, uy, uw - 0.8, ud - 0.8, one, top)
+    m.face([(a, b, one) for a, b in rect(ux, uy, uw, ud)][::-1], teak)
+    for py in (uy - ud / 2 + 0.38, uy + ud / 2 - 0.38):
+        m.post(ux + uw / 2 - 0.38, py, 0.06, one, 0.20, BLACK)
+    ufront, uright, uback, uleft = sides(ux, uy, uw, ud)
+    for i, f in enumerate((ufront, uright, uback, uleft)):
+        with m.facade(f, one, top, wall) as g:
+            if i == 0:
+                g.door(-2.8, one + 0.14, 3.8, 2.3, BLACK, leaves=3, glazed=True)
+                g.door(2.6, one + 0.14, 3.6, 2.3, BLACK, leaves=3, glazed=True)
+            elif i == 2:
+                g.row([-3.4, 0.2, 3.6], one + 0.85, Window(2.0, 1.5, cols=2, frame=BLACK, sill=None))
+            else:
+                g.row([-1.6, 1.6], one + 0.9, Window(1.4, 1.4, cols=2, frame=BLACK, sill=None))
+    # Continuous shaded teak balcony with planter troughs & spilling bougainvillea.
+    m.balcony(ufront, 0.0, one + 0.14, 11.8, 1.25, "glass", WHITE, BLACK, 0.16)
+    lattice(m, ufront, -0.4, 0.8, one + 0.2, top - 0.1, teak, 0.15, 0.14, 1, 0.045)
+    for u in (-4.4, 1.2, 4.5):
+        m.trail(ufront, u, one + 0.95, 1.25, 0.55)
+    # Deep sweeping tropical standing-seam shed roof with warm teak eaves soffit.
+    m.shed((ux, uy, uw, ud), top, top + 1.75, roof, wall, 0.95, teak, 0.18)
+    m.far.append(("roof", ux, uy, uw * 0.88, ud * 0.6, top, top + 1.1))
+    gutter_eave(m, ufront, -uw / 2 - 0.85, uw / 2 + 0.85, top - 0.04, 0.95, DARK, drop_u=-uw / 2 + 0.18)
+    # Integrated shaded carport below right cantilever (real car!) + teak deck & palms.
+    driveway(m, 4.4, -1.8, 3.6, 10.0, Finish("paving", 0xBCB6AA), GREY_STONE, 0.06)
+    car(m, 4.4, -0.2, z=0.06, small=False)
+    patio_deck(m, -3.2, -3.3, 4.6, 2.4, 0.22, teak, stone)
+    patio_deck(m, gx - 0.5, gy + gd / 2 + 0.58, 4.6, 1.12, 0.22, teak, stone)
+    walkway(m, 0.4, -7.1, -2.3, 1.35, teak, stones=True, z=0.07)
+    gate_post(m, -0.8, -7.05, 1.5, 0.36, stone, BLACK, lamp_top=True, mailbox=True)
+    m.hedge(-4.2, -7.0, 5.6, 0.55, 0.95)
+    fence_wall(m, -7.2, 7.1, 7.2, 7.1, 1.25, stone, teak, slats=teak, base_h=0.5)
+    ac_stack(m, gleft, 2.0, 0.08, 2)
+    palm(m, -5.6, -5.2, 4.6)
+    palm(m, -5.8, 5.6, 4.2)
+    tree(m, 5.6, 5.8, 3.5, 1.1)
+    for a, b, r in ((-1.8, -5.5, 0.5), (-6.3, -1.6, 0.55), (-6.3, 2.2, 0.58)):
+        m.blob(a, b, r * 0.7, r, SHRUB, 0.85)
+
+
+def singapore_terrace(m):
+    """Modern Singapore three-unit landed Inter-Terrace houses: crisp painted
+    render, teak sunscreens, planted cantilevered balconies, pitched tropical
+    canopy roofs and front car porches with real compact cars."""
+    wide, d, y, count = 4.86, 8.2, 1.5, 3
+    one, two = 3.1, 6.15
+    roof = Finish("seam.roof", 0xFFFFFF)
+    walls = [Finish("painted.wall", 0xFFFFFF), Finish("plaster.wall", 0xFFFFFF), Finish("painted.wall", 0xEFEAE0)]
+    teak = Finish("wood", 0x8F5A32)
+    for i in range(count):
+        x = (i - 1) * wide
+        dy = -0.35 if i == 1 else 0.0
+        top = two + (0.45 if i == 1 else 0.0)
+        body = rect(x, y + dy, wide - 0.08, d)
+        front, right, back, left = edges(body)
+        m.core(x, y + dy, wide - 1.0, d - 1.0, 0, top)
+        for j, f in enumerate((front, right, back, left)):
+            with m.facade(f, 0, one, walls[i]) as g:
+                if j == 0:
+                    g.door(-1.1, 0.12, 1.15, 2.3, teak, frame=BLACK)
+                    g.door(1.0, 0.12, 2.1, 2.3, BLACK, leaves=2, glazed=True)
+                elif j == 2:
+                    g.door(0.0, 0.14, 2.4, 2.2, BLACK, leaves=2, glazed=True)
+                elif (j == 3 and i == 0) or (j == 1 and i == 2):
+                    g.row([-1.6, 1.8], 1.0, Window(1.1, 1.3, cols=1, frame=BLACK, sill=None))
+            with m.facade(f, one, top, walls[i]) as g:
+                if j == 0:
+                    g.door(0.2, one + 0.14, 2.8, 2.25, BLACK, leaves=3, glazed=True)
+                    g.window(-1.55, one + 0.8, Window(0.95, 1.4, cols=1, frame=BLACK, sill=None))
+                elif j == 2:
+                    g.row([-1.2, 1.2], one + 0.85, Window(1.4, 1.35, cols=2, frame=BLACK, sill=None))
+                elif (j == 3 and i == 0) or (j == 1 and i == 2):
+                    g.row([-1.6, 1.8], one + 0.9, Window(1.1, 1.25, cols=1, frame=BLACK, sill=None))
+        # Cantilevered tropical car-porch slab / balcony + teak sun louver + hanging bougainvillea!
+        m.balcony(front, 0.2, one + 0.14, 3.6, 1.45, "glass", WHITE, BLACK, 0.15)
+        lattice(m, front, -1.95, -1.05, one + 0.2, top - 0.15, teak, 0.18, 0.14, 1, 0.045)
+        m.trail(front, 1.15 if i != 1 else -0.6, one + 1.0, 1.45, 0.5)
+        porch_lamp(m, front, -0.3, 2.2, 0.02, BLACK)
+        patio_deck(m, x, y + dy + d / 2 + 0.65, 3.0, 1.2, 0.22, teak, GREY_STONE)
+        ac_stack(m, back, -1.6, 0.1, 1)
+        m.shed((x, y + dy, wide - 0.08, d), top, top + 1.35, roof, walls[i], 0.24, teak, 0.15)
+        if i in (0, 2):
+            driveway(m, x + (0.5 if i == 2 else -0.5), -5.0, 2.75, 4.6, Finish("paving", 0xC2B8A8), GREY_STONE, 0.08)
+            car(m, x + (0.5 if i == 2 else -0.5), -5.0, z=0.08, small=True)
+            walkway(m, x + (-1.3 if i == 2 else 1.3), -7.1, -2.7, 1.0, Finish("paving", 0xC2B8A8), stones=True, z=0.07)
+        else:
+            walkway(m, x - 0.7, -7.1, -2.9, 1.25, Finish("paving", 0xC2B8A8), stones=False, z=0.07)
+            garden_bed(m, x + 1.0, -5.4, 1.8, 1.1, WHITE)
+            gate_post(m, x - 1.6, -7.0, 1.5, 0.34, WHITE, BLACK, lamp_top=True, mailbox=True)
+    fence_wall(m, -7.4, 7.1, 7.4, 7.1, 1.25, WHITE, teak, slats=teak, base_h=0.45)
+    palm(m, -6.5, 6.2, 3.6)
+    palm(m, 6.5, 6.2, 3.5)
+    for a in (-4.4, 0.0, 4.4):
+        m.blob(a, 6.5, 0.45, 0.5, SHRUB, 0.85)
 
 
 def singapore_walkup(s):
@@ -783,5 +1062,17 @@ def singapore_highrise(s):
     m.solar(0, cy, 4.95, 7, 3, 8)
 
 
-DESIGNS = [singapore_house, singapore_semi, singapore_modern, singapore_row, singapore_shop, singapore_hall, singapore_spire]
+DESIGNS = [
+    singapore_house,
+    singapore_semi,
+    singapore_modern,
+    singapore_courtyard,
+    singapore_terrace_home,
+    singapore_timber,
+    singapore_row,
+    singapore_terrace,
+    singapore_shop,
+    singapore_hall,
+    singapore_spire,
+]
 STACKS = [singapore_walkup, singapore_condo, singapore_hdb, singapore_highrise]

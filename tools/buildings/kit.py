@@ -49,6 +49,8 @@ OAK = Finish("wood", 0xA9743F)
 WALNUT = Finish("wood", 0x6E4A30)
 CLAY = Finish("tiles.roof")
 SLATE = Finish("slate", 0x59636C)
+SHINGLE = Finish("shingle.roof")
+CLAPBOARD = Finish("clapboard.wall")
 COPPER = Finish("seam", 0x5F9A86)
 ZINC = Finish("seam", 0x868F94)
 DECK = Finish("felt", 0xA29D93)
@@ -149,6 +151,8 @@ COURSES = {
     "cast": 3.0,
     "painted": 1.5,
     "panel": 0.75,
+    "clapboard": 2.0 / 12,
+    "shingle": 2.0 / 12,
 }
 
 
@@ -723,6 +727,10 @@ class Model:
             if kind == "glass":
                 self.face([f.at(-h, 0.06), f.at(h, 0.06), f.at(h, high - 0.06), f.at(-h, high - 0.06)], Finish("smooth", 0x8FB0B5))
                 self.face([f.at(h, 0.06, -0.01), f.at(-h, 0.06, -0.01), f.at(-h, high - 0.06, -0.01), f.at(h, high - 0.06, -0.01)], Finish("smooth", 0x8FB0B5))
+                posts = max(1, round(2 * h / 1.35))
+                for k in range(posts + 1):
+                    u = -h + 2 * h * k / posts
+                    self.bar(f, u - 0.022, u + 0.022, 0.0, high - 0.04, -0.032, 0.032, STEEL, back=True, under=False)
                 continue
             self.bar(f, -h, h, 0.08, 0.13, -0.02, 0.02, finish, back=True)
             count = max(1, round(2 * h / 0.24))

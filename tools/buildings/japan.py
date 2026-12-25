@@ -37,78 +37,97 @@ def noren(m, f, u, v, w, tone, drop=0.75, n=0.12):
 
 
 def japan_house(m):
-    """A two-storey house with a tiled roof, a block wall and a pruned pine."""
-    m.yard(0, 0, 15.4, 15.0, Finish("gravel", 0xB5B0A3), 0.06)
-    walls, low = Finish("plaster.wall", 0xFFF9EE), Finish("wood", 0x7A5A40)
-    x, y, w, d = 1.2, 1.9, 9.6, 7.6
-    m.core(x, y, w - 0.9, d - 0.9, 0, 3.0)
-    pane = Window(1.7, 1.2, cols=2, frame=BRONZE, sill=STONE)
-    for i, f in enumerate(sides(x, y, w, d)):
+    """A classic two-storey Wafu house: curved kawara tiled roof, cedar siding,
+    plaster upper floor, rear engawa veranda, block wall and a real carport."""
+    walls = Finish("plaster.wall", 0xFFFFFF)
+    roof = Finish("tiles.roof", 0xFFFFFF)
+    low = Finish("wood", 0x6F4F36)
+    x, y, w, d = -1.1, 1.7, 9.2, 7.6
+    # Landscaped front Zen gravel court + stepping stones + bordered driveway.
+    m.box(-2.4, -4.6, 0, 7.8, 4.6, 0.05, Finish("gravel", 0xBEB8AA))
+    walkway(m, 0.8, -6.9, -2.5, 1.25, Finish("stone", 0xA8A49B), stones=True, z=0.07)
+    m.core(x, y, w - 0.8, d - 0.8, 0, 3.0)
+    pane = Window(1.65, 1.2, cols=2, frame=BRONZE, sill=STONE, inset=0.18)
+    front, right, back, left = sides(x, y, w, d)
+    for i, f in enumerate((front, right, back, left)):
         with m.facade(f, 0, 0.45, BLOCK):
             pass
         with m.facade(f, 0.45, 3.0, low) as g:
             if i == 0:
-                # Tall sliding panes open on the garden.
-                g.door(-2.6, 0.5, 3.4, 2.05, BRONZE, leaves=4, glazed=True)
-                g.window(3.7, 1.2, pane.but(w=1.1))
+                g.door(-2.2, 0.48, 3.2, 2.08, BRONZE, leaves=4, glazed=True)
+                g.window(3.3, 1.2, pane.but(w=1.15))
+            elif i == 2:
+                # Rear engawa glazed sliding doors + kitchen window.
+                g.door(-1.4, 0.48, 3.0, 2.08, BRONZE, leaves=3, glazed=True)
+                g.window(2.8, 1.25, pane.but(w=1.4))
             else:
-                g.row(spread(2, f.half, 0.6), 1.2, pane.but(w=1.2))
-    skirt_roof(m, rect(x, y, w - 0.8, d - 0.8), 2.95, 1.25, 0.75, KAWARA, CEDAR, 0.0)
-    ux, uy, uw, ud = x + 0.5, y + 0.5, 7.2, 5.8
-    m.core(ux, uy, uw - 0.9, ud - 0.9, 3.0, 6.1)
-    for i, f in enumerate(sides(ux, uy, uw, ud)):
+                g.row(spread(2, f.half, 0.7), 1.2, pane.but(w=1.25))
+        if i in (1, 3):
+            visor(m, f, spread(2, f.half, 0.7)[0], 2.48, 1.5, 0.42, 0.06, DARK, brackets=False)
+    # Rear engawa wooden deck overlooking the back garden.
+    patio_deck(m, x + 0.6, y + d / 2 + 0.65, 4.4, 1.3, 0.42, HINOKI, BLOCK)
+    skirt_roof(m, rect(x, y, w - 0.7, d - 0.7), 2.95, 1.15, 0.72, roof, CEDAR, 0.0)
+    ux, uy, uw, ud = x + 0.3, y + 0.4, 7.2, 5.8
+    m.core(ux, uy, uw - 0.8, ud - 0.8, 3.0, 6.1)
+    ufront, uright, uback, uleft = sides(ux, uy, uw, ud)
+    for i, f in enumerate((ufront, uright, uback, uleft)):
         with m.facade(f, 3.2, 6.1, walls) as g:
             if i == 0:
-                g.door(-1.3, 3.75, 2.6, 2.0, INOX, leaves=2, glazed=True)
-                g.window(2.3, 4.4, pane.but(w=1.3))
+                g.door(-1.1, 3.72, 2.6, 2.02, BRONZE, leaves=2, glazed=True)
+                g.window(2.2, 4.35, pane.but(w=1.35))
+            elif i == 2:
+                g.row([-1.8, 1.6], 4.3, pane.but(w=1.45))
             else:
-                g.row(spread(2, f.half, 0.6), 4.3, pane.but(w=1.2))
+                g.row(spread(2, f.half, 0.65), 4.3, pane.but(w=1.2))
         for u in (-f.half + 0.07, f.half - 0.07):
-            m.bar(f, u - 0.07, u + 0.07, 3.6, 6.1, 0, 0.04, CEDAR)
-        m.bar(f, -f.half, f.half, 5.9, 6.1, 0, 0.04, CEDAR)
-    swept_roof(m, ux, uy, uw, ud, 6.1, 2.2, KAWARA, CEDAR, 0.85, 0.06, 0.5, gable=STONE)
-    front = sides(ux, uy, uw, ud)[0]
-    m.balcony(front, -1.3, 3.75, 4.0, 1.15, "bars", STONE, INOX, 0.14)
-    futon(m, front, -2.3, 4.8, 1.1, STONE)
-    futon(m, front, -1.0, 4.8, 1.1, Finish("smooth", 0xA9C4DA))
-    laundry(m, front, -0.2, 0.6, 5.7, 0.8)
-    # The porch.
-    porch = sides(x, y, w, d)[0]
-    m.box(2.6, -2.9, 0, 2.3, 2.0, 0.3, GREY_STONE)
-    m.bar(porch.moved(u=1.35), -0.85, 0.85, 0.3, 2.5, 0.0, 0.12, HINOKI)
-    lattice(m, porch.moved(u=1.35), -0.8, 0.8, 0.35, 2.4, CEDAR, 0.12, 0.16)
-    m.gable(2.55, -2.7, 2.3, 2.0, 2.7, 0.75, KAWARA, HINOKI, "y", 0.3, 0.25, 0.12, CEDAR)
+            m.bar(f, u - 0.07, u + 0.07, 3.55, 6.1, 0, 0.045, CEDAR)
+        m.bar(f, -f.half, f.half, 5.9, 6.1, 0, 0.045, CEDAR)
+        if i == 2:
+            visor(m, f, -1.8, 5.58, 1.75, 0.45, 0.06, CEDAR, brackets=False)
+            visor(m, f, 1.6, 5.58, 1.75, 0.45, 0.06, CEDAR, brackets=False)
+    swept_roof(m, ux, uy, uw, ud, 6.1, 2.25, roof, CEDAR, 0.88, 0.08, 0.48, gable=STONE)
+    gutter_eave(m, ufront, -uw / 2 - 0.7, uw / 2 + 0.7, 6.1, 0.88, DARK, drop_u=uw / 2 - 0.15, v_low=3.2)
+    gutter_eave(m, uback, -uw / 2 - 0.7, uw / 2 + 0.7, 6.1, 0.88, DARK, drop_u=-uw / 2 + 0.15, v_low=3.2)
+    m.balcony(ufront, -1.1, 3.72, 3.8, 1.15, "bars", STONE, DARK, 0.14)
+    futon(m, ufront, -2.1, 4.78, 1.1, STONE)
+    futon(m, ufront, -0.8, 4.78, 1.1, Finish("smooth.accent"))
+    laundry(m, ufront, -0.1, 0.7, 5.65, 0.8)
+    # Recessed timber entry porch with lattice screen & warm sconce.
+    m.box(0.85, -2.95, 0, 2.4, 2.0, 0.34, GREY_STONE)
+    porch = front.moved(u=1.95)
+    m.bar(porch, -0.85, 0.85, 0.34, 2.52, 0.0, 0.12, HINOKI)
+    lattice(m, porch, -0.8, 0.8, 0.38, 2.42, CEDAR, 0.12, 0.16)
+    porch_lamp(m, porch, 1.05, 1.85, 0.02, BLACK)
+    m.gable(0.85, -2.75, 2.4, 2.0, 2.72, 0.78, roof, HINOKI, "y", 0.32, 0.25, 0.12, CEDAR)
     for s in (-1, 1):
-        m.post(2.55 + s * 0.95, -3.55, 0.3, 2.7, 0.13, HINOKI)
-    # Block wall with a tiled cap, a gate and a carport.
-    street = Frame((0, -7.1, 0), 0)
-    for a, b in ((-7.5, 1.5), (3.6, 4.2)):
-        m.bar(street, a, b, 0, 1.45, -0.16, 0, BLOCK, back=True)
-        m.bar(street, a - 0.04, b + 0.04, 1.45, 1.58, -0.26, 0.1, KAWARA, back=True)
-    for u in (-6.2, -3.4, -0.6):
-        breeze(m, street, u - 0.3, u + 0.3, 0.75, 1.15, STONE, 0.2)
-    m.bar(Frame((-7.5, 0, 0), -90), -7.0, 7.0, 0, 1.45, 0, 0.14, BLOCK, back=True)
-    for a in (1.6, 3.5):
-        m.post(a, -7.0, 0, 1.6, 0.2, BLOCK)
-    m.railing([(1.7, -7.0), (3.4, -7.0)], 0.05, "bars", BLACK, 1.2)
-    for a, b in ((7.3, -6.6), (7.3, -2.8), (4.6, -6.6)):
-        m.post(a, b, 0, 2.4, 0.1, INOX)
-    m.box(5.95, -4.7, 2.4, 3.1, 4.8, 0.08, Finish("smooth", 0x9FB3B8))
-    car(m, 5.95, -4.7, Finish("smooth", 0xE8EAE6), 0.0, True)
-    garden_pine(m, -5.7, -4.9, 3.6)
-    for a, b, r in ((-3.6, -5.6, 0.55), (-2.4, -6.1, 0.42), (-6.6, -2.2, 0.6), (-6.4, 1.6, 0.7), (-6.3, 5.0, 0.7)):
+        m.post(0.85 + s * 0.98, -3.6, 0.34, 2.72, 0.13, HINOKI)
+    # Block garden wall with kawara tile cap, illuminated gate & real carport.
+    fence_wall(m, -7.4, -7.1, -0.2, -7.1, 1.45, BLOCK, roof)
+    fence_wall(m, 2.0, -7.1, 3.5, -7.1, 1.45, BLOCK, roof)
+    fence_wall(m, -7.4, -7.1, -7.4, 7.2, 1.4, BLOCK, roof)
+    fence_wall(m, -7.4, 7.2, 7.2, 7.2, 1.25, BLOCK, CEDAR, slats=CEDAR, base_h=0.55)
+    gate_post(m, -0.1, -7.1, 1.55, 0.36, BLOCK, roof, lamp_top=True, mailbox=True)
+    gate_post(m, 1.9, -7.1, 1.55, 0.36, BLOCK, roof, lamp_top=False)
+    m.railing([(0.12, -7.1), (1.68, -7.1)], 0.06, "bars", DARK, 1.22)
+    carport(m, 5.55, -4.3, 3.2, 5.2, 2.45, DARK, Finish("smooth", 0x98AFB8), side="right", small=True)
+    garden_pine(m, -5.2, -4.7, 3.7)
+    tree(m, -5.4, 5.4, 3.5, 1.1)
+    for a, b, r in ((-3.2, -5.6, 0.55), (-1.9, -6.0, 0.42), (-6.3, -1.8, 0.58), (-6.2, 2.2, 0.65), (5.5, 5.2, 0.65)):
         m.blob(a, b, r * 0.7, r, SHRUB, 0.8)
-    m.lathe(-4.2, -4.2, [(0.28, 0), (0.12, 0.2), (0.12, 0.85), (0.3, 0.95), (0.22, 1.3), (0.42, 1.38), (0.1, 1.65), (0, 1.75)], GREY_STONE, 6, False)
-    unit(m, sides(x, y, w, d)[1], 2.0, 0.1)
+    m.lathe(-3.6, -4.1, [(0.28, 0), (0.12, 0.2), (0.12, 0.85), (0.3, 0.95), (0.22, 1.3), (0.42, 1.38), (0.1, 1.65), (0, 1.75)], GREY_STONE, 6, False)
+    ac_stack(m, right, 1.8, 0.08, 2)
+    meter_box(m, left, -1.8, 1.1)
     aerial(m, ux + 1.5, uy + 0.8, 7.6)
 
 
 def japan_row(m):
-    """Machiya: timber town houses with lattice fronts and split curtains."""
-    wide, d, y, count = 5.2, 10.8, 1.2, 3
-    m.yard(0, -0.2, 15.8, 14.8, Finish("paving", 0xA9A79F), 0.1)
-    tones = [Finish("smooth", 0x2B3F66), Finish("smooth", 0x7A2B2B), Finish("smooth", 0x4F6B3A)]
-    clay = [Finish("plaster", 0xD9C49A), Finish("plaster", 0xEDE7D8), Finish("plaster", 0xC98F6A)]
+    """Machiya: traditional timber townhouses with koshido lattices, noren
+    curtains, stepped udatsu firewalls and detailed rear engawa gardens."""
+    wide, d, y, count = 5.2, 10.2, 0.6, 3
+    m.yard(0, -1.0, 15.8, 12.6, Finish("paving", 0xA6A39B), 0.08)
+    roof = Finish("tiles.roof", 0xFFFFFF)
+    tones = [Finish("smooth.accent"), Finish("smooth", 0x2B3F66), Finish("smooth", 0x7A2B2B)]
+    clay = [Finish("plaster.wall", 0xFFF7E6), Finish("plaster.wall", 0xEEDFC0), Finish("plaster", 0xD4B694)]
     for i in range(count):
         x = (i - 1) * wide
         eaves = 5.6 + (0.35 if i == 1 else 0)
@@ -120,32 +139,54 @@ def japan_row(m):
         m.pane(front, [(-2.4, 0.45), (0.4, 0.45), (0.4, 2.45), (-2.4, 2.45)], -0.15)
         lattice(m, front, -2.4, 0.4, 0.45, 2.45, CEDAR, -0.02, 0.13)
         noren(m, front, 1.55, 2.35, 1.5, tones[i])
-        # A curved bamboo fender keeps carts and dogs off the wall.
+        porch_lamp(m, front, 0.72, 2.05, 0.02, CEDAR)
+        # Curved bamboo inuyarai fender along street base.
         for k in range(14):
             u = -2.35 + k * 0.205
             m.tube([front.at(u, 0.62, 0.02), front.at(u, 0.4, 0.3), front.at(u, 0.08, 0.42)], 0.025, HINOKI, 4)
-        m.shed((x, y - d / 2 - 0.5, wide - 0.1, 1.0), 2.85, 3.25, KAWARA, CEDAR, 0.12, CEDAR, 0.1)
+        m.shed((x, y - d / 2 - 0.5, wide - 0.1, 1.0), 2.85, 3.25, roof, CEDAR, 0.12, CEDAR, 0.1)
         with m.facade(front, 3.0, eaves, clay[i]) as g:
             g.window(0, 3.75, Window(3.6, 1.25, cols=2, frame=CEDAR, sill=CEDAR))
-        lattice(m, front, -1.8, 1.8, 3.75, 5.0, CEDAR, 0.02, 0.15 if i != 1 else 0.3)
+        lattice(m, front, -1.8, 1.8, 3.75, 5.0, CEDAR, 0.02, 0.15 if i != 1 else 0.28)
         for u in (-wide / 2 + 0.1, wide / 2 - 0.1):
             m.bar(front, u - 0.1, u + 0.1, 0, eaves, 0, 0.1, CEDAR)
-        # A little wall with its own roof parts the neighbours.
+        # Stepped plaster udatsu firewall separating neighbours.
         m.bar(front, wide / 2 - 0.12, wide / 2 + 0.02, 3.2, eaves - 0.1, 0, 0.75, STONE)
         for f in (right, left):
             with m.facade(f, 0, eaves, Finish("wood", 0x4C3A2E)) as g:
                 if abs(x) > 1:
                     g.row([-2.0, 2.4], 3.7, Window(1.0, 1.0, cols=2, frame=CEDAR, sill=None))
-        with m.facade(back, 0, eaves, clay[i]) as g:
-            g.row([-1.2, 1.2], 1.0, Window(1.1, 1.2, cols=2, frame=CEDAR))
-            g.row([-1.2, 1.2], 3.6, Window(1.1, 1.2, cols=2, frame=CEDAR))
-        m.gable(x, y, wide - 0.02, d, eaves, 2.7, KAWARA, clay[i], over=0.85, verge=0.04, thick=0.18, trim=CEDAR)
-        peak = eaves + 2.7 + 0.18
-        m.bar(Frame((x, y, 0), 0), -wide / 2, wide / 2, peak - 0.05, peak + 0.3, -0.14, 0.14, KAWARA, back=True)
+        # Richly detailed rear elevation: cedar base, sliding garden doors, rear hisashi eave, veranda & timber accents.
+        with m.facade(back, 0, 3.0, CEDAR) as g:
+            g.door(-0.6, 0.32, 2.2, 2.0, HINOKI, leaves=2, glazed=True)
+            g.window(1.5, 1.25, Window(1.05, 1.1, cols=2, frame=CEDAR, sill=CEDAR))
+        with m.facade(back, 3.0, eaves, clay[i]) as g:
+            g.window(-0.8, 3.65, Window(2.1, 1.25, cols=2, frame=CEDAR, sill=CEDAR))
+            g.window(1.5, 3.75, Window(1.0, 1.05, cols=1, frame=CEDAR, sill=CEDAR))
+        for u in (-wide / 2 + 0.09, wide / 2 - 0.09):
+            m.bar(back, u - 0.09, u + 0.09, 0, eaves, 0, 0.07, CEDAR)
+        m.bar(back, -wide / 2, wide / 2, 2.95, 3.12, 0, 0.08, CEDAR)
+        # Rear lower pent roof over the backyard engawa veranda.
+        m.shed((x, y + d / 2 + 0.45, wide - 0.12, 0.9), 2.75, 3.18, roof, CEDAR, 0.1, CEDAR, 0.09)
+        patio_deck(m, x - 0.4, y + d / 2 + 0.55, 2.8, 1.0, 0.30, HINOKI, BLOCK)
+        if i == 1:
+            m.balcony(back, -0.8, 3.55, 2.4, 0.85, "bars", CEDAR, DARK, 0.12)
+            laundry(m, back, -1.7, 0.1, 5.2, 0.6)
+        ac_stack(m, back, 1.85, 0.08, 1)
+        gutter_eave(m, back, -wide / 2 + 0.05, wide / 2 - 0.05, eaves, 0.78, DARK, drop_u=wide / 2 - 0.25 if i != 1 else None)
+        m.gable(x, y, wide - 0.02, d, eaves, 2.65, roof, clay[i], over=0.82, verge=0.04, thick=0.18, trim=CEDAR)
+        peak = eaves + 2.65 + 0.18
+        m.bar(Frame((x, y, 0), 0), -wide / 2, wide / 2, peak - 0.05, peak + 0.3, -0.14, 0.14, roof, back=True)
         p = front.at(0.75, 0, 0.55)
         lantern(m, p.x, p.y, 2.5, 0.2, TONES[6] if i != 1 else TONES[0], 1.5)
         blade(m, front, -2.2, 3.4, 1.5, HINOKI, 0.75, BLACK, 0.1)
         pots(m, front, (-2.1, -1.5, 2.45), 0.1, 0.75, 0.2)
+    # Rear bamboo courtyard fence + backyard maples/shrubs so rear views are lush.
+    fence_wall(m, -7.6, 7.3, 7.6, 7.3, 1.45, BLOCK, CEDAR, slats=HINOKI, base_h=0.45)
+    tree(m, -5.2, 6.4, 3.1, 0.9)
+    tree(m, 5.4, 6.5, 3.0, 0.9)
+    for a in (-1.8, 1.5, 3.4):
+        m.blob(a, 6.7, 0.42, 0.48, SHRUB, 0.85)
     m.box(-0.2, -5.8, 0.1, 1.5, 0.45, 0.42, HINOKI)
     m.box(5.0, -5.8, 0.1, 1.5, 0.45, 0.42, HINOKI)
 
@@ -713,62 +754,438 @@ def japan_hall(m):
 
 
 def japan_prefab(m):
-    """A maker's house of the 2000s: two sidings, one slope, panels on top."""
-    m.yard(0, 0, 15.0, 14.8, Finish("paving", 0xB3AFA5), 0.06)
-    m.box(-5.0, -3.6, 0, 4.6, 7.0, 0.1, Finish("grass", 0x6F9A44))
-    light, dark = Finish("wood.wall", 0xFFFFFF), Finish("wood", 0x4A4541)
-    x, y, w, d, one, top = 0.4, 1.8, 10.4, 7.8, 2.9, 5.9
+    """A modern Japanese house-maker home: horizontal clapboard and dark ceramic
+    siding, mono-pitch seam roof with solar panels, rear deck and carport."""
+    light = Finish("clapboard.wall", 0xFFFFFF)
+    dark = Finish("ceramic", 0x454341)
+    roof = Finish("seam.roof", 0xFFFFFF)
+    x, y, w, d, one, top = -0.8, 1.4, 10.2, 7.6, 2.95, 5.95
     body = rect(x, y, w, d)
-    m.core(x, y, w - 0.9, d - 0.9, 0, top)
+    m.core(x, y, w - 0.8, d - 0.8, 0, top)
     front, right, back, left = edges(body)
-    slot = Window(0.55, 1.5, cols=1, frame=BLACK, sill=None)
+    slot = Window(0.62, 1.55, cols=1, frame=BLACK, sill=None, inset=0.18)
+    wide = Window(1.8, 1.35, cols=2, frame=BLACK, sill=STONE, inset=0.18)
     for i, f in enumerate(edges(body)):
-        m.wall(f, -f.half, f.half, 0, 0.4, BLOCK)
-        for k, (a, b) in enumerate(((0.4, one), (one, top))):
-            split = 0.8 if i == 0 else None
-            parts = [(-f.half, split, light), (split, f.half, dark)] if i == 0 else [(-f.half, f.half, light if i != 1 else dark)]
+        m.wall(f, -f.half, f.half, 0, 0.42, BLOCK)
+        for k, (a, b) in enumerate(((0.42, one), (one, top))):
+            if i == 0:
+                parts = [(-f.half, 0.8, light), (0.8, f.half, dark)]
+            elif i == 1:
+                parts = [(-f.half, f.half, dark)]
+            else:
+                parts = [(-f.half, f.half, light)]
             for u0, u1, wall in parts:
                 with m.facade(f, a, b, wall, u0, u1) as g:
                     if i == 0 and wall is light:
-                        g.door(-2.4, a + 0.05 if k == 0 else a + 0.15, 3.0, 2.1, BLACK, leaves=2, glazed=True)
+                        g.door(-2.2, a + 0.04 if k == 0 else a + 0.12, 3.2, 2.12, BLACK, leaves=3, glazed=True)
                     elif i == 0:
                         if k == 0:
-                            g.door(1.9, 0.42, 1.1, 2.2, Finish("wood", 0x8A5A38))
-                        g.row([3.4, 4.3], a + (0.75 if k == 0 else 0.85), slot)
+                            g.door(2.1, 0.44, 1.12, 2.25, Finish("wood", 0x8F5E38), frame=BLACK)
+                        g.row([3.55, 4.35], a + (0.75 if k == 0 else 0.85), slot)
                         if k:
-                            g.window(1.9, a + 0.85, slot)
+                            g.window(2.1, a + 0.85, slot.but(w=0.95))
+                    elif i == 2:
+                        # Rich rear facade: sliding terrace doors + wide bedroom windows.
+                        if k == 0:
+                            g.door(-1.8, 0.46, 3.0, 2.1, BLACK, leaves=3, glazed=True)
+                            g.window(2.4, 1.15, wide)
+                        else:
+                            g.window(-2.2, a + 0.85, wide.but(w=2.1))
+                            g.window(2.2, a + 0.85, wide.but(w=1.6))
                     else:
-                        g.row(spread(3, f.half, 0.5), a + 1.0, Window(0.9, 0.9, cols=1, frame=BLACK, sill=None))
-    m.balcony(front, -2.4, one + 0.12, 4.6, 1.3, "solid", light, light, 0.16)
-    futon(m, front, -3.4, one + 1.18, 1.3, STONE)
-    laundry(m, front, -2.6, -0.4, one + 2.2, 0.85)
-    m.bar(front, 1.0, 3.0, 2.75, 2.92, 0, 1.4, BLACK)
-    m.post(front.at(2.85, 0, 1.3).x, front.at(2.85, 0, 1.3).y, 0, 2.75, 0.1, BLACK)
-    m.steps(front, 1.9, 1.6, 0.4, 2, 0.35, GREY_STONE)
-    # One slope toward the sun, covered with panels.
-    rise = 1.9
-    m.shed((x, y, w, d), top, top + rise, Finish("seam", 0x4D555A), light, 0.5, BLACK, 0.16)
+                        g.row([-1.7, 1.6], a + 0.95, Window(1.1, 1.15, cols=2, frame=BLACK, sill=STONE))
+    # Front balcony + cantilevered entry canopy + warm porch lamp.
+    m.balcony(front, -2.2, one + 0.12, 4.8, 1.35, "solid", light, dark, 0.16)
+    m.bar(front, -4.6, 0.2, one + 1.05, one + 1.12, 1.28, 1.42, BLACK, back=True)
+    futon(m, front, -3.3, one + 1.15, 1.35, STONE)
+    laundry(m, front, -2.3, -0.3, one + 2.2, 0.85)
+    visor(m, front, 2.1, 2.82, 2.3, 1.35, 0.12, BLACK, brackets=False)
+    m.post(front.at(3.15, 0, 1.25).x, front.at(3.15, 0, 1.25).y, 0.06, 2.82, 0.10, BLACK)
+    porch_lamp(m, front, 1.35, 2.15, 0.02, BLACK)
+    m.steps(front, 2.1, 1.8, 0.42, 2, 0.35, GREY_STONE)
+    # Rear wooden deck, patio visor, gutters & side utilities.
+    patio_deck(m, x + 1.2, y + d / 2 + 0.72, 5.4, 1.4, 0.42, HINOKI, BLOCK)
+    visor(m, back, -1.8, 2.75, 3.4, 1.05, 0.10, BLACK)
+    visor(m, back, 2.4, 2.65, 2.1, 0.45, 0.07, BLACK, brackets=False)
+    # Mono-pitch standing-seam roof facing the sun with clean solar array.
+    rise = 1.85
+    m.shed((x, y, w, d), top, top + rise, roof, light, 0.55, BLACK, 0.18)
     m.far.append(("roof", x, y, w * 0.9, d * 0.6, top, top + rise * 0.6))
+    gutter_eave(m, front, -w / 2 - 0.5, w / 2 + 0.5, top - 0.04, 0.55, DARK, drop_u=-w / 2 + 0.15)
     slope = rise / d
     for a in range(6):
         for b in range(3):
-            px, py = x - 3.9 + a * 1.32, y - 2.6 + b * 1.75
-            at = lambda s, t: Vector((px + s, py + t, top + (py + t - y + d / 2) * slope + 0.3))
-            q = [at(0, 0), at(1.24, 0), at(1.24, 1.66), at(0, 1.66)]
+            px, py = x - 3.9 + a * 1.32, y - 2.5 + b * 1.72
+            at = lambda s, t: Vector((px + s, py + t, top + (py + t - y + d / 2) * slope + 0.28))
+            q = [at(0, 0), at(1.24, 0), at(1.24, 1.64), at(0, 1.64)]
             m.face(q, SOLAR, [(0, 0), (1, 0), (1, 1), (0, 1)])
-            m.face([p - UP * 0.08 for p in q], STEEL)
-    unit(m, right, 1.8, 0.1)
-    m.box(front.at(4.6, 0, 0.4).x, front.at(4.6, 0, 0.4).y, 0.06, 0.6, 0.5, 1.7, STONE)
-    # A low screen, a post box and the family car.
-    for k in range(9):
-        m.box(-7.2 + k * 0.32, -6.9, 0, 0.14, 0.14, 1.5, Finish("wood", 0x8A5A38))
-    m.box(-2.6, -6.9, 0, 1.5, 0.22, 1.5, BLOCK)
-    m.box(-2.6, -7.05, 0.95, 0.42, 0.1, 0.3, INOX)
-    car(m, 4.9, -4.8, Finish("smooth.accent"), 0.0)
-    m.post(7.2, -6.8, 0, 2.6, 0.1, INOX)
-    tree(m, -5.4, -3.8, 3.3, 1.1)
-    for a, b, r in ((-6.6, -5.6, 0.45), (-4.0, -5.8, 0.4), (-6.7, -1.4, 0.5)):
+            m.face([p - UP * 0.07 for p in q], STEEL)
+    ac_stack(m, right, 1.8, 0.06, 2)
+    meter_box(m, left, -1.8, 1.15)
+    # Landscaped front: walkway, timber-slat fence, gate pillar, carport with real car.
+    walkway(m, 1.3, -7.1, -2.5, 1.3, Finish("paving", 0xB8B4AA), stones=True, z=0.06)
+    fence_wall(m, -7.2, -6.9, 0.2, -6.9, 1.32, BLOCK, GREY_STONE, slats=HINOKI, base_h=0.52)
+    fence_wall(m, -7.2, -6.9, -7.2, 7.1, 1.25, BLOCK, GREY_STONE, slats=HINOKI, base_h=0.45)
+    fence_wall(m, -7.2, 7.1, 7.2, 7.1, 1.25, BLOCK, GREY_STONE, slats=HINOKI, base_h=0.45)
+    gate_post(m, 0.35, -6.9, 1.5, 0.36, BLOCK, BLACK, lamp_top=True, mailbox=True)
+    carport(m, 5.45, -4.2, 3.2, 5.4, 2.45, BLACK, Finish("smooth", 0x9BB2BC), side="right", small=False)
+    garden_bed(m, -3.5, -5.6, 3.2, 1.0, GREY_STONE)
+    tree(m, -5.8, -3.8, 3.4, 1.15)
+    tree(m, -5.6, 5.6, 3.3, 1.1)
+    for a, b, r in ((-6.3, -5.7, 0.45), (-1.4, -5.8, 0.42), (-6.4, 1.4, 0.55), (5.6, 5.8, 0.58)):
         m.blob(a, b, r * 0.75, r, SHRUB, 0.9, 1)
+
+
+def japan_gable(m):
+    """A classic Japanese suburban two-storey gabled home (Kirizuma): cross
+    shingle gables, textured ceramic base, plaster upper, recessed balcony and
+    left-side carport."""
+    wall = Finish("plaster.wall", 0xFFFFFF)
+    base_tile = Finish("ceramic", 0x8F7F70)
+    roof = Finish("shingle.roof", 0xFFFFFF)
+    trim = Finish("smooth", 0x3A3D40)
+    one, top = 2.95, 5.95
+    # Main rectangular body + projecting right-front gable wing (L-plan).
+    mx, my, mw, md = 0.7, 2.1, 10.6, 7.0
+    wx, wy, ww, wd = 3.2, -2.2, 5.2, 2.8
+    m.core(mx, my, mw - 0.8, md - 0.8, 0, top)
+    m.core(wx, wy, ww - 0.8, wd - 0.6, 0, top)
+    pane = Window(1.5, 1.25, cols=2, frame=BRONZE, sill=STONE, inset=0.18)
+    front, right, back, left = sides(mx, my, mw, md)
+    for i, f in enumerate((front, right, back, left)):
+        m.wall(f, -f.half, f.half, 0, 0.42, BLOCK)
+        with m.facade(f, 0.42, one, base_tile) as g:
+            if i == 0:
+                g.door(-2.5, 0.46, 1.15, 2.25, Finish("wood.accent"), frame=BRONZE)
+                g.window(-4.2, 1.15, pane.but(w=1.1))
+            elif i == 2:
+                g.door(-2.0, 0.48, 3.0, 2.1, BRONZE, leaves=3, glazed=True)
+                g.window(2.4, 1.2, pane.but(w=1.8))
+            else:
+                g.row([-1.5, 1.6], 1.2, pane.but(w=1.2))
+        with m.facade(f, one, top, wall) as g:
+            if i == 0:
+                g.door(-2.4, one + 0.14, 2.6, 2.05, BRONZE, leaves=2, glazed=True)
+            elif i == 2:
+                g.row([-2.8, 0.4, 3.2], one + 0.9, pane.but(w=1.5))
+            else:
+                g.row([-1.5, 1.6], one + 0.95, pane.but(w=1.25))
+        m.bar(f, -f.half, f.half, one - 0.08, one + 0.08, 0, 0.07, STONE)
+    # Forward projecting living-room wing.
+    wfront, wright, _, wleft = sides(wx, wy, ww, wd)
+    for f, is_front in ((wfront, True), (wright, False), (wleft, False)):
+        m.wall(f, -f.half, f.half, 0, 0.42, BLOCK)
+        with m.facade(f, 0.42, one, base_tile) as g:
+            if is_front:
+                g.window(0, 0.95, Window(2.8, 1.55, cols=3, frame=BRONZE, sill=STONE, head=STONE))
+            else:
+                g.window(0, 1.2, pane.but(w=1.1))
+        with m.facade(f, one, top, wall) as g:
+            if is_front:
+                g.window(0, one + 0.85, Window(2.4, 1.4, cols=3, frame=BRONZE, sill=STONE))
+            else:
+                g.window(0, one + 0.95, pane.but(w=1.0))
+        m.bar(f, -f.half, f.half, one - 0.08, one + 0.08, 0, 0.07, STONE)
+    # Cross shingle gables with gutters & attic vent.
+    m.gable(mx, my, mw, md, top, 2.6, roof, wall, "x", over=0.6, verge=0.45, thick=0.16, trim=trim)
+    m.gable(wx, wy + 0.6, wd + 2.2, ww, top, 2.05, roof, wall, "y", over=0.5, verge=0.42, thick=0.15, trim=trim)
+    gutter_eave(m, front, -mw / 2 - 0.4, mw / 2 + 0.4, top - 0.05, 0.6, trim, drop_u=-mw / 2 + 0.2)
+    gutter_eave(m, back, -mw / 2 - 0.4, mw / 2 + 0.4, top - 0.05, 0.6, trim, drop_u=mw / 2 - 0.2)
+    # Front balcony + porch canopy + warm sconce.
+    m.balcony(front, -2.4, one + 0.14, 4.2, 1.25, "glass", STONE, trim, 0.15)
+    m.bar(front, -4.5, -0.3, one - 0.15, one, 0.0, 1.25, HINOKI)
+    m.steps(front, -2.5, 1.8, 0.42, 2, 0.34, GREY_STONE)
+    porch_lamp(m, front, -1.65, 2.1, 0.02, trim)
+    # Rear engawa deck + visor + utilities.
+    patio_deck(m, mx - 1.5, my + md / 2 + 0.62, 4.8, 1.2, 0.42, HINOKI, BLOCK)
+    visor(m, back, -2.0, 2.75, 3.4, 0.95, 0.09, trim)
+    ac_stack(m, right, 1.4, 0.08, 2)
+    meter_box(m, left, 1.6, 1.1)
+    # Left-side carport (real car!) + front walkway & landscaped low fence.
+    carport(m, -5.5, -4.1, 3.2, 5.4, 2.45, trim, Finish("smooth", 0x9BB2BC), side="left", small=False)
+    walkway(m, -1.8, -7.1, -1.5, 1.3, Finish("paving", 0xC4BCAF), stones=False, z=0.06)
+    fence_wall(m, -0.4, -7.0, 7.2, -7.0, 1.15, BLOCK, GREY_STONE, slats=HINOKI, base_h=0.5)
+    fence_wall(m, 7.2, -7.0, 7.2, 7.1, 1.2, BLOCK, GREY_STONE, slats=HINOKI, base_h=0.45)
+    fence_wall(m, -7.2, 7.1, 7.2, 7.1, 1.2, BLOCK, GREY_STONE, slats=HINOKI, base_h=0.45)
+    gate_post(m, -0.5, -7.0, 1.45, 0.36, base_tile, trim, lamp_top=True, mailbox=True)
+    garden_bed(m, 3.2, -5.6, 4.4, 1.1, GREY_STONE)
+    tree(m, 5.9, -5.3, 3.5, 1.15)
+    tree(m, -5.8, 5.3, 3.6, 1.2)
+    for a, b, r in ((1.0, -5.8, 0.48), (6.4, 1.5, 0.55), (-6.3, 2.4, 0.55)):
+        m.blob(a, b, r * 0.7, r, SHRUB, 0.85)
+
+
+def japan_minimal(m):
+    """A contemporary Japanese architect split-level cube home: fair-faced
+    concrete base, cantilevered plaster & cedar living box, integrated covered
+    carport below, rooftop deck and Zen gravel court."""
+    wall = Finish("painted.wall", 0xFFFFFF)
+    conc = Finish("concrete", 0xC4C2BA)
+    cedar = Finish("wood", 0x8F633E)
+    one, top = 3.1, 6.25
+    # Ground floor concrete volume on the left; open cantilevered carport on the right.
+    gx, gy, gw, gd = -2.2, 1.4, 8.6, 8.4
+    m.core(gx, gy, gw - 0.8, gd - 0.8, 0, one)
+    gfront, gright, gback, gleft = sides(gx, gy, gw, gd)
+    for i, f in enumerate((gfront, gright, gback, gleft)):
+        with m.facade(f, 0, one, conc) as g:
+            if i == 0:
+                g.window(-1.8, 0.35, Window(3.2, 2.35, cols=2, frame=BLACK, sill=None, inset=0.28))
+                g.door(2.2, 0.14, 1.25, 2.45, cedar, frame=BLACK, inset=0.35)
+            elif i == 2:
+                g.door(-1.4, 0.24, 3.2, 2.3, BLACK, leaves=3, glazed=True)
+                g.window(2.3, 1.1, Window(1.6, 1.3, cols=2, frame=BLACK, sill=None))
+            elif i == 1:
+                g.window(-1.2, 0.9, Window(1.8, 1.5, cols=2, frame=BLACK, sill=None))
+            else:
+                g.row([-2.0, 1.8], 1.15, Window(1.3, 1.3, cols=1, frame=BLACK, sill=None))
+    porch_lamp(m, gfront, 3.15, 2.15, 0.02, BLACK)
+    # Upper floor cantilevers right over the driveway to form a crisp integrated carport!
+    ux, uy, uw, ud = 0.1, 1.0, 13.0, 7.6
+    m.core(ux, uy, uw - 0.8, ud - 0.8, one, top)
+    m.face([(a, b, one) for a, b in rect(ux, uy, uw, ud)][::-1], cedar)
+    # Slender steel columns support the cantilevered right corner.
+    for py in (uy - ud / 2 + 0.35, uy + ud / 2 - 0.35):
+        m.post(ux + uw / 2 - 0.35, py, 0.06, one, 0.18, BLACK)
+    ufront, uright, uback, uleft = sides(ux, uy, uw, ud)
+    for i, f in enumerate((ufront, uright, uback, uleft)):
+        if i == 0:
+            with m.facade(f, one, top, wall, -f.half, 1.6) as g:
+                g.window(-2.8, one + 0.65, Window(4.4, 1.9, cols=3, frame=BLACK, sill=None, inset=0.32))
+            with m.facade(f, one, top, cedar, 1.6, f.half) as g:
+                g.window(4.1, one + 0.65, Window(2.6, 1.9, cols=2, frame=BLACK, sill=None, inset=0.32))
+            # Vertical timber privacy fins beside the living window.
+            lattice(m, f, 0.2, 1.5, one + 0.35, top - 0.25, cedar, 0.06, 0.14, 1, 0.05)
+        elif i == 2:
+            with m.facade(f, one, top, wall) as g:
+                g.row([-3.6, 0.4, 4.0], one + 0.85, Window(2.1, 1.55, cols=2, frame=BLACK, sill=None, inset=0.22))
+        else:
+            with m.facade(f, one, top, cedar if i == 1 else wall) as g:
+                g.row([-1.6, 1.6], one + 0.9, Window(1.5, 1.45, cols=2, frame=BLACK, sill=None))
+    # Crisp architectural flat roof with dark coping, rooftop timber deck & glass rail.
+    m.flat_roof(rect(ux, uy, uw, ud), top, wall, 0.55, BLACK, Finish("gravel", 0xA8A59D), 0.22)
+    m.box(ux - 2.6, uy + 0.4, top + 0.16, 5.4, 4.8, 0.10, cedar, cedar)
+    m.railing([(ux - 5.4, uy - 2.2), (ux + 0.2, uy - 2.2), (ux + 0.2, uy + 2.8)], top + 0.26, "glass", BLACK, 1.0)
+    m.pergola(ux - 2.6, uy + 0.5, top + 0.26, 4.6, 3.6, 2.2, cedar, 7)
+    m.solar(ux + 3.4, uy + 0.6, top + 0.18, 3, 2, 12)
+    # Integrated driveway + real car parked right beneath the cantilevered upper floor!
+    driveway(m, 4.3, -2.0, 3.6, 9.8, Finish("concrete", 0xB8B5AD), GREY_STONE, 0.06)
+    car(m, 4.3, -0.4, z=0.06, small=False)
+    # Front Zen gravel court, stepping stones, concrete screen wall & maple.
+    m.box(-3.0, -4.9, 0, 7.6, 4.2, 0.05, Finish("gravel", 0xC2BDB0))
+    walkway(m, 0.1, -7.0, -2.8, 1.3, Finish("stone", 0xA4A097), stones=True, z=0.07)
+    fence_wall(m, -7.2, -7.0, -1.2, -7.0, 1.35, conc, BLACK)
+    fence_wall(m, -7.2, -7.0, -7.2, 7.1, 1.3, conc, BLACK)
+    fence_wall(m, -7.2, 7.1, 7.2, 7.1, 1.25, conc, BLACK)
+    gate_post(m, -1.0, -7.0, 1.5, 0.36, conc, BLACK, lamp_top=True, mailbox=True)
+    patio_deck(m, gx - 0.6, gy + gd / 2 + 0.62, 4.8, 1.2, 0.28, cedar, conc)
+    ac_stack(m, gleft, 2.2, 0.06, 2)
+    meter_box(m, gleft, -2.4, 1.1)
+    garden_pine(m, -4.8, -5.1, 3.4)
+    tree(m, -5.6, 5.8, 3.6, 1.1)
+    for a, b, r in ((-2.4, -5.6, 0.45), (-6.3, -3.4, 0.52), (5.8, 5.6, 0.62)):
+        m.blob(a, b, r * 0.7, r, SHRUB, 0.85)
+
+
+def japan_cottage(m):
+    """A low-slung Japanese Hiraya (single-storey bungalow) with broad tiled
+    hipped eaves, wrap-around timber engawa deck, clapboard walls and garden."""
+    wall = Finish("clapboard.wall", 0xFFFFFF)
+    roof = Finish("tiles.roof", 0xFFFFFF)
+    eaves = 3.25
+    x, y, w, d = -0.8, 1.2, 10.6, 8.2
+    m.core(x, y, w - 0.8, d - 0.8, 0, eaves)
+    front, right, back, left = sides(x, y, w, d)
+    pane = Window(1.55, 1.35, cols=2, frame=CEDAR, sill=HINOKI, inset=0.18)
+    for i, f in enumerate((front, right, back, left)):
+        m.wall(f, -f.half, f.half, 0, 0.46, RUBBLE)
+        with m.facade(f, 0.46, eaves, wall) as g:
+            if i == 0:
+                g.door(-2.2, 0.50, 3.6, 2.15, CEDAR, leaves=4, glazed=True)
+                g.door(2.4, 0.50, 1.25, 2.25, HINOKI, frame=CEDAR)
+                g.window(4.1, 1.2, pane.but(w=1.05))
+            elif i == 2:
+                g.door(-1.8, 0.50, 3.0, 2.1, CEDAR, leaves=3, glazed=True)
+                g.window(2.4, 1.2, pane.but(w=1.8))
+            else:
+                g.row([-1.9, 1.8], 1.2, pane.but(w=1.4))
+    # Deep front & rear timber engawa verandas sheltered under broad tiled eaves.
+    patio_deck(m, x - 2.1, y - d / 2 - 0.75, 4.8, 1.5, 0.46, HINOKI, RUBBLE)
+    patio_deck(m, x + 1.5, y + d / 2 + 0.75, 4.2, 1.4, 0.46, HINOKI, RUBBLE)
+    m.steps(front, 2.4, 1.9, 0.46, 2, 0.34, GREY_STONE)
+    porch_lamp(m, front, 1.55, 2.15, 0.02, CEDAR)
+    # Broad hipped tiled roof with generous overhanging soffit + clerestory dormer.
+    m.hip(x, y, w, d, eaves, 2.55, roof, over=1.05, trim=CEDAR)
+    m.dormer(front.moved(u=-1.4, n=-1.1), 0, eaves + 0.75, Window(1.4, 0.9, cols=2, frame=CEDAR, sill=None), 1.8, Finish("plaster.wall"), roof, 0.55)
+    gutter_eave(m, front, -w / 2 - 0.95, w / 2 + 0.95, eaves - 0.02, 1.05, DARK, drop_u=-w / 2 + 0.15)
+    gutter_eave(m, back, -w / 2 - 0.95, w / 2 + 0.95, eaves - 0.02, 1.05, DARK, drop_u=w / 2 - 0.15)
+    # Side open paved parking bay (real compact car) + Zen gravel front + low wooden fence.
+    driveway(m, 5.7, -3.2, 3.0, 6.2, Finish("gravel", 0xBDB7A8), GREY_STONE, 0.06)
+    car(m, 5.7, -3.4, z=0.06, small=True)
+    walkway(m, 1.6, -7.0, -3.2, 1.25, Finish("stone", 0xA9A59B), stones=True, z=0.07)
+    fence_wall(m, -7.2, -7.0, 0.5, -7.0, 1.15, RUBBLE, CEDAR, slats=HINOKI, base_h=0.48)
+    fence_wall(m, 2.7, -7.0, 4.0, -7.0, 1.15, RUBBLE, CEDAR, slats=HINOKI, base_h=0.48)
+    fence_wall(m, -7.2, -7.0, -7.2, 7.1, 1.15, RUBBLE, CEDAR, slats=HINOKI, base_h=0.45)
+    fence_wall(m, -7.2, 7.1, 7.2, 7.1, 1.15, RUBBLE, CEDAR, slats=HINOKI, base_h=0.45)
+    gate_post(m, 0.65, -7.0, 1.4, 0.36, RUBBLE, CEDAR, lamp_top=True, mailbox=True)
+    gate_post(m, 2.6, -7.0, 1.4, 0.36, RUBBLE, CEDAR, lamp_top=False)
+    ac_stack(m, left, 1.6, 0.08, 1)
+    meter_box(m, right, 2.4, 1.05)
+    garden_pine(m, -4.6, -5.2, 3.5)
+    tree(m, -5.5, 6.0, 3.8, 1.3)
+    tree(m, 5.6, 5.6, 3.5, 1.2)
+    m.lathe(-2.4, -5.4, [(0.26, 0), (0.11, 0.2), (0.11, 0.8), (0.28, 0.9), (0.2, 1.22), (0.38, 1.3), (0.09, 1.55), (0, 1.65)], GREY_STONE, 6, False)
+    for a, b, r in ((-6.2, -5.4, 0.5), (-3.2, -6.1, 0.45), (5.8, 1.8, 0.55), (-6.3, 1.5, 0.6)):
+        m.blob(a, b, r * 0.7, r, SHRUB, 0.85)
+
+
+def japan_narrow(m):
+    """A three-storey Tokyo/Osaka urban compact house (Kyosho Jutaku): built-in
+    ground garage bay with real compact car, vertical timber privacy screen on
+    the second floor, cantilevered third floor and pitched seam roof."""
+    wall = Finish("painted.wall", 0xFFFFFF)
+    dark = Finish("ceramic", 0x3D3E42)
+    roof = Finish("seam.roof", 0xFFFFFF)
+    one, two, top = 3.0, 5.95, 8.9
+    x, y, w, d = 0.0, 1.0, 8.4, 8.8
+    # Ground floor has a recessed open garage bay on the right (x: +0.3..+3.8) + entry alcove left.
+    m.core(x - 1.9, y + 0.3, 4.0, d - 1.4, 0, one)
+    m.core(x + 2.0, y + 2.8, 3.6, 2.8, 0, one)
+    m.core(x, y, w - 0.8, d - 0.8, one, top)
+    front, right, back, left = sides(x, y, w, d)
+    # Ground floor: dark ceramic + open garage alcove for real compact car!
+    driveway(m, 2.0, -3.5, 3.4, 7.4, Finish("concrete", 0xB8B5AD), GREY_STONE, 0.06)
+    with m.facade(front, 0, one, dark, -f_half(w), 0.2) as g:
+        g.door(-1.8, 0.16, 1.15, 2.25, HINOKI, frame=BLACK)
+        g.window(-3.3, 1.1, Window(0.95, 1.3, cols=1, frame=BLACK, sill=None))
+    # Steel portal beam framing the built-in garage opening.
+    m.bar(front, 0.20, w / 2, one - 0.38, one, -4.8, 0.04, dark, back=True)
+    m.bar(front, w / 2 - 0.38, w / 2, 0, one - 0.38, -4.8, 0.04, dark, back=True)
+    m.bar(front, 0.20, 0.44, 0, one - 0.38, -4.8, 0.0, dark, back=True)
+    m.face([front.at(0.44, 0.06, -4.8), front.at(w / 2 - 0.38, 0.06, -4.8), front.at(w / 2 - 0.38, one - 0.38, -4.8), front.at(0.44, one - 0.38, -4.8)], dark)
+    m.face([front.at(0.44, one - 0.38, -4.8), front.at(w / 2 - 0.38, one - 0.38, -4.8), front.at(w / 2 - 0.38, one - 0.38, 0.0), front.at(0.44, one - 0.38, 0.0)], HINOKI)
+    car(m, 2.0, -1.7, z=0.06, small=True)
+    porch_lamp(m, front, -0.95, 2.05, 0.02, BLACK)
+    m.steps(front, -1.8, 1.6, 0.16, 1, 0.4, GREY_STONE)
+    # Sides & back of ground floor.
+    with m.facade(right, 0, one, dark) as g:
+        g.window(2.4, 1.2, Window(1.1, 1.1, cols=1, frame=BLACK, sill=None))
+    with m.facade(left, 0, one, dark) as g:
+        g.row([-1.6, 1.8], 1.15, Window(1.1, 1.15, cols=1, frame=BLACK, sill=None))
+    with m.facade(back, 0, one, dark) as g:
+        g.door(-1.8, 0.14, 2.0, 2.1, BLACK, leaves=2, glazed=True)
+        g.window(1.8, 1.1, Window(1.6, 1.25, cols=2, frame=BLACK, sill=None))
+    # 2nd & 3rd floors in crisp painted render with timber louver screen & cantilevered top box.
+    for i, f in enumerate((front, right, back, left)):
+        with m.facade(f, one, two, wall) as g:
+            if i == 0:
+                g.door(-1.6, one + 0.12, 3.0, 2.15, BLACK, leaves=3, glazed=True)
+                g.window(2.3, one + 0.75, Window(1.8, 1.6, cols=2, frame=BLACK, sill=None))
+            elif i == 2:
+                g.row([-2.0, 1.8], one + 0.85, Window(1.6, 1.35, cols=2, frame=BLACK, sill=STONE))
+            else:
+                g.row([-2.0, 1.8], one + 0.9, Window(1.1, 1.2, cols=1, frame=BLACK, sill=None))
+        with m.facade(f, two, top, wall if i != 0 else dark) as g:
+            if i == 0:
+                g.door(0.0, two + 0.12, 3.6, 2.15, BLACK, leaves=3, glazed=True)
+            elif i == 2:
+                g.row([-2.0, 1.8], two + 0.85, Window(1.5, 1.3, cols=2, frame=BLACK, sill=STONE))
+            else:
+                g.row([-1.8, 1.8], two + 0.9, Window(1.05, 1.15, cols=1, frame=BLACK, sill=None))
+        m.bar(f, -f.half, f.half, two - 0.08, two + 0.08, 0, 0.06, BLACK)
+    # 2nd floor front balcony with vertical hinoki privacy louvers + 3rd floor glass balcony.
+    m.balcony(front, -1.6, one + 0.12, 4.2, 1.1, "bars", STONE, BLACK, 0.14)
+    lattice(m, front, 1.3, 3.4, one + 0.55, two - 0.25, HINOKI, 0.18, 0.14, 1, 0.045)
+    m.balcony(front, 0.0, two + 0.12, 4.6, 1.15, "glass", STONE, BLACK, 0.14)
+    laundry(m, front, -1.4, 1.4, two + 2.15, 0.78)
+    # Sloped standing-seam roof with gutters & rear balconies/utilities.
+    m.shed((x, y, w, d), top, top + 1.55, roof, wall, 0.45, BLACK, 0.16)
+    m.far.append(("roof", x, y, w * 0.9, d * 0.6, top, top + 1.0))
+    gutter_eave(m, front, -w / 2 - 0.4, w / 2 + 0.4, top - 0.04, 0.45, BLACK, drop_u=-w / 2 + 0.15)
+    m.balcony(back, -1.8, two + 0.12, 2.6, 0.85, "bars", STONE, BLACK, 0.12)
+    ac_stack(m, left, 2.4, 0.08, 2)
+    meter_box(m, left, -2.2, 1.1)
+    # Urban street edge: sleek walkway, low block fence, bike stand, planters & side trees.
+    walkway(m, -1.8, -7.2, -3.5, 1.25, Finish("paving", 0xB8B5AE), stones=False, z=0.06)
+    fence_wall(m, -6.4, -7.0, -3.0, -7.0, 1.15, BLOCK, BLACK, slats=HINOKI, base_h=0.45)
+    fence_wall(m, -6.4, -7.0, -6.4, 7.0, 1.2, BLOCK, BLACK)
+    fence_wall(m, 6.4, -2.5, 6.4, 7.0, 1.2, BLOCK, BLACK)
+    fence_wall(m, -6.4, 7.0, 6.4, 7.0, 1.2, BLOCK, BLACK)
+    gate_post(m, -2.8, -7.0, 1.45, 0.34, dark, BLACK, lamp_top=True, mailbox=True)
+    cycles(m, -5.6, -5.6, 2)
+    tree(m, -5.2, 5.4, 3.4, 1.0)
+    tree(m, 5.2, 5.8, 3.2, 0.95)
+    for a, b, r in ((-5.4, -3.6, 0.45), (5.3, 1.4, 0.5), (-5.2, 1.8, 0.5)):
+        m.blob(a, b, r * 0.7, r, SHRUB, 0.85)
+
+
+def f_half(w):
+    return w / 2
+
+
+def japan_terrace(m):
+    """Modern Japanese three-unit suburban terrace houses: staggered shingle
+    and seam roofs, mixed clapboard and plaster fronts, balconies, compact car
+    bays and cozy rear decks."""
+    wide, d, y, count = 5.05, 8.2, 1.6, 3
+    one = 2.9
+    roof = Finish("shingle.roof", 0xFFFFFF)
+    walls = [Finish("clapboard.wall", 0xFFFFFF), Finish("plaster.wall", 0xFFFFFF), Finish("clapboard.wall", 0xE8E2D5)]
+    accents = [Finish("ceramic", 0x4E4A47), Finish("wood", 0x7A573C), Finish("ceramic", 0x42525C)]
+    for i in range(count):
+        x = (i - 1) * wide
+        top = 5.85 + (0.35 if i == 1 else 0.0)
+        dy = -0.35 if i == 1 else 0.0
+        body = rect(x, y + dy, wide - 0.06, d)
+        front, right, back, left = edges(body)
+        m.core(x, y + dy, wide - 1.0, d - 1.0, 0, top)
+        for j, f in enumerate((front, right, back, left)):
+            m.wall(f, -f.half, f.half, 0, 0.38, BLOCK)
+            with m.facade(f, 0.38, one, accents[i] if j == 0 else walls[i]) as g:
+                if j == 0:
+                    g.door(-1.2, 0.42, 1.05, 2.18, Finish("wood.accent") if i == 1 else HINOKI, frame=BLACK)
+                    g.window(1.05, 1.1, Window(1.65, 1.35, cols=2, frame=BLACK, sill=STONE))
+                elif j == 2:
+                    g.door(0.2, 0.44, 2.4, 2.05, BLACK, leaves=2, glazed=True)
+                    g.window(-1.55, 1.2, Window(0.95, 1.1, cols=1, frame=BLACK, sill=STONE))
+                elif (j == 3 and i == 0) or (j == 1 and i == 2):
+                    g.row([-1.6, 1.8], 1.15, Window(1.0, 1.1, cols=1, frame=BLACK, sill=None))
+            with m.facade(f, one, top, walls[i]) as g:
+                if j == 0:
+                    g.door(0.4, one + 0.12, 2.2, 2.05, BLACK, leaves=2, glazed=True)
+                    g.window(-1.45, one + 0.85, Window(0.95, 1.2, cols=1, frame=BLACK, sill=STONE))
+                elif j == 2:
+                    g.row([-1.2, 1.2], one + 0.85, Window(1.45, 1.25, cols=2, frame=BLACK, sill=STONE))
+                elif (j == 3 and i == 0) or (j == 1 and i == 2):
+                    g.row([-1.6, 1.8], one + 0.9, Window(1.0, 1.1, cols=1, frame=BLACK, sill=None))
+        visor(m, front, -1.2, 2.75, 1.5, 0.65, 0.08, BLACK)
+        porch_lamp(m, front, -0.45, 2.05, 0.02, BLACK)
+        m.balcony(front, 0.4, one + 0.12, 2.8, 1.05, "glass" if i == 1 else "bars", STONE, BLACK, 0.14)
+        if i == 0:
+            futon(m, front, 0.2, one + 1.12, 1.02, STONE)
+        elif i == 2:
+            laundry(m, front, -0.6, 1.2, one + 2.15, 0.72)
+        patio_deck(m, x + 0.2, y + dy + d / 2 + 0.65, 3.0, 1.2, 0.36, HINOKI, BLOCK)
+        visor(m, back, 0.2, 2.65, 2.7, 0.6, 0.08, BLACK)
+        ac_stack(m, back, -1.65, 0.08, 1)
+        if i == 1:
+            m.gable(x, y + dy, d, wide - 0.06, top, 1.8, roof, walls[i], "y", over=0.35, verge=0.45, thick=0.14, trim=BLACK)
+        else:
+            m.gable(x, y + dy, wide - 0.06, d, top, 1.85, roof, walls[i], "x", over=0.5, verge=0.1, thick=0.14, trim=BLACK)
+        # Compact front car bays on end units + landscaped entry path on middle unit.
+        if i in (0, 2):
+            driveway(m, x + (0.6 if i == 2 else -0.6), -5.0, 2.7, 4.6, Finish("concrete", 0xBCB8AE), GREY_STONE, 0.06)
+            car(m, x + (0.6 if i == 2 else -0.6), -5.0, z=0.06, small=True)
+            walkway(m, x + (-1.3 if i == 2 else 1.3), -7.1, -2.5, 0.95, Finish("paving", 0xB8B4AA), stones=True, z=0.06)
+        else:
+            walkway(m, x - 0.8, -7.1, -2.8, 1.2, Finish("paving", 0xB8B4AA), stones=False, z=0.06)
+            garden_bed(m, x + 1.1, -5.4, 1.8, 1.1, GREY_STONE)
+            gate_post(m, x - 1.7, -7.0, 1.35, 0.32, BLOCK, BLACK, lamp_top=True, mailbox=True)
+    fence_wall(m, -7.4, 7.2, 7.4, 7.2, 1.2, BLOCK, BLACK, slats=HINOKI, base_h=0.45)
+    for a in (-4.8, 0.2, 4.8):
+        m.blob(a, 6.7, 0.45, 0.5, SHRUB, 0.85)
+    tree(m, -6.5, 6.4, 3.1, 0.85)
+    tree(m, 6.5, 6.4, 3.0, 0.85)
 
 
 def japan_spire(m):
@@ -841,5 +1258,17 @@ def japan_spire(m):
         m.planter(x, -6.5, 0.1, 1.6, 0.7, 0.5, OLD)
 
 
-DESIGNS = [japan_house, japan_prefab, japan_row, japan_shop, japan_hall, japan_spire]
+DESIGNS = [
+    japan_house,
+    japan_prefab,
+    japan_gable,
+    japan_minimal,
+    japan_cottage,
+    japan_narrow,
+    japan_row,
+    japan_terrace,
+    japan_shop,
+    japan_hall,
+    japan_spire,
+]
 STACKS = [japan_danchi, japan_mansion, japan_concrete, japan_tower, japan_highrise]

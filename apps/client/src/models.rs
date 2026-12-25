@@ -39,13 +39,21 @@ macro_rules! designs {
 }
 
 designs! {
-    // China: a courtyard house, a lane row, work-unit flats, a teahouse.
+    // China: a courtyard house, villas, lane rows, work-unit flats, a teahouse.
     ChinaHouse "china_house",
     /// Three tiled storeys that a family built for itself.
     ChinaVilla "china_villa",
     /// A white house with stepped fire walls and black tiles.
     ChinaHui "china_hui",
+    /// A contemporary Chinese villa with stone plinth and flat cantilevered eaves.
+    ChinaNew "china_new",
+    /// A southern Jiangnan two-storey residence with hipped tiles and timber screen.
+    ChinaSouth "china_south",
+    /// A three-storey stone-and-plaster Chinese townhouse with integrated garage.
+    ChinaTownhouse "china_townhouse",
     ChinaRow "china_row",
+    /// Contemporary three-unit Chinese courtyard-style terrace row.
+    ChinaTerrace "china_terrace",
     /// Red brick flats that a work unit put up.
     ChinaDanwei "china_danwei",
     /// A slab of the 1990s in small tiles.
@@ -61,11 +69,21 @@ designs! {
     ChinaBeacon "china_beacon",
     /// A shopping centre whose round corner is one video wall.
     ChinaMall "china_mall",
-    // Japan: a tiled house, town houses, a housing slab, stacked signs.
+    // Japan: tiled houses, contemporary homes, town houses, housing slabs, stacked signs.
     JapanHouse "japan_house",
     /// A maker's house with panels on its one slope.
     JapanPrefab "japan_prefab",
+    /// A cross-gable suburban house with ceramic lower storey and carport.
+    JapanGable "japan_gable",
+    /// A minimalist architectural box house with cantilevered carport.
+    JapanMinimal "japan_minimal",
+    /// A single-storey hiraya cottage with deep tiled eaves and engawa deck.
+    JapanCottage "japan_cottage",
+    /// A three-storey urban compact house with built-in ground garage bay.
+    JapanUrban "japan_narrow",
     JapanRow "japan_row",
+    /// Modern three-unit suburban Japanese terrace houses.
+    JapanTerrace "japan_terrace",
     /// A public housing slab, as wide as its lot.
     JapanDanchi "japan_danchi",
     /// Small tiles and a darker lift tower.
@@ -79,13 +97,21 @@ designs! {
     JapanShop "japan_shop",
     JapanHall "japan_hall",
     JapanSpire "japan_spire",
-    // South Korea: a hanok, brick villas with green roofs, an estate tower.
+    // South Korea: a hanok, brick villas, Pangyo homes, an estate tower.
     KoreaHouse "korea_house",
     /// A brick house of the 1980s with a terrace.
     KoreaBrick "korea_brick",
     /// A white house of plain boxes round a small garden.
     KoreaModern "korea_modern",
+    /// An L-shaped modern Korean hillside home with cedar deck and carport.
+    KoreaHill "korea_hill",
+    /// A dressed-stone and concrete contemporary residence with rooftop pergola.
+    KoreaStone "korea_stone",
+    /// A suburban gabled house with brick ground storey, clapboard upper and porch.
+    KoreaGabled "korea_gabled",
     KoreaRow "korea_row",
+    /// Modern three-unit Korean brick-and-zinc terrace townhouses.
+    KoreaTerrace "korea_terrace",
     /// Flats on columns, with the cars below.
     KoreaPilotis "korea_pilotis",
     /// Small flats over shops.
@@ -96,13 +122,21 @@ designs! {
     KoreaShop "korea_shop",
     KoreaHall "korea_hall",
     KoreaSpire "korea_spire",
-    // Singapore: a black-and-white bungalow, shophouses, public housing.
+    // Singapore: bungalows, landed houses, shophouses, public housing.
     SingaporeHouse "singapore_house",
     /// Two houses under one ridge, each with a car porch.
     SingaporeSemi "singapore_semi",
     /// Flat roofs with deep eaves beside a pool.
     SingaporeModern "singapore_modern",
+    /// A tropical L-shaped courtyard bungalow with lap pool and veranda.
+    SingaporeCourtyard "singapore_courtyard",
+    /// A narrow two-and-a-half-storey landed house with pitched canopy and roof garden.
+    SingaporeTerraceHome "singapore_terrace_home",
+    /// A tropical teak-and-stone pavilion house cantilevered over its carport.
+    SingaporeTimber "singapore_timber",
     SingaporeRow "singapore_row",
+    /// Modern three-unit Singapore landed inter-terrace houses.
+    SingaporeTerrace "singapore_terrace",
     /// White flats of the 1930s with round corners.
     SingaporeWalkup "singapore_walkup",
     SingaporeCondo "singapore_condo",
@@ -507,9 +541,32 @@ impl Model {
     pub fn has_lawn(self) -> bool {
         matches!(
             self,
-            Self::SingaporeHouse
+            Self::ChinaVilla
+                | Self::ChinaNew
+                | Self::ChinaSouth
+                | Self::ChinaTownhouse
+                | Self::ChinaTerrace
+                | Self::JapanHouse
+                | Self::JapanPrefab
+                | Self::JapanGable
+                | Self::JapanMinimal
+                | Self::JapanCottage
+                | Self::JapanUrban
+                | Self::JapanTerrace
+                | Self::KoreaHouse
+                | Self::KoreaBrick
+                | Self::KoreaModern
+                | Self::KoreaHill
+                | Self::KoreaStone
+                | Self::KoreaGabled
+                | Self::KoreaTerrace
+                | Self::SingaporeHouse
                 | Self::SingaporeSemi
                 | Self::SingaporeModern
+                | Self::SingaporeCourtyard
+                | Self::SingaporeTerraceHome
+                | Self::SingaporeTimber
+                | Self::SingaporeTerrace
                 | Self::SingaporeWalkup
                 | Self::SingaporeCondo
                 | Self::SingaporeHdb
@@ -706,12 +763,19 @@ pub enum Item {
         radius: f32,
     },
     Plant(Grown),
-    Car,
+    /// A real parked vehicle; `compact` restricts narrow carports to smaller cars.
+    Car {
+        compact: bool,
+    },
     Person(Pose),
     /// A lamp that lights the ground below it, as far as so many metres.
     Lamp {
         reach: f32,
         colour: u32,
+    },
+    /// A driveway or garden path that continues across the front verge to the street.
+    Approach {
+        width: f32,
     },
 }
 
@@ -919,10 +983,14 @@ fn item(name: &str) -> Option<Item> {
             height: height.parse().ok()?,
             radius: words.next()?.parse().ok()?,
         },
-        ("car", _) => Item::Car,
+        ("car", "small") => Item::Car { compact: true },
+        ("car", _) => Item::Car { compact: false },
         ("lamp", reach) => Item::Lamp {
             reach: reach.parse().ok()?,
             colour: tint(words.next()?)??,
+        },
+        ("approach", width) => Item::Approach {
+            width: width.parse().ok()?,
         },
         ("person", "stand") => Item::Person(Pose::Stand),
         ("person", "dance") => Item::Person(Pose::Dance),
@@ -1305,7 +1373,7 @@ mod tests {
         }
         // The front of a car faces its bay's end, not the sky.
         let cars = &catalog.design(Model::CarPark).marks;
-        let cars = cars.iter().filter(|m| m.item == Item::Car);
+        let cars = cars.iter().filter(|m| matches!(m.item, Item::Car { .. }));
         assert!(cars.clone().count() >= 6);
         for car in cars {
             assert!(car.turn.sin().abs() > 0.99, "{car:?}");
@@ -1426,7 +1494,8 @@ mod tests {
             radius: 2.1,
         };
         assert_eq!(item("tree 6.0 2.1 #3"), Some(tree));
-        assert_eq!(item("car #0"), Some(Item::Car));
+        assert_eq!(item("car #0"), Some(Item::Car { compact: false }));
+        assert_eq!(item("car small #1"), Some(Item::Car { compact: true }));
         let tulips = Item::Plant(Grown {
             plant: Plant::Tulips,
             height: 0.4,
@@ -1443,6 +1512,10 @@ mod tests {
             colour: 0xFFE3BA,
         };
         assert_eq!(item("lamp 17 ffe3ba #1"), Some(lamp));
+        assert_eq!(
+            item("approach 3.36 #0"),
+            Some(Item::Approach { width: 3.36 })
+        );
         assert_eq!(item("tree tall wide #1"), None);
     }
 

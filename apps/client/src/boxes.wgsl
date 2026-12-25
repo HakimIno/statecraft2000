@@ -21,6 +21,9 @@ struct Shape {
 // The clips on video walls, a layer for each.
 @group(2) @binding(3) var wide_clips: texture_2d_array<f32>;
 @group(2) @binding(4) var tall_clips: texture_2d_array<f32>;
+// High-resolution (1024 px) core building, roof, timber, masonry and yard arrays.
+@group(2) @binding(5) var albedo_ao_hi: texture_2d_array<f32>;
+@group(2) @binding(6) var normal_rm_hi: texture_2d_array<f32>;
 
 // The low half of `kind` tells what it is, and the high half how far it is
 // turned about the vertical. `half_size` is measured before the turn.
@@ -71,6 +74,34 @@ const PAINTED: u32 = 20u;
 const PANEL: u32 = 21u;
 // The first of the sidewalks, one for each country.
 const FLAGS: u32 = 36u;
+const CLAPBOARD: u32 = 40u;
+const SHINGLE: u32 = 41u;
+
+// Maps a `MATERIALS` index to its texture array slot (bit 7 = 1024 px array).
+// Verified by unit test against `material_maps::SLOTS`.
+const MATERIAL_SLOT = array<u32, 42>(
+    0u, 128u, 129u, 130u, 131u, 132u, 133u, 134u, 135u, 1u,
+    136u, 137u, 2u, 3u, 138u, 139u, 140u, 141u, 4u, 5u,
+    142u, 143u, 144u, 6u, 7u, 8u, 9u, 10u, 11u, 12u,
+    13u, 14u, 15u, 16u, 17u, 18u, 19u, 20u, 21u, 22u,
+    145u, 146u
+);
+
+fn sample_albedo(uv: vec2<f32>, layer: u32, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
+    let slot = MATERIAL_SLOT[min(layer, 41u)];
+    if (slot & 128u) != 0u {
+        return textureSampleGrad(albedo_ao_hi, material_filter, uv, slot & 127u, gx, gy);
+    }
+    return textureSampleGrad(albedo_ao, material_filter, uv, slot, gx, gy);
+}
+
+fn sample_surface(uv: vec2<f32>, layer: u32, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
+    let slot = MATERIAL_SLOT[min(layer, 41u)];
+    if (slot & 128u) != 0u {
+        return textureSampleGrad(normal_rm_hi, material_filter, uv, slot & 127u, gx, gy);
+    }
+    return textureSampleGrad(normal_rm, material_filter, uv, slot, gx, gy);
+}
 
 // How a world point moves from pixel to pixel. Set first in a fragment
 // shader, so a texture can be read inside a branch.
@@ -79,8 +110,7 @@ var<private> step_y: vec3<f32>;
 
 // A material laid flat on the ground, one on average. Its occlusion is in it.
 fn laid(p: vec2<f32>, layer: u32, metres: f32) -> vec3<f32> {
-    let t = textureSampleGrad(albedo_ao, material_filter, p/metres, layer,
-                              step_x.xz/metres*0.75, step_y.xz/metres*0.75);
+    let t = sample_albedo(p/metres, layer, step_x.xz/metres*0.75, step_y.xz/metres*0.75);
     return t.rgb*2.*t.a;
 }
 
@@ -96,8 +126,8 @@ fn paved(at: vec2<f32>, way: vec2<f32>, layer: u32, metres: f32) -> Course {
     let across = vec2(-way.y, way.x);
     let gx = vec2(dot(step_x.xz, way), dot(step_x.xz, across))/metres*0.75;
     let gy = vec2(dot(step_y.xz, way), dot(step_y.xz, across))/metres*0.75;
-    let t = textureSampleGrad(albedo_ao, material_filter, at/metres, layer, gx, gy);
-    let b = textureSampleGrad(normal_rm, material_filter, at/metres, layer, gx, gy).rg*2. - 1.;
+    let t = sample_albedo(at/metres, layer, gx, gy);
+    let b = sample_surface(at/metres, layer, gx, gy).rg*2. - 1.;
     // Images run downward and their normals upward.
     return Course(t.rgb*2.*t.a, way*b.x - across*b.y);
 }
@@ -107,10 +137,8 @@ fn turf_at(p: vec2<f32>) -> vec3<f32> {
     let turn = mat2x2<f32>(0.788, 0.616, -0.616, 0.788);
     let q = turn*p;
     let part = smoothstep(0.35, 0.65, noise(q*0.23));
-    let a = textureSampleGrad(albedo_ao, material_filter, p/5., GRASS,
-                              step_x.xz*0.15, step_y.xz*0.15);
-    let b = textureSampleGrad(albedo_ao, material_filter, q/7.3 + 0.37, GRASS,
-                              turn*step_x.xz*0.103, turn*step_y.xz*0.103);
+    let a = sample_albedo(p/5., GRASS, step_x.xz*0.15, step_y.xz*0.15);
+    let b = sample_albedo(q/7.3 + 0.37, GRASS, turn*step_x.xz*0.103, turn*step_y.xz*0.103);
     let t = mix(a, b, part);
     return t.rgb*2.*t.a;
 }
@@ -1095,7 +1123,7 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     // mip. Laid courses move on by whole bricks from floor to floor, or every
     // floor would show the same odd brick in the same place.
     let layer = i.finish.x;
-    let coursed = (layer >= 2u && layer <= 4u) || layer == 15u || layer == PANEL || layer == 27u || layer == 28u;
+    let coursed = (layer >= 2u && layer <= 4u) || layer == 15u || layer == PANEL || layer == 27u || layer == 28u || layer == CLAPBOARD || layer == SHINGLE;
     let rows = select(0.25, 1./3., layer == 4u);
     var shift = select(vec2(0.), vec2(0.5,rows), coursed);
     // One panel of painted render is as wide as the picture.
@@ -1104,13 +1132,15 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     let made = i.finish.y == FACADE;
     let place = select(i.uv, i.uv/(f32(i.finish.w)*0.025), made);
     let uv = place + shift*floor(i.seed*23.);
-    // Half a mip sharper than the default. Anisotropy and MSAA hold it still.
-    let base = textureSampleBias(albedo_ao,material_filter,uv,layer,-0.5);
-    let detail = textureSampleBias(normal_rm,material_filter,uv,layer,-0.5);
-    let geometric = normalize(i.normal)*select(-1.,1.,front);
-    let relief = bumped(geometric,i.world,place,detail.rg*2.-1.);
     let step_u = dpdx(i.uv);
     let step_v = dpdy(i.uv);
+    // Half a mip sharper than the default. Anisotropy and MSAA hold it still.
+    let du = dpdx(place)*0.7071;
+    let dv = dpdy(place)*0.7071;
+    let base = sample_albedo(uv, layer, du, dv);
+    let detail = sample_surface(uv, layer, du, dv);
+    let geometric = normalize(i.normal)*select(-1.,1.,front);
+    let relief = bumped(geometric,i.world,place,detail.rg*2.-1.);
     if missing(i.tint) { return i.tint; }
     if i.finish.y == 5u {
         let show = u32(i.tint.a + 0.5);
@@ -1176,9 +1206,10 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     c = snowed(c, geometric.y, lies, 1.);
     c *= 1. - 0.30*g.fall.x*max(geometric.y, 0.15);
     let facing = max(dot(relief,view),0.);
+    let f0 = select(0.04, 0.075, layer == 8u || layer == 15u || layer == PANEL);
     let mirror = mix(mirrored(reflect(-view,relief),i.height,rough,i.seed), ambient(relief), rough);
-    let shine = g.tone.rgb*g.sun.w*vis*min(glint(relief,view,rough,0.04),6.)
-        + mirror*sheen(0.04,rough,facing)*open_sky*hollow;
+    let shine = g.tone.rgb*g.sun.w*vis*min(glint(relief,view,rough,f0),6.)
+        + mirror*sheen(f0,rough,facing)*open_sky*hollow;
     let lit = c*(ambient(relief)*hollow + sunshine(relief,vis)*mix(1.,hollow,0.45));
     return vec4(air(mix(lit + shine, behind, front_glass),i.world),1.);
 }
@@ -1375,7 +1406,7 @@ fn vs_canopy(v: ModelIn) -> LeafShadow {
 
 @fragment
 fn fs_canopy(i: LeafShadow) {
-    let mask = textureSample(normal_rm, material_filter, i.uv, i.finish.x).a;
+    let mask = textureSample(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 41u)] & 127u).a;
     if i.finish.y == LEAF && mask < 0.4 + 0.35*i.bare { discard; }
 }
 
@@ -1383,7 +1414,7 @@ fn fs_canopy(i: LeafShadow) {
 // melt together in the coarse mips, so those count a little more.
 @fragment
 fn fs_cut_plant(i: PlantOut) -> @builtin(sample_mask) u32 {
-    let mask = textureSampleBias(normal_rm, material_filter, i.uv, i.finish.x, -0.5).a;
+    let mask = textureSampleBias(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 41u)] & 127u, -0.5).a;
     if i.finish.y != LEAF { return 15u; }
     let texels = length(fwidth(i.uv))*512.;
     // One seen from its edge would be a bright line.
@@ -1402,7 +1433,7 @@ fn fs_cut_plant(i: PlantOut) -> @builtin(sample_mask) u32 {
 @fragment
 fn fs_plant(i: PlantOut) -> @location(0) vec4<f32> {
     look_around(i.clip);
-    let picture = textureSampleBias(albedo_ao, material_filter, i.uv, i.finish.x, -0.5).rgb;
+    let picture = textureSampleBias(albedo_ao, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 41u)] & 127u, -0.5).rgb;
     if all(i.leaf == vec3(0.8, 0., 0.8)) { return vec4(i.leaf, 1.); }
     let n = normalize(i.normal);
     let vis = visibility(i.world, n);
@@ -2166,8 +2197,7 @@ fn surface(k: Track, pos: vec2<f32>, scale: f32, near: f32) -> vec3<f32> {
         // Two sizes at two angles, so that no stain comes again.
         let turn = mat2x2<f32>(0.829, 0.559, -0.559, 0.829);
         let q = turn*pos;
-        let other = textureSampleGrad(albedo_ao, material_filter, q/3.1 + 0.41, ASPHALT,
-                                      turn*step_x.xz*0.24, turn*step_y.xz*0.24);
+        let other = sample_albedo(q/3.1 + 0.41, ASPHALT, turn*step_x.xz*0.24, turn*step_y.xz*0.24);
         tar *= mix(laid(pos, ASPHALT, 5.), other.rgb*2.*other.a, 0.55);
     }
     let l = lane_of(k);

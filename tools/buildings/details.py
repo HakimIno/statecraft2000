@@ -252,14 +252,158 @@ def table(m, x, y, z=0.0, tone=None, seats=4):
         m.box(x + 0.75 * math.cos(a), y + 0.75 * math.sin(a), z, 0.34, 0.34, 0.42, tone or TONES[0])
 
 
-def car(m, x, y, tone, z=0.0, small=False):
-    """A parked car, nose to the street."""
-    l, w = (3.3, 1.45) if small else (4.1, 1.7)
-    m.box(x, y, z + 0.28, w, l, 0.55 if not small else 0.7, tone)
-    m.box(x, y + 0.25, z + 0.83 if not small else z + 0.98, w * 0.86, l * (0.52 if not small else 0.68), 0.5, Finish("smooth", 0x2A343B), tone)
-    for s in (-1, 1):
-        for t in (-1, 1):
-            m.box(x + s * (w / 2 - 0.1), y + t * l * 0.31, z, 0.22, 0.6, 0.56, BLACK)
+def car(m, x, y, tone=None, z=0.0, small=False, turn=0.0):
+    """A real parked vehicle drawn by the client. `turn=0` faces the street (-Y)."""
+    m.mark("car small" if small else "car", x, y, z, turn)
+
+
+WARM_LAMP = Finish("lamp", 0xFFE0A8)
+
+
+def porch_lamp(m, f, u, v, n=0.0, frame=BLACK):
+    """A small architectural wall sconce that glows softly after dark."""
+    m.bar(f, u - 0.08, u + 0.08, v, v + 0.24, n, n + 0.06, frame)
+    m.bar(f, u - 0.06, u + 0.06, v + 0.04, v + 0.20, n + 0.06, n + 0.13, WARM_LAMP)
+    m.bar(f, u - 0.09, u + 0.09, v + 0.20, v + 0.25, n, n + 0.15, frame)
+
+
+def visor(m, f, u, v, w, out=0.55, thick=0.08, finish=BLACK, brackets=True):
+    """A sleek rain hood / hisashi canopy over a window or doorway."""
+    m.bar(f, u - w / 2, u + w / 2, v, v + thick, 0, out, finish)
+    m.bar(f, u - w / 2 - 0.03, u + w / 2 + 0.03, v + thick, v + thick + 0.03, 0, out + 0.03, finish)
+    if brackets and out >= 0.45:
+        for s in (-1, 1):
+            x = u + s * (w / 2 - 0.14)
+            m.tube([f.at(x, v - out * 0.48, 0.02), f.at(x, v + 0.01, out * 0.85)], 0.028, finish, 4)
+
+
+def gutter_eave(m, f, u0, u1, v, n=0.45, finish=DARK, drop_u=None, v_low=0.06):
+    """Rain gutter along an eave with optional vertical downspout to the ground."""
+    m.bar(f, u0, u1, v - 0.09, v, n - 0.09, n + 0.02, finish, back=True)
+    if drop_u is not None:
+        m.tube([f.at(drop_u, v - 0.06, n - 0.03), f.at(drop_u, v - 0.28, 0.08), f.at(drop_u, v_low, 0.08)], 0.038, finish, 5)
+        for h in (v_low + 0.9, v * 0.55):
+            if h < v - 0.4:
+                m.bar(f, drop_u - 0.06, drop_u + 0.06, h, h + 0.04, 0, 0.12, finish, ends=False)
+
+
+def driveway(m, x, y, w, d, finish=PAVING, curb=GREY_STONE, z=0.05):
+    """A bordered residential driveway pad that sits cleanly on the lawn, with
+    an approach mark so the client connects it seamlessly to the street."""
+    y_front = y - d / 2
+    if y_front <= -5.0:
+        new_front = min(y_front, -7.2)
+        y_back = y + d / 2
+        y = (new_front + y_back) / 2
+        d = y_back - new_front
+        m.mark(f"approach {w + 0.16:.2f}", x, new_front + 0.35)
+    m.box(x, y, 0, w, d, z, finish)
+    if curb:
+        for s in (-1, 1):
+            m.box(x + s * (w / 2 + 0.07), y, 0, 0.14, d, z + 0.04, curb)
+
+
+def walkway(m, x, y0, y1, w=1.15, finish=PAVING, stones=False, z=0.06):
+    """A neat garden path or stepping-stone trail from gate to porch, with an
+    approach mark so the client connects it seamlessly to the street."""
+    lo, hi = sorted((y0, y1))
+    if lo <= -5.5:
+        m.mark(f"approach {w:.2f}", x, lo + 0.25)
+    if not stones:
+        m.box(x, (lo + hi) / 2, 0, w, hi - lo, z, finish)
+        return
+    count = max(2, round((hi - lo) / 0.72))
+    for k in range(count):
+        py = lo + (hi - lo) * (k + 0.5) / count
+        px = x + (0.08 if k % 2 else -0.08)
+        m.box(px, py, 0, w * 0.78, 0.48, z, finish)
+
+
+def carport(m, x, y, w=3.2, d=5.2, h=2.45, post_fin=DARK, roof_fin=None, side="right", small=False, z=0.06, turn=0.0):
+    """A crisp cantilevered residential carport with a real parked car mark."""
+    roof_fin = roof_fin or Finish("smooth", 0x9BB2BA)
+    driveway(m, x, y, w, d + 0.8, Finish("concrete", 0xBAB6AC), GREY_STONE, z)
+    px = x + (w / 2 - 0.12) * (1 if side == "right" else -1)
+    for sy in (-d * 0.36, 0.0, d * 0.36):
+        m.post(px, y + sy, z, h, 0.11, post_fin)
+        m.box(x, y + sy, h - 0.10, w - 0.12, 0.10, 0.10, post_fin)
+    m.box(x, y, h, w + 0.12, d + 0.15, 0.07, post_fin, roof_fin)
+    # Wheel stop block near the rear of the bay.
+    m.box(x, y + d * 0.34, z, w * 0.62, 0.16, 0.11, CONCRETE)
+    car(m, x, y - 0.15, z=z, small=small, turn=turn)
+
+
+def fence_wall(m, x0, y0, x1, y1, h=1.35, base=CONCRETE, cap=GREY_STONE, slats=None, base_h=None, thick=0.16):
+    """A residential boundary wall: solid masonry base, optional timber/metal
+    privacy slats above, and a stone or tile coping cap."""
+    a, b = Vector((x0, y0, 0)), Vector((x1, y1, 0))
+    way = b - a
+    if way.length < 0.15:
+        return
+    mid = (a + b) / 2
+    f = Frame((mid.x, mid.y, 0), math.degrees(math.atan2(way.y, way.x)), way.length / 2)
+    solid_h = h if slats is None else (base_h if base_h is not None else h * 0.48)
+    m.bar(f, -f.half, f.half, 0, solid_h, -thick / 2, thick / 2, base, back=True, under=False)
+    if cap and slats is None:
+        m.bar(f, -f.half - 0.03, f.half + 0.03, solid_h, solid_h + 0.10, -thick / 2 - 0.06, thick / 2 + 0.06, cap, back=True)
+    elif slats is not None:
+        if cap:
+            m.bar(f, -f.half, f.half, solid_h, solid_h + 0.06, -thick / 2 - 0.03, thick / 2 + 0.03, cap, back=True)
+        posts = max(2, round(way.length / 1.8))
+        for k in range(posts + 1):
+            u = -f.half + 2 * f.half * k / posts
+            m.bar(f, u - 0.035, u + 0.035, solid_h, h, -0.035, 0.035, DARK, back=True, under=False)
+        rows = max(2, round((h - solid_h - 0.08) / 0.16))
+        for r in range(rows):
+            v = solid_h + 0.10 + (h - solid_h - 0.12) * r / rows
+            m.bar(f, -f.half + 0.03, f.half - 0.03, v, v + 0.10, -0.02, 0.025, slats, back=True, ends=False)
+
+
+def gate_post(m, x, y, h=1.55, w=0.38, finish=STONE, cap=DARK, lamp_top=True, mailbox=False):
+    """A residential gate pillar with coping cap, optional warm gate lantern and mailbox."""
+    m.box(x, y, 0, w, w, h, finish)
+    m.box(x, y, h, w + 0.08, w + 0.08, 0.09, cap)
+    if lamp_top:
+        m.box(x, y, h + 0.09, 0.14, 0.14, 0.18, WARM_LAMP)
+        m.box(x, y, h + 0.27, 0.18, 0.18, 0.04, cap)
+    if mailbox:
+        m.box(x, y - w / 2 - 0.04, h * 0.56, 0.26, 0.08, 0.18, INOX)
+        m.box(x, y - w / 2 - 0.03, h * 0.74, 0.16, 0.06, 0.08, BLACK)
+
+
+def patio_deck(m, x, y, w, d, h=0.28, wood=OAK, border=GREY_STONE):
+    """A timber garden deck or engawa veranda with low masonry footing."""
+    m.box(x, y, 0, w - 0.14, d - 0.14, h - 0.07, border)
+    m.box(x, y, h - 0.07, w, d, 0.07, wood, wood)
+
+
+def garage_door(m, f, u, v, w, h, finish=OAK, panels=5, n=-0.24):
+    """A recessed sectional/slatted residential garage door with crisp shadow lines."""
+    m.face([f.at(u - w / 2, v, n), f.at(u + w / 2, v, n), f.at(u + w / 2, v + h, n), f.at(u - w / 2, v + h, n)], finish)
+    step_h = h / panels
+    for k in range(panels):
+        y0 = v + k * step_h + 0.025
+        y1 = v + (k + 1) * step_h - 0.025
+        m.bar(f, u - w / 2 + 0.04, u + w / 2 - 0.04, y0, y1, n, n + 0.04, finish, ends=False)
+
+
+def ac_stack(m, f, u, v=0.08, count=1, n=0.0):
+    """Outdoor AC unit(s) with vertical conduit casing running up the wall."""
+    for k in range(count):
+        y = v + k * 0.72
+        unit(m, f, u, y, n)
+    m.bar(f, u + 0.44, u + 0.54, v + 0.15, v + count * 0.72 + 1.5, n, n + 0.07, STONE, ends=False)
+
+
+def meter_box(m, f, u, v=1.05):
+    """Electric/gas meter box and slim conduit pipe for side/rear elevation realism."""
+    m.bar(f, u - 0.18, u + 0.18, v, v + 0.42, 0, 0.14, STONE)
+    m.tube([f.at(u - 0.06, 0.05, 0.05), f.at(u - 0.06, v + 0.02, 0.05)], 0.022, STEEL, 4)
+
+
+def garden_bed(m, x, y, w, d, border=GREY_STONE, z=0.05):
+    """Low stone-bordered planting bed with seasonal flowers and shrubs."""
+    m.planter(x, y, z, w, d, 0.24, border)
 
 
 def aerial(m, x, y, z):

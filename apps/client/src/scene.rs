@@ -792,6 +792,7 @@ fn structures(
         let Drawing {
             instances,
             pickables,
+            parked,
             ..
         } = &mut *out;
         let lot = plot(roads, s.cell);
@@ -805,14 +806,33 @@ fn structures(
         let [cx, cz] = plot.at;
         // Too small to see from where the woods merge into the land.
         if trees != Trees::None {
-            let lawn = companies::look(&s).is_some_and(|l| l.model.has_lawn());
+            let look = companies::look(&s);
+            let lawn = look.is_some_and(|l| l.model.has_lawn());
             crate::city::lot(instances, lot, lawn);
+            if lawn && let Some((look, catalog)) = look.zip(catalog) {
+                let design = catalog.design(look.model);
+                for k in 0..halls {
+                    let aside = (k as f32 - (halls - 1) as f32 / 2.0) * Plot::PAD;
+                    for mark in design.marks.iter().filter(|m| m.piece == 0) {
+                        if let Item::Approach { width } = mark.item {
+                            crate::city::approach(
+                                instances,
+                                plot,
+                                aside + mark.at[0],
+                                mark.at[2],
+                                width,
+                            );
+                        }
+                    }
+                }
+            }
             if works.is_none() {
                 yards.push(Yard::of(&s, lot, plot.size[1], lawn));
             }
         }
         let start = instances.len();
         let f = FOOTPRINT_HALF;
+        let mut placed_look = None;
         let mut finished = |key, floors: u64| {
             let near = detail == Detail::Near;
             let Some((look, catalog)) = companies::look(&s).zip(catalog) else {
@@ -826,6 +846,7 @@ fn structures(
                 crate::city::building(instances, s.cell, shell, near);
                 return;
             };
+            placed_look = Some(look);
             for k in 0..halls {
                 let aside = (k as f32 - (halls - 1) as f32 / 2.0) * Plot::PAD;
                 building(instances, catalog, look, [cx + aside, cz], near);
@@ -860,7 +881,7 @@ fn structures(
             }
         }
         let own = around(&instances[start..]);
-        settle(&mut instances[start..], plot);
+        let high = settle(&mut instances[start..], plot);
         turn(&mut instances[start..], plot);
         let bounds = around(&instances[start..]);
         pickables.push(Pickable {
@@ -870,6 +891,74 @@ fn structures(
             parts: start..instances.len(),
         });
         if detail == Detail::Near {
+            if let (Some(look), Some(catalog)) = (placed_look, catalog) {
+                let design = catalog.design(look.model);
+                let country = Country::of(s.owner);
+                let residential = matches!(s.state, StructureState::Completed { .. });
+                let (cx_cell, cz_cell) = s.cell.coordinates();
+                for k in 0..halls {
+                    let aside = (k as f32 - (halls - 1) as f32 / 2.0) * Plot::PAD;
+                    for place in design.place(look.floors, look.first) {
+                        for (idx, mark) in design
+                            .marks
+                            .iter()
+                            .filter(|m| m.piece == place.piece)
+                            .enumerate()
+                        {
+                            let [mx, my, mz] = mark.at;
+                            let [wx, wz] = plot.place([aside + mx, mz]);
+                            let at = [wx, high + place.height + my, wz];
+                            let heading = mark.turn + plot.turn;
+                            match mark.item {
+                                Item::Car { compact } => {
+                                    let own = cx_cell.wrapping_mul(0x9e37_79b9)
+                                        ^ cz_cell.wrapping_mul(0x85eb_ca6b)
+                                        ^ (k.wrapping_mul(31) + idx as u32)
+                                            .wrapping_mul(0xc2b2_ae35);
+                                    // Leave ~18% of home driveways naturally empty.
+                                    if residential && own % 11 < 2 {
+                                        continue;
+                                    }
+                                    let flip = if (own >> 8).is_multiple_of(3) {
+                                        std::f32::consts::PI
+                                    } else {
+                                        0.0
+                                    };
+                                    let car = if compact {
+                                        crate::traffic::parked_compact(
+                                            country,
+                                            own,
+                                            at,
+                                            heading + flip,
+                                        )
+                                    } else {
+                                        crate::traffic::parked(country, own, at, heading + flip)
+                                    };
+                                    parked.push(car);
+                                }
+                                Item::Tree { height, radius } => {
+                                    instances.push(flora::garden_tree(country, at, height, radius));
+                                }
+                                Item::Person(pose) => {
+                                    instances.push(Instance {
+                                        center: at,
+                                        half: [0.4, 1.0, 0.4],
+                                        turn: 0.0,
+                                        key: VisualKey::Person {
+                                            pose,
+                                            turn: (heading / std::f32::consts::TAU * 256.0).round()
+                                                as i32
+                                                as u8,
+                                        },
+                                        layer: Layer::Opaque,
+                                    });
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
             let start = instances.len();
             // The sun pass supplies the cast shadow. Only soften the joint
             // between the building footprint and the pavement here.
@@ -2277,5 +2366,72 @@ mod tests {
         assert!(params.chunks.iter().any(|c| c.detail == Detail::Near));
         assert!(params.chunks.iter().any(|c| c.detail == Detail::Far));
         assert!(params.chunks.len() < 300, "{}", params.chunks.len());
+    }
+
+    #[test]
+    fn houses_park_real_cars_on_their_lots() {
+        let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let snapshot = sim.snapshot();
+        let catalog = Catalog::load().unwrap();
+        let mut cache = LandCache::default();
+        // Inspect a residential suburb near Tokyo/Japan houses in term_2000.
+        let view = snapshot.world_view();
+        let house_cell = (0..game_core::grid::CHUNK_COUNT)
+            .flat_map(|c| view.structures_in_chunk(c))
+            .find(|s| {
+                companies::look(s).is_some_and(|l| {
+                    matches!(
+                        l.model,
+                        Model::JapanHouse
+                            | Model::JapanPrefab
+                            | Model::JapanGable
+                            | Model::JapanMinimal
+                            | Model::JapanCottage
+                            | Model::JapanUrban
+                    ) && catalog
+                        .design(l.model)
+                        .marks
+                        .iter()
+                        .any(|m| matches!(m.item, crate::models::Item::Car { .. }))
+                })
+            })
+            .expect("term scenario has residential houses with car marks")
+            .cell;
+        let (x, z) = house_cell.coordinates();
+        let camera = Camera::new(
+            terrain::point((x as f32 + 0.5) * LOT, (z as f32 + 0.5) * LOT),
+            90.0,
+            1600,
+            900,
+        );
+        let params = ViewParams::from_camera(&camera);
+        let scene = build_with(&snapshot, &mut cache, &params, None, Some(&catalog));
+        // Count real parked vehicles resting directly on built house lots (not CarPark grounds).
+        let on_houses = scene
+            .parked
+            .iter()
+            .filter(|car| {
+                let Some(cell) = cell_at(car.position[0], car.position[2]) else {
+                    return false;
+                };
+                view.structures_in_chunk(cell.chunk_address().0)
+                    .any(|s| s.cell == cell && companies::look(&s).is_some())
+            })
+            .count();
+        assert!(
+            on_houses > 0,
+            "expected real parked vehicles on house driveways near {house_cell:?}"
+        );
+        // Lawn houses also drape paved approach aprons connecting their driveways
+        // and front walkways across the front verge out to the street sidewalk.
+        let approaches = scene
+            .instances
+            .iter()
+            .filter(|i| i.key == VisualKey::Paving && i.half[0].min(i.half[2]) < 3.0)
+            .count();
+        assert!(
+            approaches > 0,
+            "expected driveway/walkway approach aprons near {house_cell:?}"
+        );
     }
 }

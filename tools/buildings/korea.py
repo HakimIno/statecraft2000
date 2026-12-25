@@ -16,8 +16,10 @@ def green_roof(m, footprint, z, wall, high=0.95):
 
 
 def korea_house(m):
-    """A hanok: an L of tiled halls on a stone base behind a garden wall."""
-    m.yard(0, 0, 15.4, 15.2, Finish("gravel", 0xC9BD9F), 0.08)
+    """A traditional Hanok: L-shaped pine timber & plaster halls on a granite
+    base, curved giwa tiled roof, daecheong floor, damjang wall and onggi terrace."""
+    m.box(-0.6, -2.6, 0, 11.4, 7.6, 0.05, Finish("gravel", 0xC6BC9F))
+    roof = Finish("tiles.roof", 0xFFFFFF)
     base, eaves = 0.75, 3.75
 
     def hall(x, y, w, d, rise, along="x"):
@@ -31,62 +33,67 @@ def korea_house(m):
             for j, u in enumerate(bays):
                 a = f.half / count - 0.16
                 if f.degrees % 360 in (0, 90):
-                    # Paper doors with a fine lattice.
                     m.bar(f, u - a, u + a, base + 0.1, eaves - 0.75, 0, 0.03, Finish("smooth", 0xF6F0DF))
                     lattice(m, f, u - a, u + a, base + 0.1, eaves - 0.75, PINEWOOD, 0.03, 0.19, 5, 0.03)
                     m.bar(f, u - 0.04, u + 0.04, base + 0.1, eaves - 0.75, 0.03, 0.12, PINEWOOD, under=False)
-                elif j % 2 == 0:
-                    m.bar(f, u - 0.45, u + 0.45, base + 1.1, base + 2.0, 0, 0.03, Finish("smooth", 0xF6F0DF))
-                    lattice(m, f, u - 0.45, u + 0.45, base + 1.1, base + 2.0, PINEWOOD, 0.03, 0.18, 3, 0.03)
+                else:
+                    m.bar(f, u - 0.52, u + 0.52, base + 1.05, base + 2.05, 0, 0.03, Finish("smooth", 0xF6F0DF))
+                    lattice(m, f, u - 0.52, u + 0.52, base + 1.05, base + 2.05, PINEWOOD, 0.03, 0.18, 3, 0.03)
             for u in [bays[0] - f.half / count] + [b + f.half / count for b in bays]:
                 u = max(-f.half + 0.11, min(f.half - 0.11, u))
                 m.bar(f, u - 0.12, u + 0.12, base, eaves, 0, 0.12, PINEWOOD)
             for v in (base + 0.05, eaves - 0.62, eaves - 0.2):
                 m.bar(f, -f.half, f.half, v - 0.09, v + 0.09, 0, 0.1, PINEWOOD, ends=False)
-        swept_roof(m, x, y, w, d, eaves, rise, GIWA, PINEWOOD, 1.15, 0.5, 0.42, along, ridge=Finish("smooth", 0x5B6268), gable=Finish("brick", 0x8A7E72))
+        swept_roof(m, x, y, w, d, eaves, rise, roof, PINEWOOD, 1.12, 0.48, 0.42, along, ridge=Finish("smooth", 0x5B6268), gable=Finish("brick", 0x8A7E72))
 
-    hall(0.9, 3.9, 10.4, 4.4, 2.6)
-    hall(-4.6, -1.0, 6.2, 3.8, 2.1, "y")
-    # The open wooden floor of the main hall.
-    m.box(2.2, 1.35, base - 0.05, 5.2, 0.8, 0.12, PINEWOOD)
-    m.steps(Frame((2.2, 0.95, 0), 0), 0, 1.6, 0.6, 2, 0.35, GRANITE)
-    # Garden wall with a tiled cap and a roofed gate.
+    hall(0.9, 3.8, 10.2, 4.4, 2.55)
+    hall(-4.5, -1.0, 6.0, 3.8, 2.1, "y")
+    m.box(2.2, 1.25, base - 0.05, 5.2, 0.85, 0.12, PINEWOOD)
+    m.steps(Frame((2.2, 0.82, 0), 0), 0, 1.6, 0.6, 2, 0.35, GRANITE)
+    walkway(m, 3.2, -7.0, 0.4, 1.4, GRANITE, stones=True, z=0.07)
+    # Rubble-and-plaster damjang garden wall with giwa tiled cap & roofed gate.
     street = Frame((0, -6.7, 0), 0)
     for a, b in ((-7.3, 1.7), (4.7, 7.1)):
-        m.bar(street, a, b, 0, 0.7, -0.45, 0, RUBBLE, back=True)
-        m.bar(street, a, b, 0.7, 1.55, -0.4, -0.05, PAPER, back=True)
-        for e, s in ((0.2, -1), (-0.65, 1)):
+        m.bar(street, a, b, 0, 0.72, -0.45, 0, RUBBLE, back=True)
+        m.bar(street, a, b, 0.72, 1.55, -0.4, -0.05, PAPER, back=True)
+        for s in (-1, 1):
+            e = 0.2 if s < 0 else -0.65
             q = [street.at(a, 1.55, e), street.at(b, 1.55, e), street.at(b, 1.9, -0.22), street.at(a, 1.9, -0.22)]
-            m.face(q if s < 0 else q[::-1], GIWA)
-        m.tube([street.at(a, 1.93, -0.22), street.at(b, 1.93, -0.22)], 0.09, GIWA, 5)
+            m.face(q if s < 0 else q[::-1], roof)
+        m.tube([street.at(a, 1.93, -0.22), street.at(b, 1.93, -0.22)], 0.09, roof, 5)
     side = Frame((7.1, 0, 0), 90)
-    m.bar(side, -6.2, 5.0, 0, 0.7, -0.4, 0, RUBBLE, back=True)
-    m.bar(side, -6.2, 5.0, 0.7, 1.5, -0.35, -0.05, PAPER, back=True)
-    m.bar(side, -6.2, 5.0, 1.5, 1.7, -0.5, 0.1, GIWA, back=True)
+    m.bar(side, -6.2, 5.8, 0, 0.72, -0.4, 0, RUBBLE, back=True)
+    m.bar(side, -6.2, 5.8, 0.72, 1.5, -0.35, -0.05, PAPER, back=True)
+    m.bar(side, -6.2, 5.8, 1.5, 1.7, -0.5, 0.1, roof, back=True)
     for s in (-1, 1):
         m.box(3.2 + s * 1.2, -6.9, 0, 0.3, 0.8, 2.75, PINEWOOD)
     gate = Frame((3.2, -6.95, 0), 0)
     m.bar(gate, -1.05, 1.05, 0.15, 2.4, -0.05, 0.02, PINEWOOD, back=True)
     m.bar(gate, -0.02, 0.02, 0.15, 2.4, 0.02, 0.05, BLACK)
-    for s in (-1, 1):
-        m.lathe(3.2 + s * 0.2, -6.98, [(0.09, 1.25), (0.09, 1.3), (0, 1.3)], GOLD, 8)
-    swept_roof(m, 3.2, -6.55, 3.0, 0.9, 2.75, 0.75, GIWA, PINEWOOD, 0.45, 0.2, 0.3, gable=PINEWOOD)
-    # Jars of sauce on their terrace.
+    porch_lamp(m, gate, -1.25, 2.05, 0.04, PINEWOOD)
+    porch_lamp(m, gate, 1.25, 2.05, 0.04, PINEWOOD)
+    swept_roof(m, 3.2, -6.55, 3.0, 0.9, 2.75, 0.75, roof, PINEWOOD, 0.45, 0.2, 0.3, gable=PINEWOOD)
+    # Onggi sauce jars on stone terrace.
     m.box(5.6, -1.4, 0, 2.2, 2.6, 0.3, GRANITE)
     for a in range(3):
         for b in range(3):
-            r = 0.3 + 0.08 * ((a + b) % 2)
-            m.lathe(4.95 + a * 0.68, -2.2 + b * 0.8, [(r * 0.6, 0.3), (r, 0.3 + r * 1.1), (r * 0.7, 0.3 + r * 2.1), (r * 0.85, 0.3 + r * 2.2), (r * 0.2, 0.3 + r * 2.6), (0, 0.3 + r * 2.7)], Finish("smooth", 0x5B3424), 12)
+            r = 0.28 + 0.07 * ((a + b) % 2)
+            m.lathe(4.95 + a * 0.68, -2.2 + b * 0.8, [(r * 0.6, 0.3), (r, 0.3 + r * 1.1), (r * 0.7, 0.3 + r * 2.1), (r * 0.85, 0.3 + r * 2.2), (r * 0.2, 0.3 + r * 2.6), (0, 0.3 + r * 2.7)], Finish("ceramic", 0x5B3424), 12)
     garden_pine(m, 0.4, -3.9, 3.7)
-    for a, b, r in ((-6.4, -6.0, 0.5), (-2.0, -5.7, 0.45), (6.2, 1.4, 0.6)):
+    tree(m, -5.8, 5.4, 3.6, 1.15)
+    for a, b, r in ((-6.3, -5.8, 0.5), (-2.0, -5.6, 0.45), (6.1, 1.6, 0.6)):
         m.blob(a, b, r * 0.7, r, SHRUB, 0.8)
 
 
 def korea_row(m):
-    """Red-brick villas with outside stairs, green roofs and rooftop rooms."""
-    d, y, ground, floor = 10.2, 1.4, 2.9, 2.85
-    m.yard(0, -0.1, 15.6, 14.8, Finish("concrete", 0xB3AEA3), 0.08)
-    plots = [(-4.0, 7.2, 3, VILLA_BRICK, Finish("smooth", 0x2F6FB5)), (3.9, 7.0, 3, Finish("brick", 0xB98A5E), Finish("smooth", 0xE2B52F))]
+    """Red-brick Korean Dasedae villas with outside stairs, green roofs,
+    rooftop rooms, real compact parked car and detailed rear walls."""
+    d, y, ground, floor = 9.8, 1.2, 2.9, 2.85
+    m.yard(0, -0.3, 15.6, 14.4, Finish("paving", 0xB3AEA3), 0.08)
+    plots = [
+        (-4.0, 7.2, 3, Finish("brick.wall", 0xFFFFFF), Finish("smooth", 0x2F6FB5)),
+        (3.9, 7.0, 3, Finish("brick", 0xB98A5E), Finish("smooth", 0xE2B52F)),
+    ]
     for i, (x, w, floors, wall, tank) in enumerate(plots):
         top = ground + (floors - 1) * floor
         body = rect(x, y, w, d)
@@ -95,14 +102,15 @@ def korea_row(m):
         with m.facade(front, 0, ground, GRANITE) as g:
             if i == 0:
                 g.window(-1.7, 0.8, Window(2.2, 1.4, cols=3, frame=INOX, sill=None))
-                g.door(1.9, 0.08, 1.1, 2.1, Finish("smooth", 0x2F5B7A))
+                g.door(1.9, 0.08, 1.1, 2.15, Finish("smooth.accent"))
             else:
                 g.hole(-1.2, 0.08, 3.6, 2.4)
-                g.door(2.3, 0.08, 1.1, 2.1, Finish("smooth", 0x7A2F2B))
+                g.door(2.3, 0.08, 1.1, 2.15, Finish("smooth", 0x7A2F2B))
         if i == 1:
-            m.bar(front, -3.0, 0.6, 0.08, 2.5, -0.12, -0.05, SHUTTER, ends=False)
+            garage_door(m, front, -1.2, 0.08, 3.6, 2.4, SHUTTER, panels=6, n=-0.16)
         else:
             grille(m, front, -1.7, 0.75, 2.3, 1.5, INOX, 0.03)
+        porch_lamp(m, front, 1.2 if i == 0 else 1.55, 2.05, 0.02, BLACK)
         for k in range(1, floors):
             v = ground + (k - 1) * floor
             with m.facade(front, v, v + floor, wall) as g:
@@ -116,13 +124,17 @@ def korea_row(m):
                 grille(m, front, -1.4, v + 0.8, 3.0, 1.55, STONE, 0.02, 0.18)
             unit(m, front, 2.0, v + 0.2)
         for f in (right, left, back):
-            floors_of(m, f, 0, 1, ground, GRANITE, [], None)
-            floors_of(m, f, ground, floors - 1, floor, wall, spread(3, f.half, 0.6), Window(1.2, 1.2, cols=2, frame=STONE, sill=STONE))
-            for u in (-1.6, 0.2):
+            with m.facade(f, 0, ground, GRANITE) as g:
+                if f is back:
+                    g.door(-1.4, 0.08, 1.05, 2.1, DARK)
+                    g.window(1.2, 0.9, Window(1.8, 1.25, cols=2, frame=INOX, sill=None))
+            floors_of(m, f, ground, floors - 1, floor, wall, spread(3 if f is not back else 2, f.half, 0.6), Window(1.3, 1.25, cols=2, frame=STONE, sill=STONE))
+            for u in (-1.6, 0.4):
                 m.tube([f.at(u, 0.4, 0.07), f.at(u, top, 0.07)], 0.04, tank if u > 0 else STONE, 5)
+        m.balcony(back, 1.0, ground + 0.12, 2.6, 0.75, "bars", GRANITE, STONE, 0.12)
+        ac_stack(m, back, -2.4, ground + 0.15, 2)
         green_roof(m, body, top, wall)
         z = top + 0.15
-        # The rooftop room, its tank and the washing.
         hut = rect(x - 1.2 if i == 0 else x + 1.1, y + 2.2, 3.8, 3.8)
         for f in edges(hut):
             with m.facade(f, z, z + 2.4, PAPER if i == 0 else wall) as g:
@@ -137,21 +149,19 @@ def korea_row(m):
         for u in (-2.6, 1.2):
             p = front.at(u, 0, -1.58)
             m.post(p.x, p.y, z, z + 1.85, 0.05, INOX)
-        # Jars and a low deck on which to eat outside.
         m.box(front.at(1.6, 0, -2.0).x, front.at(1.6, 0, -2.0).y, z, 1.7, 1.5, 0.38, Finish("wood", 0xC79A5F))
         for n in range(3):
             p = front.at(-2.9 + n * 0.55, 0, -0.6)
-            m.lathe(p.x, p.y, [(0.14, z), (0.24, z + 0.25), (0.16, z + 0.48), (0, z + 0.55)], Finish("smooth", 0x5B3424), 10)
+            m.lathe(p.x, p.y, [(0.14, z), (0.24, z + 0.25), (0.16, z + 0.48), (0, z + 0.55)], Finish("ceramic", 0x5B3424), 10)
         aerial(m, x + 2.9 if i == 0 else x - 2.9, y - 1.0, z)
-    # The stairs climb the gap between the two houses.
     lane = Frame((-0.4, y - d / 2 + 0.05, 0), 0)
     for k in range(9):
-        m.bar(lane, -0.0, 0.72, 0, 0.33 * (k + 1), 0.0 - 0.32 * (k + 1), 0.0 - 0.32 * k, GRANITE, back=True)
+        m.bar(lane, -0.0, 0.72, 0, 0.33 * (k + 1), -0.32 * (k + 1), -0.32 * k, GRANITE, back=True)
     for a, b in ((-7.5, -3.2), (-1.0, 0.2), (7.0, 7.5)):
         m.bar(Frame((0, -6.3, 0), 0), a, b, 0, 1.4, -0.14, 0, VILLA_BRICK, back=True)
         m.bar(Frame((0, -6.3, 0), 0), a - 0.03, b + 0.03, 1.4, 1.5, -0.2, 0.06, GRANITE, back=True)
     m.railing([(-3.1, -6.25), (-1.1, -6.25)], 0.05, "bars", Finish("smooth", 0x2F5B7A), 1.7)
-    car(m, 4.7, -5.6, Finish("smooth", 0xD9DCDD), 0.02, True)
+    car(m, 4.4, -5.4, z=0.08, small=True)
     tree(m, -5.9, -5.2, 3.0, 0.95)
 
 
@@ -270,82 +280,82 @@ def korea_hall(m):
 
 
 def korea_brick(m):
-    """A brick house of the 1980s: a flat green roof, a terrace, stone steps."""
-    m.yard(0, 0, 15.2, 15.0, Finish("concrete", 0xB3AEA3), 0.06)
-    m.box(-3.4, -4.2, 0, 7.4, 4.8, 0.14, Finish("grass", 0x6C9440))
-    x, y, base, floor = 0.4, 2.2, 0.8, 3.0
-    low, up = rect(x, y, 11.2, 8.4), rect(x + 1.7, y + 0.8, 7.8, 6.8)
-    m.core(x, y, 10.3, 7.5, 0, base + floor)
-    m.core(x + 1.7, y + 0.8, 6.9, 5.9, base + floor, base + 2 * floor)
+    """A 1980s-90s Korean brick house: elevated granite plinth, brick.wall
+    stepped massing, green waterproof roof, upper terrace, persimmon tree and
+    real parked car."""
+    brick_w = Finish("brick.wall", 0xFFFFFF)
+    x, y, base, floor = -0.3, 2.0, 0.78, 3.0
+    low, up = rect(x, y, 10.6, 8.2), rect(x + 1.4, y + 0.7, 7.6, 6.6)
+    m.core(x, y, 9.8, 7.4, 0, base + floor)
+    m.core(x + 1.4, y + 0.7, 6.8, 5.8, base + floor, base + 2 * floor)
     frame = Finish("wood", 0x6B4630)
     for i, f in enumerate(edges(low)):
         m.wall(f, -f.half, f.half, 0, base, GRANITE)
-        with m.facade(f, base, base + floor, VILLA_BRICK) as g:
+        with m.facade(f, base, base + floor, brick_w) as g:
             if i == 0:
-                g.window(-2.9, base + 0.5, Window(3.6, 1.95, cols=4, frame=frame, sill=GRANITE, head=GRANITE))
-                g.door(1.0, base + 0.02, 1.5, 2.3, frame, leaves=2)
-                g.window(4.0, base + 0.9, Window(1.5, 1.4, cols=2, frame=frame, sill=GRANITE, head=GRANITE))
+                g.window(-2.7, base + 0.5, Window(3.4, 1.95, cols=4, frame=frame, sill=GRANITE, head=GRANITE))
+                g.door(1.1, base + 0.02, 1.45, 2.3, frame, leaves=2)
+                g.window(3.7, base + 0.9, Window(1.45, 1.4, cols=2, frame=frame, sill=GRANITE, head=GRANITE))
+            elif i == 2:
+                g.door(-1.8, base + 0.04, 2.4, 2.15, frame, leaves=2, glazed=True)
+                g.window(2.4, base + 0.9, Window(1.9, 1.35, cols=2, frame=frame, sill=GRANITE))
             else:
                 g.row(spread(2, f.half, 0.8), base + 0.95, Window(1.3, 1.25, cols=2, frame=frame, sill=GRANITE))
     for i, f in enumerate(edges(up)):
-        with m.facade(f, base + floor, base + 2 * floor, VILLA_BRICK) as g:
+        with m.facade(f, base + floor, base + 2 * floor, brick_w) as g:
             if i == 0:
-                g.window(-1.7, base + floor + 0.6, Window(2.6, 1.7, cols=3, frame=frame, sill=GRANITE, head=GRANITE))
-                g.door(2.2, base + floor + 0.16, 1.1, 2.1, frame, glazed=True)
+                g.window(-1.6, base + floor + 0.6, Window(2.5, 1.7, cols=3, frame=frame, sill=GRANITE, head=GRANITE))
+                g.door(2.1, base + floor + 0.16, 1.1, 2.1, frame, glazed=True)
             else:
-                g.row(spread(2, f.half, 0.8), base + floor + 0.95, Window(1.2, 1.2, cols=2, frame=frame, sill=GRANITE))
-    # Wide white eaves on brackets, and a turned balustrade round the terrace.
+                g.row(spread(2, f.half, 0.8), base + floor + 0.95, Window(1.25, 1.2, cols=2, frame=frame, sill=GRANITE))
     z = base + floor
-    m.slab(offset(low, 0.7), z - 0.12, z + 0.14, STONE, GREEN_ROOF, STONE)
-    rail = offset(low, 0.5)
+    m.slab(offset(low, 0.65), z - 0.12, z + 0.14, STONE, GREEN_ROOF, STONE)
+    rail = offset(low, 0.45)
     path = [rail[3], rail[0], rail[1], rail[2]]
     for a, b in zip(path, path[1:]):
         a, b = Vector(a), Vector(b)
         way, middle = b - a, (a + b) / 2
         f = Frame((middle.x, middle.y, 0), math.degrees(math.atan2(way.y, way.x)), way.length / 2)
         m.bar(f, -f.half, f.half, z + 0.85, z + 0.97, -0.09, 0.09, STONE, back=True)
-        count = round(f.half * 2 / 0.42)
+        count = max(2, round(f.half * 2 / 0.45))
         for k in range(count + 1):
             p = f.at(-f.half + 2 * f.half * k / count, 0, 0)
             m.lathe(p.x, p.y, [(0.05, z + 0.14), (0.1, z + 0.35), (0.05, z + 0.6), (0.08, z + 0.85)], STONE, 6)
     top = base + 2 * floor
-    m.slab(offset(up, 0.8), top - 0.1, top + 0.2, STONE, GREEN_ROOF, STONE)
-    m.ring(offset(up, 0.8), [(0, top + 0.2), (0, top + 0.5), (-0.15, top + 0.5), (-0.15, top + 0.2)], STONE)
-    m.lathe(x + 3.4, y + 2.4, [(0.7, top + 0.6), (0.82, top + 1.7), (0.3, top + 1.95), (0, top + 2.0)], TONES[2], 14)
-    m.box(x + 3.4, y + 2.4, top + 0.2, 1.7, 1.7, 0.4, GRANITE)
-    aerial(m, x + 0.2, y + 2.6, top + 0.2)
-    front = edges(low)[0]
-    for u in (-0.2, 2.2):
-        p = front.at(u, 0, 1.4)
-        m.column(p.x, p.y, base - 0.1, z - 0.12, 0.17, STONE)
-    m.bar(front, -0.5, 2.5, 0, base - 0.08, 0, 1.7, GRANITE)
-    m.steps(front.moved(n=1.7), 1.0, 2.0, base - 0.08, 4, 0.32, GRANITE)
-    jars = edges(low)[0]
+    m.slab(offset(up, 0.72), top - 0.1, top + 0.2, STONE, GREEN_ROOF, STONE)
+    m.ring(offset(up, 0.72), [(0, top + 0.2), (0, top + 0.5), (-0.15, top + 0.5), (-0.15, top + 0.2)], STONE)
+    m.lathe(x + 3.1, y + 2.3, [(0.68, top + 0.6), (0.8, top + 1.65), (0.28, top + 1.9), (0, top + 1.95)], TONES[2], 14)
+    m.box(x + 3.1, y + 2.3, top + 0.2, 1.6, 1.6, 0.4, GRANITE)
+    aerial(m, x + 0.2, y + 2.5, top + 0.2)
+    front, right, back, left = edges(low)
+    for u in (-0.05, 2.25):
+        p = front.at(u, 0, 1.35)
+        m.column(p.x, p.y, base - 0.1, z - 0.12, 0.16, STONE)
+    m.bar(front, -0.4, 2.5, 0, base - 0.08, 0, 1.65, GRANITE)
+    m.steps(front.moved(n=1.65), 1.05, 2.0, base - 0.08, 4, 0.32, GRANITE)
+    porch_lamp(m, front, 0.05, base + 2.05, 0.02, BLACK)
+    patio_deck(m, x - 1.4, y + 4.58, 4.2, 0.95, 0.45, PINEWOOD, GRANITE)
+    ac_stack(m, left, 1.5, 0.1, 2)
+    # Onggi jars on the sunny terrace.
     for n in range(4):
-        p = jars.at(-4.6 + n * 0.62, 0, 0.0)
-        r = 0.27 + 0.05 * (n % 2)
-        m.lathe(p.x, p.y + 0.35, [(r * 0.6, z + 0.14), (r, z + 0.14 + r), (r * 0.7, z + 0.14 + r * 2), (r * 0.2, z + 0.14 + r * 2.5), (0, z + 0.14 + r * 2.6)], Finish("smooth", 0x5B3424), 10)
-    # The garden wall, a tall steel gate under a little roof, a persimmon tree.
-    street = Frame((0, -6.9, 0), 0)
-    for a, b in ((-7.4, 0.3), (2.9, 7.4)):
-        m.bar(street, a, b, 0, 1.75, -0.22, 0, VILLA_BRICK, back=True)
-        m.bar(street, a, b, 1.75, 1.88, -0.3, 0.08, GRANITE, back=True)
-        for n in range(int((b - a) / 1.5)):
-            u = a + 0.75 + n * 1.5
-            m.bar(street, u - 0.35, u + 0.35, 1.05, 1.45, 0, 0.04, GRANITE)
-    for a in (0.45, 2.75):
-        m.box(a, -7.0, 0, 0.5, 0.6, 2.7, GRANITE)
-    m.bar(street, 0.7, 2.5, 0.1, 2.4, -0.08, 0, DAZZLE, back=True)
-    for u in (1.0, 1.6, 2.2):
-        for v in (0.4, 1.5):
-            m.bar(street, u - 0.2, u + 0.2, v, v + 0.7, 0, 0.04, GOLD)
-    m.box(1.6, -7.0, 2.7, 3.4, 1.0, 0.18, STONE, Finish("tiles", 0x3F6A8A))
-    tree(m, -5.4, -4.2, 3.5, 1.15)
-    for a, b in ((-5.0, -5.2), (-6.1, -4.7), (-4.4, -3.6), (-5.7, -5.3), (-4.6, -4.8)):
-        m.blob(a, b, 3.1 + 0.25 * math.sin(a * 5), 0.13, Finish("smooth", 0xE8752B), 1.0, 1)
-    for a, b, r in ((-2.4, -5.6, 0.5), (-0.9, -5.7, 0.42), (6.4, -5.6, 0.5)):
-        m.blob(a, b, r * 0.8, r, PINE, 0.95, 1)
-    car(m, 5.0, -4.2, Finish("smooth", 0x3A4A5C), 0.0, True)
+        p = front.at(-4.2 + n * 0.62, 0, 0.0)
+        r = 0.26 + 0.05 * (n % 2)
+        m.lathe(p.x, p.y + 0.35, [(r * 0.6, z + 0.14), (r, z + 0.14 + r), (r * 0.7, z + 0.14 + r * 2), (r * 0.2, z + 0.14 + r * 2.5), (0, z + 0.14 + r * 2.6)], Finish("ceramic", 0x5B3424), 10)
+    # Brick yard wall, granite gatehouse, bordered driveway (real car!) & persimmon tree.
+    driveway(m, 5.2, -4.3, 3.2, 5.4, Finish("paving", 0xB8B4A9), GRANITE, 0.06)
+    car(m, 5.2, -4.4, z=0.06, small=True)
+    walkway(m, 0.8, -6.9, -3.7, 1.45, GRANITE, stones=False, z=0.07)
+    fence_wall(m, -7.2, -6.9, -0.3, -6.9, 1.65, brick_w, GRANITE)
+    fence_wall(m, 2.2, -6.9, 3.4, -6.9, 1.65, brick_w, GRANITE)
+    fence_wall(m, -7.2, -6.9, -7.2, 7.3, 1.55, brick_w, GRANITE)
+    fence_wall(m, -7.2, 7.3, 7.2, 7.3, 1.5, brick_w, GRANITE)
+    gate_post(m, -0.1, -6.9, 2.35, 0.48, GRANITE, Finish("tiles.roof"), lamp_top=True, mailbox=True)
+    gate_post(m, 2.0, -6.9, 2.35, 0.48, GRANITE, Finish("tiles.roof"), lamp_top=True)
+    m.railing([(0.16, -6.9), (1.74, -6.9)], 0.06, "bars", Finish("smooth.accent"), 1.9)
+    tree(m, -5.2, -4.4, 3.5, 1.15)
+    tree(m, -5.6, 5.6, 3.3, 1.05)
+    for a, b, r in ((-2.4, -5.5, 0.5), (-1.1, -5.7, 0.42), (6.0, 5.6, 0.55)):
+        m.blob(a, b, r * 0.8, r, SHRUB, 0.95, 1)
 
 
 def korea_spire(m):
@@ -410,66 +420,315 @@ def korea_spire(m):
 
 
 def korea_modern(m):
-    """A new detached house: a white gabled volume resting on a long base of
-    dark brick, with a deep window and a pine by the gate."""
-    m.yard(0, 0, 15.4, 15.2, Finish("grass", 0x7E9E4C), 0.06)
-    m.yard(3.9, -4.6, 6.6, 5.6, Finish("paving", 0xB5B1A6), 0.1)
-    white, brick, seam = Finish("plaster.wall", 0xFFFFFF), Finish("brick", 0x554B47), Finish("seam.roof")
-    x, y, w, d, low = 0.2, 2.0, 13.0, 8.4, 3.2
+    """A contemporary Korean detached house (Pangyo style): crisp gabled plaster
+    volume resting over a dark brick base, slatted garage door, rooftop terrace,
+    real driveway car and pine."""
+    white, brick, seam = Finish("plaster.wall", 0xFFFFFF), Finish("brick", 0x524844), Finish("seam.roof", 0xFFFFFF)
+    x, y, w, d, low = 0.2, 1.9, 12.6, 8.2, 3.2
     m.core(x, y, w - 0.8, d - 0.8, 0, low, 0.4)
     wide = Window(3.4, 2.4, cols=3, frame=BLACK, sill=None, inset=0.3)
-    for i, f in enumerate(sides(x, y, w, d)):
+    front, right, back, left = sides(x, y, w, d)
+    for i, f in enumerate((front, right, back, left)):
         with m.facade(f, 0, low, brick) as g:
             if i == 0:
-                g.window(-3.6, 0.35, wide)
-                g.door(-0.1, 0.12, 1.3, 2.4, PINEWOOD)
-                g.hole(4.0, 0.1, 4.4, 2.6)
+                g.window(-3.4, 0.35, wide)
+                g.door(-0.1, 0.12, 1.3, 2.45, PINEWOOD, frame=BLACK)
+                g.hole(3.8, 0.1, 4.2, 2.55)
             elif i == 2:
-                g.row(spread(3, f.half, 0.8), 1.0, Window(1.6, 1.3, cols=2, frame=BLACK, sill=None))
+                g.door(-2.4, 0.18, 3.2, 2.3, BLACK, leaves=3, glazed=True)
+                g.row([2.0, 4.4], 0.95, Window(1.6, 1.35, cols=2, frame=BLACK, sill=None))
             else:
-                g.window(1.0, 1.0, Window(1.2, 1.4, cols=1, frame=BLACK, sill=None))
-    front = sides(x, y, w, d)[0]
-    # The garage door of timber slats, set back.
-    m.face([front.at(u, v, -0.35) for u, v in ((1.8, 0.1), (6.2, 0.1), (6.2, 2.7), (1.8, 2.7))], PINEWOOD)
-    for k in range(11):
-        m.bar(front, 1.8, 6.2, 0.2 + k * 0.235, 0.36 + k * 0.235, -0.35, -0.28, PINEWOOD, ends=False)
-    m.bar(front, 1.75, 1.8, 0.1, 2.7, -0.36, 0, brick)
+                g.row([-1.6, 1.6], 1.0, Window(1.25, 1.4, cols=1, frame=BLACK, sill=None))
+    garage_door(m, front, 3.8, 0.1, 4.2, 2.55, PINEWOOD, panels=6, n=-0.32)
+    porch_lamp(m, front, -1.0, 2.2, 0.02, BLACK)
     m.slab(rect(x, y, w + 0.3, d + 0.3), low, low + 0.25, STONE, Finish("wood", 0x9A7A58), STONE)
-    # The upper volume turns its gable to the street and leans out over the door.
-    ux, uy, uw, ud, high = -2.6, 1.2, 7.4, 9.2, 6.3
+    ux, uy, uw, ud, high = -2.4, 1.2, 7.2, 9.0, 6.3
     m.core(ux, uy, uw - 0.8, ud - 0.8, low + 0.25, high, 0.4)
     m.slab(rect(ux, uy, uw, ud), low + 0.2, low + 0.3, white, None, PINEWOOD)
     for i, f in enumerate(sides(ux, uy, uw, ud)):
         with m.facade(f, low + 0.25, high, white) as g:
             if i == 0:
-                g.window(-0.9, 3.8, Window(3.8, 2.2, cols=2, frame=BLACK, sill=None, inset=0.45))
-                g.window(2.5, 3.8, Window(0.8, 2.2, cols=1, frame=BLACK, sill=None, inset=0.45))
+                g.window(-0.8, 3.8, Window(3.6, 2.15, cols=2, frame=BLACK, sill=None, inset=0.4))
+                g.window(2.4, 3.8, Window(0.85, 2.15, cols=1, frame=BLACK, sill=None, inset=0.4))
             elif i == 1:
-                g.door(-1.0, 3.5, 3.2, 2.3, BLACK, leaves=2, glazed=True)
-                g.window(2.8, 4.2, Window(1.0, 1.3, cols=1, frame=BLACK, sill=None))
+                g.door(-1.0, 3.5, 3.0, 2.3, BLACK, leaves=2, glazed=True)
+                g.window(2.6, 4.2, Window(1.1, 1.3, cols=1, frame=BLACK, sill=None))
             else:
-                g.row(spread(2, f.half, 0.8), 4.2, Window(1.1, 1.2, cols=1, frame=BLACK, sill=None))
-    m.gable(ux, uy, ud, uw, high, 2.5, seam, white, "y", 0.12, 0.12, 0.2, BLACK)
+                g.row(spread(2, f.half, 0.8), 4.2, Window(1.3, 1.25, cols=1, frame=BLACK, sill=None))
+    m.gable(ux, uy, ud, uw, high, 2.45, seam, white, "y", 0.14, 0.14, 0.2, BLACK)
     gable = sides(ux, uy, uw, ud)[0]
-    lattice(m, gable, -0.9, 0.9, high + 0.15, high + 1.4, PINEWOOD, 0.02, 0.15, 1, 0.07)
-    # The terrace on the long base.
+    lattice(m, gable, -0.9, 0.9, high + 0.15, high + 1.35, PINEWOOD, 0.02, 0.15, 1, 0.07)
     rail = [(ux + uw / 2 + 0.1, y - d / 2 + 0.05), (x + w / 2, y - d / 2 + 0.05), (x + w / 2, y + d / 2)]
     m.railing(rail, low + 0.25, "glass", INOX, 1.05)
-    table(m, 4.3, 0.6, low + 0.25, WHITE)
-    parasol(m, 4.3, 0.6, STONE, 1.3, low + 0.25)
-    m.planter(5.9, 4.4, low + 0.25, 0.8, 3.0, 0.5, BLACK)
-    for k in range(3):
-        m.box(-0.1 + x, -3.0 - k * 0.9, 0, 1.9, 0.7, 0.14, GRANITE)
-    # A low wall of stone, onggi jars and a pine.
-    street = Frame((0, -7.2, 0), 0)
-    for a, b in ((-7.4, -1.6), (0.7, 1.2)):
-        m.bar(street, a, b, 0, 1.1, -0.35, 0, Finish("rubble", 0xB3A996), back=True)
-        m.bar(street, a - 0.05, b + 0.05, 1.1, 1.22, -0.42, 0.07, GRANITE, back=True)
-    garden_pine(m, -5.4, -5.2, 3.8)
-    for k, (a, b, r) in enumerate(((-6.6, -1.2 - 1.9, 0.42), (-5.8, -3.4, 0.34), (-6.9, -4.1, 0.3))):
+    table(m, 4.1, 0.6, low + 0.25, WHITE)
+    parasol(m, 4.1, 0.6, STONE, 1.25, low + 0.25)
+    m.planter(5.7, 4.3, low + 0.25, 0.8, 2.9, 0.5, BLACK)
+    patio_deck(m, x - 2.2, y + d / 2 + 0.50, 4.6, 0.98, 0.26, PINEWOOD, GRANITE)
+    ac_stack(m, left, 1.8, 0.08, 2)
+    # Bordered driveway with real parked car, stone entry walkway & rubble wall.
+    driveway(m, 4.0, -4.8, 4.2, 5.2, Finish("paving", 0xB5B1A6), GRANITE, 0.06)
+    car(m, 4.0, -4.8, z=0.06, small=False)
+    walkway(m, 0.1, -7.1, -2.5, 1.6, GRANITE, stones=True, z=0.08)
+    fence_wall(m, -7.2, -7.0, -1.4, -7.0, 1.15, RUBBLE, GRANITE)
+    fence_wall(m, -7.2, -7.0, -7.2, 7.3, 1.2, RUBBLE, GRANITE)
+    fence_wall(m, -7.2, 7.3, 7.2, 7.3, 1.2, RUBBLE, GRANITE)
+    gate_post(m, -1.3, -7.0, 1.45, 0.36, RUBBLE, GRANITE, lamp_top=True, mailbox=True)
+    garden_pine(m, -5.2, -5.0, 3.8)
+    tree(m, 5.6, 5.8, 3.4, 1.1)
+    for a, b, r in ((-6.4, -3.2, 0.4), (-5.6, -3.5, 0.32), (-6.7, -4.1, 0.28)):
         m.lathe(a, b, [(r * 0.6, 0.06), (r, 0.06 + r * 0.9), (r * 0.7, 0.06 + r * 1.7), (r * 0.8, 0.06 + r * 1.8), (0, 0.06 + r * 2.1)], Finish("ceramic", 0x4A342A), 10)
-    m.hedge(-7.2, 2.0, 0.5, 7.0, 1.1)
-    car(m, 4.0, -4.7, Finish("smooth", 0xD9DCDD), 0.1)
+    m.hedge(-6.9, 2.0, 0.5, 6.4, 1.05)
+
+
+def korea_hill(m):
+    """A modern Bundang/Seoul L-shaped courtyard home: painted render and warm
+    cedar cladding under split standing-seam roofs, timber deck and left carport."""
+    wall = Finish("painted.wall", 0xFFFFFF)
+    wood = Finish("wood", 0x8F5E3A)
+    roof = Finish("seam.roof", 0xFFFFFF)
+    one, top = 3.15, 6.2
+    # Main back wing + forward right garden wing forming a sunlit L-court.
+    mx, my, mw, md = 0.3, 2.4, 11.4, 6.6
+    wx, wy, ww, wd = 3.5, -2.0, 5.0, 3.4
+    m.core(mx, my, mw - 0.8, md - 0.8, 0, top)
+    m.core(wx, wy, ww - 0.7, wd - 0.6, 0, top)
+    front, right, back, left = sides(mx, my, mw, md)
+    for i, f in enumerate((front, right, back, left)):
+        m.wall(f, -f.half, f.half, 0, 0.35, GRANITE)
+        with m.facade(f, 0.35, one, wall if i != 0 else wood) as g:
+            if i == 0:
+                g.door(-3.2, 0.38, 1.25, 2.35, PINEWOOD, frame=BLACK)
+                g.door(-0.4, 0.38, 2.8, 2.25, BLACK, leaves=3, glazed=True)
+            elif i == 2:
+                g.door(-2.2, 0.38, 3.0, 2.2, BLACK, leaves=3, glazed=True)
+                g.window(2.5, 1.0, Window(2.2, 1.5, cols=2, frame=BLACK, sill=None))
+            else:
+                g.row([-1.5, 1.6], 1.0, Window(1.3, 1.4, cols=2, frame=BLACK, sill=None))
+        with m.facade(f, one, top, wall) as g:
+            if i == 0:
+                g.window(-2.4, one + 0.7, Window(3.2, 1.7, cols=3, frame=BLACK, sill=None, inset=0.25))
+            elif i == 2:
+                g.row([-3.0, 0.4, 3.4], one + 0.85, Window(1.8, 1.45, cols=2, frame=BLACK, sill=None))
+            else:
+                g.row([-1.5, 1.6], one + 0.9, Window(1.3, 1.35, cols=2, frame=BLACK, sill=None))
+    # Forward right wing with large corner living glass + cedar accent soffit.
+    wfront, wright, _, wleft = sides(wx, wy, ww, wd)
+    for f, k in ((wfront, 0), (wright, 1), (wleft, 3)):
+        m.wall(f, -f.half, f.half, 0, 0.35, GRANITE)
+        with m.facade(f, 0.35, one, wall) as g:
+            if k == 0:
+                g.window(0, 0.55, Window(3.2, 2.1, cols=3, frame=BLACK, sill=None, inset=0.26))
+            elif k == 3:
+                g.door(0, 0.38, 2.2, 2.2, BLACK, leaves=2, glazed=True)
+            else:
+                g.window(0, 1.0, Window(1.5, 1.4, cols=2, frame=BLACK, sill=None))
+        with m.facade(f, one, top, wood if k == 0 else wall) as g:
+            if k == 0:
+                g.window(0, one + 0.75, Window(2.8, 1.65, cols=2, frame=BLACK, sill=None, inset=0.25))
+            else:
+                g.window(0, one + 0.9, Window(1.3, 1.3, cols=1, frame=BLACK, sill=None))
+    # Crisp split mono-pitch standing-seam roofs + gutters.
+    m.shed((mx, my, mw, md), top, top + 1.65, roof, wall, 0.48, BLACK, 0.16)
+    m.shed((wx, wy + 0.3, ww, wd + 0.8), top + 0.9, top - 0.05, roof, wood, 0.45, BLACK, 0.15)
+    m.far.append(("roof", mx, my, mw * 0.88, md * 0.6, top, top + 1.1))
+    gutter_eave(m, front, -mw / 2 - 0.4, mw / 2 + 0.4, top - 0.04, 0.48, BLACK, drop_u=-mw / 2 + 0.2)
+    porch_lamp(m, front, -4.15, 2.15, 0.02, BLACK)
+    visor(m, front, -3.2, 2.85, 1.9, 0.9, 0.10, BLACK)
+    # Cozy courtyard deck nestled inside the L-angle + rear garden patio.
+    patio_deck(m, -0.7, -2.2, 3.4, 2.6, 0.35, wood, GRANITE)
+    patio_deck(m, mx - 2.0, my + md / 2 + 0.58, 4.4, 1.12, 0.32, wood, GRANITE)
+    ac_stack(m, right, 1.5, 0.08, 2)
+    # Left carport (real car!), walkway, stone wall & lush pines.
+    carport(m, -5.3, -4.1, 3.2, 5.4, 2.48, BLACK, Finish("seam", 0x3A3F45), side="left", small=False)
+    walkway(m, -2.5, -7.1, -1.2, 1.3, GRANITE, stones=True, z=0.07)
+    fence_wall(m, -1.2, -7.0, 7.2, -7.0, 1.15, RUBBLE, GRANITE, slats=wood, base_h=0.55)
+    fence_wall(m, 7.2, -7.0, 7.2, 7.1, 1.2, RUBBLE, GRANITE)
+    fence_wall(m, -7.2, 7.1, 7.2, 7.1, 1.2, RUBBLE, GRANITE)
+    gate_post(m, -1.3, -7.0, 1.48, 0.36, RUBBLE, BLACK, lamp_top=True, mailbox=True)
+    garden_bed(m, 3.5, -5.4, 4.4, 1.2, GRANITE)
+    garden_pine(m, 5.8, -5.4, 3.6)
+    tree(m, -5.8, 5.6, 3.6, 1.15)
+    for a, b, r in ((1.0, -5.6, 0.48), (6.3, 1.8, 0.55), (-6.3, 2.2, 0.52)):
+        m.blob(a, b, r * 0.7, r, SHRUB, 0.85)
+
+
+def korea_stone(m):
+    """An upscale Korean dressed-stone and concrete residence: cantilevered
+    eyebrow slabs, vertical pinewood louvers, glass living room, green roof
+    terrace and right-side driveway."""
+    stone_w = Finish("stone.wall", 0xFFFFFF)
+    conc = Finish("concrete", 0xBBB8B0)
+    wood = Finish("wood", 0x865A38)
+    one, top = 3.3, 6.55
+    x, y, w, d = -1.0, 1.6, 10.6, 8.4
+    m.core(x, y, w - 0.8, d - 0.8, 0, top)
+    front, right, back, left = sides(x, y, w, d)
+    for i, f in enumerate((front, right, back, left)):
+        with m.facade(f, 0, one, stone_w) as g:
+            if i == 0:
+                g.door(-2.2, 0.16, 3.8, 2.45, BLACK, leaves=4, glazed=True)
+                g.door(2.4, 0.16, 1.4, 2.5, wood, leaves=2, frame=BLACK)
+            elif i == 2:
+                g.door(-1.8, 0.18, 3.2, 2.35, BLACK, leaves=3, glazed=True)
+                g.window(2.4, 0.85, Window(2.2, 1.6, cols=2, frame=BLACK, sill=None))
+            else:
+                g.row([-1.9, 1.9], 0.9, Window(1.5, 1.6, cols=2, frame=BLACK, sill=None))
+        with m.facade(f, one, top, stone_w) as g:
+            if i == 0:
+                g.door(-1.8, one + 0.16, 3.6, 2.35, BLACK, leaves=3, glazed=True)
+                g.window(2.8, one + 0.65, Window(2.4, 1.9, cols=2, frame=BLACK, sill=None, inset=0.28))
+            elif i == 2:
+                g.row([-2.6, 2.4], one + 0.8, Window(2.4, 1.55, cols=2, frame=BLACK, sill=None))
+            else:
+                g.row([-1.9, 1.9], one + 0.9, Window(1.4, 1.45, cols=2, frame=BLACK, sill=None))
+    # Deep cantilevered architectural concrete slabs with warm cedar soffits.
+    m.slab(rect(x + 0.3, y - 0.5, w + 1.4, d + 1.6), one - 0.18, one + 0.18, conc, Finish("paving", 0xB8B4AC), wood)
+    m.slab(rect(x, y - 0.3, w + 1.6, d + 1.4), top - 0.12, top + 0.22, conc, GREEN_ROOF, wood)
+    m.ring(rect(x, y - 0.3, w + 1.6, d + 1.4), [(0, top + 0.22), (0, top + 0.72), (-0.22, top + 0.72), (-0.22, top + 0.22)], conc)
+    m.railing([(x - w / 2 - 0.3, y - d / 2 - 1.1), (x + w / 2 + 0.8, y - d / 2 - 1.1)], one + 0.18, "glass", BLACK, 1.0)
+    lattice(m, front, 1.4, 4.1, one + 0.22, top - 0.16, wood, 0.28, 0.16, 1, 0.05)
+    porch_lamp(m, front, 1.4, 2.25, 0.02, BLACK)
+    porch_lamp(m, front, 3.35, 2.25, 0.02, BLACK)
+    m.pergola(x - 1.2, y + 0.4, top + 0.22, 5.2, 3.8, 2.35, wood, 7)
+    m.solar(x + 2.8, y + 1.2, top + 0.22, 3, 2, 12)
+    patio_deck(m, x - 2.0, y - d / 2 - 0.95, 4.6, 1.8, 0.18, wood, GRANITE)
+    patio_deck(m, x - 1.6, y + d / 2 + 0.52, 4.6, 1.0, 0.20, wood, GRANITE)
+    ac_stack(m, left, 2.0, 0.08, 2)
+    # Right-side open paved driveway with real car, stone wall & sculpted pine.
+    driveway(m, 5.65, -3.4, 3.3, 6.8, Finish("paving", 0xBAB6AE), GRANITE, 0.06)
+    car(m, 5.65, -3.6, z=0.06, small=False)
+    walkway(m, 1.4, -7.1, -2.8, 1.4, GRANITE, stones=True, z=0.07)
+    fence_wall(m, -7.2, -7.0, 0.3, -7.0, 1.25, conc, GRANITE)
+    fence_wall(m, 2.4, -7.0, 3.7, -7.0, 1.25, conc, GRANITE)
+    fence_wall(m, -7.2, -7.0, -7.2, 7.1, 1.25, conc, GRANITE)
+    fence_wall(m, -7.2, 7.1, 7.2, 7.1, 1.25, conc, GRANITE)
+    gate_post(m, 0.45, -7.0, 1.55, 0.38, stone_w, BLACK, lamp_top=True, mailbox=True)
+    gate_post(m, 2.3, -7.0, 1.55, 0.38, stone_w, BLACK, lamp_top=True)
+    garden_pine(m, -5.2, -5.2, 3.7)
+    tree(m, 5.6, 5.6, 3.5, 1.15)
+    for a, b, r in ((-2.6, -5.8, 0.5), (-6.3, -2.8, 0.52), (-6.3, 3.2, 0.58)):
+        m.blob(a, b, r * 0.7, r, SHRUB, 0.85)
+
+
+def korea_gabled(m):
+    """A warm Korean suburban countryside home (Jeonwon Jutaek): clapboard &
+    brick wainscot, steep shingle cross-gable with dormer, covered timber front
+    porch deck, chimney and left-side driveway."""
+    wall = Finish("clapboard.wall", 0xFFFFFF)
+    wainscot = Finish("brick", 0x8F513D)
+    roof = Finish("shingle.roof", 0xFFFFFF)
+    trim = Finish("smooth", 0xF0EDE4)
+    one, top = 3.05, 5.95
+    x, y, w, d = 0.8, 1.8, 10.6, 7.8
+    m.core(x, y, w - 0.8, d - 0.8, 0, top)
+    front, right, back, left = sides(x, y, w, d)
+    pane = Window(1.45, 1.35, cols=2, rows=2, frame=trim, sill=GRANITE, head=trim)
+    for i, f in enumerate((front, right, back, left)):
+        m.wall(f, -f.half, f.half, 0, 0.35, GRANITE)
+        with m.facade(f, 0.35, one, wainscot) as g:
+            if i == 0:
+                g.door(-2.2, 0.38, 2.8, 2.15, trim, leaves=3, glazed=True)
+                g.door(1.6, 0.38, 1.15, 2.25, Finish("wood.accent"), frame=trim)
+                g.window(3.7, 1.1, pane.but(w=1.35))
+            elif i == 2:
+                g.door(-1.8, 0.38, 2.6, 2.1, trim, leaves=2, glazed=True)
+                g.window(2.4, 1.1, pane.but(w=1.8))
+            else:
+                g.row([-1.7, 1.7], 1.1, pane.but(w=1.3))
+        with m.facade(f, one, top, wall) as g:
+            if i == 0:
+                g.row([-2.8, 1.6, 3.8], one + 0.75, pane.but(w=1.35))
+            elif i == 2:
+                g.row([-2.8, 0.4, 3.2], one + 0.8, pane.but(w=1.5))
+            else:
+                g.row([-1.7, 1.7], one + 0.8, pane.but(w=1.3))
+        m.bar(f, -f.half, f.half, one - 0.08, one + 0.08, 0, 0.08, GRANITE)
+    # Wide covered front timber veranda deck with posts & wooden railing.
+    patio_deck(m, x - 0.4, y - d / 2 - 1.1, 8.8, 2.2, 0.35, PINEWOOD, GRANITE)
+    m.shed((x - 0.4, y - d / 2 - 1.15, 9.0, 2.3), one - 0.15, one + 0.65, roof, wall, 0.25, trim, 0.12)
+    for u in (-4.4, -1.8, 0.6, 3.8):
+        m.post(x - 0.4 + u, y - d / 2 - 2.05, 0.35, one - 0.12, 0.14, trim)
+    m.railing([(x - 4.8, y - d / 2 - 2.05), (x + 0.6, y - d / 2 - 2.05)], 0.35, "bars", trim, 0.88)
+    m.steps(front.moved(n=2.15), 1.6, 1.9, 0.35, 2, 0.32, PINEWOOD)
+    porch_lamp(m, front, 2.45, 2.15, 0.02, BLACK)
+    # Steep shingle gable roof with dormer, brick chimney & gutters.
+    m.gable(x, y, w, d, top, 2.85, roof, wall, "x", over=0.65, verge=0.45, thick=0.16, trim=trim)
+    m.dormer(front.moved(u=-1.8, n=-1.1), 0, top + 0.65, Window(1.2, 1.0, cols=2, frame=trim, sill=trim), 1.9, wall, roof, 0.55)
+    m.chimney(x + 3.4, y + 1.2, top + 1.1, top + 3.6, wainscot, 0.85, 0.7, 1)
+    gutter_eave(m, front, -w / 2 - 0.45, w / 2 + 0.45, top - 0.04, 0.65, trim, drop_u=w / 2 - 0.2)
+    gutter_eave(m, back, -w / 2 - 0.45, w / 2 + 0.45, top - 0.04, 0.65, trim, drop_u=-w / 2 + 0.2)
+    patio_deck(m, x - 1.6, y + d / 2 + 0.58, 4.4, 1.12, 0.34, PINEWOOD, GRANITE)
+    ac_stack(m, right, 1.8, 0.08, 1)
+    # Left-side open driveway (real car!), stepping-stone walk, cozy picket/slat fence & pine.
+    driveway(m, -5.5, -3.4, 3.2, 6.6, Finish("paving", 0xBDB8AD), GRANITE, 0.06)
+    car(m, -5.5, -3.6, z=0.06, small=False)
+    walkway(m, 2.4, -7.1, -4.3, 1.35, GRANITE, stones=True, z=0.07)
+    fence_wall(m, -3.5, -7.0, 1.3, -7.0, 1.05, wainscot, trim, slats=trim, base_h=0.4)
+    fence_wall(m, 3.5, -7.0, 7.2, -7.0, 1.05, wainscot, trim, slats=trim, base_h=0.4)
+    fence_wall(m, 7.2, -7.0, 7.2, 7.1, 1.15, wainscot, trim, slats=PINEWOOD, base_h=0.4)
+    fence_wall(m, -7.2, 7.1, 7.2, 7.1, 1.15, wainscot, trim, slats=PINEWOOD, base_h=0.4)
+    gate_post(m, 1.4, -7.0, 1.38, 0.34, wainscot, trim, lamp_top=True, mailbox=True)
+    gate_post(m, 3.4, -7.0, 1.38, 0.34, wainscot, trim, lamp_top=False)
+    garden_bed(m, -1.0, -5.7, 3.6, 1.0, GRANITE)
+    garden_pine(m, 5.4, -5.4, 3.6)
+    tree(m, -5.8, 5.5, 3.7, 1.2)
+    for a, b, r in ((4.0, -5.8, 0.48), (6.4, 1.5, 0.55), (-6.3, 2.2, 0.55)):
+        m.blob(a, b, r * 0.7, r, SHRUB, 0.85)
+
+
+def korea_terrace(m):
+    """Modern Korean Pangyo/Dongtan three-unit brick-and-zinc townhouses:
+    street-facing seam gables, recessed upper decks, compact car bays and
+    detailed rear wooden patios."""
+    wide, d, y, count = 5.05, 8.2, 1.5, 3
+    one, two = 3.0, 5.95
+    roof = Finish("seam.roof", 0xFFFFFF)
+    walls = [Finish("brick.wall", 0xFFFFFF), Finish("plaster.wall", 0xFFFFFF), Finish("brick.wall", 0xD8BFA8)]
+    for i in range(count):
+        x = (i - 1) * wide
+        dy = -0.35 if i == 1 else 0.0
+        top = two + (0.35 if i == 1 else 0.0)
+        body = rect(x, y + dy, wide - 0.08, d)
+        front, right, back, left = edges(body)
+        m.core(x, y + dy, wide - 1.0, d - 1.0, 0, top)
+        for j, f in enumerate((front, right, back, left)):
+            with m.facade(f, 0, one, GRANITE if j == 0 else walls[i]) as g:
+                if j == 0:
+                    g.door(-1.15, 0.12, 1.1, 2.25, PINEWOOD, frame=BLACK)
+                    g.window(1.1, 0.85, Window(1.8, 1.55, cols=2, frame=BLACK, sill=None))
+                elif j == 2:
+                    g.door(0.0, 0.14, 2.4, 2.1, BLACK, leaves=2, glazed=True)
+                elif (j == 3 and i == 0) or (j == 1 and i == 2):
+                    g.row([-1.6, 1.8], 1.0, Window(1.05, 1.2, cols=1, frame=BLACK, sill=None))
+            with m.facade(f, one, top, walls[i]) as g:
+                if j == 0:
+                    g.door(0.35, one + 0.12, 2.3, 2.1, BLACK, leaves=2, glazed=True)
+                    g.window(-1.45, one + 0.85, Window(0.95, 1.3, cols=1, frame=BLACK, sill=GRANITE))
+                elif j == 2:
+                    g.row([-1.25, 1.25], one + 0.85, Window(1.4, 1.3, cols=2, frame=BLACK, sill=GRANITE))
+                elif (j == 3 and i == 0) or (j == 1 and i == 2):
+                    g.row([-1.6, 1.8], one + 0.9, Window(1.05, 1.15, cols=1, frame=BLACK, sill=None))
+            m.bar(f, -f.half, f.half, one - 0.08, one + 0.08, 0, 0.08, GRANITE)
+        visor(m, front, -1.15, 2.72, 1.6, 0.68, 0.08, BLACK)
+        porch_lamp(m, front, -0.35, 2.1, 0.02, BLACK)
+        m.balcony(front, 0.35, one + 0.12, 2.8, 1.05, "glass", GRANITE, BLACK, 0.14)
+        patio_deck(m, x, y + dy + d / 2 + 0.65, 3.2, 1.2, 0.28, PINEWOOD, GRANITE)
+        ac_stack(m, back, -1.7, 0.08, 1)
+        # Street-facing standing-seam zinc gables give unmistakable Pangyo terrace silhouette.
+        m.gable(x, y + dy, d, wide - 0.08, top, 2.1, roof, walls[i], "y", over=0.22, verge=0.45, thick=0.14, trim=BLACK)
+        if i in (0, 2):
+            driveway(m, x + (0.55 if i == 2 else -0.55), -5.0, 2.75, 4.6, Finish("paving", 0xB8B4AA), GRANITE, 0.06)
+            car(m, x + (0.55 if i == 2 else -0.55), -5.0, z=0.06, small=True)
+            walkway(m, x + (-1.3 if i == 2 else 1.3), -7.1, -2.7, 1.0, GRANITE, stones=True, z=0.06)
+        else:
+            walkway(m, x - 0.7, -7.1, -2.9, 1.25, GRANITE, stones=False, z=0.06)
+            garden_bed(m, x + 1.0, -5.4, 1.8, 1.1, GRANITE)
+            gate_post(m, x - 1.6, -7.0, 1.4, 0.32, GRANITE, BLACK, lamp_top=True, mailbox=True)
+    fence_wall(m, -7.4, 7.1, 7.4, 7.1, 1.2, RUBBLE, GRANITE, slats=PINEWOOD, base_h=0.45)
+    for a in (-4.8, 0.0, 4.8):
+        m.blob(a, 6.5, 0.45, 0.5, SHRUB, 0.85)
+    tree(m, -6.5, 6.2, 3.1, 0.85)
+    tree(m, 6.5, 6.2, 3.0, 0.85)
 
 
 def korea_pilotis(s):
@@ -786,5 +1045,17 @@ def korea_highrise(s):
     m.tube([(cx, cy, 6.4), (cx, cy, 11.0)], 0.12, INOX, 6)
 
 
-DESIGNS = [korea_house, korea_brick, korea_modern, korea_row, korea_shop, korea_hall, korea_spire]
+DESIGNS = [
+    korea_house,
+    korea_brick,
+    korea_modern,
+    korea_hill,
+    korea_stone,
+    korea_gabled,
+    korea_row,
+    korea_terrace,
+    korea_shop,
+    korea_hall,
+    korea_spire,
+]
 STACKS = [korea_pilotis, korea_officetel, korea_estate, korea_highrise]

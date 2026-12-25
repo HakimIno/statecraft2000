@@ -126,20 +126,39 @@ const fn estate(job: Job, model: Model, floors: (u8, u8), walls: &'static [u32])
 }
 
 // Wall colours, by the material they are found on.
-const STUCCO: &[u32] = &[0xEEE5D0, 0xE9E6DE, 0xDEC6A4, 0xC9D0D2, 0xD9CDB8, 0xBFC3B4];
+const STUCCO: &[u32] = &[
+    0xF2EBDD, 0xEAE6DC, 0xDFCBB0, 0xCBD3D6, 0xDBD1BE, 0xC6CAB9, 0xE7DCD0,
+];
+const JAPAN_HOUSE_WALLS: &[u32] = &[
+    0xF2EDE2, 0xE7DFCE, 0xD8CBB8, 0xCECFD1, 0xE2D3BE, 0xC7CEBE, 0xDFD8CC,
+];
+const JAPAN_MODERN_WALLS: &[u32] = &[
+    0xF0EEE8, 0xDDDAD2, 0xC4C9CE, 0x52575D, 0xE4DDD0, 0x676B6E, 0xD1CFC8,
+];
 const JAPAN_TILE: &[u32] = &[0xC9A27C, 0xD8CBB4, 0x9C6B52, 0xE4DFD4, 0xA9A39A, 0xB98E6E];
 const JAPAN_DARK: &[u32] = &[0x7A5444, 0x8E6A54, 0x6B6460, 0xA3836B];
-const CHINA_WALLS: &[u32] = &[0xEDE6D6, 0xE6D3B0, 0xD8B48A, 0xC98F6E, 0xD9D4C8];
+const CHINA_CLASSIC_WALLS: &[u32] = &[0xF2ECE0, 0xEBE5D8, 0xE5DCCB, 0xDCD5C7, 0xEFEAE0];
+const CHINA_WALLS: &[u32] = &[
+    0xF0E8D8, 0xE8D6B6, 0xDDBB92, 0xCE9877, 0xDDD7CA, 0xE3D1BE, 0xCFC7B6,
+];
 const CHINA_TILE: &[u32] = &[0xE9E2D2, 0xD9BFA0, 0xC99A84, 0xD5D3CB, 0xB98A6C];
 const KOREA_ESTATE: &[u32] = &[0xEFEBE1, 0xE2D8C6, 0xD3D6D4, 0xE8D7BE];
-const KOREA_BRICK: &[u32] = &[0xA85C42, 0xB9745A, 0x8E4B38, 0xC79A78, 0xD9CDB8];
-const SINGAPORE_WALLS: &[u32] = &[0xF1ECDD, 0xE8D9B4, 0xBFD6CF, 0xEBC7B2, 0xC6D3E0];
+const KOREA_BRICK: &[u32] = &[0xAE6046, 0xBD785E, 0x924D3A, 0xC99C7A, 0xDDD0BA, 0x7E483A];
+const KOREA_MODERN_WALLS: &[u32] = &[0xF1EEE6, 0xE5DFD2, 0xD5D2C9, 0xC9D0D2, 0xE8D9C5, 0xDCE0D9];
+const KOREA_STONE_WALLS: &[u32] = &[0xDBD7CE, 0xCFCAC0, 0xE3DFD6, 0xC4C1B8, 0xD3C9BC];
+const SINGAPORE_WALLS: &[u32] = &[
+    0xF4EFE2, 0xEBDDBB, 0xC2DBD4, 0xEFCBB7, 0xC9D8E6, 0xEFE6D4, 0xD8E2CE,
+];
+const SINGAPORE_MODERN_WALLS: &[u32] =
+    &[0xF3EFE6, 0xE8E2D6, 0xDDD5C6, 0xD3DBD6, 0xEAE4D8, 0xCDD6DC];
 const OFFICE_WALLS: &[u32] = &[0xD8D6CE, 0xBDB7AC, 0xA9B0B4, 0xCDBFA8];
 
-const GREY_TILES: &[u32] = &[0x5D6468, 0x4A5358, 0x6B6C6A, 0x54504C];
-const JAPAN_ROOFS: &[u32] = &[0x4D565C, 0x5D6468, 0x6A4A3C, 0x3F4A55];
-const KOREA_ROOFS: &[u32] = &[0x4C5257, 0x5A6A5E, 0x6B5A50];
-const RED_TILES: &[u32] = &[0xB4573A, 0xA64F38, 0x8C4A34, 0xBF7048];
+const GREY_TILES: &[u32] = &[0x5D6468, 0x4A5358, 0x6B6C6A, 0x54504C, 0x434B52];
+const CHINA_MODERN_ROOFS: &[u32] = &[0x545B61, 0x6B4B3E, 0x454D54, 0x7A4F3C, 0x5E605D];
+const JAPAN_ROOFS: &[u32] = &[0x465058, 0x5A6268, 0x6D4A3B, 0x3A4754, 0x4F5B4F, 0x584D46];
+const KOREA_ROOFS: &[u32] = &[0x484F55, 0x58685C, 0x6E594D, 0x3D464E, 0x6D483C];
+const RED_TILES: &[u32] = &[0xB6593C, 0xA85039, 0x8F4B36, 0xC2724A, 0x555C60];
+const SINGAPORE_MODERN_ROOFS: &[u32] = &[0x4E555A, 0xA65239, 0x5E5248, 0x3F4950, 0x8F4B36];
 
 const ACCENTS: &[u32] = &[
     0x2F6A6A, 0x7B3029, 0x2E4C74, 0x3E6440, 0xBA8A33, 0x3F484D, 0x945536,
@@ -155,9 +174,25 @@ static COMPANIES: &[Company] = &[
         country: Some(Country::China),
         roofs: GREY_TILES,
         offers: &[
-            whole(House, M::ChinaHouse, CHINA_WALLS),
-            whole(House, M::ChinaHui, CHINA_WALLS),
+            whole(House, M::ChinaHouse, CHINA_CLASSIC_WALLS),
+            whole(House, M::ChinaHui, CHINA_CLASSIC_WALLS),
+            whole(House, M::ChinaSouth, CHINA_CLASSIC_WALLS),
             whole(House, M::ChinaVilla, CHINA_WALLS),
+            whole(Row, M::ChinaRow, CHINA_WALLS),
+            whole(Row, M::ChinaTerrace, CHINA_CLASSIC_WALLS),
+        ],
+    },
+    Company {
+        name: "Jiangnan Living",
+        country: Some(Country::China),
+        roofs: CHINA_MODERN_ROOFS,
+        offers: &[
+            whole(House, M::ChinaNew, CHINA_WALLS),
+            whole(House, M::ChinaSouth, CHINA_CLASSIC_WALLS),
+            whole(House, M::ChinaTownhouse, CHINA_WALLS),
+            whole(House, M::ChinaVilla, CHINA_WALLS),
+            whole(House, M::ChinaHui, CHINA_CLASSIC_WALLS),
+            whole(Row, M::ChinaTerrace, CHINA_WALLS),
             whole(Row, M::ChinaRow, CHINA_WALLS),
         ],
     },
@@ -215,8 +250,12 @@ static COMPANIES: &[Company] = &[
         country: Some(Country::Japan),
         roofs: JAPAN_ROOFS,
         offers: &[
-            whole(House, M::JapanHouse, STUCCO),
-            whole(Row, M::JapanRow, STUCCO),
+            whole(House, M::JapanHouse, JAPAN_HOUSE_WALLS),
+            whole(House, M::JapanGable, JAPAN_HOUSE_WALLS),
+            whole(House, M::JapanCottage, JAPAN_HOUSE_WALLS),
+            whole(House, M::JapanPrefab, JAPAN_MODERN_WALLS),
+            whole(Row, M::JapanRow, JAPAN_HOUSE_WALLS),
+            whole(Row, M::JapanTerrace, JAPAN_HOUSE_WALLS),
         ],
     },
     Company {
@@ -224,8 +263,13 @@ static COMPANIES: &[Company] = &[
         country: Some(Country::Japan),
         roofs: JAPAN_ROOFS,
         offers: &[
-            whole(House, M::JapanPrefab, STUCCO),
-            whole(Row, M::JapanRow, STUCCO),
+            whole(House, M::JapanPrefab, JAPAN_MODERN_WALLS),
+            whole(House, M::JapanMinimal, JAPAN_MODERN_WALLS),
+            whole(House, M::JapanUrban, JAPAN_MODERN_WALLS),
+            whole(House, M::JapanGable, JAPAN_HOUSE_WALLS),
+            whole(House, M::JapanCottage, JAPAN_HOUSE_WALLS),
+            whole(Row, M::JapanTerrace, JAPAN_HOUSE_WALLS),
+            whole(Row, M::JapanRow, JAPAN_HOUSE_WALLS),
         ],
     },
     Company {
@@ -275,9 +319,25 @@ static COMPANIES: &[Company] = &[
         country: Some(Country::Korea),
         roofs: KOREA_ROOFS,
         offers: &[
-            whole(House, M::KoreaHouse, KOREA_BRICK),
+            whole(House, M::KoreaHouse, KOREA_MODERN_WALLS),
             whole(House, M::KoreaBrick, KOREA_BRICK),
-            whole(House, M::KoreaModern, STUCCO),
+            whole(House, M::KoreaGabled, KOREA_MODERN_WALLS),
+            whole(House, M::KoreaHill, KOREA_MODERN_WALLS),
+            whole(Row, M::KoreaRow, KOREA_BRICK),
+            whole(Row, M::KoreaTerrace, KOREA_BRICK),
+        ],
+    },
+    Company {
+        name: "Pangyo Residence",
+        country: Some(Country::Korea),
+        roofs: KOREA_ROOFS,
+        offers: &[
+            whole(House, M::KoreaModern, KOREA_MODERN_WALLS),
+            whole(House, M::KoreaHill, KOREA_MODERN_WALLS),
+            whole(House, M::KoreaStone, KOREA_STONE_WALLS),
+            whole(House, M::KoreaGabled, KOREA_MODERN_WALLS),
+            whole(House, M::KoreaBrick, KOREA_BRICK),
+            whole(Row, M::KoreaTerrace, KOREA_BRICK),
             whole(Row, M::KoreaRow, KOREA_BRICK),
         ],
     },
@@ -318,7 +378,23 @@ static COMPANIES: &[Company] = &[
         offers: &[
             whole(House, M::SingaporeHouse, SINGAPORE_WALLS),
             whole(House, M::SingaporeSemi, SINGAPORE_WALLS),
-            whole(House, M::SingaporeModern, SINGAPORE_WALLS),
+            whole(House, M::SingaporeCourtyard, SINGAPORE_WALLS),
+            whole(House, M::SingaporeTerraceHome, SINGAPORE_WALLS),
+            whole(Row, M::SingaporeRow, SINGAPORE_WALLS),
+            whole(Row, M::SingaporeTerrace, SINGAPORE_MODERN_WALLS),
+        ],
+    },
+    Company {
+        name: "Bukit Timah Living",
+        country: Some(Country::Singapore),
+        roofs: SINGAPORE_MODERN_ROOFS,
+        offers: &[
+            whole(House, M::SingaporeModern, SINGAPORE_MODERN_WALLS),
+            whole(House, M::SingaporeCourtyard, SINGAPORE_MODERN_WALLS),
+            whole(House, M::SingaporeTerraceHome, SINGAPORE_WALLS),
+            whole(House, M::SingaporeTimber, SINGAPORE_MODERN_WALLS),
+            whole(House, M::SingaporeSemi, SINGAPORE_WALLS),
+            whole(Row, M::SingaporeTerrace, SINGAPORE_MODERN_WALLS),
             whole(Row, M::SingaporeRow, SINGAPORE_WALLS),
         ],
     },

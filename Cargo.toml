@@ -36,3 +36,12 @@ opt-level = 1
 # A map is millions of sums, and tests wait for several.
 [profile.dev.package.worldgen]
 opt-level = 3
+# Client startup decodes embedded PNG textures into GPU mip chains.
+[profile.dev.package.png]
+opt-level = 2
+[profile.dev.package.fdeflate]
+opt-level = 2
+[profile.dev.package.flate2]
+opt-level = 2
+[profile.dev.package.miniz_oxide]
+opt-level = 2

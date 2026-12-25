@@ -687,24 +687,35 @@ two corners, or with three points and more for a stroke of the medium brush.
 
 ## Building models
 
-The [catalog](../../apps/client/src/models.rs) reads our 75
+The [catalog](../../apps/client/src/models.rs) reads our 81
 [models](../../assets/README.md#buildings) once at startup
-([ADR 0031](../adr/0031-own-building-models.md)). They share 27 textures with the
-roads, lawns and trees. Taller buildings are piled up from a ground
-floor, versions of a typical floor and a roof
-([ADR 0033](../adr/0033-stacked-buildings-and-companies.md)).
+([ADR 0031](../adr/0031-own-building-models.md),
+[ADR 0063](../adr/0063-crisp-textures-and-varied-houses.md)). They share 42
+textures with the roads, lawns and trees: 19 core architectural, roof, masonry,
+timber and yard materials at 1024 × 1024 px and 23 secondary materials and plant
+atlases at 512 × 512 px, embedded as compressed PNGs and decoded in parallel at
+startup. Taller buildings are piled up from a ground floor, versions of a
+typical floor and a roof
+([ADR 0033](../adr/0033-stacked-buildings-and-companies.md)). Finished buildings
+can also carry `car`, `car small`, `tree`, `person` and `approach` marks:
+[scene.rs](../../apps/client/src/scene.rs) populates cars at `Detail::Near` with
+real vehicle models from [traffic.rs](../../apps/client/src/traffic.rs), and
+drapes `approach` marks via `city::approach` as paved driveway and walkway
+aprons connecting lawn lots straight to the sidewalk.
 
 [Companies](../../apps/client/src/companies.rs) decide what stands on a lot. Each
 has its own designs, heights and colours, and builds up a neighbourhood of 4 by 4
-cells. The choice follows from the cell, the owner's country and the size of the
+cells. Two residential builders per country offer curated mixes of 4 to 5 house
+designs and both row-house designs so adjacent houses vary along every street.
+The choice follows from the cell, the owner's country and the size of the
 structure, so moving the camera or restoring a snapshot preserves it. It never
 changes a slot, a job or a price. A room, a curtain or a blind shows behind each
 pane, and no two panes have quite the same tone.
 
 | Structure | China | Japan | South Korea | Singapore |
 | --- | --- | --- | --- | --- |
-| 1 or 2 households | Courtyard house, white Huizhou house, village villa | Tiled house, maker's house | Hanok, brick house, white modern house | Black-and-white bungalow, pair of houses, modern house with a pool |
-| 3 to 7 | Lane row | Town houses | Brick villas | Shophouses |
+| 1 or 2 households | Courtyard house, white Huizhou house, village villa, contemporary flat-eave villa, Jiangnan residence, stone-and-plaster townhouse | Tiled house, maker's house, cross-gable suburban house, cantilevered minimalist house, hiraya cottage, three-storey urban compact house | Hanok, 1980s brick house, Pangyo modern house, L-shaped hillside home, dressed-stone residence, gabled clapboard-and-brick home | Black-and-white bungalow, semi-detached pair, tropical modern house, L-shaped courtyard bungalow, narrow landed home, cantilevered teak pavilion |
+| 3 to 7 | Lane row, Lianpai neo-traditional terrace | Machiya town houses, suburban staggered terrace | Brick villas, Pangyo brick-and-zinc terrace | Peranakan shophouses, modern landed inter-terrace |
 
 Shops, works, clinics and hospitals are designs as well. Homes for more households and
 workplaces of more than 20 jobs are [made by the client](#large-buildings).

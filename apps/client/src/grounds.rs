@@ -256,9 +256,14 @@ pub fn stand(
                     out.push(flora::tree_for(country, site, at, height, radius));
                 }
             }
-            Item::Car if near => {
+            Item::Car { compact } if near => {
                 let own = (at[0] * 8.0) as u32 ^ ((at[2] * 8.0) as u32) << 16;
-                part.parked.push(traffic::parked(country, own, at, turn));
+                let car = if compact {
+                    traffic::parked_compact(country, own, at, turn)
+                } else {
+                    traffic::parked(country, own, at, turn)
+                };
+                part.parked.push(car);
             }
             Item::Person(pose) if near => out.push(Instance {
                 center: at,
@@ -364,9 +369,14 @@ mod tests {
             let catalog = CATALOG.as_ref();
             let scene = scene::build_with(&snapshot, &mut land, &params, selected, catalog);
             let lots = filled(&scene, &land.roads);
-            (scene, lots)
+            let built: Vec<Plot> = scene
+                .pickables
+                .iter()
+                .map(|p| scene::plot(&land.roads, p.cell))
+                .collect();
+            (scene, lots, built)
         };
-        let (town, lots) = draw(None);
+        let (town, lots, built_plots) = draw(None);
         let kinds: std::collections::BTreeSet<_> = lots.values().map(|(_, m)| m).collect();
         assert!(
             lots.len() > 60 && kinds.len() >= 8,
@@ -384,22 +394,27 @@ mod tests {
             );
             assert!(town.pickables.iter().all(|p| p.cell != cell), "{cell:?}");
         }
-        // Cars and people stand on the lots that hold them.
+        // Cars and people stand on the car parks or built lots that hold them.
         assert!(town.parked.len() > 20);
         for car in &town.parked {
             let at = [car.position[0], car.position[2]];
             let mut parks = lots.values().filter(|(_, m)| *m == Model::CarPark);
-            assert!(parks.any(|(p, _)| p.covers(at, 0.0)));
+            assert!(
+                parks.any(|(p, _)| p.covers(at, 0.0))
+                    || built_plots.iter().any(|p| p.covers(at, 0.5)),
+                "parked car outside lot at {at:?}"
+            );
         }
         let people = town.instances.iter();
         let mut people = people.filter(|i| matches!(i.key, VisualKey::Person { .. }));
         assert!(people.all(|i| {
             let at = [i.center[0], i.center[2]];
             lots.values().any(|(p, _)| p.covers(at, 0.0))
+                || built_plots.iter().any(|p| p.covers(at, 0.5))
         }));
         // Selecting one clears it and leaves the others alone.
         let (&(x, z), _) = lots.iter().next().unwrap();
-        let (_, bare) = draw(Cell::new(x, z));
+        let (_, bare, _) = draw(Cell::new(x, z));
         assert!(!bare.contains_key(&(x, z)));
         assert_eq!(bare.len(), lots.len() - 1);
         assert_eq!(draw(None).1, lots);
