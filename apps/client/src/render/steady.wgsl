@@ -9,9 +9,12 @@
 @group(1) @binding(4) var glow: texture_2d<f32>;
 @group(1) @binding(5) var exposed: texture_2d<f32>;
 
-// The share of the new frame while the view creeps, and while it rushes by.
+// The least and the greatest share of the new frame. The past only has to last for
+// as long as an edge takes to cross a pixel, so between the two the share is as many
+// pixels as the view moves in a frame. A past that is kept for longer is read between
+// its pixels too often, and loses all that is finer than four of them.
 const SLOW: f32 = 0.10;
-const FAST: f32 = 0.30;
+const FAST: f32 = 0.40;
 // Pixels from one frame to the next at which it rushes.
 const RUSH: f32 = 24.;
 // Metres from which on nothing was drawn but the sky, and the sea below it.
@@ -31,15 +34,16 @@ fn ahead(px: vec2<i32>) -> f32 {
     return textureLoad(metres, clamp(px, vec2(0), vec2<i32>(textureDimensions(metres)) - 1), 0).r;
 }
 
-// The past between its pixels with a filter that keeps it sharp (Catmull-Rom),
-// from five reads (Jimenez 2016).
-fn remembered(at: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
+// The past between its pixels with a filter that keeps it sharp, from five reads
+// (Jimenez 2016). A `keen` of 0.5 is Catmull-Rom. More makes up for what a view that
+// moves loses in each frame, and would draw rims in one that creeps.
+fn remembered(at: vec2<f32>, size: vec2<f32>, keen: f32) -> vec3<f32> {
     let middle = floor(at - 0.5) + 0.5;
     let f = at - middle;
-    let w0 = f*(-0.5 + f*(1. - 0.5*f));
-    let w1 = 1. + f*f*(-2.5 + 1.5*f);
-    let w2 = f*(0.5 + f*(2. - 1.5*f));
-    let w3 = f*f*(-0.5 + 0.5*f);
+    let w0 = -keen*f*(1. - f)*(1. - f);
+    let w1 = 1. + f*f*((2. - keen)*f - (3. - keen));
+    let w3 = -keen*f*f*(1. - f);
+    let w2 = 1. - w0 - w1 - w3;
     let w12 = w1 + w2;
     let a = (middle - 1.)/size;
     let b = (middle + w2/w12)/size;
@@ -113,10 +117,11 @@ fn fs_steady(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     }
     let speed = length(motion);
     let still = speed < 0.01;
+    let fresh = clamp(speed, SLOW, FAST);
     let at_past = clamp(vec2<i32>(from_), vec2(0), last);
     let before = textureLoad(past, at_past, 0);
     let busy = max(noted_busy(before.a), own_way);
-    var old = pressed(select(remembered(from_, size), before.rgb, still));
+    var old = pressed(select(remembered(from_, size, mix(0.5, 0.8, (fresh - SLOW)/(FAST - SLOW))), before.rgb, still));
     // What stands keeps a rail that no sample of this frame has hit. What moves
     // keeps close to its surroundings, or it would drag a shadow behind it.
     let mean = sum/9.;
@@ -130,7 +135,7 @@ fn fs_steady(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     let its = g.last_view_proj*vec4(g.eye.xyz + stood*ray, 1.);
     let its_speed = length((its.xy/its.w - ndc)*0.5*size);
     let uncovered = smoothstep(0.05, 0.10, 1. - stood/was.w)*smoothstep(1., 4., its_speed);
-    let share = mix(max(mix(SLOW, FAST, clamp(speed/RUSH, 0., 1.)), busy*0.6), 1., uncovered);
+    let share = mix(max(fresh, busy*0.6), 1., uncovered);
     return vec4(released(clamp(mix(old, own, share), vec3(0.), vec3(0.985))), first.a);
 }
 

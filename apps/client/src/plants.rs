@@ -101,6 +101,11 @@ impl Plant {
         self <= Self::RoyalPalm
     }
 
+    /// One long bare trunk with its leaves on top.
+    pub fn is_palm(self) -> bool {
+        matches!(self, Self::Coconut | Self::RoyalPalm)
+    }
+
     #[cfg(test)]
     pub fn is_rock(self) -> bool {
         (Self::Boulder..=Self::Stack).contains(&self)

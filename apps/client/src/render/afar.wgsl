@@ -67,8 +67,11 @@ fn fs_portray(i: ShotOut) -> ShotPair {
     let slot = MATERIAL_SLOT[min(i.finish.x, LAST_MATERIAL)] & 127u;
     let picture = textureSample(albedo_ao, material_filter, i.uv, slot).rgb;
     let mask = textureSample(normal_rm, material_filter, i.uv, slot).a;
-    // As many texels as the twigs cover, or a haze of them would close to a lump.
-    if i.finish.y == LEAF && mask < 0.12 + 0.62*hash(i.clip.xy) { discard; }
+    // As `fs_cut_plant` cuts them, or crowns would thin out where the pictures begin.
+    // Of bare twigs as many texels as they cover, or their haze would close to a lump.
+    let small = max(log2(max(length(fwidth(i.uv))*512., 1.)), 0.);
+    let least = select(0.45/(1. + 0.11*small), 0.15 + 0.65*hash(i.clip.xy), i.finish.x == TWIGS);
+    if i.finish.y == LEAF && mask < least { discard; }
     var tones = 2.*i.shade.r*picture;
     tones.b *= select(brightness(STALK)/TIMBER_LIGHT, 1., i.finish.x == TWIGS);
     if i.finish.y == BARK || i.finish.y == POT {
@@ -112,9 +115,9 @@ fn card(v: ModelIn, way: vec3<f32>, sharp: f32) -> AfarOut {
     let above = clamp(asin(clamp(eye.y, -1., 1.))/RISE, 0., f32(RISES) - 1.001);
     let sides = vec2(u32(around) % SIDES, (u32(around) + 1u) % SIDES);
     let rises = vec2(u32(above), u32(above) + 1u);
-    // Mostly one picture shows, and two are mixed only halfway between them.
-    let s = smoothstep(0.24, 0.76, fract(around));
-    let r = smoothstep(0.24, 0.76, fract(above));
+    // Two pictures at once are a blur, so they mix only close to halfway between them.
+    let s = smoothstep(0.40, 0.60, fract(around));
+    let r = smoothstep(0.40, 0.60, fract(above));
     let a = own.rows[rises.x];
     let b = own.rows[rises.y];
     let half = max(a.x, b.x);
@@ -187,6 +190,15 @@ struct Seen {
     shape: vec4<f32>,
 };
 
+// How near a plant is around a place of its picture. Only the texels that it covers
+// count, or a thin trunk would be missed wherever the first look falls beside it.
+fn nearness(uv: vec2<f32>, layer: u32, level: f32) -> f32 {
+    let cover = textureSampleLevel(afar_tones, material_filter, uv, layer, level).a;
+    // An empty texel holds the middle, which is 128 of 255.
+    let sum = textureSampleLevel(afar_shape, material_filter, uv, layer, level).z*2. - 1.004;
+    return clamp(sum/max(cover, 0.05), -1., 1.);
+}
+
 // What the pictures show. `whole` asks for more than how much is covered.
 fn seen(i: AfarOut, whole: bool) -> Seen {
     var out = Seen(vec4(0.), vec4(0.));
@@ -203,8 +215,7 @@ fn seen(i: AfarOut, whole: bool) -> Seen {
         let bare = i.look.z > 0.02 && hash(floor(still*37.) + 0.5) < i.look.z*1.02;
         let layer = select(i.layers.x, i.layers.y, bare);
         let first = (corner + clamp(still, vec2(0.012), vec2(0.988)))*grid;
-        let near = textureSampleLevel(afar_shape, material_filter, first, layer, i.look.w).z*2. - 1.;
-        let place = still + slide*near;
+        let place = still + slide*nearness(first, layer, i.look.w + 1.5);
         if any(abs(place - 0.5) > vec2(0.5)) { continue; }
         let uv = (corner + clamp(place, vec2(0.012), vec2(0.988)))*grid;
         out.tones += share*textureSampleLevel(afar_tones, material_filter, uv, layer, i.look.w);
@@ -241,6 +252,10 @@ fn fs_afar(i: AfarOut) -> @location(0) vec4<f32> {
     let n = vec3(flat_.x*i.look.y + flat_.y*i.look.x, up, flat_.y*i.look.y - flat_.x*i.look.x);
     let world = i.world + i.toward*clamp(shape.z*2., -1., 1.);
     if all(i.leaf == vec3(0.8, 0., 0.8)) { return vec4(i.leaf, 1.); }
-    let c = 2.*(tones.r*i.leaf + tones.g*i.petal*PETAL_LIGHT + tones.b*TIMBER);
+    // Leaves of a model shade each other and its trunk, which a card cannot. Little
+    // sun gets to what sees little of the sky, so gaps in a crown are dark and firm.
+    let gap = smoothstep(0.20, 0.62, shape.w);
+    let wood = tones.b*TIMBER*mix(0.45, 1., i.look.z);
+    let c = 2.*(tones.r*i.leaf + tones.g*i.petal*PETAL_LIGHT + wood)*mix(0.45, 1.08, gap);
     return vec4(air(foliage(c, n, world, clamp(shape.w, 0., 1.), tones.r), world), 1.);
 }

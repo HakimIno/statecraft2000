@@ -86,17 +86,27 @@ fn ripeness(broad: f32, grove: f32, clumps: f32, patches: f32) -> f32 {
         + max(0.34*g.season.z, 0.26*g.season.y);
 }
 
-// Grass grows in tufts a step or two wide that the wind has laid over: each a
-// little drier or greener than the next (x), and turned more or less to the light (y).
+// Grass grows in tufts a step wide: each a little drier or greener than the next (x),
+// and light where it stands up or dark where one looks between them (y). They are
+// those in the picture of the meadow, which have edges, at half their size. Both the
+// ground and each blade ask here, so that they match.
 fn tufts(p: vec2<f32>, scale: f32) -> vec2<f32> {
     let seen = 1. - smoothstep(0.25, 0.75, scale);
     if seen <= 0. { return vec2(0.); }
-    let q = vec2(0.93*p.x + 0.37*p.y, 0.93*p.y - 0.37*p.x)*vec2(0.62, 1.);
-    let bent = q + 0.9*noise(p*0.33);
-    let one = noise(bent*0.62) - 0.5;
-    let two = noise(bent*1.7 + 7.) - 0.5;
-    let three = (noise(bent*vec2(3.1, 4.6) + 3.) - 0.5)*(1. - smoothstep(0.07, 0.18, scale));
-    return seen*vec2(0.24*one + 0.34*two + 0.26*three, 0.14*one + 0.34*two + 0.46*three);
+    let part = noise(p*0.043 + 21.);
+    let a = tuft_at(p, 0.44, 0.93, scale);
+    if part < 0.36 { return seen*a; }
+    let b = tuft_at(p, 0.57, 2.74, scale);
+    return seen*mix(a, b, smoothstep(0.42, 0.58, part + 0.16*(b.y - a.y)));
+}
+
+fn tuft_at(p: vec2<f32>, size: f32, by: f32, scale: f32) -> vec2<f32> {
+    let metres = LAND_METRES[MEADOW]*size;
+    let c = cos(by);
+    let s = sin(by);
+    let uv = vec2(c*p.x + s*p.y, c*p.y - s*p.x)/metres + by*vec2(3.7, 5.3);
+    let t = textureSampleLevel(land_colour, material_filter, uv, MEADOW, max(log2(scale*1024./metres), 0.));
+    return vec2(1.5*((t.r - t.g)/(t.r + t.g) + 0.06), 0.7*(t.a - 0.55));
 }
 
 // Rock is seen from the side: the picture hangs on the two upright planes.
@@ -232,7 +242,7 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
     var land = unrepeated(MEADOW, world, 1.3);
     let far = on_ground(MEADOW, 11.7, 1.13, world);
     let varied = mix(vec3(1.), far.colour/MEADOW_MEAN, 0.45);
-    let close = 1. - smoothstep(0.035, 0.20, scale);
+    let close = 1. - smoothstep(0.012, 0.045, scale);
     if close > 0. {
         let turf = unrepeated(TURF, world, 2.6);
         // The blades in the picture of the meadow are far larger than real ones.
@@ -359,7 +369,7 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
     }
     // Long grass keeps light from the ground.
     let long = long_grass(slope, stand, town, clumps, above, scale);
-    c *= 1. - mix(0.26, 0.08, smoothstep(0.02, 0.05, scale))*long;
+    c *= 1. - mix(0.30, 0.08, smoothstep(0.03, 0.09, scale))*long;
     if paved_ > 0. {
         let rim = 1. - smoothstep(0.22, 0.22 + max(scale, 0.02), inside);
         let tile = court_course(p, scale);

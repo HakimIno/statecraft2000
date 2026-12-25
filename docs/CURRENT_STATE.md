@@ -142,6 +142,8 @@ thread beside the frame](adr/0072-scenes-made-beside-the-frame.md), and large bu
 and paved forecourts](adr/0073-shops-hedges-and-worn-edges.md). Awaiting review.
 [Lots curve with the road](adr/0074-lots-that-curve-with-the-road.md): along a bend neighbours share the line between them, inside
 and outside, where gaps lay before. Views are at protocol 18 and saves at ruleset 14. Awaiting review.
+[Grass, distant trees and a moving view](adr/0075-sharp-grass-trees-and-moving-views.md) keep their fine lines, which used to blur.
+Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

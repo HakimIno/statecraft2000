@@ -1,6 +1,7 @@
 # 0070 • Meadows of single blades
 
 **Implemented, awaiting review.** Replaces the tufts of long grass in [0069](0069-woods-and-meadows-that-look-alive.md).
+[0075](0075-sharp-grass-trees-and-moving-views.md) gave its tufts edges, and lawns too.
 Presentation only: no rule, command or save changes. No new package and no dependency edge changes.
 
 The owner found the long grass of 0069 still not beautiful and asked why grass is so hard. In their screenshot hundreds of

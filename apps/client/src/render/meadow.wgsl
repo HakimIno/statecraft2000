@@ -8,6 +8,7 @@
 
 // Metres per pixel up to which every blade is drawn, and the size of a square.
 const FULL_GRASS: f32 = 0.016;
+const FEWER_GRASS: f32 = 1.35;
 const GRASS_SIDE: f32 = 8.0;
 const GRASS_PARTS: f32 = 4.;
 
@@ -73,6 +74,12 @@ fn clump_at(p: vec2<f32>) -> Clump {
     return out;
 }
 
+// The share of the blades that is left at a scale. Those are as much wider, so that they
+// cover as much ground, and so wide that each still shows.
+fn grass_left(scale: f32) -> f32 {
+    return pow(FULL_GRASS/max(scale, FULL_GRASS), FEWER_GRASS);
+}
+
 @vertex
 fn vs_meadow(v: ModelIn) -> BladeOut {
     var gone = BladeOut(vec4(0., 0., -1., 1.), vec3(0., 1., 0.), vec3(0.), vec3(0.), 0.);
@@ -91,12 +98,12 @@ fn vs_meadow(v: ModelIn) -> BladeOut {
     let around = v.center.xyz - vec3(v.center.x - p.x, 0., v.center.z - p.y);
     let nearest = scale_at(around) - v.half_size.y*g.sky.w;
     let town = town_at(p);
-    if nearest > g.memory.z || v.uv.y*max(nearest, FULL_GRASS) > FULL_GRASS || town.y > 0.73 { return gone; }
+    if nearest > g.memory.z || v.uv.y > grass_left(nearest) || town.y > 0.73 { return gone; }
     let foot = footing(p);
     var at = vec3(p.x, foot.height, p.y);
     let scale = scale_at(at);
     // Fewer and wider with distance. The last of those that go sink first.
-    let left = FULL_GRASS/max(scale, FULL_GRASS);
+    let left = grass_left(scale);
     let slope = length(foot.normal.xz);
     let place = growth(p, town, slope, foot.above, scale);
     // Little grows in the shade of trees.
@@ -131,14 +138,15 @@ fn vs_meadow(v: ModelIn) -> BladeOut {
     let wide = 0.5*(0.017 + 0.010*one.y)*broad/left;
     at += side*(v.uv.x*wide);
 
-    // The colour of the ground there, a little drier or greener from blade to blade.
+    // The colour of the ground there, drier or greener and in more or less light from
+    // blade to blade.
     let tuft = tufts(p, scale);
-    let dry = place.dry + tuft.x - 0.30*place.under + 0.22*(clump.own - 0.5) + 0.30*(one.y - 0.5);
-    var c = ripened(place.tone, dry)*(1. + tuft.y)*(0.86 + 0.30*one.x);
+    let dry = place.dry + 1.35*tuft.x - 0.30*place.under + 0.22*(clump.own - 0.5) + 0.42*(one.y - 0.5);
+    var c = ripened(place.tone, dry)*(1. + 1.45*tuft.y)*(0.70 + 0.62*one.x);
     if ear { c = mix(c, ripened(place.tone, dry + 0.34)*1.22, smoothstep(0.4, 0.8, up)); }
     // Little light reaches the foot where it stands high, and tips dry out.
     // From far up that is finer than a pixel, and would only make it glitter.
-    let near = 1. - smoothstep(0.018, 0.05, scale);
+    let near = 1. - smoothstep(0.024, 0.085, scale);
     let deep = mix(0.92, 0.46, smoothstep(0.10, 0.45, high));
     c *= mix(vec3(1.06), vec3(mix(deep, 1.22, pow(up, 0.75))), 0.25 + 0.75*near)*(1. - 0.42*place.under);
     let n = normalize(foot.normal + (0.24*along*bend + 0.26*side*v.uv.x)*(0.3 + 0.7*near));

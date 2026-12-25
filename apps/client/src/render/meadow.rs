@@ -16,6 +16,9 @@ pub const TALLEST: f32 = 1.1;
 const BLADES: u32 = 7168;
 /// Metres per pixel up to which every blade is drawn. Matches `meadow.wgsl`.
 const FULL: f32 = 0.016;
+/// How fast they get fewer from there on. More than 1 leaves blades that grow wider
+/// than a pixel with distance, so that each still shows. Matches `meadow.wgsl`.
+const FEWER: f32 = 1.35;
 /// Up to how many metres per pixel, and how many joints a blade has there.
 const LEVELS: [(f32, u16); 4] = [(0.020, 3), (0.032, 2), (0.055, 2), (f32::INFINITY, 1)];
 /// Corners of a blade: two at each of these shares of its length, and its tip.
@@ -24,7 +27,7 @@ const CORNERS: u16 = 2 * RINGS.len() as u16 + 1;
 
 /// How many of the blades are left at a scale.
 fn share(scale: f32) -> f32 {
-    FULL / scale.max(FULL)
+    (FULL / scale.max(FULL)).powf(FEWER)
 }
 
 /// Metres per pixel at which all of it has sunk into the ground, which has the same
@@ -139,6 +142,7 @@ mod tests {
     fn the_shader_knows_the_same_numbers() {
         let shader = include_str!("meadow.wgsl");
         assert!(shader.contains(&format!("const FULL_GRASS: f32 = {FULL};")));
+        assert!(shader.contains(&format!("const FEWER_GRASS: f32 = {FEWER};")));
         assert!(shader.contains(&format!("const GRASS_SIDE: f32 = {SIDE:.1};")));
         assert!(shader.contains(&format!("const GRASS_PARTS: f32 = {PARTS}.;")));
         assert_eq!(level(0.0), 0);
