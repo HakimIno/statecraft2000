@@ -8,9 +8,14 @@ import math
 from dataclasses import dataclass, field, replace
 
 from shell import (
-    ALLOY, AMBER, BAND, BLACK, CHROME, GLASS, GREY, HEAD, PAINT, PLATE, SEAM, SHADE, STEEL, TAIL, TRIM, WHITE,
-    Finish, Shell, Wheel, outline, spline,
+    ALLOY, AMBER, BAND, BLACK, BOWL, CHROME, GLASS, GREY, HEAD, PAINT, SEAM, SHADE, STEEL, TAIL, TRIM, WHITE,
+    Finish, Shell, Wheel, inset, outline, round_, softened, spline,
 )
+
+# Slats and frames of grilles, and the parts of a lamp that do not shine.
+SLAT = Finish("chrome", 0x5E6468)
+SMOKED = Finish("chrome", 0x2B3034)
+DEEP = Finish("chrome", 0x4A0A0A)
 
 
 def arch_height(y, wheels, gap):
@@ -64,7 +69,7 @@ def hull(m, plan, sill, top, side, nose, tail, wheels=(), gap=1.17, finish=PAINT
     return shell
 
 
-hull.levels = (0.12, 0.3, 0.48, 0.64, 0.8, 0.92)
+hull.levels = (0.12, 0.2, 0.34, 0.5, 0.64, 0.70, 0.82, 0.92)
 
 
 def liner(m, w, half, gap):
@@ -99,9 +104,10 @@ def flare(m, shell, w, gap, finish=TRIM, width=0.055):
         m.mesh(points, [(2 * k, 2 * k + 1, 2 * k + 3, 2 * k + 2) for k in range(10)], finish, True, solid=False)
 
 
-# How the side of a car curves: in at the sill, fullest below the windows.
-BODY_SIDE = [(0, 0.075), (0.12, 0.03), (0.3, 0.012), (0.64, 0.0), (0.8, 0.012), (0.92, 0.045), (1, 0.10)]
-SLAB_SIDE = [(0, 0.05), (0.12, 0.012), (0.64, 0.0), (0.92, 0.02), (1, 0.06)]
+# How the side of a car curves: in at the sill, hollow along the doors, and fullest at
+# the crease below the windows, where it breaks inward.
+BODY_SIDE = [(0, 0.075), (0.12, 0.020), (0.2, 0.010), (0.34, 0.024), (0.5, 0.018), (0.64, 0.0), (0.70, 0.016), (0.82, 0.026), (0.92, 0.050), (1, 0.10)]
+SLAB_SIDE = [(0, 0.05), (0.12, 0.010), (0.2, 0.004), (0.34, 0.014), (0.64, 0.0), (0.70, 0.012), (0.92, 0.026), (1, 0.06)]
 
 
 @dataclass(frozen=True)
@@ -158,6 +164,8 @@ def car(m, c):
     for w in wheels:
         m.wheel(w if m.fine else w._replace(x=half - 0.09))
     m.footing(at(0.25), at(c.length - 0.25), half - 0.12)
+    long = c.windows[-1][1] - c.windows[0][0]
+    m.cabin(c.top[2][1], at(c.windows[0][1] - 0.06), 3 if long > 2.5 else 2 if long > 1.25 else 1, half - 0.14)
     cabin = greenhouse(m, c, at, top)
     faces(m, c, at, body)
     glass(m, c, at, cabin)
@@ -198,125 +206,285 @@ def glass(m, c, at, cabin):
     m.patch(cabin, (back + (0.12 if m.fine else 0), cabin.stations - 1), (foot + 0.08, head - 0.04), GLASS, rows=True)
     first, final = at(c.windows[0][0]), at(c.windows[-1][1])
     if m.fine:
-        m.patch(cabin, (cabin.side(first - 0.03), cabin.side(final + 0.03)), (0.27, 3.16), CHROME if c.chrome else BLACK, 0.004, rows=True)
+        ends = cabin.side(first - 0.03), cabin.side(final + 0.03)
+        m.patch(cabin, ends, (0.27, 3.16), BLACK, 0.004, rows=True)
         for a, b in c.windows:
-            m.patch(cabin, (cabin.side(at(a)), cabin.side(at(b))), (0.36, 3.06), GLASS, 0.008, rows=True)
+            m.patch(cabin, (cabin.side(at(a)), cabin.side(at(b))), (0.40, 3.06), GLASS, 0.008, rows=True)
+        # A bright or a black moulding along the sill, and over the windows.
+        for low, high in ((0.24, 0.40), (3.08, 3.20)) if c.chrome else ((0.24, 0.40),):
+            m.patch(cabin, ends, (low, high), CHROME if c.chrome else TRIM, 0.013, rows=True)
+        # Wipers, one behind the other, and the lamp at the head of the rear screen.
+        for x, reach in ((0.10, 0.58), (-0.42, 0.50)):
+            places = []
+            for q, v in ((x, 0.36), (x + reach * 0.5, 0.52), (x + reach, 0.80)):
+                u = cabin.nose(abs(q)) if abs(q) > 1e-3 else 0
+                p = cabin.at(u, v) + cabin.normal(u, v) * 0.020
+                places.append((q, p.y, p.z))
+            m.tube(places, 0.007, BLACK, 3)
+        u = cabin.tail(0.12)
+        m.patch(cabin, (u, cabin.stations - 1), (2.72, 2.90), TAIL, 0.011, rows=True)
     else:
         m.patch(cabin, (cabin.side(first), cabin.side(final)), (0.12, 0.92), GLASS, rows=True)
 
 
 def faces(m, c, at, body):
     """Lamps, grille, bumpers and plates."""
-    half = c.width / 2
-    low, high = c.top[0][1], c.top[-1][1]
-    n, t = body.nose, body.tail
-    end = body.stations - 1.0
-    corner = body.side(at(0.52))
-    lamp = c.lamps
-    hz = low - 0.045
-    if lamp == "sweep":
-        m.patch(body, (n(half * 0.52), corner), ((hz - 0.13, hz - 0.03), (hz - 0.02, hz + 0.07)), HEAD)
-        if m.fine:
-            m.patch(body, (n(half * 0.60), n(half * 0.74)), (hz - 0.10, hz - 0.03), CHROME, 0.011)
-            m.patch(body, (corner - 0.9, corner), ((hz - 0.05, hz - 0.03), (hz + 0.03, hz + 0.07)), AMBER, 0.011)
-    elif lamp == "slim":
-        m.patch(body, (n(half * 0.42), corner), ((hz - 0.09, hz - 0.02), (hz - 0.01, hz + 0.055)), HEAD)
-        if m.fine:
-            m.patch(body, (n(half * 0.42), corner), ((hz - 0.105, hz - 0.035), (hz - 0.09, hz - 0.02)), BLACK, 0.009)
-    elif lamp == "square":
-        edge = n(half * 0.97)
-        m.patch(body, (n(half * 0.56), edge), (hz - 0.16, hz), HEAD)
-        if m.fine:
-            m.patch(body, (edge, corner - 0.3), (hz - 0.16, hz), AMBER)
-    elif lamp == "round":
-        for s in (1, -1):
-            u = n(half * 0.68)
-            p = body.at(u, body.level(u, hz - 0.09))
-            m.lathe((s * p.x, p.y + 0.03, p.z), (s * 0.12, -1, 0.1), [(0.115, 0), (0.115, 0.045), (0.09, 0.055)], CHROME, 14 if m.fine else 6, solid=False)
-            m.disc((s * (p.x + 0.006), p.y - 0.02, p.z + 0.004), (s * 0.12, -1, 0.1), 0.098, HEAD, 14 if m.fine else 6)
-    # Grille.
-    inner = {"sweep": 0.50, "slim": 0.40, "square": 0.54, "round": 0.46}[lamp] * half
-    if c.grille == "bar":
-        m.patch(body, (0, n(inner)), (hz - 0.115, hz - 0.015), BLACK)
-        if m.fine:
-            m.patch(body, (0, n(inner)), (hz - 0.072, hz - 0.052), CHROME, 0.012)
-    elif c.grille == "tall":
-        m.patch(body, (0, n(half * 0.36)), (hz - 0.21, hz + 0.0), CHROME)
-        m.patch(body, (0, n(half * 0.33)), (hz - 0.195, hz - 0.015), BLACK, 0.012)
-        if m.fine:
-            for k in range(1, 5):
-                z = hz - 0.195 + 0.036 * k
-                m.patch(body, (0, n(half * 0.33)), (z - 0.006, z + 0.006), CHROME, 0.016)
-    elif c.grille == "slots":
-        m.patch(body, (0, n(inner)), (hz - 0.17, hz - 0.01), BLACK)
-        if m.fine:
-            for k in range(4):
-                a = inner * (0.09 + 0.25 * k)
-                m.patch(body, (n(a), n(a + inner * 0.07)), (hz - 0.165, hz - 0.015), CHROME, 0.012)
-    elif c.grille == "mouth":
-        m.patch(body, (0, n(half * 0.52)), (c.sill + 0.09, hz - 0.10), BLACK)
-        if m.fine:
-            m.patch(body, (0, n(half * 0.5)), (c.sill + 0.27, c.sill + 0.29), GREY, 0.011)
     if m.fine:
-        # Lower intake and fog lamps.
-        if c.grille != "mouth":
-            m.patch(body, (0, n(half * 0.60)), (c.sill + 0.06, c.sill + 0.17), BLACK)
-        m.patch(body, (n(half * 0.70), n(half * 0.88)), (c.sill + 0.07, c.sill + 0.15), BLACK)
-        m.patch(body, (n(half * 0.74), n(half * 0.84)), (c.sill + 0.09, c.sill + 0.135), HEAD, 0.011)
-        m.patch(body, (0, n(0.24)), (c.sill + 0.19, c.sill + 0.29), PLATE, 0.018)
-    # Tail lamps.
-    tz = high - 0.07
-    wrap = body.side(at(c.length - 0.34))
-    if c.tails == "block":
-        m.patch(body, (wrap, t(half * 0.52)), (tz - 0.17, tz), TAIL)
-        if m.fine:
-            m.patch(body, (t(half * 0.78), t(half * 0.56)), (tz - 0.10, tz - 0.05), WHITE, 0.012)
-    elif c.tails == "strip":
-        m.patch(body, (wrap, end), (tz - 0.10, tz - 0.01), TAIL)
-        if m.fine:
-            m.patch(body, (t(half * 0.42), end), (tz - 0.085, tz - 0.055), CHROME, 0.012)
-    elif c.tails == "tall":
-        m.patch(body, (body.side(at(c.length - 0.26)), t(half * 0.76)), (tz - 0.34, tz + 0.02), TAIL)
-        if m.fine:
-            m.patch(body, (body.side(at(c.length - 0.26)), t(half * 0.76)), (tz - 0.27, tz - 0.21), AMBER, 0.012)
-    elif c.tails == "round":
-        for s in (1, -1):
-            for x in (0.70, 0.46) if m.fine else (0.6,):
-                u = t(half * x)
-                p = body.at(u, body.level(u, tz - 0.10))
-                m.disc((s * p.x, p.y + 0.014, p.z), (0, 1, 0.05), 0.072, TAIL, 12 if m.fine else 6)
-    if m.fine:
-        m.patch(body, (t(0.25), end), (tz - 0.20, tz - 0.09) if c.tails not in ("strip", "tall") else (c.sill + 0.28, c.sill + 0.39), PLATE, 0.012)
-        m.patch(body, (body.side(at(c.length - 0.30)), end), (c.sill, c.sill + 0.10), TRIM)
+        front(m, c, at, body)
+        rear(m, c, at, body)
+    else:
+        plain_faces(m, c, at, body)
     if c.lower:
+        end = body.stations - 1.0
         ends = (body.side(at(0.30)), body.side(at(c.length - 0.30)))
         m.patch(body, ends if c.flat else (0, end), (c.lower - 0.17 if c.flat else c.sill + 0.02, c.lower), BAND, 0.0035)
 
 
+def plain_faces(m, c, at, body):
+    """All that is left of a face in the distance."""
+    half, n, t = c.width / 2, body.nose, body.tail
+    hz, tz = c.top[0][1] - 0.045, c.top[-1][1] - 0.07
+    corner, wrap, end = body.side(at(0.52)), body.side(at(c.length - 0.34)), body.stations - 1.0
+    inner, high = {"sweep": (0.52, 0.10), "slim": (0.42, 0.07), "square": (0.56, 0.14), "round": (0.52, 0.16)}[c.lamps]
+    m.patch(body, (n(half * inner), corner), ((hz - high, hz - 0.02), (hz, hz + 0.05)), BOWL)
+    m.patch(body, (n(half * (inner + 0.08)), n(half * 0.86)), (hz - high * 0.8, hz - 0.02), HEAD, 0.012)
+    m.patch(body, (0, n(half * (inner - 0.04))), (c.sill + 0.12, hz - 0.12) if c.grille == "mouth" else (hz - 0.13, hz), BLACK)
+    low = 0.30 if c.tails == "tall" else 0.15
+    m.patch(body, (wrap, end if c.tails == "strip" else t(half * (0.76 if c.tails == "tall" else 0.54))), (tz - low, tz), TAIL)
+
+
+def unit(m, shell, shape, bowl=BOWL, tail=False):
+    """The housing of a lamp: a dark gap round it, and its bowl."""
+    m.badge(shell, softened(inset(shape, -0.007), 0.024), SEAM, 0.0035, tail=tail)
+    m.badge(shell, softened(shape, 0.020), bowl, 0.009, tail=tail)
+
+
+def between(shape, s, t):
+    """A place in a shape of four corners, given from its lower inner one: `s` runs
+    outward and `t` up."""
+    a, b, c, d = (p[:2] for p in shape)
+    low, high = ((p[0] + (q[0] - p[0]) * s, p[1] + (q[1] - p[1]) * s) for p, q in ((a, b), (d, c)))
+    return low[0] + (high[0] - low[0]) * t, low[1] + (high[1] - low[1]) * t
+
+
+def lens(m, shell, x, y, r, finish=HEAD, ring=CHROME, tail=False):
+    m.badge(shell, round_(x, y, r * 1.28, 12), ring, 0.012, tail=tail)
+    m.badge(shell, round_(x, y, r, 12), finish, 0.015, tail=tail)
+
+
+def headlamp(m, body, shape, kind):
+    at = lambda s, t: between(shape, s, t)
+    if kind == "square":
+        # An old lamp: a large reflector, and the indicator in the corner beside it.
+        inner = [shape[0], at(0.70, 0), at(0.70, 1), shape[3]]
+        outer = [at(0.73, 0), shape[1], shape[2], at(0.73, 1)]
+        unit(m, body, inner)
+        unit(m, body, outer, Finish("lamp", 0xC9791F))
+        x, y = between(inner, 0.5, 0.5)
+        lens(m, body, x, y, 0.052, HEAD, SMOKED)
+        for t in (0.16, 0.84):
+            m.trace(body, [between(inner, 0.10, t), between(inner, 0.90, t)], 0.006, CHROME, 0.013)
+        return
+    unit(m, body, shape, SMOKED if kind == "slim" else BOWL)
+    if kind == "sweep":
+        lens(m, body, *at(0.24, 0.52), 0.034, HEAD, SMOKED)
+        lens(m, body, *at(0.50, 0.55), 0.030, HEAD, SMOKED)
+        m.trace(body, [at(0.05, 0.14), at(0.45, 0.13), at(0.86, 0.20)], 0.013, HEAD, 0.014)
+        m.badge(body, softened([at(0.72, 0.36), at(0.93, 0.42), at(0.95, 0.80), at(0.74, 0.78)], 0.012), AMBER, 0.013)
+    else:
+        for s in (0.16, 0.34, 0.52):
+            m.badge(body, softened([at(s - 0.07, 0.42), at(s + 0.07, 0.44), at(s + 0.07, 0.84), at(s - 0.07, 0.82)], 0.006), HEAD, 0.014)
+        m.trace(body, [at(0.04, 0.80), at(0.04, 0.17), at(0.50, 0.17), at(0.95, 0.30)], 0.013, HEAD, 0.013)
+        m.trace(body, [at(0.64, 0.62), at(0.94, 0.66)], 0.016, AMBER, 0.013)
+
+
+def grid(m, body, shape, bars=(), posts=(), finish=SLAT, wide=0.010, frame=None, lift=0.011):
+    """A grille: a hole in its frame behind slats. `bars` lie at shares of its height and
+    `posts` stand at shares of its width."""
+    if frame:
+        m.badge(body, softened(inset(shape, -0.016, True), 0.03), frame, 0.008)
+    else:
+        m.badge(body, softened(inset(shape, -0.006, True), 0.026), SEAM, 0.0035)
+    m.badge(body, softened(shape, 0.022), SHADE, lift)
+    at = lambda s, t: between(shape, s, t)
+    for t in bars:
+        m.trace(body, [at(0, t), at(0.965, t)], wide, finish, lift + 0.006)
+    for s in posts:
+        m.trace(body, [at(s, 0.06), at(s, 0.94)], wide, finish, lift + 0.005, (1,) if s == 0 else (1, -1))
+
+
+def front(m, c, at, body):
+    half, n = c.width / 2, body.nose
+    a = lambda x: body.metres(n(half * x))
+    low, sill, kind = c.top[0][1], c.sill, c.lamps
+    corner, hz = body.metres(body.side(at(0.50))), low - 0.045
+    arch = body.metres(body.side(at(c.axles[0] - c.radius * c.gap)))
+    # Lamps.
+    foot = hz - {"sweep": 0.13, "slim": 0.10, "square": 0.16, "round": 0.20}[kind]
+    if kind == "round":
+        for s in (1, -1):
+            u = n(half * 0.68)
+            p = body.at(u, body.level(u, hz - 0.09))
+            way = (s * 0.12, -1, 0.1)
+            m.lathe((s * p.x, p.y + 0.03, p.z), way, [(0.118, 0), (0.118, 0.045), (0.100, 0.058), (0.092, 0.046)], CHROME, 16, solid=False)
+            m.lathe((s * p.x, p.y + 0.03, p.z), way, [(0.094, 0.046), (0.060, 0.034), (0.0, 0.030)], BOWL, 16, solid=False)
+            m.disc((s * (p.x + 0.006), p.y - 0.016, p.z + 0.004), way, 0.052, HEAD, 12)
+            q = body.at(n(half * 0.93), body.level(n(half * 0.93), hz - 0.09))
+            m.lathe((s * q.x, q.y + 0.02, q.z), (s * 0.5, -1, 0.05), [(0.046, 0), (0.046, 0.030), (0, 0.042)], AMBER, 10, solid=False)
+    else:
+        shape = {
+            "sweep": [(a(0.52), hz - 0.13), (corner - 0.03, hz - 0.030), (corner, hz + 0.055), (a(0.52) + 0.012, hz - 0.012)],
+            "slim": [(a(0.44), hz - 0.095), (corner - 0.02, hz - 0.022), (corner, hz + 0.048), (a(0.44) + 0.012, hz - 0.008)],
+            "square": [(a(0.55), hz - 0.16), (corner - 0.10, hz - 0.15), (corner - 0.10, hz + 0.0), (a(0.55), hz)],
+        }[kind]
+        headlamp(m, body, shape, kind)
+    # Grille, with a plain badge.
+    inner = {"sweep": 0.485, "slim": 0.405, "square": 0.52, "round": 0.46}[kind]
+    badge = hz - 0.07
+    if c.grille == "bar":
+        grid(m, body, [(0, hz - 0.120, 0), (a(inner) - 0.015, hz - 0.116), (a(inner), hz - 0.012), (0, hz - 0.012, 0)], (0.26, 0.74), (), SLAT, 0.009)
+        m.trace(body, [(0, hz - 0.066), (a(inner) - 0.012, hz - 0.064)], 0.020, CHROME, 0.019)
+    elif c.grille == "tall":
+        shape = [(0, hz - 0.215, 0), (a(0.27), hz - 0.215, 0.03), (a(0.37), hz - 0.03, 0.03), (0, hz + 0.004, 0)]
+        grid(m, body, shape, (), [k / 9 for k in range(9)], SLAT, 0.011, CHROME)
+        badge = hz - 0.045
+    elif c.grille == "slots":
+        m.badge(body, softened([(0, hz - 0.185, 0), (a(inner), hz - 0.185), (a(inner), hz + 0.005), (0, hz + 0.005, 0)], 0.03), TRIM, 0.006)
+        for k in range(4):
+            q = a(inner) * (0.13 + 0.245 * k)
+            m.badge(body, softened([(q - 0.030, hz - 0.165), (q + 0.030, hz - 0.165), (q + 0.030, hz - 0.018), (q - 0.030, hz - 0.018)], 0.02), SHADE, 0.012)
+            m.trace(body, [(q + 0.038, hz - 0.160), (q + 0.038, hz - 0.022)], 0.008, CHROME, 0.013)
+        badge = hz + 0.02
+    else:
+        shape = [(0, sill + 0.10, 0), (a(0.42), sill + 0.10, 0.04), (a(0.54), hz - 0.13, 0.05), (0, hz - 0.115, 0)]
+        grid(m, body, shape, (0.2, 0.4, 0.6, 0.8), (0.0, 0.22, 0.44, 0.66, 0.86), SMOKED, 0.008, SMOKED)
+        badge = hz - 0.055
+    m.badge(body, [(0.036 * math.sin(math.pi * k / 8), badge - 0.024 * math.cos(math.pi * k / 8)) for k in range(9)], CHROME, 0.024)
+    # The bumper: a gap above it, an intake with slats, lamps in pockets and a lip.
+    cut = foot - 0.022
+    m.trace(body, [(a(0.40) if c.grille in ("tall", "mouth") else 0.0, cut), (corner - 0.06, cut + 0.012), (arch - 0.012, cut + 0.035)], 0.009)
+    if c.grille != "mouth":
+        top = min(sill + 0.185, foot - 0.10)
+        shape = [(0, sill + 0.065, 0), (a(0.56), sill + 0.065), (a(0.61), top), (0, top, 0)]
+        grid(m, body, shape, (0.33, 0.66), (), SMOKED, 0.008)
+    pocket = [(a(0.68), sill + 0.065), (a(0.91), sill + 0.095), (a(0.93), sill + 0.175), (a(0.71), sill + 0.195)]
+    m.badge(body, softened(inset(pocket, -0.006), 0.026), SEAM, 0.0035)
+    m.badge(body, softened(pocket, 0.022), BLACK, 0.008)
+    lens(m, body, a(0.80), sill + 0.132, 0.028, HEAD)
+    m.patch(body, (0, body.side(at(0.34))), (sill, sill + 0.045), TRIM, 0.014)
+    u = body.level(0, sill + 0.20)
+    m.plate(body.at(0, u).y - 0.004, sill + (0.17 if c.grille != "mouth" else 0.16), -1)
+
+
+def rear(m, c, at, body):
+    half, t = c.width / 2, body.tail
+    whole = body.metres(body.stations - 1.0)
+    a = lambda x: whole - body.metres(t(half * x))
+    side = lambda y: whole - body.metres(body.side(at(c.length - y)))
+    high, sill = c.top[-1][1], c.sill
+    tz, wrap = high - 0.07, side(0.34)
+    arch = side(c.length - c.axles[1] - c.radius * c.gap)
+    glow = lambda path, wide=0.014, finish=TAIL: m.trace(body, path, wide, finish, 0.015, tail=True)
+    low = tz - 0.19
+    if c.tails in ("block", "strip"):
+        foot = 0.17 if c.tails == "block" else 0.115
+        shape = [(a(0.50), tz - foot), (wrap - 0.03, tz - foot + 0.03), (wrap, tz - 0.012), (a(0.50) + 0.01, tz)]
+        q = lambda s, v: between(shape, s, v)
+        unit(m, body, shape, DEEP, True)
+        glow([q(0.06, 0.84), q(0.06, 0.18), q(0.60, 0.18), q(0.94, 0.28), q(0.95, 0.82), q(0.60, 0.86), q(0.06, 0.84)], 0.017)
+        m.badge(body, softened([q(0.14, 0.34), q(0.34, 0.34), q(0.34, 0.68), q(0.14, 0.68)], 0.008), WHITE, 0.013, tail=True)
+        m.badge(body, softened([q(0.40, 0.34), q(0.62, 0.36), q(0.62, 0.70), q(0.40, 0.68)], 0.008), TAIL, 0.013, tail=True)
+        m.badge(body, softened([q(0.68, 0.38), q(0.88, 0.42), q(0.88, 0.70), q(0.68, 0.70)], 0.008), AMBER, 0.013, tail=True)
+        if c.tails == "strip":
+            m.badge(body, [(0, tz - 0.080), (a(0.48), tz - 0.080), (a(0.48), tz - 0.022), (0, tz - 0.022)], DEEP, 0.008, tail=True)
+            glow([(0, tz - 0.050), (a(0.49), tz - 0.050)], 0.016)
+        low = tz - foot - 0.02
+    elif c.tails == "tall":
+        inner = 0.77
+        shape = [(a(inner), tz - 0.35), (side(0.24), tz - 0.33), (side(0.27), tz + 0.02), (a(inner) + 0.01, tz + 0.02)]
+        q = lambda s, v: between(shape, s, v)
+        unit(m, body, shape, DEEP, True)
+        glow([q(0.14, 0.95), q(0.14, 0.40), q(0.86, 0.40), q(0.86, 0.95)], 0.020)
+        m.badge(body, softened([q(0.12, 0.22), q(0.88, 0.22), q(0.88, 0.35), q(0.12, 0.35)], 0.008), AMBER, 0.013, tail=True)
+        m.badge(body, softened([q(0.12, 0.05), q(0.88, 0.05), q(0.88, 0.18), q(0.12, 0.18)], 0.008), WHITE, 0.013, tail=True)
+        low = sill + 0.40
+    else:
+        for x in (0.70, 0.45):
+            z = tz - 0.10
+            m.badge(body, round_(a(x), z, 0.086, 14), SMOKED, 0.006, tail=True)
+            m.badge(body, round_(a(x), z, 0.070, 14), TAIL, 0.012, tail=True)
+            m.badge(body, round_(a(x), z, 0.034, 10), WHITE if x < 0.5 else DEEP, 0.016, tail=True)
+        low = tz - 0.21
+    # The bumper with a gap over it, reflectors, a dark lip and an exhaust.
+    m.trace(body, [(0, low), (a(0.80), low), (arch - 0.012, low + 0.02)], 0.009, tail=True)
+    m.patch(body, (body.side(at(c.length - 0.30)), body.stations - 1.0), (sill, sill + (0.17 if c.clad else 0.10)), TRIM, 0.010)
+    m.badge(body, softened([(a(0.66), sill + 0.135), (a(0.86), sill + 0.135), (a(0.86), sill + 0.165), (a(0.66), sill + 0.165)], 0.006), TAIL, 0.013, tail=True)
+    for s in (1, -1) if c.tails in ("strip", "round") else (1,):
+        y = at(c.length) - 0.10
+        m.lathe((s * half * 0.62, y, sill + 0.03), (0, 1, 0), [(0.034, 0), (0.034, 0.12), (0.027, 0.12), (0.025, 0.03)], STEEL, 10)
+    # The plate lies in a hollow under a bar with the handle.
+    z = sill + 0.255 if c.tails == "strip" else sill + 0.46 if c.tails == "tall" else low + 0.035
+    if c.tails == "strip":
+        z = min(z, low - 0.17)
+    m.badge(body, softened([(0, z - 0.018, 0), (0.235, z - 0.018), (0.225, z + 0.142), (0, z + 0.142, 0)], 0.02), SHADE, 0.004, tail=True)
+    m.trace(body, [(0, z + 0.140), (0.25, z + 0.138)], 0.020, CHROME if c.chrome else TRIM, 0.016, tail=True)
+    m.plate(body.at(body.stations - 1.0, body.level(body.stations - 1.0, z + 0.06)).y - 0.004, z, 1)
+    # The lid of the boot, or the door at the back, and a plain badge on it.
+    if c.tails != "tall":
+        up = min(high - 0.02, tz + 0.05)
+        m.trace(body, [(a(0.46), low + 0.01), (a(0.46), tz - 0.01)], 0.008, tail=True)
+        m.badge(body, [(0.034 * math.sin(math.pi * k / 8), up - 0.01 - 0.024 * math.cos(math.pi * k / 8)) for k in range(9)], CHROME, 0.012, tail=True)
+    else:
+        m.trace(body, [(a(0.70), low + 0.01), (a(0.70), high - 0.02)], 0.008, tail=True)
+        m.badge(body, [(0.034 * math.sin(math.pi * k / 8), high - 0.10 - 0.024 * math.cos(math.pi * k / 8)) for k in range(9)], CHROME, 0.012, tail=True)
+
+
 def details(m, c, at, body, cabin, wheels):
     half = c.width / 2
-    # Doors, handles and a mirror on each side.
+    place = lambda y: body.metres(body.side(at(y)))
+    belt = c.top[2][1]
+    # Doors with a gap all round, their handles over a hollow, and mirrors.
     for y in c.doors:
-        m.seam(body, at(y), (c.sill + 0.07, 2.0))
+        m.seam(body, at(y), (c.sill + 0.085, 2.0), 0.011)
+    arches = c.axles[0] + c.radius * c.gap + 0.02, c.axles[1] - c.radius * c.gap - 0.02
+    foot = c.sill + 0.09
+    m.trace(body, [(place(max(c.doors[0], arches[0])), foot), (place(min(c.doors[-1], arches[1])), foot)], 0.010)
     for y in c.doors[1:]:
-        z = c.top[2][1] - 0.11
-        m.patch(body, (body.side(at(y - 0.27)), body.side(at(y - 0.10))), (z, z + 0.026), CHROME if c.chrome else PAINT, 0.022)
+        z = belt - 0.135
+        m.badge(body, softened([(place(y - 0.255), z - 0.022), (place(y - 0.075), z - 0.022), (place(y - 0.075), z + 0.030), (place(y - 0.255), z + 0.030)], 0.022), SEAM, 0.003)
+        for s in (1, -1):
+            u = [body.side(at(y - q)) for q in (0.26, 0.225, 0.105, 0.07)]
+            grip = [body.at(k, body.level(k, z + 0.004)) + body.normal(k, body.level(k, z)) * lift for k, lift in zip(u, (0.008, 0.030, 0.030, 0.008))]
+            m.tube([(s * p.x, p.y, p.z) for p in grip], 0.013, CHROME if c.chrome else PAINT, 5)
     for s in (1, -1):
-        z = c.top[2][1] + 0.06
-        y = at(c.windows[0][0]) + 0.02
-        m.ball((s * (half + 0.055), y, z + 0.03), (0.105, 0.055, 0.07), PAINT, 8, 4)
-        m.quad([(s * (half + 0.055) + a * 0.08, y + 0.052, z + 0.03 + b * 0.05) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))], GLASS)
-    # The gap round the bonnet and the boot lid.
+        x, y, z = s * (half + 0.062), at(c.windows[0][0]) + 0.03, belt + 0.085
+        m.ball((x, y, z + 0.012), (0.105, 0.060, 0.070), PAINT, 10, 6)
+        m.quad([(x + p * 0.082, y + 0.058, z + 0.012 + q * 0.050) for p, q in ((-1, -1), (1, -1), (1, 1), (-1, 1))][::-1], SMOKED)
+        m.quad([(x + p * 0.074, y + 0.0595, z + 0.012 + q * 0.043) for p, q in ((-1, -1), (1, -1), (1, 1), (-1, 1))][::-1], CHROME)
+        m.tube([(s * (half - 0.09), y + 0.01, z - 0.055), (s * (half + 0.03), y, z - 0.035)], 0.022, BLACK, 5)
+        m.box(x + s * 0.045, y - 0.054, z - 0.006, 0.07, 0.018, 0.014, AMBER)
+    # The bonnet has gaps along its sides and at its nose, and two creases on it.
+    n = c.top[0][1] + 0.4
+    screen, nose = c.base[0] - 0.03, 0.10
+    inner, outer = half * 0.74, half * 0.83
+    m.drape([(0, at(nose - 0.02), n), (inner * 0.7, at(nose), n), (inner, at(nose + 0.07), n), (outer, at(nose + 0.35), n), (outer * 0.985, at(screen + 0.10), n)], 0.009)
+    # The gap round the boot lid.
     if c.base[1] < c.length - 0.45:
-        m.seam(body, at(c.base[1] + 0.02), (c.top[-1][1] - 0.2, 2.0))
-    ends = (body.side(at(c.axles[0] + c.radius * c.gap + 0.02)), body.side(at(c.axles[1] - c.radius * c.gap - 0.02)))
+        a, b = at(c.base[1] + 0.05), at(c.length - 0.10)
+        m.drape([(half * 0.72, a, n + 0.3), (half * 0.74, (a + b) / 2, n + 0.3), (half * 0.66, b, n + 0.3)], 0.009)
+    ends = (body.side(at(arches[0])), body.side(at(arches[1])))
+    # A flap over the filler.
+    y, z = c.axles[1] + c.radius * 0.25, belt - 0.13
+    ring = softened([(place(y - 0.075), z - 0.065), (place(y + 0.075), z - 0.065), (place(y + 0.075), z + 0.065), (place(y - 0.075), z + 0.065)], 0.03)
+    if y + 0.1 < c.length - 0.3:
+        m.trace(body, [*ring, ring[0]], 0.007, sides=(-1,))
     if c.clad:
         for w in wheels:
             flare(m, body, w, c.gap)
         m.patch(body, ends, (c.sill, c.sill + 0.13), TRIM, 0.012)
-        m.patch(body, (0, body.side(at(0.40))), (c.sill, c.sill + 0.09), TRIM, 0.012)
+        m.patch(body, (0, body.side(at(0.40))), (c.sill, c.sill + 0.09), TRIM, 0.016)
     else:
-        m.patch(body, ends, (c.sill, c.sill + 0.035), TRIM)
+        m.patch(body, ends, (c.sill, c.sill + 0.045), TRIM, 0.010)
     if c.chrome:
         z = c.sill + 0.2
         m.patch(body, ends, (z, z + 0.022), CHROME, 0.01)
@@ -330,8 +498,13 @@ def details(m, c, at, body, cabin, wheels):
         y = at(c.roof[1])
         m.box(0, y + 0.06, c.height - 0.115, 2 * (half - c.narrow) - 0.1, 0.24, 0.025, PAINT)
     else:
-        y = at(c.roof[1] - 0.1)
-        m.tube([(0, y, c.height - 0.06), (0, y + 0.12, c.height + 0.12)], 0.008, BLACK, 3)
+        # A fin holds the aerial.
+        y = at(c.roof[1] - 0.12)
+        lay = m.under()((0, y, c.height + 0.2))
+        if lay:
+            z = lay[0].z - 0.006
+            points = [(-0.022, y - 0.09, z), (0.022, y - 0.09, z), (0.022, y + 0.05, z), (-0.022, y + 0.05, z), (0, y + 0.045, z + 0.055)]
+            m.mesh(points, [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)], PAINT)
 
 
 def lantern(m, y, z, finish=Finish("lamp", 0xF2E7B0), w=0.42):
@@ -493,43 +666,84 @@ def panes(m, shell, at, spans, z, sides=(1, -1), finish=GLASS, edge=BLACK):
         if m.fine and edge:
             m.patch(shell, (shell.side(at(a) - 0.02), shell.side(at(b) + 0.02)), (z[0] - 0.02, z[1] + 0.02), edge, 0.004, sides)
         m.patch(shell, (shell.side(at(a)), shell.side(at(b))), z, finish, 0.008, sides)
+        if m.fine and finish == GLASS and b - a > 0.9:
+            # Two sashes slide behind each other.
+            y = (a + b) / 2
+            m.patch(shell, (shell.side(at(y - 0.012)), shell.side(at(y + 0.012))), z, BLACK, 0.012, sides)
 
 
 def small_face(m, shell, half, sill, lamp, screen, plate=True, round_=False, grille=True):
     """The nose of a small van: windscreen, lamps, grille and plate."""
     n = shell.nose
-    if m.fine:
-        m.patch(shell, (0, n(half * 0.93)), (screen[0] - 0.03, screen[1] + 0.03), BLACK, 0.004)
-        m.tube([(0.1, shell.at(0, shell.level(0, screen[0])).y - 0.03, screen[0] + 0.02), (0.42, shell.at(0, shell.level(0, screen[0] + 0.3)).y - 0.02, screen[0] + 0.22)], 0.008, BLACK, 3)
+    a = lambda x: shell.metres(n(half * x))
+    if not m.fine:
+        m.patch(shell, (0, n(half * 0.90)), screen, GLASS)
+        m.patch(shell, (n(half * 0.58), n(half * 0.93)), (lamp - 0.075, lamp + 0.075), HEAD)
+        return
+    m.patch(shell, (0, n(half * 0.93)), (screen[0] - 0.03, screen[1] + 0.03), BLACK, 0.004)
     m.patch(shell, (0, n(half * 0.90)), screen, GLASS)
+    for x, reach in ((0.06, 0.46), (-0.46, 0.42)):
+        places = []
+        for q, z in ((x, screen[0] + 0.015), (x + reach * 0.5, screen[0] + 0.07), (x + reach, screen[0] + 0.17)):
+            u = n(min(abs(q), half * 0.88)) if abs(q) > 1e-3 else 0
+            v = shell.level(u, z)
+            p = shell.at(u, v) + shell.normal(u, v) * 0.022
+            places.append((math.copysign(p.x, q), p.y, p.z))
+        m.tube(places, 0.007, BLACK, 3)
     if round_:
         for s in (1, -1):
             u = n(half * 0.70)
             p = shell.at(u, shell.level(u, lamp))
-            m.disc((s * p.x, p.y - 0.018, p.z), (s * 0.1, -1, 0), 0.10, CHROME, 14 if m.fine else 6)
-            m.disc((s * p.x, p.y - 0.024, p.z), (s * 0.1, -1, 0), 0.085, HEAD, 14 if m.fine else 6)
+            way = (s * 0.1, -1, 0)
+            m.lathe((s * p.x, p.y, p.z), way, [(0.104, 0), (0.104, 0.022), (0.090, 0.032), (0.084, 0.022)], CHROME, 16, solid=False)
+            m.lathe((s * p.x, p.y, p.z), way, [(0.086, 0.022), (0.05, 0.014), (0, 0.012)], BOWL, 16, solid=False)
+            m.disc((s * p.x, p.y - 0.020, p.z), way, 0.050, HEAD, 12)
     else:
-        m.patch(shell, (n(half * 0.58), n(half * 0.93)), (lamp - 0.075, lamp + 0.075), HEAD)
-    if m.fine:
-        if grille:
-            m.patch(shell, (0, n(half * 0.52)), (lamp - 0.045, lamp + 0.045), BLACK)
-        m.patch(shell, (0, n(half * 0.8)), (sill + 0.03, sill + 0.09), BLACK)
-        if plate:
-            m.patch(shell, (0, n(0.17)), (sill + 0.11, sill + 0.21), PLATE, 0.012)
-        m.patch(shell, (n(half * 0.76), n(half * 0.92)), (sill + 0.10, sill + 0.15), AMBER)
+        shape = [(a(0.57), lamp - 0.080), (a(0.93), lamp - 0.062), (a(0.95), lamp + 0.080), (a(0.57), lamp + 0.066)]
+        unit(m, shell, shape)
+        lens(m, shell, *between(shape, 0.36, 0.50), 0.044, HEAD, SMOKED)
+        m.badge(shell, softened([between(shape, *q) for q in ((0.72, 0.14), (0.93, 0.14), (0.93, 0.86), (0.72, 0.86))], 0.012), AMBER, 0.013)
+    if grille:
+        grid(m, shell, [(0, lamp - 0.055, 0), (a(0.52), lamp - 0.055), (a(0.52), lamp + 0.050), (0, lamp + 0.050, 0)], (0.25, 0.5, 0.75), (), SLAT, 0.010)
+        m.badge(shell, [(0.034 * math.sin(math.pi * k / 8), lamp - 0.034 * math.cos(math.pi * k / 8)) for k in range(9)], CHROME, 0.022)
+    # The bumper with its gap, an intake, and lamps in it.
+    cut = lamp - 0.125
+    if cut > sill + 0.20:
+        m.trace(shell, [(0, cut), (a(0.985), cut)], 0.010)
+    grid(m, shell, [(0, sill + 0.035, 0), (a(0.60), sill + 0.035), (a(0.60), sill + 0.095), (0, sill + 0.095, 0)], (0.5,), (), SMOKED, 0.008)
+    if cut > sill + 0.22:
+        lens(m, shell, a(0.80), sill + 0.115, 0.028, HEAD)
+    m.patch(shell, (0, n(half * 0.97)), (sill, sill + 0.03), TRIM, 0.012)
+    if plate:
+        m.plate(shell.at(0, shell.level(0, sill + 0.16)).y - 0.004, sill + 0.105, -1)
 
 
 def small_tail(m, shell, half, sill, window, lamp, plate=0.3):
     t, end = shell.tail, shell.stations - 1.0
-    if m.fine:
-        m.patch(shell, (t(half * 0.86), end), (window[0] - 0.02, window[1] + 0.02), BLACK, 0.004)
+    whole = shell.metres(end)
+    a = lambda x: whole - shell.metres(t(half * x))
+    low, high = lamp
+    if not m.fine:
+        m.patch(shell, (t(half * 0.83), end), window, GLASS)
+        m.patch(shell, (t(half * 0.97), t(half * 0.80)), lamp, TAIL)
+        return
+    m.patch(shell, (t(half * 0.86), end), (window[0] - 0.02, window[1] + 0.02), BLACK, 0.004)
     m.patch(shell, (t(half * 0.83), end), window, GLASS)
-    m.patch(shell, (t(half * 0.97), t(half * 0.80)), lamp, TAIL)
-    if m.fine:
-        a, b = lamp
-        m.patch(shell, (t(half * 0.97), t(half * 0.80)), (a + (b - a) * 0.36, a + (b - a) * 0.58), AMBER, 0.012)
-        m.patch(shell, (t(0.17), end), (sill + plate, sill + plate + 0.10), PLATE, 0.012)
-        m.patch(shell, (t(half * 0.9), end), (sill, sill + 0.09), TRIM)
+    m.patch(shell, (t(0.10), end), (window[1] - 0.045, window[1] - 0.020), TAIL, 0.012)
+    p = shell.at(end, shell.level(end, window[0] + 0.03))
+    m.tube([(0.02, p.y + 0.014, window[0] + 0.02), (-0.34, p.y + 0.010, window[0] + 0.05)], 0.007, BLACK, 3)
+    shape = [(a(0.79), low), (a(0.965), low), (a(0.965), high), (a(0.79), high)]
+    unit(m, shell, shape, DEEP, True)
+    for (v0, v1), finish in (((0.60, 0.95), TAIL), ((0.33, 0.56), AMBER), ((0.06, 0.29), WHITE)):
+        m.badge(shell, softened([between(shape, *q) for q in ((0.14, v0), (0.86, v0), (0.86, v1), (0.14, v1))], 0.010), finish, 0.013, tail=True)
+    z = sill + plate
+    m.badge(shell, softened([(0, z - 0.018, 0), (0.215, z - 0.018), (0.205, z + 0.142), (0, z + 0.142, 0)], 0.02), SHADE, 0.004, tail=True)
+    m.trace(shell, [(0, z + 0.142), (0.23, z + 0.140)], 0.022, TRIM, 0.016, tail=True)
+    m.plate(shell.at(end, shell.level(end, z + 0.06)).y - 0.004, z, 1)
+    m.trace(shell, [(0, sill + 0.20), (a(0.985), sill + 0.20)], 0.010, tail=True)
+    m.trace(shell, [(a(0.76), sill + 0.21), (a(0.76), window[1] + 0.05)], 0.009, tail=True)
+    m.badge(shell, softened([(a(0.62), sill + 0.125), (a(0.84), sill + 0.125), (a(0.84), sill + 0.155), (a(0.62), sill + 0.155)], 0.006), TAIL, 0.010, tail=True)
+    m.patch(shell, (t(half * 0.9), end), (sill, sill + 0.09), TRIM)
 
 
 def mirrors(m, half, y, z, out=0.13, size=(0.07, 0.04, 0.10), finish=BLACK):
@@ -545,6 +759,7 @@ def kei(m):
     nose = [(0, 0.02), (0.2, 0.0), (0.42, 0.06), (0.5, 0.40), (0.54, 0.62), (0.95, 0.94), (1, 1.05)]
     shell, at = onebox(m, 3.40, 1.48, 1.78, (0.56, 2.98), nose, radius=0.265, wheel="alloy", stops=(0.9, 1.0, 1.06, 1.86, 1.94, 2.76, 2.84, 3.2), corner=(0.08, 0.26, 0.22), back=(0.03, 0.16, 0.14))
     half = 0.74
+    m.cabin(1.02, at(1.86), 2, half - 0.10)
     small_face(m, shell, half, 0.2, 0.68, (1.10, 1.64))
     panes(m, shell, at, ((1.06, 1.86), (1.94, 2.76), (2.86, 3.22)), (1.02, 1.55))
     small_tail(m, shell, half, 0.2, (1.05, 1.56), (0.62, 0.98))
@@ -558,6 +773,7 @@ def microvan(m):
     nose = [(0, 0.03), (0.2, 0.0), (0.45, 0.05), (0.52, 0.12), (0.92, 0.46), (0.97, 0.53), (1, 0.66)]
     shell, at = onebox(m, 3.75, 1.56, 1.86, (0.62, 3.02), nose, radius=0.275, stops=(0.8, 1.42, 1.52, 2.50, 2.60, 3.48))
     half = 0.78
+    m.cabin(1.06, at(1.46), 3, half - 0.10)
     small_face(m, shell, half, 0.2, 0.72, (1.08, 1.68))
     panes(m, shell, at, ((0.72, 1.40), (1.52, 2.50), (2.60, 3.50)), (1.06, 1.58))
     small_tail(m, shell, half, 0.2, (1.10, 1.60), (0.70, 1.02))
@@ -573,6 +789,7 @@ def van(m):
     nose = [(0, 0.03), (0.15, 0.0), (0.35, 0.04), (0.44, 0.22), (0.5, 0.38), (0.93, 0.98), (0.97, 1.06), (1, 1.2)]
     shell, at = onebox(m, 4.95, 1.84, 2.10, (0.86, 3.72), nose, radius=0.33, stops=(1.1, 1.2, 1.86, 1.95, 3.3, 4.7))
     half = 0.92
+    m.cabin(1.16, at(2.0), 1, half - 0.10)
     small_face(m, shell, half, 0.2, 0.80, (1.18, 1.90))
     panes(m, shell, at, ((1.12, 1.88),), (1.16, 1.78))
     small_tail(m, shell, half, 0.2, (1.25, 1.75), (0.80, 1.22), 0.42)
@@ -590,6 +807,7 @@ def ambulance(m):
     nose = [(0, 0.03), (0.12, 0.0), (0.28, 0.04), (0.36, 0.22), (0.41, 0.38), (0.72, 0.94), (0.8, 1.02), (0.95, 1.34), (1, 1.5)]
     shell, at = onebox(m, 5.35, 1.90, 2.48, (0.90, 4.02), nose, radius=0.33, stops=(1.15, 1.25, 1.9, 2.0, 3.3, 5.1))
     half = 0.95
+    m.cabin(1.20, at(2.0), 1, half - 0.10)
     small_face(m, shell, half, 0.2, 0.82, (1.18, 1.86))
     panes(m, shell, at, ((1.16, 1.90), (2.15, 3.05)), (1.20, 1.80))
     small_tail(m, shell, half, 0.2, (1.25, 1.85), (0.80, 1.20), 0.42)
@@ -624,6 +842,7 @@ def minibus(m):
     nose = [(0, 0.03), (0.14, 0.0), (0.32, 0.04), (0.38, 0.12), (0.88, 0.36), (0.95, 0.44), (1, 0.6)]
     shell, at = onebox(m, 6.20, 2.02, 2.62, (1.05, 4.75), nose, radius=0.36, stops=(0.8, 1.5, 1.6, 2.7, 2.8, 3.9, 4.0, 5.1, 5.2, 5.95), wheel="truck")
     half = 1.01
+    m.cabin(1.30, at(1.55), 5, half - 0.10)
     small_face(m, shell, half, 0.2, 0.86, (1.26, 2.24))
     panes(m, shell, at, ((0.62, 1.45),), (1.24, 2.10))
     panes(m, shell, at, ((1.62, 2.70), (2.80, 3.88), (3.98, 5.02), (5.12, 5.98)), (1.36, 2.10))

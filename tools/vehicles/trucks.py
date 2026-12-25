@@ -32,6 +32,7 @@ def cab(m, y0, depth, width, height, sill, screen, lamp, wheel, nose=None, windo
     hull.levels = tuple(f for f, _ in side) + tuple(f for f, _ in nose)
     shell = hull(m, plan, sill, lambda y: height - 0.03, side, nose, [(0, 0), (0.95, 0), (1, 0.06)], [wheel], 1.16, finish, hinge=at(depth))
     hull.levels = levels
+    m.cabin(screen[0] + 0.04, at(min(depth - 0.24, window[1] + 0.06)), 1, half - 0.10)
     small_face(m, shell, half, sill, lamp, screen, round_=round_)
     panes(m, shell, at, (window,), (screen[0] + 0.06, screen[1] - 0.04))
     if m.fine:
@@ -293,6 +294,7 @@ def long_cab(m, y0, depth, half, wheel):
     n, on = shell.nose, lambda y: shell.side(at(y))
 
     # The windscreen in its black frame, and a dark visor over it.
+    m.cabin(1.70, at(1.56), 1, half - 0.12)
     if m.fine:
         m.patch(shell, (0, n(half * 0.985)), (1.60, 2.70), BLACK, 0.004)
     m.patch(shell, (0, n(half * 0.94)), (1.67, 2.62), GLASS, 0.009)
@@ -338,7 +340,7 @@ def long_cab(m, y0, depth, half, wheel):
         m.patch(shell, (n(half * 0.62), n(half * 0.80)), (0.44, 0.50), HEAD, 0.010)
         for z in (0.51, 0.58):
             m.patch(shell, (0, n(half * 0.48)), (z, z + 0.03), SLAT, 0.018)
-        m.patch(shell, (0, n(0.27)), (0.60, 0.715), PLATE, 0.024)
+        m.plate(shell.at(0, shell.level(0, 0.65)).y - 0.02, 0.60, -1, 0.40)
         m.patch(shell, (0, on(0.80)), (0.365, 0.42), TRIM, 0.008)
 
     # The doors, with a stripe in the second colour.
@@ -781,6 +783,7 @@ def bus(m, length, width, height, axles, sill=0.30, belt=1.08, head=2.40, face="
     shell, at = onebox(m, length, width, height, axles, nose, side, sill=sill, radius=radius, corner=corner, back=(0.04, 0.18, 0.16), stops=[y for s in spans for y in s], wheel="truck", gap=1.14, hinge=1.4)
     n, t, end = shell.nose, shell.tail, shell.stations - 1.0
     # One band of dark glass, with thin posts between its panes.
+    m.cabin(belt + 0.04, at(1.9), int((length - 2.4) / 0.86), half - 0.08)
     m.patch(shell, (shell.side(at(spans[0][0])), shell.side(at(spans[-1][1]))), (belt, head), GLASS if not m.fine else BLACK, 0.005)
     if m.fine:
         for a, b in spans:
@@ -797,7 +800,7 @@ def bus(m, length, width, height, axles, sill=0.30, belt=1.08, head=2.40, face="
         for s in (0.05, 0.42):
             m.tube([(s, shell.at(0, shell.level(0, low)).y - 0.03, low + 0.02), (s + 0.42, shell.at(0, shell.level(0, low + 0.55)).y - 0.02, low + 0.55)], 0.012, BLACK, 3)
         m.patch(shell, (0, n(half * 0.9)), (sill + 0.02, sill + 0.13), TRIM)
-        m.patch(shell, (0, n(0.24)), (sill + 0.16, sill + 0.27), PLATE, 0.012)
+        m.plate(shell.at(0, shell.level(0, sill + 0.2)).y - 0.004, sill + 0.155, -1, 0.42)
     lamp = sill + 0.42
     if face == "round":
         for s in (1, -1):
@@ -818,7 +821,7 @@ def bus(m, length, width, height, axles, sill=0.30, belt=1.08, head=2.40, face="
         for k in range(4):
             m.patch(shell, (t(half * 0.60), end), (sill + 0.27 + k * 0.09, sill + 0.30 + k * 0.09), GREY, 0.012)
         m.patch(shell, (t(half * 0.42), end), (head + 0.06, head + 0.26), SIGN, 0.012)
-        m.patch(shell, (t(0.22), end), (sill + 0.70, sill + 0.80), PLATE, 0.012)
+        m.plate(shell.at(end, shell.level(end, sill + 0.75)).y - 0.004, sill + 0.69, 1, 0.42)
     # Colour: a stripe below the windows, or everything under them.
     a, b = stripe or (belt - 0.26, belt - 0.06)
     m.patch(shell, (shell.side(at(0.30)), shell.side(at(length - 0.25))), (a, b), BAND, 0.004)
@@ -865,6 +868,7 @@ def double_decker(m):
     spans = [(k * 1.32 + 1.5, k * 1.32 + 2.74) for k in range(7)]
     shell, at = bus(m, length, 2.50, 4.35, (2.55, 8.35), sill=0.26, belt=1.02, head=1.98, face="raked", doors=((0.50, 1.15), (5.15, 1.30)), door_side=1, spans=spans, stripe=(2.10, 2.36), roof=False)
     upper = [(0.62, 1.40), *spans, (10.78, 11.30)]
+    m.cabin(2.90, at(1.6), 11, half - 0.08)
     m.patch(shell, (shell.side(at(0.62)), shell.side(at(11.3))), (2.86, 3.80), GLASS if not m.fine else BLACK, 0.005)
     if m.fine:
         for a, b in upper:

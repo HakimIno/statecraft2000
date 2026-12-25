@@ -3,6 +3,7 @@
 const CASCADES: u32 = 3u;
 const POOLS: u32 = 2u;
 const WAKES: u32 = 12u;
+const QUAYS: u32 = 4u;
 
 // A square of the sun's view. Its middle is a point on the ground plane that
 // height moves along the sun's rays.
@@ -19,6 +20,14 @@ struct Wake {
     half: vec2<f32>,    // of its length and its width, zero for none
     speed: f32,         // metres a second
     bend: f32,          // one over the radius of its way, which turns to the right
+};
+
+// The ground that the quay of a harbour covers. Matches `Footprint` in `harbour.rs`.
+struct Quay {
+    at: vec2<f32>,      // its middle
+    way: vec2<f32>,     // straight out to sea
+    half: vec2<f32>,    // along the shore and out to sea, zero for none
+    spare: vec2<f32>,
 };
 
 struct Globals {
@@ -65,6 +74,8 @@ struct Globals {
     air: array<vec4<f32>, 2>,
     // The nearest first.
     wakes: array<Wake, WAKES>,
+    // Those of the harbours in view, and then none.
+    quays: array<Quay, QUAYS>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 

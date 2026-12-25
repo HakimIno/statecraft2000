@@ -18,6 +18,7 @@ use crate::{
     atlas::{Chart, MapLayer},
     buildings::{self, skin::Skin},
     camera::Camera,
+    harbour::Footprint,
     models::{CATALOG, Model, ModelMesh, ModelVertex, PART_SIZES},
     palette::{COUNTRIES, FALLBACK, Palette, Rgba, heights_table, srgb, wealth_color},
     plants::{PLANTS, Plant},
@@ -58,6 +59,8 @@ const DECK: u32 = 65;
 const SLOPING: u32 = 17;
 /// A video wall from afar.
 const SCREEN: u32 = 18;
+/// Quays that the ground knows. Matches `globals.wgsl`.
+const QUAYS: usize = 4;
 /// The head of a street lamp.
 const LANTERN: u32 = 19;
 /// The slab under a building, which is paved as far as it shows.
@@ -130,6 +133,7 @@ struct Globals {
     laid: Laid,
     /// Ships that move, the nearest first.
     wakes: [Wake; WAKES],
+    quays: [Footprint; QUAYS],
 }
 
 /// Which mesh a building is drawn with.
@@ -848,6 +852,7 @@ pub struct Renderer {
     traffic: Traffic,
     crowd: Crowd,
     ships: Ships,
+    quays: [Footprint; QUAYS],
     models: Models,
     made: Made,
     /// The pictures of the interface, and the large building among them.
@@ -1272,6 +1277,7 @@ impl Renderer {
             traffic: Traffic::new(device),
             crowd: Crowd::new(device),
             ships: Ships::new(device),
+            quays: Default::default(),
             models: Models::new(device),
             made: Made::default(),
             portraits: None,
@@ -1487,6 +1493,7 @@ impl Renderer {
             queue.write_buffer(&self.towns, 0, town);
             self.town = Some(town.clone());
         }
+        self.quays = std::array::from_fn(|k| scene.quays.get(k).copied().unwrap_or_default());
         self.lamps.stand(device, queue, &lamps);
         self.relief.refresh();
         self.total = boxes.len() as u32;
@@ -1830,6 +1837,7 @@ impl Renderer {
             }),
             laid,
             wakes: self.ships.wakes,
+            quays: self.quays,
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
         self.shadows.write(queue, &cascades);

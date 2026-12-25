@@ -505,7 +505,8 @@ what drives there: each country has its own mix, colours, taxis and buses, and J
 and Singapore keep to the left. [Traffic](../../apps/client/src/traffic.rs) picks a
 vehicle from its stream and place, and the
 [renderer](../../apps/client/src/render/traffic.rs) puts those in view on the road for
-each frame.
+each frame. Up close `cabin_behind` in [boxes.wgsl](../../apps/client/src/boxes.wgsl) draws the seats, dashboard and far windows behind the
+glass of each ([ADR 0077](../adr/0077-rooms-behind-the-glass.md)).
 
 There are 16 [models of people](../../assets/README.md#people)
 ([ADR 0044](../adr/0044-people-of-our-own.md)). [Crowd](../../apps/client/src/crowd.rs)
@@ -578,6 +579,10 @@ follows from the clock of the town alone, as with traffic.
   colours of stains and windows from the number of a ship and not from its place, which would make them flicker.
 - `wash` in [water.wgsl](../../apps/client/src/render/water.wgsl) draws the wakes of the twelve moving ships nearest to the
   focus.
+
+The models are made of the parts in [shipyard.py](../../tools/buildings/shipyard.py)
+([ADR 0076](../adr/0076-a-harbour-that-has-seen-work.md)). `build` in `ships.rs` holds the size and draught of each, and `BAY`, `LAYER`
+and `ROWS` the places where the crane may put containers. A new design keeps to both, or changes them with it.
 
 To add a line, give its berth, hours and colours in `lines` or `through`. The test `no_two_ships_meet` says whether they fit.
 
@@ -692,6 +697,10 @@ railing and a fence at the edges.
 Trees at a harbour and along the streets within 160 m of it are of kinds that stay green (`Site::Shore`), since a game
 begins there in January. A breakwater
 with a lighthouse shelters the jetty for small boats, and [ships](#ships) call at the quay. Each milestone adds more.
+`things` places what lies about there: crates, nets, drums, buoys and more, each a model of its own
+([ADR 0076](../adr/0076-a-harbour-that-has-seen-work.md)). Toward the land, `beside_quay` in
+[land.wgsl](../../apps/client/src/render/land.wgsl) gives the distance to the wall. Chippings, soil and clumps of weeds follow
+from it, and `verge` adds plants and stones. The shaders know up to four harbours.
 From where trees grow sparse plain blocks stand for all of it. A click on any of it
 selects the harbour, and a line goes around the quay, open at the gates. Until the town is a village the goals card shows the first steps: homes
 for every family, the first shop, 400 residents.
@@ -894,6 +903,9 @@ cargo run --release -p client -- --forms --capture forms
   that would pass 16,000 corners with worn edges is built with sharp ones.
 - **Shops:** the shader draws goods, clothes, a café or a pharmacy behind the glass (`shop_room` in
   [boxes.wgsl](../../apps/client/src/boxes.wgsl)), and a door in each bay.
+- **Halls:** panes with the finish `glass.hall` show one great room across all of them: a floor with light from the far windows, rows of
+  seats, desks, boards and people (`hall` in [boxes.wgsl](../../apps/client/src/boxes.wgsl),
+  [ADR 0077](../adr/0077-rooms-behind-the-glass.md)). The terminals of the harbours use it.
 - **Signs of shops:** one sheet of 32 boards for each country, painted by [a script](../../assets/README.md#signs-of-shops). The
   shader picks by the bay, so neighbours never sell the same.
 

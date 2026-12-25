@@ -98,7 +98,9 @@ fn vs_meadow(v: ModelIn) -> BladeOut {
     let around = v.center.xyz - vec3(v.center.x - p.x, 0., v.center.z - p.y);
     let nearest = scale_at(around) - v.half_size.y*g.sky.w;
     let town = town_at(p);
-    if nearest > g.memory.z || v.uv.y > grass_left(nearest) || town.y > 0.73 { return gone; }
+    let beside = beside_quay(p);
+    if beside < 0.12 { return gone; }
+    if nearest > g.memory.z || v.uv.y > grass_left(nearest) || (town.y > 0.73 && beside > 7.) { return gone; }
     let foot = footing(p);
     var at = vec3(p.x, foot.height, p.y);
     let scale = scale_at(at);
@@ -187,13 +189,15 @@ struct Growth {
 // How high grass stands: not where somebody mows or where it is paved, less under
 // trees and on slopes, none on sand, and it lies under snow. It makes way while the
 // player plans, and sinks where it gets too small to see.
-fn long_grass(slope: f32, stand: f32, town: vec2<f32>, clumps: f32, above: f32, scale: f32) -> f32 {
-    let mown = smoothstep(0.34, 0.62, town.y + 0.22*(clumps - 0.5));
+fn long_grass(slope: f32, stand: f32, town: vec2<f32>, clumps: f32, above: f32, scale: f32, foot: Foot) -> f32 {
+    // Nothing takes root in the chippings, and little where people walk. The foot of a
+    // quay is sheltered, so there it grows closer to the sea.
+    let mown = max(smoothstep(0.34, 0.62, town.y + 0.22*(clumps - 0.5)), 0.9*foot.soil)*(1. - foot.weeds);
     let paved = smoothstep(-6., -2., (town.x - 0.5)*70.);
     // Short while the player plans, and gone below a map in colours.
     let planned = clamp(max(max(g.chart.y, g.chart.z), max(0.7*min(g.chart.w, 1.), g.chart.w - 1.)), 0., 1.);
     return (1. - mown)*(1. - paved)*(1. - smoothstep(0.26, 0.42, slope))*(1. - 0.5*smoothstep(0.30, 0.48, stand))
-        *smoothstep(1.9, 3., above)*(1. - smoothstep(0.35, 0.8, g.fall.y))*(1. - planned)
+        *max(smoothstep(1.9, 3., above), foot.weeds*smoothstep(0.6, 1.2, above))*(1. - smoothstep(0.35, 0.8, g.fall.y))*(1. - planned)
         *(1. - smoothstep(0.66*g.memory.z, g.memory.z, scale));
 }
 
@@ -214,7 +218,7 @@ fn growth(p: vec2<f32>, town: vec2<f32>, slope: f32, above: f32, scale: f32) -> 
     let grove = noise(p*0.007 + 1.8*broad);
     let clumps = noise(p*0.039 + grove);
     let stand = fact_at(p).woods + 0.26*(clumps - 0.5);
-    let tall = long_grass(slope, stand, town, clumps, above, scale);
+    let tall = long_grass(slope, stand, town, clumps, above, scale, at_foot(p));
     let dry = ripeness(broad, grove, clumps, noise(p*0.075 + 3.*grove)) + 0.9*(slope - 0.10) - 0.20*clamp(1. - above/7., 0., 1.);
     return Growth(tall, smoothstep(0.30, 0.48, stand), dry, meadow_tone(p));
 }

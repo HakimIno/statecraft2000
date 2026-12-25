@@ -183,6 +183,7 @@ impl Picture {
             callers: Vec::new(),
             yards: Default::default(),
             ships: Default::default(),
+            quays: Vec::new(),
             towers: Vec::new(),
             pickables: Vec::new(),
             chart: None,
