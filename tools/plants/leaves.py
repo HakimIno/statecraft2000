@@ -365,13 +365,157 @@ def cabbage(p):
         p.leaf((0.05 * math.cos(a), 0.05 * math.sin(a), 0.3 * level), a, 0.92 * (1 - 0.72 * level), 0.72 * (1 - 0.6 * level), (0.72 + 0.62 * level) * p.random.uniform(0.94, 1.06), LEAF, "round", 0.1 + 0.9 * level, 0, 0.1, 0.45)
 
 
-# Four to a layer: the upper ones first, from the left.
+def bare(p, boughs, reach, spread_, forks=(5, 4, 3), sag=0.0, thick=0.020):
+    """What is left of a clump in winter: boughs that fork down to fine twigs."""
+
+    def grow(at, heading, long, radius, level):
+        points, a = [at], heading
+        steps = 6 if level < 2 else 4
+        for _ in range(steps):
+            a += p.random.normal() * 0.13 - sag * math.cos(a) * 0.1
+            x, y, z = points[-1]
+            x, y = x + long / steps * math.cos(a), y + long / steps * math.sin(a)
+            if math.hypot(x, y) > 0.93:
+                break
+            points.append((x, y, z + 0.004))
+        if len(points) < 2:
+            return
+        p.stem(points, max(radius, 0.0052), WOOD, p.random.uniform(0.70, 0.95) * (0.8 + 0.12 * level))
+        if level == len(forks):
+            return
+        side = p.random.choice([-1, 1])
+        for k in range(forks[level]):
+            t = 0.28 + 0.72 * (k + p.random.uniform(0.2, 0.8)) / forks[level]
+            i = min(int(t * (len(points) - 1)), len(points) - 2)
+            u = t * (len(points) - 1) - i
+            root = tuple(q + (r - q) * u for q, r in zip(points[i], points[i + 1]))
+            side = -side
+            grow(root, a + side * p.random.uniform(0.45, 0.95) * spread_, long * p.random.uniform(0.44, 0.66), radius * 0.56, level + 1)
+
+    first = p.random.random() * math.tau
+    for k in range(boughs):
+        a = first + math.tau * (k + p.random.uniform(-0.3, 0.3)) / boughs
+        grow((0.0, 0.0, 0.01 * k), a, reach * p.random.uniform(0.75, 1.05), thick, 0)
+
+
+def twig_broad(p):
+    bare(p, 8, 0.80, 1.0)
+
+
+def twig_fine(p):
+    bare(p, 11, 0.86, 0.8, (5, 4, 4), 0.0, 0.015)
+
+
+def twig_upright(p):
+    """Twigs that sweep to one side, as they do near the top of a crown."""
+    bare(p, 9, 0.84, 0.7, (6, 4, 3), 0.8, 0.017)
+
+
+def twig_hanging(p):
+    """Bare strands of a willow."""
+    for k in range(30):
+        x = -0.86 + 1.72 * k / 29 + p.random.normal() * 0.02
+        long, sway = p.random.uniform(1.2, 1.86), p.random.normal() * 0.06
+        p.stem([(x + sway * math.sin(t * 3), 0.93 - long * t, 0.01 * (k % 5)) for t in np.linspace(0, 1, 10)], 0.0085, WOOD, p.random.uniform(0.7, 1.05))
+
+
+def tuft_of(p, blades, tall, wide, foot=0.13, green=LEAF):
+    """Blades that rise from one foot and arch out to all sides."""
+    for i in range(blades):
+        level = i / blades
+        x = p.random.normal() * foot
+        out = np.clip(x / foot * 0.5 + p.random.normal() * 0.7, -2, 2)
+        a, long = math.pi / 2 - out * 0.30, tall * p.random.uniform(0.45, 1.0) * (1.08 - 0.30 * level)
+        bend = -out * p.random.uniform(0.15, 0.75)
+        own = tone(p, level, 0.60, 1.12)
+        at, points = Vector((x, -0.95, 0.15 * level)), []
+        for _ in range(8):
+            points.append(tuple(at))
+            at = at + Vector((math.cos(a), math.sin(a), 0)) * long / 8
+            at.x = max(-0.95, min(0.95, at.x))
+            a += bend / 8
+        rows, tones = [], []
+        for k, q in enumerate(points):
+            t = k / 7
+            half = wide * p.random.uniform(0.8, 1.2) * (1 - t) ** 0.6 / 2 + 0.003
+            rows.append([Vector(q) - Vector((half, 0, 0)), Vector(q) + Vector((0, 0, 0.004)), Vector(q) + Vector((half, 0, 0))])
+            # Its foot lies in the shade of the others, and its tip is dry.
+            value = own * (0.45 + 0.75 * t)
+            tones.append([tuple(value if c == green else 0.0 for c in range(3))] * 3)
+        p.grid(rows, tones)
+
+
+def panicle(p, count, tall):
+    """Stalks with loose, drooping seed heads."""
+    for i in range(count):
+        x, a = p.random.normal() * 0.10, math.pi / 2 + p.random.normal() * 0.22
+        a -= x * 1.2
+        long, bend, own = tall * p.random.uniform(0.75, 1.0), p.random.normal() * 0.35, p.random.uniform(0.8, 1.15)
+        at, line = Vector((x, -0.95, 0.2 + 0.004 * i)), []
+        for _ in range(12):
+            line.append(tuple(at))
+            at = at + Vector((math.cos(a), math.sin(a), 0)) * long / 12
+            a += bend / 12
+        p.stem(line, 0.0065, PETAL, own)
+        for k in range(26):
+            t = 0.70 + 0.30 * k / 26
+            u = t * 11
+            n = min(int(u), 10)
+            root = Vector(line[n]).lerp(Vector(line[n + 1]), u - n)
+            side = 1 if k % 2 else -1
+            p.leaf(root, a + side * p.random.uniform(0.35, 0.8), 0.10 * (1.25 - t) / 0.55, 0.009, own * p.random.uniform(0.85, 1.15), PETAL, "blade", 0, 0, side * 0.1, 0)
+
+
+def sward(p):
+    """A tuft of long grass from the side."""
+    tuft_of(p, 230, 1.72, 0.022)
+    panicle(p, 5, 1.7)
+
+
+def straw(p):
+    """A tuft that has flowered, with old stalks above its green."""
+    tuft_of(p, 90, 1.25, 0.020)
+    tuft_of(p, 90, 1.45, 0.016, green=PETAL)
+    panicle(p, 17, 1.78)
+
+
+def bramble(p):
+    """Leaves of undergrowth, small and large, with gaps and a few bare canes."""
+    for k in range(9):
+        a = math.tau * k / 9 + p.random.normal() * 0.2
+        p.stem([(r * math.cos(a + 0.4 * r), r * math.sin(a + 0.4 * r), 0.3 * r) for r in np.linspace(0, 0.9, 6)], 0.010, WOOD, 0.75)
+    for x, y, z, a, level in scatter(p, 760, 0.95, boughs=23):
+        size = p.random.uniform(0.06, 0.135)
+        p.leaf((x, y, z), a + p.random.normal() * 1.0, size, size * p.random.uniform(0.42, 0.62), tone(p, level, 0.5, 1.15), pitch=p.random.normal() * 0.45, roll=p.random.normal() * 0.6)
+
+
+def bracken(p):
+    """Fronds that spread from the middle, and herbs between them."""
+    for i in range(150):
+        a, r = p.random.random() * math.tau, 0.85 * math.sqrt(p.random.random())
+        p.leaf((r * math.cos(a), r * math.sin(a), 0), a + p.random.normal(), p.random.uniform(0.07, 0.12), 0.05, tone(p, 0.1), pitch=p.random.normal() * 0.3)
+    for k in range(13):
+        a = math.tau * k / 13 * 2 + p.random.normal() * 0.2
+        long, own = p.random.uniform(0.62, 0.92), tone(p, k / 13, 0.7, 1.1)
+        way = Vector((math.cos(a), math.sin(a), 0))
+        root = Vector((0, 0, 0.1 + 0.02 * k))
+        p.stem([root, root + way * long], 0.008, LEAF, own)
+        for i in range(44):
+            t = (i // 2 + 2) / 24
+            side = 1 if i % 2 else -1
+            p.leaf(root + way * long * t, a + side * 1.05, 0.21 * (1.12 - t) + 0.02, 0.034, own * p.random.uniform(0.88, 1.12), LEAF, "lance", 0, side * 0.3, 0.05)
+
+
+# Four to a layer: the upper ones first, from the left. A card whose leaves fall
+# takes the picture at the same place in `twigs`.
 LAYERS = {
     "sprigs": (broad, fine, needles, frond),
     "boughs": (maple, ginkgo, blossom, tuft),
-    "strands": (willow, bamboo, azalea, plume),
+    "strands": (plume, bamboo, azalea, willow),
     "blooms": (hydrangea, feather, tropic, spears),
     "beds": (tulip, lavender, daisy, cabbage),
+    "twigs": (twig_broad, twig_fine, twig_upright, twig_hanging),
+    "wild": (sward, straw, bramble, bracken),
 }
 PLACES = {f.__name__: (layer, k) for layer, own in LAYERS.items() for k, f in enumerate(own)}
 

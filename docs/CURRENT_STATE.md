@@ -134,6 +134,8 @@ The land has [layers, cliffs, rocks, wild grass and contour lines](adr/0064-land
 drawn map has cliffs at the sea and in the mountains. Saves are at ruleset 12. Awaiting review.
 Cities have [calmer light, paved ground between towers, street furniture and signs by country, and balconies, canopies and
 air conditioners](adr/0066-the-look-of-a-city.md) on their large buildings. Awaiting review.
+[Woods and meadows](adr/0069-woods-and-meadows-that-look-alive.md) have undergrowth, long grass, leaf litter and trees that keep their
+twigs in the distance. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

@@ -10,7 +10,7 @@ import numpy as np
 
 from grow import FAR, FINE, curve, unit
 
-GREY, BROWN, DARK, PALE = 0x7C7064, 0x6B4E38, 0x4A382C, 0xA39A8A
+GREY, BROWN, DARK, PALE = 0x7C7064, 0x6B4E38, 0x4A382C, 0x8A8272
 
 
 def spread(p, count, low, high, out, size, first=0.0, loose=0.12):
@@ -184,21 +184,21 @@ def cedar(p):
 
 def bamboo(p):
     """A grove of culms whose tips lean out."""
-    for k in range(17 if p.level == FINE else 10 if p.level else 4):
+    for k in range(19 if p.level == FINE else 10 if p.level else 4):
         a, r = k * 2.399963, 0.95 * math.sqrt(k / 17)
         foot = np.array([r * math.cos(a), r * math.sin(a), 0])
         way = np.array([math.cos(a), math.sin(a), 0])
         high = 7.6 * p.random.uniform(0.75, 1.0) * (1 - 0.12 * r)
         line = [foot, foot + way * 0.12 + (0, 0, high * 0.5), foot + way * 0.55 + (0, 0, high * 0.86), foot + way * 1.35 + (0, 0, high)]
-        colour = (0x7F9A3E, 0x93A84C, 0x6C8A38)[k % 3]
+        colour = (0x66793A, 0x737F42, 0x566B33)[k % 3]
         p.limb(line, 0.055, 0.012, colour, 7)
         tips = curve(line, 9)
-        for i in (4, 5, 6, 7, 8):
-            c = tips[i] + way * 0.12
-            size = np.array([0.62, 0.62, 0.44]) * (0.8 + 0.07 * i)
-            p.clump(c, size, "bamboo", 0.46, 0.62 if p.level == FINE else 1.0, heart=0.0, body=(0, 0, 4.6), flat=0.3)
+        for i in (2, 3, 4, 5, 6, 7, 8):
+            c = tips[i] + way * (0.12 + 0.05 * (8 - i))
+            size = np.array([0.66, 0.66, 0.52]) * (0.72 + 0.07 * i)
+            p.clump(c, size, "bamboo", 0.46, 0.54 if p.level == FINE else 1.0, heart=0.0, body=(0, 0, 4.6), flat=0.3)
     if p.level == FAR:
-        p.clumps = [(np.array([0, 0, 5.4]), np.array([2.0, 2.0, 2.3])), (np.array([0, 0, 2.6]), np.array([1.1, 1.1, 2.4]))]
+        p.clumps = [(np.array([0, 0, 5.2]), np.array([2.0, 2.0, 2.5])), (np.array([0, 0, 2.6]), np.array([1.4, 1.4, 2.4]))]
     p.hull(rings=6, sides=8)
 
 
@@ -545,17 +545,48 @@ def stack(p):
 
 
 def tussock(p):
-    """Tufts of long grass in a meadow."""
-    p.picture = "fine"
-    for i in range(7):
-        a, r = i * 2.399963, 1.45 * math.sqrt((i + 0.3) / 7)
-        x, y = r * math.cos(a), r * math.sin(a)
-        size = p.random.uniform(0.6, 1.0)
-        for k in range((20, 8, 3)[p.level]):
-            b = p.random.random() * math.tau
-            lean = np.array([math.cos(b), math.sin(b), 0]) * p.random.uniform(0.15, 0.95)
-            foot = (x + 0.10 * lean[0] * size, y + 0.10 * lean[1] * size, 0)
-            p.blade(foot, lean, 0.56 * size * p.random.uniform(0.6, 1.0), (0.030, 0.060, 0.16)[p.level], p.random.uniform(0.40, 0.62))
+    """A patch of long grass in a meadow, a few steps wide: tufts of many sizes that
+    stand close in its middle and apart at its rim."""
+    count = (40, 27, 17)[p.level]
+    for i in range(count):
+        t = (i + 0.4) / count
+        a, r = i * 2.399963, 2.2 * t ** 0.62 * p.toss.uniform(0.9, 1.1)
+        size = (0.40 - 0.18 * t) * p.toss.uniform(0.70, 1.20)
+        at = (r * math.cos(a), r * math.sin(a), -0.03)
+        turn, lean = p.toss.random() * math.pi, p.toss.normal(size=2) * 0.16
+        picture = "straw" if p.toss.random() < 0.30 else "sward"
+        own, hue = 0.5 * p.toss.uniform(0.78, 1.18), p.toss.random()
+        # Two cards across each other, so that it is a tuft from every side.
+        for k in range(2 if p.level == FINE else 1):
+            face = (math.cos(turn + k * 1.45), math.sin(turn + k * 1.45), 0.35)
+            p.card(at, face, unit((lean[0], lean[1], 1)), size, picture, (0.2 * math.cos(a), 0.2 * math.sin(a), 1), own, hue, (1.0, 1.15, 1.45)[p.level], True)
+    p.opens = [0.60 if p.points[k][2] < 0.05 else 1.0 for k in range(len(p.points))]
+
+
+def thicket(p):
+    """The undergrowth of a forest: shrubs, brambles and young trees that have grown
+    into each other. One of them is as wide as the crown of a tree."""
+    clumps = []
+    for i in range(15):
+        t = (i + 0.5) / 15
+        a, r = i * 2.399963, 3.5 * math.sqrt(t) * p.random.uniform(0.85, 1.1)
+        wide = p.random.uniform(0.85, 1.35) * (1.12 - 0.35 * t)
+        tall = p.random.uniform(0.60, 1.25) * (1.15 - 0.55 * t)
+        clumps.append((np.array([r * math.cos(a), r * math.sin(a), 0.62 * tall]), np.array([wide, wide * p.random.uniform(0.8, 1.1), tall])))
+    # Young trees look out of it.
+    for x, y, z in ((0.7, 0.5, 2.9), (-1.5, 1.1, 2.5), (0.4, -1.9, 2.3)):
+        p.limb([(x * 0.85, y * 0.85, 0), (x, y, 1.4), (x * 1.05, y, z + 0.4)], 0.045, 0.015, BROWN, 4)
+        clumps.append((np.array([x, y, z]), np.array([0.72, 0.72, 0.95]) * p.random.uniform(0.85, 1.1)))
+    for i, (c, s) in enumerate(clumps):
+        picture = ("bramble", "fine", "broad", "bramble")[i % 4]
+        p.clump(c, s, picture, 0.42, 1.12, body=(0, 0, 0.3), tone=(0.46, 0.54, 0.50, 0.58, 0.44)[i % 5], heart=0.5)
+    if p.level != FAR:
+        # Ferns stand around its foot.
+        for i in range(9 if p.level == FINE else 5):
+            a = i * math.tau / (9 if p.level == FINE else 5) + 0.3
+            at = np.array([3.5 * math.cos(a), 3.5 * math.sin(a), 0.32]) * (1, 1, p.toss.uniform(0.8, 1.3))
+            p.card(at, (math.cos(a) * 0.5, math.sin(a) * 0.5, 1), (-math.sin(a), math.cos(a), 0), 0.72, "bracken", (math.cos(a) * 0.4, math.sin(a) * 0.4, 1), 0.52, p.toss.random())
+    p.hull(rings=4, sides=9)
 
 
 DESIGNS = [
@@ -563,5 +594,5 @@ DESIGNS = [
     bush, boxwood, azalea, hydrangea, silvergrass, strelitzia, fern, bougainvillea, hedge,
     tulips, lavender, daisies, cabbage,
     geranium_pot, kumquat_pot, bonsai_pot, boxwood_pot, snake_pot, hydrangea_pot, areca_pot,
-    boulder, slab, stones, stack, tussock,
+    boulder, slab, stones, stack, tussock, thicket,
 ]

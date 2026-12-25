@@ -83,8 +83,10 @@ designs! {
     Stones "stones",
     /// A pillar in the sea.
     Stack "stack",
-    /// Tufts of wild grass.
+    /// A patch of wild grass.
     Tussock "tussock",
+    /// Undergrowth: shrubs and young trees that have grown into each other.
+    Thicket "thicket",
 }
 
 impl Plant {
@@ -104,7 +106,8 @@ impl Plant {
 
     /// How its leaves turn in autumn before they fall, as `AUTUMN` in
     /// `boxes.wgsl` lists it: golden, red, rusty, or as those that blossom in
-    /// spring do. Zero for a plant that keeps its leaves.
+    /// spring do. Zero for a plant that keeps its leaves. Wild grass takes the colour
+    /// of the meadow around it.
     pub fn autumn(self) -> u8 {
         use Plant::*;
         match self {
@@ -112,6 +115,7 @@ impl Plant {
             Maple => 2,
             Plane | Zelkova => 3,
             Cherry | Magnolia => 4,
+            Tussock => 5,
             _ => 0,
         }
     }
@@ -337,12 +341,13 @@ mod tests {
             let shape = plants.shape(plant);
             let tall = match plant {
                 Plant::Stack => 10.0..16.0,
+                Plant::Thicket => 2.5..5.5,
                 _ if plant.is_tree() => 4.0..14.0,
                 _ => 0.1..2.1,
             };
             assert!(tall.contains(&shape.height), "{plant:?} {}", shape.height);
             let near = corners(&plants, plant, 0);
-            let pictures = ["sprigs", "boughs", "strands", "blooms", "beds"];
+            let pictures = ["sprigs", "boughs", "strands", "blooms", "beds", "wild"];
             for level in 0..LEVELS {
                 let [solid, cut] = shape.parts(level);
                 assert_eq!((solid.start, cut.end), {
@@ -366,9 +371,7 @@ mod tests {
             }
             let rock = near.iter().all(|v| v.finish[1] == ROCK);
             assert_eq!(rock, plant.is_rock(), "{plant:?}");
-            // Grass is made of blades, which need no picture.
-            let bare = rock || plant == Plant::Tussock;
-            assert_eq!(leaves == 0, bare, "{plant:?}");
+            assert_eq!(leaves == 0, rock, "{plant:?}");
         }
     }
 }

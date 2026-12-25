@@ -1,7 +1,7 @@
 //! Two filtered dual-resolution arrays (512 px and 1024 px) shared by every
 //! building, road and plant model, the layers of the land and the clips on video
 //! walls.
-use super::{ground, screens::Screens};
+use super::{Quality, afar, ground, screens::Screens};
 use crate::material_maps::{
     HI_COUNT, HI_FLAGS, HI_LEVELS, HI_SIDE, LO_COUNT, LO_LEVELS, LO_SIDE, MATERIALS, side_of,
 };
@@ -173,7 +173,20 @@ fn decode_signs() -> Vec<u8> {
     sheets.concat()
 }
 
-pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLayout, BindGroup) {
+/// Pictures of plants for the distance, which [`afar`] takes with the rest of these.
+pub struct Afar {
+    pub tones: Texture,
+    pub shape: Texture,
+    pub cards: Buffer,
+}
+
+pub struct Materials {
+    pub layout: BindGroupLayout,
+    pub group: BindGroup,
+    pub afar: Afar,
+}
+
+pub fn upload(device: &Device, queue: &Queue, screens: &Screens, quality: Quality) -> Materials {
     let (([lo_color, lo_surface], [hi_color, hi_surface]), [land_color, land_surface], signs) =
         std::thread::scope(|scope| {
             let land = scope.spawn(decode_land);
@@ -280,6 +293,8 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
         ..Default::default()
     });
     let [wide, tall] = screens.views();
+    let afar = afar::hold(device, quality);
+    let distant = [&afar.tones, &afar.shape].map(|t| t.create_view(&Default::default()));
     let binding = |binding, ty| BindGroupLayoutEntry {
         binding,
         // Rock stands out as far as its picture says.
@@ -305,6 +320,16 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
             binding(7, map),
             binding(8, map),
             binding(9, map),
+            binding(10, map),
+            binding(11, map),
+            binding(
+                12,
+                BindingType::Buffer {
+                    ty: BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            ),
         ],
     });
     let group = device.create_bind_group(&BindGroupDescriptor {
@@ -351,9 +376,25 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens) -> (BindGroupLa
                 binding: 9,
                 resource: BindingResource::TextureView(&signs),
             },
+            BindGroupEntry {
+                binding: 10,
+                resource: BindingResource::TextureView(&distant[0]),
+            },
+            BindGroupEntry {
+                binding: 11,
+                resource: BindingResource::TextureView(&distant[1]),
+            },
+            BindGroupEntry {
+                binding: 12,
+                resource: afar.cards.as_entire_binding(),
+            },
         ],
     });
-    (layout, group)
+    Materials {
+        layout,
+        group,
+        afar,
+    }
 }
 
 #[cfg(test)]
@@ -380,8 +421,17 @@ mod tests {
             .filter_map(|s| s.trim().strip_suffix('u')?.parse().ok())
             .collect();
         assert_eq!(parsed, SLOTS);
+        // The shader knows two of them by number.
+        let number = |name: &str| {
+            let rest = wgsl.split(&format!("const {name}: u32 = ")).nth(1).unwrap();
+            rest.split("u;").next().unwrap().parse::<usize>().unwrap()
+        };
+        assert_eq!(MATERIALS[number("TWIGS")], "twigs");
+        assert_eq!(number("LAST_MATERIAL"), MATERIALS.len() - 1);
         // Every plant atlas sits in the 512 px array.
-        for name in ["sprigs", "boughs", "strands", "blooms", "beds"] {
+        for name in [
+            "sprigs", "boughs", "strands", "blooms", "beds", "twigs", "wild",
+        ] {
             let idx = MATERIALS.iter().position(|&m| m == name).unwrap();
             assert_eq!(SLOTS[idx] & HI_BIT, 0, "{name} must stay in LO array");
         }

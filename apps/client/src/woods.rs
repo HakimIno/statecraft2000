@@ -70,7 +70,7 @@ const EDGE: f32 = 0.30;
 const FIRM: f32 = 10.5;
 const SHEER: f32 = 16.0;
 /// Trees of a lot that stand for all of them in the distance.
-const FEW: u32 = 2;
+const FEW: u32 = 3;
 /// South of this row it is warm enough for palms.
 const WARM: u32 = 530;
 
@@ -166,7 +166,8 @@ pub fn populate(
         if cover != Cover::Bank {
             // Somebody mows around houses.
             let wild = grass && !town.is_kept(cell);
-            grow(out, [x, z], (country, cover), seed, (all, wild));
+            let close = ((wood - EDGE) / (FOREST - EDGE)).clamp(0.0, 1.0);
+            grow(out, [x, z], (country, cover, close), seed, (all, wild));
             continue;
         }
         // Beaches stay open but for a few palms in the warm south. Elsewhere
@@ -192,7 +193,12 @@ pub fn populate(
         let r = flora::radius(plant, h);
         out.push(flora::stand(plant, terrain::point(cx, cz), h, r));
     }
-    thin(out, first, roads, &built, sites);
+    // Trees of a wood stray over the edges of their lots, though not to where
+    // nothing grows.
+    let bare = |x: f32, z: f32| {
+        crate::scene::cell_at(x, z).is_some_and(|c| Some(c) == selected || town.is_paved(c))
+    };
+    thin(out, first, bare, roads, &built, sites);
 }
 
 /// The stones of one cell: below cliffs, on bare slopes, in the surf at the foot of
@@ -295,8 +301,15 @@ fn lay(out: &mut Vec<Instance>, cell: Cell, seed: u32, all: bool) {
     }
 }
 
-/// Take out what would grow on a road or on a built lot.
-fn thin(out: &mut Vec<Instance>, first: usize, roads: &Roads, built: &[Plot], sites: &[Placed]) {
+/// Take out what would grow on a road, on a built lot or where the ground is `bare`.
+fn thin(
+    out: &mut Vec<Instance>,
+    first: usize,
+    bare: impl Fn(f32, f32) -> bool,
+    roads: &Roads,
+    built: &[Plot],
+    sites: &[Placed],
+) {
     // Few lots lie near a tree, so they are looked up from west to east.
     let mut built = built.to_vec();
     built.sort_unstable_by(|a, b| a.at[0].total_cmp(&b.at[0]));
@@ -312,7 +325,7 @@ fn thin(out: &mut Vec<Instance>, first: usize, roads: &Roads, built: &[Plot], si
         let on_lot = |p: &Plot| p.covers([x, z], room);
         let on_site = |s: &Placed| s.ground.covers([x, z], 0.4 + 0.3 * r);
         let open = !near.any(on_lot) && !sites.iter().any(on_site);
-        if open && roads.free(x, z, 0.5 * r) {
+        if open && !bare(x, z) && roads.free(x, z, 0.5 * r) {
             at += 1;
         } else {
             out.swap_remove(at);
@@ -320,56 +333,73 @@ fn thin(out: &mut Vec<Instance>, first: usize, roads: &Roads, built: &[Plot], si
     }
 }
 
-/// The trees and bushes of one lot away from the water.
+/// The trees and bushes of one lot away from the water. `close` runs from 0 where
+/// the first trees of a wood stand to 1 where their crowns join.
 fn grow(
     out: &mut Vec<Instance>,
     [x, z]: [u32; 2],
-    (country, cover): (Country, Cover),
+    (country, cover, close): (Country, Cover, f32),
     seed: u32,
     (all, grass): (bool, bool),
 ) {
     let chance = seed % 100;
+    // What stands together comes in groups, and so does what grows on open land.
+    let group = waves(x + 40, z + 210, 3);
     let (trees, bushes) = match cover {
-        Cover::Forest => (5, u32::from(chance < 60)),
+        Cover::Forest => (6, 1 + u32::from(chance < 45)),
         Cover::Ledge => (u32::from(chance < 12), 1),
-        // The edge of a forest breaks up into groups.
+        // The edge of a forest breaks up, with brush before it.
         Cover::Edge => {
-            let close = waves(x + 40, z + 210, 3) > 0.52;
-            let few = u32::from(chance < 40);
-            (if close { 4 } else { few }, 1 + chance % 3)
+            let few = (close * 6.5 + 7.0 * (group - 0.5) + 0.02 * chance as f32).max(0.0);
+            (few.min(5.0) as u32, 1 + u32::from(group > 0.42))
         }
         Cover::Green => (u32::from(chance < 46) + u32::from(chance < 14), chance % 4),
-        _ => (u32::from(chance < 3), u32::from(chance % 25 == 7)),
+        _ => (
+            u32::from(chance < 2 || chance < 16 && group > 0.72),
+            u32::from(chance % 25 < 9 && group > 0.68),
+        ),
     };
     let site = match cover {
         Cover::Forest | Cover::Ledge => Site::Forest,
+        Cover::Edge if close > 0.4 => Site::Forest,
         Cover::Green => Site::Town,
         _ => Site::Open,
     };
     let grove = waves(x + 500, z + 900, 17);
     let unit = CELL_METRES as f32;
+    let drawn = if all { trees } else { trees.min(FEW) };
     let mut stand = |k: u32, bush: bool| {
         let own = hash(x.wrapping_mul(31) + k, z.wrapping_mul(17) + 7 * k);
         let part = |n: u32| ((own >> n) & 255) as f32 / 255.0;
-        // Trees of one lot keep apart: each has its own part of it.
-        let turn = k as f32 * if all { 1.257 } else { std::f32::consts::PI } + (seed & 7) as f32;
-        let out_by = if trees > 1 { 5.0 } else { 0.0 };
+        // Trees of one lot keep apart: one in the middle, and the others around it.
+        let ring = drawn.max(2) - 1;
+        let turn = k as f32 * std::f32::consts::TAU / ring as f32 + (seed & 7) as f32;
+        let out_by = match k {
+            _ if trees < 2 => 0.0,
+            0 if drawn > 3 => 0.0,
+            _ if bush => 4.0,
+            _ => 6.6,
+        };
         let (s, c) = turn.sin_cos();
         // Few stray farther, or a forest would show the grid.
-        let loose = if all { 9.5 } else { 12.0 };
-        let at = |a: u32, middle: f32, way: f32, n: u32| {
-            (a as f32 + 0.5) * unit + way * middle + (part(n) - 0.5) * loose
+        let loose = if all { 8.5 } else { 11.0 };
+        let at = |a: u32, way: f32, n: u32| {
+            (a as f32 + 0.5) * unit + way * out_by + (part(n) - 0.5) * loose
         };
-        let (cx, cz) = (at(x, out_by, c, 0), at(z, out_by, s, 8));
-        let plant = if bush {
-            flora::shrub(country, site, own)
-        } else {
-            flora::tree(country, site, grove, own)
+        let (cx, cz) = (at(x, c, 0), at(z, s, 8));
+        let wild = cover != Cover::Green;
+        let plant = match (bush, wild) {
+            (true, true) => flora::brush(country, own),
+            (true, false) => flora::shrub(country, site, own),
+            _ => flora::tree(country, site, grove, own),
         };
-        // As a share of its full size.
+        // As a share of its full size. A wood holds many young trees and a few old
+        // ones, which look out over the rest.
+        let old = part(16) * part(16);
         let grown = match cover {
-            _ if bush => 0.9 + 0.6 * part(16),
-            Cover::Forest => 0.6 + 0.7 * part(16),
+            _ if bush => 0.70 + 0.55 * part(16),
+            Cover::Forest => 0.72 + 0.72 * old,
+            Cover::Edge => 0.48 + 0.34 * close + 0.45 * old,
             Cover::Ledge => 0.4 + 0.3 * part(16),
             Cover::Green => 0.55 + 0.25 * part(16),
             _ => 0.7 + 0.4 * part(16),
@@ -377,14 +407,19 @@ fn grow(
         let h = PLANTS.shape(plant).height * grown;
         // Slim ones of a forest stand in small groups.
         let wide = match cover {
-            Cover::Forest if !bush => (0.34 * h).max(1.12 * flora::radius(plant, h)).min(6.2),
-            _ => flora::radius(plant, h).min(5.0),
+            Cover::Forest if !bush => (0.36 * h).max(1.16 * flora::radius(plant, h)).min(6.8),
+            _ => flora::radius(plant, h).min(5.2),
         };
-        // Two for all cover the ground of all.
-        let r = wide * if all || bush || trees < 3 { 1.0 } else { 1.45 };
+        // A few for all cover the ground of all.
+        let r = wide
+            * if all || bush || trees <= FEW {
+                1.0
+            } else {
+                1.34
+            };
         out.push(flora::stand(plant, terrain::point(cx, cz), h, r));
     };
-    for k in 0..if all { trees } else { trees.min(FEW) } {
+    for k in 0..drawn {
         stand(k, false);
     }
     if !all {
@@ -393,19 +428,26 @@ fn grow(
     for k in 0..bushes {
         stand(k + 7, true);
     }
-    // It stands in patches, most of them where nobody mows.
+    // Long grass closes to a field, but for bare places here and there.
     let tufts = match cover {
-        _ if !grass => 0,
-        Cover::Meadow => (waves(x + 311, z + 77, 5) * 16.0 - 2.0).max(0.0) as u32,
-        Cover::Edge => 4,
-        _ => 0,
+        _ if !grass => 0.0,
+        Cover::Meadow => 46.0 * (waves(x + 311, z + 77, 5) - 0.12).clamp(0.0, 0.62),
+        Cover::Edge => 15.0 - 9.0 * close,
+        Cover::Forest => 5.0,
+        _ => 0.0,
     };
-    for k in 0..tufts {
+    for k in 0..tufts as u32 {
         let own = hash(x.wrapping_mul(53) + k, z.wrapping_mul(29) + 11 * k);
         let part = |n: u32| ((own >> n) & 255) as f32 / 255.0;
-        let [cx, cz] = [(x, 0), (z, 8)].map(|(v, n)| (v as f32 + part(n)) * unit);
-        let h = 0.30 + 0.35 * part(16);
-        let r = 1.0 + 0.9 * part(24);
+        // One after another over the lot, each a little off its place.
+        let place = [k as f32 * 0.7549, k as f32 * 0.5698];
+        let off = [seed & 255, seed >> 8 & 255].map(|v| v as f32 / 255.0);
+        let [cx, cz] = [(x, 0), (z, 1)].map(|(v, a)| {
+            let t = (place[a] + off[a] + 0.10 * part(8 * a as u32)).fract();
+            (v as f32 + t) * unit
+        });
+        let h = 0.30 + 0.34 * part(16);
+        let r = 1.9 + 0.9 * part(24);
         out.push(flora::stand(Plant::Tussock, terrain::point(cx, cz), h, r));
     }
 }

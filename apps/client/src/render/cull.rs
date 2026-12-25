@@ -1,7 +1,7 @@
 //! What each view of a frame draws: the eye and every square of the sun. Only
 //! instances that the view can show are sent, each with as many of its parts as
 //! are large enough to see there.
-use super::{Batches, BuildingMesh, GpuBox};
+use super::{Batches, BuildingMesh, GpuBox, afar};
 use crate::{
     camera::{Camera, Frustum, Vec3},
     models::PART_SIZES,
@@ -17,6 +17,10 @@ pub const VIEWS: usize = 1 + CASCADES;
 const SMALLEST: f32 = 0.8;
 /// Pixels of height down to which a plant keeps all its twigs, and then some.
 const PLANT_PIXELS: [f32; 2] = [110.0, 34.0];
+/// The same down to which a plant with [pictures](super::afar) is a model at all.
+const CARD_PIXELS: f32 = 84.0;
+/// Draws a plant as a picture. The levels of its model come before.
+pub const CARD: usize = plants::LEVELS;
 /// Metres before the eye that are kept free of trees.
 const CLEARING: f32 = 3.0;
 /// How much sooner a plant gets simpler in a shadow than in the picture.
@@ -25,7 +29,7 @@ const SHADOW_PLANT: f32 = 4.0;
 const BLOCK: usize = 48;
 /// The most that `level` tells apart: parts of buildings, or shapes of plants.
 const LEVELS: usize = 9;
-const _: () = assert!(LEVELS > PART_SIZES.len() && LEVELS >= plants::LEVELS);
+const _: () = assert!(LEVELS > PART_SIZES.len() && LEVELS > CARD);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -201,9 +205,13 @@ impl View<'_> {
 fn level(kind: Kind, scale: f32, b: &GpuBox) -> usize {
     match kind {
         Kind::Model(..) => PART_SIZES.partition_point(|&s| s <= scale * SMALLEST),
-        Kind::Plant(..) => {
+        Kind::Plant(plant) => {
             let pixels = 2.0 * b.half[1] / scale.max(1e-6);
-            PLANT_PIXELS.partition_point(|&least| least > pixels)
+            match afar::layer(plant) {
+                Some(_) if pixels < CARD_PIXELS => CARD,
+                Some(_) => 0,
+                None => PLANT_PIXELS.partition_point(|&least| least > pixels),
+            }
         }
         Kind::Cube => 0,
     }
@@ -293,6 +301,7 @@ impl Shown {
         // Depth and colour both draw what the eye sees. Depth alone draws the
         // solid part of a plant and its leaves apart.
         let depth = |d: &Draw| match d.kind {
+            Kind::Plant(_) if d.level == CARD => 1,
             Kind::Plant(p) => PLANTS
                 .shape(p)
                 .parts(d.level)
@@ -384,10 +393,11 @@ mod tests {
         assert_eq!(level(model, 0.0, &any), 0);
         let last = PART_SIZES[PART_SIZES.len() - 1];
         assert_eq!(level(model, last * 2.0, &any), PART_SIZES.len());
-        let plant = Kind::Plant(Plant::Pine);
-        let levels = [0.0, 0.05, 1.0].map(|scale| level(plant, scale, &any));
-        assert_eq!(levels, [0, 1, 2]);
-        assert_eq!(levels.len(), plants::LEVELS);
+        let levels = |plant| [0.0, 0.05, 1.0].map(|s| level(Kind::Plant(plant), s, &any));
+        assert_eq!(levels(Plant::Fern), [0, 1, 2]);
+        assert_eq!(levels(Plant::Fern).len(), plants::LEVELS);
+        // Trees are pictures as soon as nobody sees the difference.
+        assert_eq!(levels(Plant::Pine), [0, CARD, CARD]);
         assert!(PART_SIZES.is_sorted());
     }
 }

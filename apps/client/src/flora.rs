@@ -80,6 +80,17 @@ pub fn tree(country: Country, site: Site, grove: f32, own: u32) -> Plant {
     kinds[((at * kinds.len() as f32) as usize).min(kinds.len() - 1)]
 }
 
+/// What grows wild below trees and at the edge of a forest.
+pub fn brush(country: Country, own: u32) -> Plant {
+    use Plant::*;
+    let kinds: &[Plant] = match country {
+        Country::Singapore => &[Thicket, Fern, Thicket, Bush, Strelitzia],
+        Country::Japan => &[Thicket, Fern, Thicket, Bush, Fern],
+        _ => &[Thicket, Bush, Thicket, Fern, Bush],
+    };
+    kinds[own as usize / 7 % kinds.len()]
+}
+
 /// The smaller plant for a place.
 pub fn shrub(country: Country, site: Site, own: u32) -> Plant {
     use Plant::*;
@@ -187,34 +198,35 @@ fn between([a, b]: [u32; 2], t: f32) -> u32 {
 pub fn leaf(plant: Plant, own: u32) -> u32 {
     use Plant::*;
     let shades = match plant {
-        Ginkgo => [0x4A5D33, 0x616F40],
-        Maple => [0x445A32, 0x5A6B3E],
-        Zelkova => [0x3E5430, 0x54663B],
-        Camphor => [0x324628, 0x4B6037],
-        Plane => [0x455833, 0x5A693E],
-        Cherry => [0x4D5C35, 0x5D6540],
-        Willow => [0x556539, 0x667346],
-        Pine => [0x283B25, 0x3A4E32],
-        Cedar => [0x243725, 0x35492F],
-        Bamboo => [0x526437, 0x657243],
-        Raintree => [0x374D2D, 0x4C6038],
-        Magnolia => [0x425731, 0x56663C],
-        Poplar => [0x495C35, 0x5D6B3F],
-        Coconut | RoyalPalm => [0x3E552E, 0x55673A],
-        Bush => [0x394E2D, 0x526238],
-        Boxwood | Hedge | BoxwoodPot => [0x314829, 0x445C33],
-        Azalea | Bougainvillea => [0x354C2F, 0x465D36],
-        Hydrangea | HydrangeaPot => [0x385130, 0x4B623A],
-        Tussock => [0x55602F, 0x747443],
+        Ginkgo => [0x4F5C29, 0x686D33],
+        Maple => [0x495928, 0x606932],
+        Zelkova => [0x425326, 0x5A642F],
+        Camphor => [0x364520, 0x505F2C],
+        Plane => [0x4A5729, 0x606732],
+        Cherry => [0x525B2A, 0x646333],
+        Willow => [0x5B632E, 0x6D7138],
+        Pine => [0x2B3A1E, 0x3E4D28],
+        Cedar => [0x27361E, 0x394826],
+        Bamboo => [0x58622C, 0x6C7036],
+        Raintree => [0x3B4C24, 0x515F2D],
+        Magnolia => [0x475627, 0x5C6430],
+        Poplar => [0x4E5B2A, 0x646932],
+        Coconut | RoyalPalm => [0x425425, 0x5B652E],
+        Bush => [0x3D4D24, 0x58612D],
+        Boxwood | Hedge | BoxwoodPot => [0x344721, 0x495B29],
+        Azalea | Bougainvillea => [0x394B26, 0x4B5C2B],
+        Hydrangea | HydrangeaPot => [0x3C5026, 0x50612E],
+        Tussock => [0x5B5F26, 0x7C7236],
+        Thicket => [0x344320, 0x525E2F],
         // The shader takes the colour of rock from the picture of a cliff.
         Boulder | Slab | Stones | Stack => [0x808080, 0x808080],
-        SilverGrass => [0x55603B, 0x6B6C49],
-        Strelitzia => [0x324C2F, 0x47613B],
-        Fern | ArecaPot => [0x3F5831, 0x576C3E],
+        SilverGrass => [0x5B5F2F, 0x726A3A],
+        Strelitzia => [0x364B26, 0x4C602F],
+        Fern | ArecaPot => [0x435727, 0x5D6A32],
         Lavender => [0x50604B, 0x5D6A56],
         Cabbage => [0x576B3E, 0x667448],
-        Tulips | Daisies | SnakePot => [0x3F5833, 0x50663C],
-        GeraniumPot | KumquatPot | BonsaiPot => [0x354D2F, 0x475E38],
+        Tulips | Daisies | SnakePot => [0x435729, 0x566430],
+        GeraniumPot | KumquatPot | BonsaiPot => [0x394C26, 0x4C5D2D],
     };
     between(shades, part(own, 17))
 }

@@ -204,37 +204,56 @@ def turf():
 
 
 def meadow():
-    """Grassland from the air: tussocks, trodden and dry places, low weeds."""
-    broad, middle = noise(21, 2, 9, 1.0), noise(22, 6, 40, 0.8)
-    fine, dust = noise(23, 60, 420, 0.35), noise(24, 200, 512, 0.0)
-    flow = noise(25, 8, 90, 0.7, stretch=(1.0, 0.45))
-    plane, gap = shards(120, 26, warp=(9 * (noise(27, 20, 120) - 0.5), 9 * (noise(28, 20, 120) - 0.5)))
-    tussock = step(0.0, 0.5, gap) * (0.55 + 0.45 * np.clip(plane, -1, 1)) * step(0.30, 0.7, middle)
-    lush = np.array([0.074, 0.104, 0.028])
-    olive = np.array([0.112, 0.124, 0.044])
-    dry = np.array([0.196, 0.166, 0.078])
-    soil = np.array([0.150, 0.112, 0.066])
-    c = mix(lush, olive, step(0.25, 0.75, 0.6 * broad + 0.4 * flow))
-    c = mix(c, dry, 0.62 * step(0.52, 0.95, 0.45 * middle + 0.35 * flow + 0.30 * fine))
-    c = mix(c, soil, 0.55 * step(0.80, 0.97, 0.6 * middle + 0.4 * noise(29, 20, 160, 0.5)))
-    c = c * (0.72 + 0.34 * fine + 0.22 * dust)[..., None]
-    c = mix(c, lush * 0.62, 0.55 * tussock)
-    # Low weeds, darker than the grass, in loose swarms.
-    random = np.random.default_rng(30)
-    heap = Heap(0.05 * middle + 0.10 * tussock + 0.05 * fine, c)
-    swarm = noise(31, 3, 14)
-    for _ in range(5200):
+    """Wild grassland from the air: tussocks that the wind combed one way, old straw
+    among green, thin places with soil, and low weeds. Its colours are those of a
+    summer; `land.wgsl` dries it by the place and the season."""
+    random = np.random.default_rng(21)
+    broad, middle = noise(22, 2, 8, 1.0), noise(23, 6, 34, 0.9)
+    thin = step(0.66, 0.92, 0.55 * noise(24, 4, 26, 0.9) + 0.45 * noise(25, 30, 160, 0.6))
+    soil = mix(np.array([0.052, 0.046, 0.022]), np.array([0.098, 0.076, 0.042]), noise(26, 40, 420, 0.4))
+    heap = Heap(0.05 * middle + 0.02 * noise(27, 60, 400, 0.4), soil)
+    pixel = METRES["meadow"] / SIDE
+    # The wind turns a little from place to place.
+    wind = 0.55 + 1.5 * (soften(noise(28, 1, 5, 1.2), 24) - 0.5)
+    green = [(0.074, 0.098, 0.022), (0.104, 0.120, 0.028), (0.054, 0.074, 0.018)]
+    straw = [(0.196, 0.156, 0.050), (0.150, 0.130, 0.040), (0.240, 0.186, 0.076)]
+    for part in range(4):
+        # Tussocks of many blades each. The later ones stand higher.
+        n = 7200
+        x, y = random.random((2, n)) * SIDE
+        at = (y.astype(int), x.astype(int))
+        keep = random.random(n) > 0.86 * thin[at] + 0.10
+        x, y = x[keep], y[keep]
+        n, at = len(x), (y.astype(int), x.astype(int))
+        old = random.random(n) < 0.10 + 0.46 * step(0.35, 0.85, 0.5 * middle[at] + 0.5 * broad[at])
+        paint = np.where(old[:, None], tones(random, n, straw, [5, 4, 2], 0.22), tones(random, n, green, [5, 3, 4], 0.22))
+        size = random.uniform(0.20, 0.62, n) * (0.75 + 0.5 * middle[at])
+        blades = 13
+        spin = np.repeat(wind[at] * math.tau * 0.5, blades) + random.normal(0, 0.55, n * blades)
+        spread = np.repeat(size, blades) * 0.34 / pixel
+        foot = random.normal(0, 1, (2, n * blades)) * spread
+        long = np.repeat(size, blades) * random.uniform(0.7, 1.5, n * blades) / pixel
+        tall = np.repeat(size, blades) * random.uniform(0.35, 0.8, n * blades)
+        base = np.repeat(0.05 * part + 0.10 * middle[at], blades)
+        colour = np.repeat(paint, blades, 0) * random.uniform(0.80, 1.20, (n * blades, 1))
+        heap.streaks(np.repeat(x, blades) + foot[0], np.repeat(y, blades) + foot[1], spin, long, random.uniform(0.35, 0.85, n * blades),
+                     base, tall, colour, random.normal(0, 0.35, n * blades), 16)
+    # Low weeds and seedlings of shrubs, darker than the grass, in loose swarms.
+    swarm, rough = noise(31, 3, 14), noise(32, 90, 460, 0.25)
+    for _ in range(1500):
         x, y = random.random(2) * SIDE
-        if swarm[int(y), int(x)] < random.uniform(0.45, 1.0):
+        if swarm[int(y), int(x)] < random.uniform(0.55, 1.05):
             continue
-        r = random.uniform(2.0, 7.5) * random.uniform(0.6, 1.0)
-        at, dx, dy = heap.window(x, y, r)
-        rough = fine[at] - 0.5
-        d = np.hypot(dx, dy) / r + 0.7 * rough
-        tone = np.array([0.050, 0.072, 0.020] if random.random() < 0.75 else [0.13, 0.115, 0.05]) * random.uniform(0.8, 1.2)
+        r = random.uniform(3.0, 9.0) * random.uniform(0.5, 1.0)
+        at, dx, dy = heap.window(x, y, r * 1.3)
+        own = rough[at] - 0.5
+        d = np.hypot(dx, dy) / r + 1.3 * own
         dome = np.sqrt(np.clip(1 - d * d, 0, 1))
-        heap.drop(at, heap.height[int(y), int(x)] + 0.028 * r * dome, tone * (0.65 + 0.6 * dome[..., None] + 0.5 * rough[..., None]), d < 1)
-    return heap.colour, heap.height, 0.92
+        tone = np.array([0.040, 0.058, 0.016]) * random.uniform(0.8, 1.5)
+        heap.drop(at, heap.height[int(y), int(x)] + 0.045 * r * dome, tone * (0.50 + 0.65 * dome[..., None] + 0.9 * own[..., None]), d < 1)
+    # Between the tussocks less light comes down.
+    low = np.clip(soften(heap.height, 5) - heap.height, 0, None)
+    return heap.colour * np.clip(1.16 - 2.3 * low, 0.35, 1.16)[..., None], heap.height, 0.92
 
 
 def litter():
@@ -260,7 +279,8 @@ def litter():
     x, y = random.random((2, n)) * SIDE
     heap.streaks(x, y, random.random(n) * math.tau, random.uniform(20, 90, n), random.uniform(0.8, 2.4, n), np.full(n, 0.034),
                  np.full(n, 0.006), tones(random, n, [(0.070, 0.050, 0.034), (0.12, 0.095, 0.070)], [2, 1]), random.normal(0, 0.4, n), 90)
-    green = step(0.60, 0.80, moss + 0.25 * (noise(46, 40, 300, 0.3) - 0.5))
+    # Moss creeps between the leaves, and never ends in a clean line.
+    green = step(0.62, 0.90, moss + 0.62 * (noise(46, 40, 300, 0.3) - 0.5) - 6.0 * (heap.height - 0.02))
     c = mix(heap.colour, np.array([0.055, 0.082, 0.020]) * (0.6 + 0.8 * noise(47, 60, 400, 0.2))[..., None], 0.85 * green)
     return c * (0.8 + 0.4 * patch_)[..., None], heap.height + 0.008 * green, 0.90
 

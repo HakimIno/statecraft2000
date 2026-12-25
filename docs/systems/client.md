@@ -256,9 +256,9 @@ zones and previews, and contact shadows. Building bases extend
 down from the highest parcel corner to the lowest. Above 0.4 m per pixel,
 a building site collapses to plain blocks in the colour of its nets and loses its contact
 shadow. [Trees](../../apps/client/src/woods.rs), of the [kinds](#plants) of each country, grow where the
-rules know [a forest](resources.md), thin out at the edges and stand singly in meadows and between
-buildings. None grow in water or above the tree line, and few on beaches. They clear occupied, planned, selected and [filled](#open-ground) parcels. From 0.9 m per
-pixel two larger trees stand for those of a lot, and at 2.5 m per pixel
+rules know [a forest](resources.md), many young and a few old, with undergrowth below them. They thin out at the edges and stand
+singly in meadows and between buildings. None grow in water or above the tree line, and few on beaches. They clear occupied, planned, selected and [filled](#open-ground) parcels. From 0.9 m per
+pixel three larger trees stand for those of a lot, and at 2.5 m per pixel
 and beyond only the terrain shading represents forest. The selection ring
 grows outward with zoom.
 
@@ -278,6 +278,9 @@ nothing of what follows.
 - **Cadence:** steep cells are listed once when the map in play changes, and culled by chunk every frame.
 - **Always:** the skin lies only on cells that the rules call too steep, but for the rim of a wall. The coarse land under it
   sinks, except by the sea, where water would come in.
+- **Colour of wild grass:** `ripened` runs from lush through olive and gold to rust, by how dry a place is (`ripeness`): height above
+  water, slope, patches of several sizes and the season. Long grass that stands there takes the same colour. Leaves lie under
+  trees from where the first ones stand ([ADR 0069](../adr/0069-woods-and-meadows-that-look-alive.md)).
 - **Contour lines** show with a tool in hand, while a town is founded and with the height layer.
 - **A new layer** needs its picture in the script, a row in `ground.rs`, and its place and metres in `land.wgsl`. A test compares them.
 
@@ -378,6 +381,8 @@ lots and each other.
 | Steady | Edges resolved, then held still by the light of the last frame, and an exposure that follows slowly ([ADR 0048](../adr/0048-a-picture-that-stays-still.md)) | [steady.wgsl](../../apps/client/src/render/steady.wgsl) |
 | Picture | Glow, film curve, sharpening | [post.wgsl](../../apps/client/src/render/post.wgsl) |
 
+Before the first frame, [afar.rs](../../apps/client/src/render/afar.rs) takes the [pictures of plants](#plants) for the distance.
+
 [Culling](../../apps/client/src/render/cull.rs) picks instances for the eye and for each shadow
 square, and for each how many of its parts to draw.
 [Scene](../../apps/client/src/scene.rs) keeps one piece per chunk and gives each joined scene a
@@ -420,22 +425,31 @@ a late morning, as `Look::studio` gives it.
 
 ## Plants
 
-[40 plants](../../apps/client/src/plants.rs), rocks among them, are our own [models](../../assets/README.md#plants)
+[41 plants](../../apps/client/src/plants.rs), rocks among them, are our own [models](../../assets/README.md#plants)
 ([ADR 0045](../adr/0045-plants-of-our-own.md)). [Flora](../../apps/client/src/flora.rs) lists what
 grows in each country, how large, and in which colours of leaf and petal. The colours are those of
 summer, and the shader turns them in autumn as `Plant::autumn` says.
 
 | Where | What stands there |
 | --- | --- |
-| Forest | Groves of a kind, with ferns and bushes at their feet. Willows, pines and silver grass by the water, coconut palms on warm shores |
-| Meadow | Single trees, a few shrubs, and tufts of grass up to 0.1 m per pixel |
+| Forest | Groves of a kind, with undergrowth, ferns and grass at their feet. Willows, pines and silver grass by the water, coconut palms on warm shores |
+| Meadow | A few trees and brush in groups, and long grass in fields up to 0.1 m per pixel. None shows under snow |
 | Cliffs, surf, steep slopes, rivers | Boulders, slabs, stacks and small stones |
 | Street | One kind of tree for a quarter |
 | Buildings and open ground | What the design marks: pots, hedges, beds, garden trees, plants that hang over an edge |
 
 A plant has three shapes. It keeps all its twigs down to 110 pixels of height at `High`, fewer down to
 34 pixels, and is plain below that. `Light` never shows all twigs. Shadows change four times
-as soon. Crowns bend in the wind, and pots stand still.
+as soon. Trees, the bush and the thicket change to pictures of themselves instead, below 84 pixels
+([ADR 0069](../adr/0069-woods-and-meadows-that-look-alive.md)):
+
+- **What:** 8 sides and 4 heights of the detailed model, and the same again without leaves for trees that shed them. The graphics card
+  takes them at the start, so they always match the models. They are 128 px at `High` and 64 px at `Light`.
+- **They hold** brightness, shares of leaf and petal, normal, depth and openness. Colour, season, snow and light come
+  later, from the same functions as up close (`dressed`, `foliage`).
+- **Another plant** gets them through `portrayed` in [afar.rs](../../apps/client/src/render/afar.rs).
+
+In winter every other card of twigs goes, and the rest show bare ones from the sheet `twigs`. Crowns bend in the wind, and pots stand still.
 
 ## Ambient life
 
@@ -731,9 +745,9 @@ two corners, or with three points and more for a stroke of the medium brush.
 The [catalog](../../apps/client/src/models.rs) reads our 81
 [models](../../assets/README.md#buildings) once at startup
 ([ADR 0031](../adr/0031-own-building-models.md),
-[ADR 0063](../adr/0063-crisp-textures-and-varied-houses.md)). They share 42
-textures with the roads, lawns and trees: 19 core architectural, roof, masonry,
-timber and yard materials at 1024 × 1024 px and 23 secondary materials and plant
+[ADR 0063](../adr/0063-crisp-textures-and-varied-houses.md)). They share 46
+textures with the roads, lawns and trees: 21 core architectural, roof, masonry,
+timber and yard materials at 1024 × 1024 px and 25 secondary materials and plant
 atlases at 512 × 512 px, embedded as compressed PNGs and decoded in parallel at
 startup. Taller buildings are piled up from a ground floor, versions of a
 typical floor and a roof

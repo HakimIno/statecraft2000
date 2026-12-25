@@ -17,7 +17,7 @@ const CANOPY: u32 = 6u;
 const EARTH: u32 = 7u;
 // Metres of one repeat, and the mean colour, which a coarser size varies.
 const LAND_METRES = array<f32, 8>(4., 56., 5., 26., 9., 7., 110., 6.);
-const MEADOW_MEAN: vec3<f32> = vec3(0.094, 0.111, 0.036);
+const MEADOW_MEAN: vec3<f32> = vec3(0.096, 0.102, 0.028);
 const CRAG_MEAN: vec3<f32> = vec3(0.195, 0.179, 0.154);
 
 struct Cover {
@@ -66,6 +66,31 @@ fn unrepeated(layer: u32, world: vec3<f32>, patches: f32) -> Cover {
     if part < 0.36 { return a; }
     let b = on_ground(layer, 1.31, 2.21, world);
     return over(a, b, smoothstep(0.42, 0.58, part + 0.16*(b.height - a.height)));
+}
+
+// The colour of wild grass by how dry it stands: dark and lush in a hollow, olive,
+// gold where it ripened, and rust where only old stalks are left. `c` tells how
+// bright each blade is.
+fn ripened(c: vec3<f32>, dry: f32) -> vec3<f32> {
+    let bright = dot(c, vec3(0.30,0.60,0.10));
+    let lush = mix(c, bright*vec3(0.74,1.10,0.27), 0.55)*0.86;
+    let gold = mix(c, bright*vec3(1.94,1.40,0.44), 0.80)*1.12;
+    let rust = mix(c, bright*vec3(1.98,1.20,0.50), 0.82)*0.94;
+    var out = mix(lush, c, smoothstep(0.04, 0.34, dry));
+    out = mix(out, gold, smoothstep(0.36, 0.74, dry));
+    return mix(out, rust, smoothstep(0.80, 1.12, dry));
+}
+
+fn ripeness(broad: f32, grove: f32, clumps: f32, patches: f32) -> f32 {
+    return 0.95*(broad - 0.5) + 0.90*(grove - 0.5) + 0.55*(clumps - 0.5) + 0.42*(patches - 0.5) + 0.42
+        + max(0.34*g.season.z, 0.26*g.season.y);
+}
+
+// The same up close and on level ground, for the grass that stands there.
+fn dryness(p: vec2<f32>) -> f32 {
+    let broad = noise(p*0.0019);
+    let grove = noise(p*0.007 + 1.8*broad);
+    return ripeness(broad, grove, noise(p*0.039 + grove), noise(p*0.075 + 3.*grove));
 }
 
 // Rock is seen from the side: the picture hangs on the two upright planes.
@@ -205,24 +230,30 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
         let own = Cover(turf.colour*mix(vec3(1.), land.colour/MEADOW_MEAN, 0.75), turf.height, turf.lean*0.75, turf.open);
         land = over(land, own, close);
     }
-    // Hollows hold water and stay lush olive-green. Ridges and sunny slopes dry gently.
-    let wet = clamp(1. - above/9., 0., 1.);
-    let dry = smoothstep(0.38, 0.78, 0.50*broad + 0.32*grove + 0.22*clumps + 0.35*(slope - 0.12) - 0.22*wet);
-    land.colour *= varied*mix(vec3(0.72,0.88,0.72), vec3(1.08,0.96,0.82), dry);
+    // Hollows hold water and stay lush. Ridges and sunny slopes ripen first, in
+    // patches of every size, and in the cold months nearly all of it does.
+    let patches = mix(noise(p*0.075 + 3.*grove), 0.5, smoothstep(5., 16., scale));
+    let dry = ripeness(broad, grove, clumps, patches) + 0.9*(slope - 0.10) - 0.20*clamp(1. - above/7., 0., 1.);
+    land.colour = ripened(land.colour*varied, dry);
 
     // Trees stand where the rules know a forest, as `woods.rs` plants them. Below
     // them lie leaves, and from afar their crowns are all there is to see.
-    let forest = smoothstep(0.40, 0.62, f.woods + 0.26*(clumps - 0.5) + 0.05*grain);
-    if forest > 0. {
-        let crowns = smoothstep(1.1, 2.7, scale);
+    // The first leaves lie under the first trees, well before the crowns close.
+    let stand = f.woods + 0.26*(clumps - 0.5) + 0.05*grain;
+    let forest = smoothstep(0.40, 0.62, stand);
+    let crowns = smoothstep(1.1, 2.7, scale);
+    let under = mix(0.90*smoothstep(0.30, 0.48, stand), forest, crowns);
+    if under > 0. {
         var floor_ = land;
         if crowns < 1. {
             floor_ = unrepeated(LITTER, world, 2.3);
             floor_.colour *= mix(vec3(0.62,0.66,0.60), vec3(0.92,0.90,0.86), clumps)*mix(vec3(1.), varied, 0.4);
-            // Moss, ferns and grass cover most of it. Leaves lie bare where trees
-            // stand closest.
-            let green = smoothstep(0.12, 0.46, noise(p*0.10 + 5.) + 0.30*grain + 0.45*(1. - smoothstep(0.46, 0.66, f.woods)));
-            floor_ = over(floor_, Cover(land.colour*vec3(0.54,0.66,0.54), land.height, land.lean, land.open), 0.88*green);
+            // Moss and grass grow between the trees, more of it where they thin out.
+            // From some way up it is all one dark green.
+            let green = smoothstep(0.40, 0.70, noise(p*0.10 + 5.) + 0.34*grain + 0.40*(1. - smoothstep(0.46, 0.66, f.woods)) + 0.20*smoothstep(0.05, 0.5, scale));
+            floor_ = over(floor_, Cover(land.colour*vec3(0.40,0.50,0.38), land.height, land.lean, land.open), 0.62*green);
+            // Little of the sky is left between the crowns.
+            floor_.open *= 0.62;
         }
         if crowns > 0. {
             var top = unrepeated(CANOPY, world, 1.7);
@@ -230,7 +261,7 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
             top.lean *= 1.5;
             floor_ = over(floor_, top, crowns);
         }
-        land = settled(land, floor_, forest*mix(0.86, 1., crowns));
+        land = settled(land, floor_, under);
     }
 
     // Soil breaks through on slopes, then loose stones, then the rock itself.
@@ -270,9 +301,8 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
         }
     }
 
-    // Grass fades in the cold months, and the ground is darker in the rain.
+    // The ground is darker in the rain.
     var c = land.colour;
-    c = mix(c, vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.62,1.36,0.80), 0.55*g.season.z*(1. - 0.6*max(rock, loose)));
     c *= 1. - 0.26*g.fall.x;
 
     // Sand by the water, dark where it is wet. The beach ends in tongues and bays,

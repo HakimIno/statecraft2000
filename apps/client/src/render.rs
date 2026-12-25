@@ -1,4 +1,5 @@
 //! Instanced terrain patches, trees, structures and overlays. Owns no gameplay state.
+mod afar;
 mod crags;
 mod crowd;
 mod cull;
@@ -29,12 +30,13 @@ use bytemuck::{Pod, Zeroable};
 use crags::Crags;
 use crowd::Crowd;
 pub use cull::Kind;
-use cull::{Draw, Shown, Solids};
+use cull::{CARD, Draw, Shown, Solids};
 use fall::Fall;
 pub use frame::Quality;
 use frame::{Frame, LIGHT, SAMPLES};
 use game_core::grid::CELLS_PER_SIDE;
 use lamps::{Lamps, POOLS};
+use materials::Materials;
 use screens::Screens;
 use ships::{Ships, WAKES, Wake};
 use std::{collections::HashMap, sync::Arc};
@@ -238,6 +240,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Apartment => 5,
             VisualKey::Workplace => 6,
             VisualKey::Bridge { .. } | VisualKey::Wire { .. } => SLOPING,
+            VisualKey::Plant { plant, .. } => afar::layer(plant).unwrap_or(0),
             VisualKey::Distant { face, .. } => match face {
                 Face::Homes => 5,
                 Face::Work => 6,
@@ -682,6 +685,13 @@ pub struct Renderer {
     crags: Crags,
     depth_model: wgpu::RenderPipeline,
     depth_vehicle: wgpu::RenderPipeline,
+    /// Pictures of plants in the distance, on cards.
+    depth_afar: wgpu::RenderPipeline,
+    shadow_afar: wgpu::RenderPipeline,
+    afar_pipeline: wgpu::RenderPipeline,
+    afar_bytes: u64,
+    /// The card in the buffers of the plants.
+    card: std::ops::Range<u32>,
     materials: wgpu::BindGroup,
     screens: Screens,
     shadow_solid: wgpu::RenderPipeline,
@@ -776,6 +786,7 @@ impl Renderer {
                     include_str!("render/land.wgsl"),
                     &Skin::table(),
                     include_str!("boxes.wgsl"),
+                    include_str!("render/afar.wgsl"),
                     include_str!("render/crag.wgsl"),
                     include_str!("render/fall.wgsl"),
                 ]
@@ -872,7 +883,11 @@ impl Renderer {
         let shadows = Shadows::new(device, quality.shadow_size());
         let frame = Frame::new(device, &layout, format, quality);
         let screens = Screens::new(device);
-        let (surface_layout, materials) = materials::upload(device, queue, &screens);
+        let Materials {
+            layout: surface_layout,
+            group: materials,
+            afar: distant,
+        } = materials::upload(device, queue, &screens, quality);
         let depth_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("caster"),
             bind_group_layouts: &[
@@ -899,7 +914,13 @@ impl Renderer {
         let pipeline = |vs: &str, fs: Option<&str>, overlay: bool| {
             let sun = vs.contains("caster") || vs == "vs_canopy";
             // Some fragment shaders only cut a mesh to shape.
-            let cut = ["fs_cut", "fs_cut_plant", "fs_canopy"];
+            let cut = [
+                "fs_cut",
+                "fs_cut_plant",
+                "fs_canopy",
+                "fs_cut_afar",
+                "fs_afar_caster",
+            ];
             let colour = fs.is_some_and(|fs| !cut.contains(&fs));
             let boxes = size_of::<GpuBox>() as u64;
             // Bytes and attributes of a vertex and of an instance.
@@ -910,7 +931,7 @@ impl Renderer {
                 (Crags::STRIDES, [&Crags::VERTEX, &Crags::INSTANCE])
             } else if vs.starts_with("vs_person") {
                 (Crowd::STRIDES, [&Crowd::VERTEX, &Crowd::INSTANCE])
-            } else if ["vs_model", "vs_plant", "vs_canopy"]
+            } else if ["vs_model", "vs_plant", "vs_canopy", "vs_afar"]
                 .iter()
                 .any(|start| vs.starts_with(start))
             {
@@ -961,7 +982,9 @@ impl Renderer {
                         (true, _) => wgpu::CompareFunction::Less,
                         (_, false) => wgpu::CompareFunction::Greater,
                         // Between leaves the depth is that of what lies behind.
-                        (_, true) if vs == "vs_plant" => wgpu::CompareFunction::Equal,
+                        (_, true) if ["vs_plant", "vs_afar"].contains(&vs) => {
+                            wgpu::CompareFunction::Equal
+                        }
                         (_, true) => wgpu::CompareFunction::GreaterEqual,
                     }),
                     stencil: Default::default(),
@@ -1017,6 +1040,33 @@ impl Renderer {
             cache: None,
         });
         let capacity = 1024;
+        let (plants, card) = {
+            let (mut vertices, mut indices) = (PLANTS.vertices.clone(), PLANTS.indices.clone());
+            let first = indices.len() as u32;
+            // After all plants, and drawn from the start of the corners behind them.
+            let corner = |x: f32, y: f32| ModelVertex {
+                position: [x, y, 0.0],
+                ..ModelVertex::zeroed()
+            };
+            vertices.extend([
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, 1.0),
+            ]);
+            indices.extend([0, 1, 2, 0, 2, 3]);
+            // A copy into a buffer needs a multiple of four bytes.
+            indices.resize(indices.len().next_multiple_of(2), 0);
+            (Mesh::new(device, (vertices, indices)), first..first + 6)
+        };
+        afar::portray(
+            device,
+            queue,
+            &shader,
+            (&surface_layout, &materials),
+            (&plants.vertices, &plants.indices),
+            &distant,
+        );
         Self {
             format,
             frame,
@@ -1024,6 +1074,11 @@ impl Renderer {
             depth_box: pipeline("vs_main", None, false),
             depth_plant: pipeline("vs_plant", Some("fs_cut_plant"), false),
             depth_wood: pipeline("vs_plant", None, false),
+            depth_afar: pipeline("vs_afar", Some("fs_cut_afar"), false),
+            shadow_afar: pipeline("vs_afar_caster", Some("fs_afar_caster"), false),
+            afar_pipeline: pipeline("vs_afar", Some("fs_afar"), false),
+            afar_bytes: afar::bytes(&distant),
+            card,
             depth_person: pipeline("vs_person", None, false),
             person_pipeline: pipeline("vs_person", Some("fs_person"), false),
             shadow_person: pipeline("vs_person_caster", None, false),
@@ -1063,14 +1118,7 @@ impl Renderer {
             screens,
             cube: Mesh::new(device, cube()),
             grid: Mesh::new(device, grid()),
-            plants: {
-                let (mut vertices, mut indices) = (PLANTS.vertices.clone(), PLANTS.indices.clone());
-                // A copy into a buffer needs a multiple of four bytes, and a
-                // binding at least one element.
-                indices.resize(indices.len().next_multiple_of(2).max(2), 0);
-                vertices.resize(vertices.len().max(1), ModelVertex::zeroed());
-                Mesh::new(device, (vertices, indices))
-            },
+            plants,
             globals,
             heights,
             shapes,
@@ -1137,6 +1185,7 @@ impl Renderer {
         let mesh = self.cube.bytes()
             + self.grid.bytes()
             + self.plants.bytes()
+            + self.afar_bytes
             + self.models.bytes()
             + self.made.bytes()
             + self.traffic.bytes()
@@ -1445,6 +1494,12 @@ impl Renderer {
                         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
                         last = Some(Bound::Plants);
                     }
+                    if *level == CARD {
+                        pass.set_pipeline(by.afar);
+                        let base = PLANTS.vertices.len() as i32;
+                        pass.draw_indexed(self.card.clone(), base, range.clone());
+                        continue;
+                    }
                     let shape = PLANTS.shape(plant);
                     let whole = [(by.plant, shape.levels[*level].clone())];
                     let [solid, leaves] = shape.parts(*level);
@@ -1612,6 +1667,7 @@ impl Renderer {
                 model: &self.shadow_model,
                 cube: &self.shadow_solid,
                 plant: &self.shadow_plant,
+                afar: &self.shadow_afar,
                 wood: Some(&self.shadow_wood),
                 person: &self.shadow_person,
                 ship: &self.shadow_ship,
@@ -1632,6 +1688,7 @@ impl Renderer {
                 model: &self.depth_model,
                 cube: &self.depth_box,
                 plant: &self.depth_plant,
+                afar: &self.depth_afar,
                 wood: Some(&self.depth_wood),
                 person: &self.depth_person,
                 ship: &self.depth_ship,
@@ -1673,6 +1730,7 @@ impl Renderer {
                 model: &self.model_pipeline,
                 cube: &self.opaque_pipeline,
                 plant: &self.plant_pipeline,
+                afar: &self.afar_pipeline,
                 wood: None,
                 person: &self.person_pipeline,
                 ship: &self.ship_pipeline,
@@ -1709,6 +1767,7 @@ struct Solid<'a> {
     model: &'a wgpu::RenderPipeline,
     cube: &'a wgpu::RenderPipeline,
     plant: &'a wgpu::RenderPipeline,
+    afar: &'a wgpu::RenderPipeline,
     /// The solid part of plants, where leaves have a pipeline of their own.
     wood: Option<&'a wgpu::RenderPipeline>,
     person: &'a wgpu::RenderPipeline,

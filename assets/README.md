@@ -184,8 +184,8 @@ often they come and their colours. A test fails if nobody or a colour is never s
 
 ## Plants
 
-Graphics owns the 40 plants, five of them rocks and wild grass, in [runtime/plants](runtime/plants/) and the pictures of their leaves
-(`sprigs`, `boughs`, `strands`, `blooms` and `beds` in
+Graphics owns the 41 plants, five of them rocks and wild grass, in [runtime/plants](runtime/plants/) and the pictures of their leaves
+(`sprigs`, `boughs`, `strands`, `blooms`, `beds`, `twigs` and `wild` in
 [textures](runtime/buildings/textures/)), made by our own [scripts](../tools/plants)
 ([ADR 0045](../docs/adr/0045-plants-of-our-own.md)). The client embeds them. Do
 not edit them by hand: the next build overwrites them.
@@ -210,7 +210,7 @@ one sample colour of leaves and petals. The client picks the real ones.
 
 To add one, write a function and add it to `DESIGNS`. Then add a line to the list in
 [plants.rs](../apps/client/src/plants.rs), and in [flora.rs](../apps/client/src/flora.rs) where it
-grows, its size and its colours. Rebuild the client after you change a model or a picture.
+grows, its size and its colours. The client takes the pictures of a tree for the distance by itself. Rebuild the client after you change a model or a picture.
 
 ## Ground
 

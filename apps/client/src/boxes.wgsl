@@ -82,19 +82,22 @@ const CLAPBOARD: u32 = 40u;
 const SHINGLE: u32 = 41u;
 const FACING: u32 = 42u;
 const ASHLAR: u32 = 43u;
+// Boughs in winter, for the cards of a crown.
+const TWIGS: u32 = 44u;
+const LAST_MATERIAL: u32 = 45u;
 
 // Maps a `MATERIALS` index to its texture array slot (bit 7 = 1024 px array).
 // Verified by unit test against `material_maps::SLOTS`.
-const MATERIAL_SLOT = array<u32, 44>(
+const MATERIAL_SLOT = array<u32, 46>(
     0u, 128u, 129u, 130u, 131u, 132u, 133u, 134u, 135u, 1u,
     136u, 137u, 2u, 3u, 138u, 139u, 140u, 141u, 4u, 5u,
     142u, 143u, 144u, 6u, 7u, 8u, 9u, 10u, 11u, 12u,
     13u, 14u, 15u, 16u, 17u, 18u, 19u, 20u, 21u, 22u,
-    145u, 146u, 147u, 148u
+    145u, 146u, 147u, 148u, 23u, 24u
 );
 
 fn sample_albedo(uv: vec2<f32>, layer: u32, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
-    let slot = MATERIAL_SLOT[min(layer, 43u)];
+    let slot = MATERIAL_SLOT[min(layer, LAST_MATERIAL)];
     if (slot & 128u) != 0u {
         return textureSampleGrad(albedo_ao_hi, material_filter, uv, slot & 127u, gx, gy);
     }
@@ -102,7 +105,7 @@ fn sample_albedo(uv: vec2<f32>, layer: u32, gx: vec2<f32>, gy: vec2<f32>) -> vec
 }
 
 fn sample_surface(uv: vec2<f32>, layer: u32, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
-    let slot = MATERIAL_SLOT[min(layer, 43u)];
+    let slot = MATERIAL_SLOT[min(layer, LAST_MATERIAL)];
     if (slot & 128u) != 0u {
         return textureSampleGrad(normal_rm_hi, material_filter, uv, slot & 127u, gx, gy);
     }
@@ -1524,54 +1527,87 @@ struct PlantOut {
 
 // How far a tree has shed its leaves. Each has its own week for it.
 fn bareness(v: ModelIn) -> f32 {
-    if v.color.z < 0.5 { return 0.; }
+    if v.color.z < 0.5 || v.color.z > 4.5 { return 0.; }
     let late = 0.4*hash(v.center.xz + 5.);
     // Blossoms come before the leaves.
     let blossom = select(0., g.spring.x, v.color.z > 3.5);
     return smoothstep(late, late + 0.6, g.season.z)*(1. - blossom);
 }
 
+// Gusts run over the land and bend the crowns, never the foot of a trunk. `lift` is
+// how far up the plant it is.
+fn sway(at: vec2<f32>, high: f32, lift: f32) -> f32 {
+    let t = g.ground.w;
+    let gust = sin(t*1.1 - dot(at, vec2(0.093, 0.037))) + 0.35*sin(t*2.3 - dot(at, vec2(0.31, 0.17)));
+    return 0.024*high*lift*sqrt(lift)*gust*g.season.x;
+}
+
+struct Dress {
+    leaf: vec3<f32>,
+    petal: vec3<f32>,
+};
+
+// The colours of a plant in its season.
+fn dressed(v: ModelIn, bare: f32) -> Dress {
+    if missing(v.color) { return Dress(v.color.rgb, v.color.rgb); }
+    var out = Dress(painted(v.color.x), painted(v.color.y));
+    if v.color.z > 4.5 {
+        // Wild grass has the colour of the meadow it stands in.
+        let dry = dryness(v.center.xz) + 0.16*(hash(v.center.xz) - 0.5);
+        out.leaf = 0.80*ripened(MEADOW_MEAN, dry - 0.10);
+        out.petal = 0.98*ripened(MEADOW_MEAN, dry + 0.10);
+    } else if v.color.z > 0.5 {
+        // Trees that shed their leaves turn one after another, each its own way.
+        let own = hash(v.center.xz);
+        var tones = AUTUMN;
+        let tone = tones[u32(v.color.z) - 1u]*mix(vec3(0.82,0.66,0.70), vec3(1.14,1.34,1.30), fract(own*31.3));
+        let late = fract(own*7.7);
+        let turned_ = smoothstep(late*0.55, late*0.55 + 0.4, g.season.y);
+        let brown = vec3(0.168,0.122,0.074)*(0.8 + 0.4*own);
+        out.leaf = mix(mix(out.leaf, tone, turned_), brown, 0.94*bare);
+        out.petal = mix(out.leaf, out.petal, g.spring.x);
+    }
+    return out;
+}
+
+// The layer of a card. Twigs are left when its leaves have fallen, but for a few
+// dry ones that hang on until spring. `own` differs from card to card.
+fn undressed(finish: vec2<u32>, own: f32, bare: f32) -> u32 {
+    return select(finish.x, TWIGS, finish.y == LEAF && bare > 0.02 + 1.03*own);
+}
+
+// Twigs take less room than leaves: every other card goes with its leaves.
+fn is_gone(finish: vec2<u32>, own: f32, bare: f32) -> bool {
+    return fract(own*7.) < 0.52 && undressed(finish, own, bare) != finish.x;
+}
+
 fn plant_vertex(v: ModelIn) -> PlantOut {
     let turn = angle(v.kind);
     let p = v.position;
-    let high = 2.*v.half_size.y;
-    let t = g.ground.w;
-    // Gusts run over the land and bend the crowns, never the foot of a trunk.
+    var high = 2.*v.half_size.y;
+    let foot = v.center.y - v.half_size.y;
+    // Wild grass sinks into the ground where it gets too small to see, and lies
+    // under the snow.
+    if v.color.z > 4.5 { high *= (1. - smoothstep(0.065, 0.098, scale_at(v.center)))*(1. - smoothstep(0.35, 0.8, g.fall.y)); }
+    var lean = sway(v.center.xz, high, max(p.y, 0.));
     // Leaves stir on their own.
-    let gust = sin(t*1.1 - dot(v.center.xz, vec2(0.093, 0.037))) + 0.35*sin(t*2.3 - dot(v.center.xz, vec2(0.31, 0.17)));
-    let up = max(p.y, 0.);
-    var sway = 0.024*high*up*sqrt(up)*gust*g.season.x;
     var stir = 0.;
     if v.finish.y == LEAF {
-        stir = clamp(high*0.006, 0.004, 0.032)*sin(t*2.7 + p.x*9. + p.z*13. + v.center.x*3.);
+        stir = clamp(high*0.006, 0.004, 0.032)*sin(g.ground.w*2.7 + p.x*9. + p.z*13. + v.center.x*3.);
     }
-    if v.finish.y == POT || v.finish.y == ROCK { sway = 0.; }
+    if v.finish.y == POT || v.finish.y == ROCK { lean = 0.; }
     // The heart of a crown shrinks when its leaves are gone.
-    let wide = select(1., 1. - 0.72*bareness(v), v.finish.y == CROWN);
-    let own = turned(vec3(p.x*v.half_size.x, 0., p.z*v.half_size.z)*wide, turn);
-    let xz = v.center.xz + own.xz + WIND.xz*sway + stir;
-    let world = vec3(xz.x, v.center.y - v.half_size.y + p.y*high + stir, xz.y);
-    let n = turned(normalize(v.normal.xyz), turn);
     let bare = bareness(v);
-    var leaf = v.color.rgb;
-    var petal = v.color.rgb;
-    if !missing(v.color) {
-        leaf = painted(v.color.x);
-        petal = painted(v.color.y);
-        if v.color.z > 0.5 {
-            // Trees that shed their leaves turn one after another, each its own way.
-            let own = hash(v.center.xz);
-            var tones = AUTUMN;
-            let tone = tones[u32(v.color.z) - 1u]*mix(vec3(0.82,0.66,0.70), vec3(1.14,1.34,1.30), fract(own*31.3));
-            let late = fract(own*7.7);
-            let turned_ = smoothstep(late*0.55, late*0.55 + 0.4, g.season.y);
-            let brown = vec3(0.205,0.168,0.132)*(0.8 + 0.4*own);
-            leaf = mix(mix(leaf, tone, turned_), brown, 0.94*bare);
-            petal = mix(leaf, petal, g.spring.x);
-        }
-    }
-    return PlantOut(g.view_proj * vec4(world, 1.), n, v.shade, world,
-                    v.uv, leaf, petal, v.finish.xy, bare);
+    let wide = select(1., 1. - 0.72*bare, v.finish.y == CROWN);
+    let own = turned(vec3(p.x*v.half_size.x, 0., p.z*v.half_size.z)*wide, turn);
+    let xz = v.center.xz + own.xz + WIND.xz*lean + stir;
+    let world = vec3(xz.x, foot + p.y*high + stir, xz.y);
+    let n = turned(normalize(v.normal.xyz), turn);
+    let dress = dressed(v, bare);
+    var clip = g.view_proj*vec4(world, 1.);
+    if is_gone(v.finish.xy, v.shade.b, bare) { clip = vec4(0., 0., -1., 1.); }
+    return PlantOut(clip, n, v.shade, world,
+                    v.uv, dress.leaf, dress.petal, vec2(undressed(v.finish.xy, v.shade.b, bare), v.finish.y), bare);
 }
 
 @vertex
@@ -1581,78 +1617,126 @@ struct LeafShadow {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) @interpolate(flat) finish: vec2<u32>,
-    @location(2) @interpolate(flat) bare: f32,
 };
 
 @vertex
 fn vs_canopy(v: ModelIn) -> LeafShadow {
     let plant = plant_vertex(v);
-    return LeafShadow(sun_clip(plant.world), plant.uv, plant.finish, plant.bare);
+    let gone = is_gone(v.finish.xy, v.shade.b, plant.bare);
+    return LeafShadow(select(sun_clip(plant.world), vec4(0., 0., -1., 1.), gone), plant.uv, plant.finish);
 }
 
 @fragment
 fn fs_canopy(i: LeafShadow) {
-    let mask = textureSample(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 43u)] & 127u).a;
-    if i.finish.y == LEAF && mask < 0.4 + 0.35*i.bare { discard; }
+    let mask = textureSample(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, LAST_MATERIAL)] & 127u).a;
+    if i.finish.y != LEAF { return; }
+    // Bare twigs let light through, as many texels as they leave open.
+    if mask < select(0.4, 0.15 + 0.65*hash(i.clip.xy), i.finish.x == TWIGS) { discard; }
 }
 
 // How much of a pixel leaves cover, as the share of its samples. Small leaves
 // melt together in the coarse mips, so those count a little more.
 @fragment
 fn fs_cut_plant(i: PlantOut) -> @builtin(sample_mask) u32 {
-    let mask = textureSampleBias(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 43u)] & 127u, -0.5).a;
+    let mask = textureSampleBias(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, LAST_MATERIAL)] & 127u, -0.5).a;
     if i.finish.y != LEAF { return 15u; }
     let texels = length(fwidth(i.uv))*512.;
     // One seen from its edge would be a bright line.
     let flat = normalize(cross(dpdx(i.world), dpdy(i.world)));
     let seen = smoothstep(0.05, 0.30, abs(dot(flat, eye_direction(i.world))));
-    // Only some twigs keep a dry leaf over the winter.
-    let left = 1. - i.bare*(0.42 + 0.5*step(0.42, hash(floor(i.uv*9.) + i.leaf.xy)));
-    let full = mask*(1. + 0.11*max(log2(max(texels, 1.)), 0.))*left;
-    let edge = seen*clamp((full - 0.45)/max(fwidth(mask), 0.08) + 0.5, 0., 1.);
-    let count = u32(edge*4. + hash(i.clip.xy)*0.999);
-    let turn = (u32(i.clip.x) + 2u*u32(i.clip.y)) & 3u;
+    let small = max(log2(max(texels, 1.)), 0.);
+    let full = mask*(1. + 0.11*small);
+    var edge = clamp((full - 0.45)/max(fwidth(mask), 0.08) + 0.5, 0., 1.);
+    // Bare twigs are thinner than a pixel sooner, and never close to a sheet.
+    if i.finish.x == TWIGS { edge = mix(edge, mask, min(small, 1.)); }
+    edge *= seen;
+    return some_samples(edge, i.clip.xy);
+}
+
+// As many of the four samples of a pixel as a share asks for.
+fn some_samples(share: f32, clip: vec2<f32>) -> u32 {
+    let count = u32(share*4. + hash(clip)*0.999);
+    let turn = (u32(clip.x) + 2u*u32(clip.y)) & 3u;
     let bits = (1u << min(count, 4u)) - 1u;
     return ((bits << turn) | (bits >> (4u - turn))) & 15u;
+}
+
+// Light on leaves of the colour `c`. `open` is how much of the sky their own crown
+// leaves them, and `leafy` how much of `c` is leaf and not flower or wood.
+fn foliage(c0: vec3<f32>, n: vec3<f32>, world: vec3<f32>, open_: f32, leafy: f32) -> vec3<f32> {
+    // The heart of a crown is deep: light that gets there has met leaves before.
+    let open = open_*mix(0.55, 1., smoothstep(0.25, 0.95, open_));
+    let vis = visibility(world, n);
+    let view = eye_direction(world);
+    // Snow settles on the top of a crown, and rain darkens it.
+    var c = mix(c0, vec3(0.76,0.80,0.87), 0.85*g.fall.y*smoothstep(0.05, 0.75, n.y + 0.5*(leafy - 0.5))*smoothstep(0.35, 0.8, open));
+    c *= 1. - 0.18*g.fall.x;
+    open_sky = mix(open_sky, 1., 0.25)*open;
+    // Leaves are thin: light wraps round the crown and shines through it.
+    let face = dot(n, g.sun.xyz);
+    let sun = g.tone.rgb*g.sun.w*vis;
+    let through = max(0., 0.35 - 0.65*face)*(0.35 + 0.9*pow(max(dot(-view, g.sun.xyz), 0.), 3.));
+    let shine = max(dot(n, normalize(g.sun.xyz + view)), 0.);
+    return c*(ambient(n) + sun*(max(face*0.74 + 0.16, 0.)*mix(0.42, 1.06, open)*vec3(0.99,1.,0.78) + through*vec3(0.86,1.06,0.30)))
+        + sun*0.022*pow(shine, 18.)*open;
+}
+
+// Bark in ridges that run up the trunk and split, from two sides, so that no seam
+// shows round it. The height of the ridges, from 0 to 1.
+fn ridges(p: vec2<f32>) -> f32 {
+    let bent = p.x*15. + 2.2*noise(p*vec2(4.5, 1.3));
+    let one = 1. - abs(2.*noise(vec2(bent, p.y*1.9)) - 1.);
+    let two = 1. - abs(2.*noise(vec2(bent*2.1 + 7., p.y*5.3)) - 1.);
+    return one*0.66 + two*0.34;
+}
+
+fn bark(c: vec3<f32>, n: vec3<f32>, world: vec3<f32>) -> array<vec3<f32>, 2> {
+    let near = 1. - smoothstep(0.012, 0.05, scale_at(world));
+    let worn = noise(world.xz*1.7 + world.y*0.55);
+    var h = 0.62;
+    var up = n;
+    if near > 0. {
+        let side = smoothstep(0.35, 0.65, abs(n.x)/(abs(n.x) + abs(n.z) + 1e-4));
+        h = mix(h, mix(ridges(world.xy), ridges(world.zy + 5.), side), near);
+        let dx = dpdx(world);
+        let dy = dpdy(world);
+        let r1 = cross(dy, n);
+        let r2 = cross(n, dx);
+        let det = dot(dx, r1);
+        up = normalize(abs(det)*n - 0.020*near*sign(det)*(dpdx(h)*r1 + dpdy(h)*r2) + 1e-9);
+    }
+    // Old bark is grey, the cracks in it are brown, and moss sits on its rainy side.
+    var out = c*mix(vec3(0.42,0.35,0.28), vec3(1.10,1.08,1.05), smoothstep(0.18, 0.80, h))*(0.78 + 0.40*worn);
+    out = mix(out, vec3(0.070,0.088,0.030), 0.55*smoothstep(0.52, 0.86, worn + 0.22*n.z + 0.25*(h - 0.5)));
+    return array(out, up);
 }
 
 @fragment
 fn fs_plant(i: PlantOut) -> @location(0) vec4<f32> {
     look_around(i.clip);
-    let picture = textureSampleBias(albedo_ao, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 43u)] & 127u, -0.5).rgb;
+    let picture = textureSampleBias(albedo_ao, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, LAST_MATERIAL)] & 127u, -0.5).rgb;
     if all(i.leaf == vec3(0.8, 0., 0.8)) { return vec4(i.leaf, 1.); }
     let n = normalize(i.normal);
-    let vis = visibility(i.world, n);
-    let view = eye_direction(i.world);
-    let shine = max(dot(n, normalize(g.sun.xyz + view)), 0.);
     if i.finish.y == ROCK {
         step_x = dpdx(i.world);
         step_y = dpdy(i.world);
-        return vec4(air(loose_rock(i.world, n, i.shade, vis), i.world), 1.);
+        return vec4(air(loose_rock(i.world, n, i.shade, visibility(i.world, n)), i.world), 1.);
     }
     if i.finish.y == BARK || i.finish.y == POT {
+        let vis = visibility(i.world, n);
+        let shine = max(dot(n, normalize(g.sun.xyz + eye_direction(i.world))), 0.);
         var c = pow(i.shade.rgb, vec3(2.2));
-        var gloss = 0.;
-        if i.finish.y == BARK { c *= 0.62 + 0.76*noise(vec2(i.uv.x*24., i.world.y*3.)); }
-        else { gloss = 0.35*pow(shine, 60.); }
-        c = c*diffuse(n, vis)*i.shade.a + gloss*vis*g.tone.rgb;
+        if i.finish.y == BARK {
+            let own = bark(c, n, i.world);
+            return vec4(air(own[0]*diffuse(own[1], vis)*i.shade.a, i.world), 1.);
+        }
+        c = c*diffuse(n, vis)*i.shade.a + 0.35*pow(shine, 60.)*vis*g.tone.rgb;
         return vec4(air(c, i.world), 1.);
     }
     let warm = i.shade.b - 0.5;
     let leaf = i.leaf*(1. + warm*vec3(0.42, 0.05, -0.25));
-    var c = 4.*i.shade.r*(picture.r*leaf + picture.g*i.petal + picture.b*STALK);
-    // Snow settles on the top of a crown, and rain darkens it.
-    c = mix(c, vec3(0.76,0.80,0.87), 0.85*g.fall.y*smoothstep(0.05, 0.75, n.y + 0.5*(picture.r - 0.5))*smoothstep(0.35, 0.8, i.shade.a));
-    c *= 1. - 0.18*g.fall.x;
-    open_sky = mix(open_sky, 1., 0.35)*i.shade.a;
-    // Leaves are thin: light wraps round the crown and shines through it.
-    let face = dot(n, g.sun.xyz);
-    let sun = g.tone.rgb*g.sun.w*vis;
-    let through = max(0., 0.35 - 0.65*face)*(0.35 + 0.9*pow(max(dot(-view, g.sun.xyz), 0.), 3.));
-    let lit = c*(ambient(n) + sun*(max(face*0.78 + 0.22, 0.)*mix(0.55, 1., i.shade.a)
-        + through*vec3(0.95,1.15,0.45)));
-    let wax = select(0., 0.022*pow(shine, 18.)*i.shade.a, i.finish.y == LEAF);
-    return vec4(air(lit + sun*wax, i.world), 1.);
+    let c = 4.*i.shade.r*(picture.r*leaf + picture.g*i.petal + picture.b*mix(STALK, TIMBER, i.bare));
+    return vec4(air(foliage(c, n, i.world, i.shade.a, picture.r), i.world), 1.);
 }
 
 // People, in the clothes of our own models. A corner tells its class: 0 with a
