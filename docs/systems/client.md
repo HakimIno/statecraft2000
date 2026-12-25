@@ -778,6 +778,9 @@ short description and kept in `buildings::Library` beside large buildings
 | [Ground](../../apps/client/src/homes/ground.rs) | The yard as a list: lengths of wall, gates, carports, ponds, paved ways, entries, trees and shrubs |
 | [Place](../../apps/client/src/homes/place.rs) | Puts the house level on the land and each thing of the yard on the ground below it. Adds steps, garage ramps and, where the ground falls more than 1.2 m, a base |
 
+- **Weather:** a wall says what it stands under (`Ledge` in the kit), and `aged` in
+  [boxes.wgsl](../../apps/client/src/boxes.wgsl) lets dirt run down from there. `blocks` there lists how many bricks
+  or slabs a picture holds, and has to follow `textures.py`.
 - **Holds always:** a paved way leads from each door to the street, no car stands on it, and nothing
   but the house is raised above the ground.
 - **Checks:** tests in `homes/mod.rs` make all 336 combinations. Tests in `homes/place.rs` put homes of

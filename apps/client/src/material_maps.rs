@@ -1,7 +1,7 @@
 //! Shared layer order for the texture validator and the GLB reader.
 //! The names are the materials of `tools/buildings/textures.py`, and `sprigs`
 //! and the four from `boughs` to `beds` those of `tools/plants/leaves.py`.
-pub const MATERIALS: [&str; 42] = [
+pub const MATERIALS: [&str; 44] = [
     "smooth",
     "plaster",
     "brick",
@@ -44,11 +44,13 @@ pub const MATERIALS: [&str; 42] = [
     "washed",
     "clapboard",
     "shingle",
+    "facing",
+    "ashlar",
 ];
 
 /// Core architectural, roof, masonry, timber and yard materials stored at 1024 px.
 /// Matches `HI_MATERIALS` in `tools/buildings/textures.py`.
-pub const HI_FLAGS: [bool; 42] = [
+pub const HI_FLAGS: [bool; 44] = [
     false, // 0 smooth
     true,  // 1 plaster
     true,  // 2 brick
@@ -91,6 +93,8 @@ pub const HI_FLAGS: [bool; 42] = [
     false, // 39 washed
     true,  // 40 clapboard
     true,  // 41 shingle
+    true,  // 42 facing
+    true,  // 43 ashlar
 ];
 
 pub const LO_SIDE: u32 = 512;
@@ -123,12 +127,12 @@ pub const LO_COUNT: usize = MATERIALS.len() - HI_COUNT;
 /// bit 7 (`HI_BIT`) selects the 1024 px array, bits 0..7 are the array layer.
 /// Mirrors `MATERIAL_SLOT` in `boxes.wgsl`.
 #[cfg(test)]
-pub const SLOTS: [u8; 42] = {
-    let mut slots = [0u8; 42];
+pub const SLOTS: [u8; 44] = {
+    let mut slots = [0u8; 44];
     let mut hi = 0u8;
     let mut lo = 0u8;
     let mut i = 0;
-    while i < 42 {
+    while i < 44 {
         if HI_FLAGS[i] {
             slots[i] = HI_BIT | hi;
             hi += 1;

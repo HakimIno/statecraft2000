@@ -24,6 +24,20 @@ pub struct Mat {
     pub shade: [u8; 3],
     pub open: u8,
     pub skin: u8,
+    /// How high the ledge above it is, in steps of 5 cm.
+    pub ledge: u8,
+}
+
+/// What a surface of a house stands under. The shader lets rain and dirt run down
+/// from there. Matches `HOUSE` and the following in `boxes.wgsl`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum Ledge {
+    None = 1,
+    Eave,
+    /// Openness says how much water runs here, 0 for most.
+    Sill,
+    Cap,
 }
 
 impl Mat {
@@ -35,6 +49,16 @@ impl Mat {
             shade: [255; 3],
             open: 255,
             skin: 0,
+            ledge: 0,
+        }
+    }
+
+    /// The same below a ledge at some height above the ground.
+    pub fn under(self, ledge: Ledge, high: f32) -> Self {
+        Self {
+            skin: ledge as u8,
+            ledge: (high * 20.0).round().clamp(0.0, 255.0) as u8,
+            ..self
         }
     }
 
@@ -49,13 +73,15 @@ impl Mat {
     pub const SEAM: Self = Self::of(8, 2.0);
     pub const CORRUGATED: Self = Self::of(9, 1.8);
     pub const GRAVEL: Self = Self::of(10, 2.4);
-    pub const RUBBLE: Self = Self::of(14, 2.6);
     pub const CERAMIC: Self = Self::of(15, 1.6);
     pub const PAINTED: Self = Self::of(20, 3.0);
     pub const GRANITE: Self = Self::of(27, 3.2);
     pub const TRAVERTINE: Self = Self::of(28, 3.2);
-    pub const CLAPBOARD: Self = Self::of(40, 2.0);
     pub const SHINGLE: Self = Self::of(41, 2.2);
+    /// Glazed squares of 20 cm.
+    pub const FACING: Self = Self::of(42, 1.6);
+    /// Sawn slabs of 80 by 40 cm.
+    pub const ASHLAR: Self = Self::of(43, 3.2);
 
     pub const fn rgb(self, hex: u32) -> Self {
         Self {
@@ -97,6 +123,7 @@ impl Mat {
             shade: [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8],
             open: 255,
             skin: 1, // AFTER_DARK
+            ledge: 0,
         }
     }
 
@@ -287,10 +314,10 @@ impl Opening {
 
 /// Where a point lies on its material: along `across`, and up the face. It is
 /// measured from the middle of the lot, so courses of brick run on from one part
-/// of a wall to the next around windows and up into a gable.
+/// of a wall to the next around windows and up into a gable. Pictures run downward.
 fn laid(p: Vec3, across: Vec3, normal: Vec3, metres: f32) -> [f32; 2] {
-    let up = cross(normal, across);
-    [across, up].map(|a| (p[0] * a[0] + p[1] * a[1] + p[2] * a[2]) / metres.max(0.1))
+    let down = cross(across, normal);
+    [across, down].map(|a| (p[0] * a[0] + p[1] * a[1] + p[2] * a[2]) / metres.max(0.1))
 }
 
 /// Metres that what stands on the ground reaches below it, so that no slope shows
@@ -309,6 +336,9 @@ pub struct HomeKit {
     room_seq: u8,
     look: Look,
     pub grounds: Grounds,
+    /// How high the roof hangs over the walls that are made now, by [`Side`]. Zero
+    /// where none does, as at a gable.
+    eaves: [f32; 4],
 }
 
 impl HomeKit {
@@ -316,6 +346,7 @@ impl HomeKit {
         Self {
             look,
             grounds: Grounds::default(),
+            eaves: [0.0; 4],
             vertices: Vec::with_capacity(4096),
             indices: Vec::with_capacity(6144),
             marks: Vec::new(),
@@ -345,15 +376,30 @@ impl HomeKit {
             finish: [
                 m.layer.min(MATERIALS.len() as u8 - 1),
                 m.class,
-                m.skin,
-                (m.metres * 40.0).clamp(1.0, 255.0).round() as u8,
+                if m.class <= models::ACCENT {
+                    m.skin.max(Ledge::None as u8)
+                } else {
+                    m.skin
+                },
+                m.ledge,
             ],
         });
         idx as u16
     }
 
+    /// The walls that follow belong to a volume under a roof that hangs over them at
+    /// these heights: front, right, back and left, zero for none.
+    pub fn under_roof(&mut self, eaves: [f32; 4]) {
+        self.eaves = eaves;
+    }
+
     /// Counter-clockwise quad (`a -> b -> c -> d` as seen from outside).
     pub fn quad(&mut self, pts: [Vec3; 4], m: Mat) {
+        self.shaded(pts, m, [m.open; 4]);
+    }
+
+    /// A quad with an openness of its own at each corner.
+    fn shaded(&mut self, pts: [Vec3; 4], m: Mat, open: [u8; 4]) {
         let [a, b, _, d] = pts;
         let across = sub(b, a);
         let up = sub(d, a);
@@ -364,10 +410,10 @@ impl HomeKit {
         }
         let normal = normalize(n);
         let uv = pts.map(|p| laid(p, normalize(across), normal, m.metres));
-        let i0 = self.push_vert(pts[0], normal, uv[0], m);
-        let i1 = self.push_vert(pts[1], normal, uv[1], m);
-        let i2 = self.push_vert(pts[2], normal, uv[2], m);
-        let i3 = self.push_vert(pts[3], normal, uv[3], m);
+        let i0 = self.push_vert(pts[0], normal, uv[0], m.open(open[0]));
+        let i1 = self.push_vert(pts[1], normal, uv[1], m.open(open[1]));
+        let i2 = self.push_vert(pts[2], normal, uv[2], m.open(open[2]));
+        let i3 = self.push_vert(pts[3], normal, uv[3], m.open(open[3]));
         self.indices.extend_from_slice(&[i0, i1, i2, i0, i2, i3]);
     }
 
@@ -402,6 +448,7 @@ impl HomeKit {
             shade: [code, g, bl],
             open: 245,
             skin: 0,
+            ledge: 0,
         };
         let uv = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let i0 = self.push_vert(pts[0], normal, uv[0], m);
@@ -652,6 +699,20 @@ impl HomeKit {
             clean.push(o);
         }
 
+        let side = match f.n_dir {
+            [_, _, z] if z > 0.5 => Side::Front,
+            [x, ..] if x > 0.5 => Side::Right,
+            [_, _, z] if z < -0.5 => Side::Back,
+            _ => Side::Left,
+        };
+        let eave = self.eaves[side as usize];
+        let sheltered = wall.class <= models::ACCENT && eave >= v1 - 0.1;
+        let bare = wall;
+        let wall = if sheltered {
+            wall.under(Ledge::Eave, eave)
+        } else {
+            wall
+        };
         let mut cursor = -f.half_w;
         for o in &clean {
             let u0 = o.u - o.w * 0.5;
@@ -670,17 +731,27 @@ impl HomeKit {
                     wall,
                 );
             }
-            // Wall below opening.
+            // Wall below opening. Water runs off at both ends of the sill.
             if ov0 > v0 + 1e-3 {
-                self.quad(
-                    [
-                        f.at(u0, v0, 0.0),
-                        f.at(u1, v0, 0.0),
-                        f.at(u1, ov0, 0.0),
-                        f.at(u0, ov0, 0.0),
-                    ],
-                    wall,
-                );
+                let end = ((u1 - u0) * 0.2).min(0.09);
+                let runs = [
+                    (u0, 255),
+                    (u0 + end, 20),
+                    ((u0 + u1) * 0.5, 170),
+                    (u1 - end, 20),
+                    (u1, 255),
+                ];
+                let below = bare.under(Ledge::Sill, ov0);
+                for pair in runs.windows(2) {
+                    let [(a, wet_a), (b, wet_b)] = [pair[0], pair[1]];
+                    let corners = [
+                        f.at(a, v0, 0.0),
+                        f.at(b, v0, 0.0),
+                        f.at(b, ov0, 0.0),
+                        f.at(a, ov0, 0.0),
+                    ];
+                    self.shaded(corners, below, [wet_a, wet_b, wet_b, wet_a]);
+                }
             }
             // Wall above opening.
             if v1 > ov1 + 1e-3 {
@@ -2010,6 +2081,7 @@ impl HomeKit {
     /// Masonry gate pier with coping cap, warm night lantern and mailbox.
     pub fn pier(&mut self, h: f32, body: Mat, cap: Mat, lamp: bool, mailbox: bool) {
         let (cx, cz, w) = (0.0, 0.0, 0.36);
+        let body = body.under(Ledge::Cap, h);
         self.box_part(cx, cz, w, w, -DEEP, h, body, None);
         self.box_part(cx, cz, w + 0.08, w + 0.08, h, h + 0.08, cap, Some(cap));
         if lamp {
@@ -2136,5 +2208,86 @@ impl HomeKit {
         }
         mesh.far = self.far;
         (mesh, self.marks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        homes::{HomeBlueprint, compose, ground},
+        models::Country,
+    };
+
+    #[test]
+    fn walls_tell_the_shader_where_water_runs() {
+        let wgsl = include_str!("../boxes.wgsl");
+        for (name, ledge) in [
+            ("HOUSE", Ledge::None),
+            ("EAVE", Ledge::Eave),
+            ("SILL", Ledge::Sill),
+            ("CAP", Ledge::Cap),
+        ] {
+            let line = format!("const {name}: u32 = {}u;", ledge as u8);
+            assert!(wgsl.contains(&line), "{line}");
+        }
+        assert!(wgsl.contains(&format!("const BURIED: f32 = {DEEP:?};")));
+
+        for i in 0..4 * 3 * 2 * 4_usize {
+            let b = HomeBlueprint {
+                country: Country::ALL[i % 4],
+                level: 1 + (i / 4 % 3) as u8,
+                row: i / 12 % 2 == 1,
+                size: [16, 24],
+                variant: (i / 24) as u8,
+            };
+            let shape = compose(b);
+            let mesh = &shape.mesh;
+            let held = |l: Ledge| {
+                let of = mesh.vertices.iter();
+                of.filter(move |v| v.finish[1] <= models::ACCENT && v.finish[2] == l as u8)
+            };
+            // Weather counts from the ground, so all houses reach as deep.
+            let low = mesh.vertices.iter().map(|v| v.position[1]);
+            let low = low.fold(f32::MAX, f32::min) + mesh.half[1];
+            assert!(low.abs() < 1e-3, "{b:?} {low}");
+            assert!((mesh.rise - mesh.half[1] + DEEP).abs() < 1e-3, "{b:?}");
+            for ledge in [Ledge::Eave, Ledge::Sill] {
+                assert!(held(ledge).count() > 0, "{b:?} {ledge:?}");
+                for v in held(ledge) {
+                    let above = f32::from(v.finish[3]) * 0.05 - (v.position[1] + mesh.rise);
+                    assert!(above > -0.15, "{b:?} {ledge:?} {above} m below");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pictures_stand_upright_on_walls_and_roofs() {
+        // Images run downward, so higher ground reads an earlier row.
+        for normal in [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 0.6, 0.8]] {
+            let across = normalize(cross([0.0, 1.0, 0.0], normal));
+            let up = cross(normal, across);
+            assert!(up[1] > 0.0);
+            let [u0, v0] = laid([0.0; 3], across, normal, 2.0);
+            let [u1, v1] = laid(up, across, normal, 2.0);
+            assert!((u1 - u0).abs() < 1e-6 && (v1 - v0 + 0.5).abs() < 1e-6);
+        }
+        let look = Look {
+            country: Country::China,
+            level: 2,
+            variant: 1,
+        };
+        let kind = ground::Kind::Wall {
+            long: 24,
+            high: 145,
+        };
+        let wall = ground::compose(ground::Piece { look, kind }).mesh;
+        assert!((wall.rise - wall.half[1] + DEEP).abs() < 1e-3);
+        assert!(
+            wall.vertices
+                .iter()
+                .any(|v| v.finish[2] == Ledge::Cap as u8)
+        );
     }
 }

@@ -43,6 +43,8 @@ HI_MATERIALS = frozenset(
         "felt",
         "clapboard",
         "shingle",
+        "facing",
+        "ashlar",
     }
 )
 
@@ -88,6 +90,9 @@ METRES = {
     # Residential siding and modern architectural shingles.
     "clapboard": 2.0,
     "shingle": 2.0,
+    # Glazed squares and sawn slabs on the walls of houses.
+    "facing": 1.6,
+    "ashlar": 3.2,
 }
 
 Y, X = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
@@ -271,7 +276,7 @@ def brick():
     bevel = step(mortar_w + 0.35 * px, mortar_w + 3.4 * px, edge + wobble * 0.5)
     # Natural fired clay variation with subtle dark clinkers and warm shifts.
     v = 0.74 + 0.44 * tone + 0.14 * (wire - 0.5) + 0.10 * (grain - 0.5)
-    v = np.where(burnt > 0.90, v * 0.66, v)
+    v = np.where(burnt > 0.90, v * 0.84, v)
     # Subtle bright edge highlight on chamfer, dark recessed shadow near joint.
     v = v * (0.86 + 0.14 * bevel)
     clay = hue(v, 0.16 * (warm - 0.5) + 0.04 * (wire - 0.5))
@@ -648,6 +653,41 @@ def ceramic():
     height = 0.0045 * joint + 0.0022 * pillow + 0.0004 * grain
     rough = 0.24 + 0.08 * grain + 0.60 * (1 - joint)
     return colour, height, rough, step(0.35, 0.65, joint)
+
+
+def facing():
+    """Glazed squares of 20 cm in straight rows, as they were laid by hand: each
+    leans a little, so each mirrors another piece of the sky. Grey cement in the
+    joints."""
+    px = SIDE / 512.0
+    edge, (tone, warm, lean, tilt), across, down = bond(8, 8, 351, offset=0)
+    glaze, grain = spectrum(352, 4, 40, 1.0), spectrum(353, 90, 480, 0.2)
+    face = step(0.9 * px, 1.9 * px, edge)
+    round_ = step(1.6 * px, 4.6 * px, edge)
+    v = 0.92 + 0.08 * (tone - 0.5) + 0.05 * (glaze - 0.5)
+    cement = np.array([0.33, 0.32, 0.30]) * (0.80 + 0.40 * grain[..., None])
+    colour = np.where(face[..., None] > 0.5, hue(v, 0.03 * (warm - 0.5)) * TEXTURE_MEAN, cement)
+    height = (0.0030 * face + 0.0012 * round_ + 0.0002 * glaze
+              + face * (0.0026 * (lean - 0.5) * (across - 0.5) + 0.0026 * (tilt - 0.5) * (down - 0.5)))
+    return colour, height, 0.20 + 0.06 * glaze + 0.66 * (1 - face), step(0.35, 0.65, face)
+
+
+def ashlar():
+    """Sawn slabs of pale granite, 80 by 40 cm, with joints of 6 mm. Half the size it
+    is a wall of cement blocks. Fine crystals, and a faint cloud in every slab."""
+    px = SIDE / 512.0
+    edge, (tone, warm, slip, tilt), across, down = bond(4, 8, 361)
+    sy = (Y + np.floor(slip * SIDE)).astype(int) % SIDE
+    sx = (X + np.floor(tilt * SIDE)).astype(int) % SIDE
+    fine = spectrum(362, 90, 500, 0.1)[sy, sx]
+    cloud = spectrum(363, 3, 26, 1.1, (1.0, 1.6))[sy, sx]
+    pit = step(0.80, 0.95, spectrum(364, 60, 380, 0.3)[sy, sx])
+    joint = step(0.35 * px, 1.05 * px, edge)
+    lip = step(0.9 * px, 2.4 * px, edge)
+    v = 0.92 + 0.07 * (tone - 0.5) + 0.10 * (cloud - 0.5) + 0.12 * (fine - 0.5) - 0.10 * pit
+    v = v * (0.52 + 0.42 * joint + 0.06 * lip)
+    height = 0.0040 * joint + 0.0010 * lip + 0.0009 * fine - 0.0010 * pit + 0.0012 * (tilt - 0.5) * across * joint
+    return hue(v, 0.02 * (warm - 0.5) + 0.015 * (cloud - 0.5)), height, 0.66 + 0.12 * fine + 0.18 * (1 - joint), 1.0
 
 
 def granite():

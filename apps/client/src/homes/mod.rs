@@ -102,7 +102,7 @@ pub fn paint_of(b: HomeBlueprint, cell: Cell) -> Paint {
             &[0x535A60, 0x484F54, 0x62605C],
         ),
         (Country::China, 2) => (
-            &[0xF2ECE0, 0xE9D9BE, 0xE2CCB0, 0xE5DFD4, 0xDCD5C8],
+            &[0xF2ECE0, 0xE9E1D2, 0xDFD5C5, 0xE5DFD4, 0xDCD5C8],
             &[0x4A5258, 0x5C6368, 0x6D4A3D, 0x434B52],
         ),
         (Country::China, _) => (
@@ -114,7 +114,7 @@ pub fn paint_of(b: HomeBlueprint, cell: Cell) -> Paint {
             &[0x555E65, 0x64554A, 0x4C5852, 0x5E6264],
         ),
         (Country::Japan, 2) => (
-            &[0xF2EDE2, 0xE7DFCE, 0xD9CEBC, 0xCBD1D4, 0xE2D6C3, 0xC6CEBE],
+            &[0xEBE7DE, 0xE0D9CC, 0xD3CABB, 0xCBD0D2, 0xDCD2C3, 0xC8CDC2],
             &[0x465058, 0x5B6369, 0x6C4A3B, 0x3D4956, 0x4E5B4E],
         ),
         (Country::Japan, _) => (
@@ -126,19 +126,19 @@ pub fn paint_of(b: HomeBlueprint, cell: Cell) -> Paint {
             &[0x50565B, 0x5C6C5F, 0x6E584B],
         ),
         (Country::Korea, 2) => (
-            &[0xE9E5DB, 0xDDD6C8, 0xD0C9BC, 0xDFD2BF, 0xBEB8AD],
+            &[0xDEDBD3, 0xD4D0C6, 0xC8C5BC, 0xD6CFC2, 0xBAB7AF],
             &[0x464E54, 0x58685B, 0x6E594D, 0x3D464E, 0x6D483C],
         ),
         (Country::Korea, _) => (
-            &[0xEFECE4, 0xDDD8CE, 0xCFCAC0, 0xE6DFD2, 0xD3C9BC],
+            &[0xE2E0D9, 0xD6D3CB, 0xC9C6BE, 0xDAD5CA, 0xCDC7BC],
             &[0x3F464D, 0x4E565B, 0x58665B, 0x624E42],
         ),
         (Country::Singapore, 1) => (
-            &[0xEFE7D4, 0xE2D7BA, 0xCBE0D8, 0xEBD0BC, 0xD7E1CE],
+            &[0xEAE5D9, 0xDED6C4, 0xCFDCD6, 0xE4D4C8, 0xD8DED2],
             &[0x9A5F4A, 0x8A5140, 0x666A68, 0x7D4B3B],
         ),
         (Country::Singapore, 2) => (
-            &[0xF4EFE2, 0xEBDDBB, 0xC2DBD4, 0xEFCBB7, 0xC9D8E6, 0xEFE6D4],
+            &[0xEFEDE6, 0xE7E0D0, 0xCEDAD5, 0xE6D6CB, 0xD2D9DF, 0xE9E4D9],
             &[0x9A5F4A, 0x8D5443, 0x52595E, 0x7D4B3B, 0xA67458],
         ),
         (Country::Singapore, _) => (
@@ -149,9 +149,11 @@ pub fn paint_of(b: HomeBlueprint, cell: Cell) -> Paint {
     const ACCENTS: &[u32] = &[
         0x2F6A6A, 0x7B3029, 0x2E4C74, 0x3E6440, 0x9C6B38, 0x40494F, 0x8E4E33,
     ];
-    let bricks = mats_for(country, level, variant).wall_main.layer == Mat::BRICK.layer;
-    let walls = if bricks {
+    let of = mats_for(country, level, variant).wall_main.layer;
+    let walls = if of == Mat::BRICK.layer {
         BRICKS[country as usize]
+    } else if of == Mat::FACING.layer {
+        &[0xE6E5DF, 0xDDDCD4, 0xE4DFD2, 0xD3D6D4]
     } else {
         walls
     };
@@ -174,9 +176,13 @@ struct StyleMats {
     eave: Mat,
     frame: Mat,
     wood: Mat,
+    /// The walls of the wing, where they differ from the house.
+    wing: Option<Mat>,
     fence_base: Mat,
     fence_cap: Mat,
     fence_slat: Option<Mat>,
+    /// The posts of the gate.
+    pier: Mat,
     shutter: Option<Mat>,
     quoins: bool,
     curved_heritage: bool,
@@ -191,21 +197,17 @@ fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
             let grey_brick = Mat::BRICK.rgb(0x7C7A75);
             let red_wood = Mat::WOOD.rgb(0x6B3A2E);
             let dark_wood = Mat::WOOD.rgb(0x5E3E2A);
-            let wall_main = if level == 1 {
-                Mat::PLASTER.wall()
-            } else if variant == 3 {
-                Mat::PAINTED.wall()
-            } else {
-                Mat::PLASTER.wall()
+            // White tiles from the ground to the roof, or render over a base of stone.
+            let wall_main = match (level, variant) {
+                (2 | 3, 2 | 3) | (2, 0) => Mat::FACING.wall(),
+                _ => Mat::PLASTER.wall(),
             };
-            let wall_lower = match (level, variant % 3) {
+            let wall_lower = match (level, variant) {
                 (1, _) => grey_brick,
-                (2, 0) => Mat::STONE.rgb(0x8C8980),
-                (2, 1) => Mat::BRICK.rgb(0x985A44),
-                (2, _) => grey_brick,
-                (_, 0) => Mat::GRANITE.rgb(0x8A8780),
-                (_, 1) => Mat::TRAVERTINE.rgb(0xD5CBB8),
-                _ => Mat::STONE.rgb(0x7E7B74),
+                (2, 1) => Mat::ASHLAR.rgb(0x9A978F),
+                (3, 0) => Mat::GRANITE.rgb(0x8A8780),
+                (3, 1) => Mat::TRAVERTINE.rgb(0xD5CBB8),
+                _ => wall_main,
             };
             StyleMats {
                 wall_main,
@@ -229,7 +231,17 @@ fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
                 } else {
                     Mat::PLASTER.wall()
                 },
-                fence_cap: Mat::TILES.roof(),
+                wing: None,
+                pier: if level == 1 {
+                    grey_brick
+                } else {
+                    Mat::FACING.rgb(0x7A3A30)
+                },
+                fence_cap: if variant == 0 {
+                    Mat::TILES.roof()
+                } else {
+                    Mat::CONCRETE.rgb(0xA5A298)
+                },
                 fence_slat: if level == 2 && variant == 2 {
                     Some(dark_wood)
                 } else {
@@ -247,24 +259,21 @@ fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
         Country::Japan => {
             let hinoki = Mat::WOOD.rgb(0x8C6C50);
             let cedar = Mat::WOOD.rgb(0x5E4636);
+            // Boards that are pressed like small tiles, or render.
             let wall_main = match (level, variant) {
-                (1, 0 | 2) => Mat::CLAPBOARD.wall(),
-                (1, _) => Mat::PLASTER.wall(),
-                (2, 0 | 2) => Mat::CLAPBOARD.wall(),
-                (2, 1) => Mat::PLASTER.wall(),
-                (2, _) => Mat::PAINTED.wall(),
-                (_, 1) => Mat::PAINTED.wall(),
-                (_, 2) => Mat::CLAPBOARD.wall(),
+                (_, 0 | 2) => Mat::CERAMIC.wall(),
+                (3, 1) | (2, 3) => Mat::PAINTED.wall(),
                 _ => Mat::PLASTER.wall(),
             };
             let wall_lower = match (level, variant) {
-                (1, _) => wall_main,
-                (2, 0 | 3) => Mat::CERAMIC.rgb(0x686560),
-                (2, 1) => Mat::CLAPBOARD.wall(),
-                (2, _) => Mat::STONE.rgb(0x9C978E),
-                (_, 1) => Mat::CONCRETE.rgb(0xC2C0B8),
-                (_, 2) => Mat::CERAMIC.rgb(0x474A4E),
-                _ => Mat::PLASTER.wall(),
+                (2, 3) => Mat::CERAMIC.rgb(0x7C776E),
+                (3, 1) => Mat::CONCRETE.rgb(0xB4B1A8),
+                (3, 2) => Mat::CERAMIC.rgb(0x5A5B5C),
+                _ => wall_main,
+            };
+            let blocks = Mat {
+                metres: 1.6,
+                ..Mat::ASHLAR.rgb(0xA9A79F)
             };
             let roof = match (level, variant) {
                 (1, 1) => Mat::CORRUGATED.roof(),
@@ -287,13 +296,11 @@ fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
                 eave: if variant == 0 { cedar } else { dark },
                 frame: if variant == 0 { cedar } else { dark },
                 wood: hinoki,
-                fence_base: Mat::CONCRETE.rgb(0x9C9A92),
-                fence_cap: if variant == 0 {
-                    Mat::TILES.roof()
-                } else {
-                    dark
-                },
-                fence_slat: Some(if variant == 0 { cedar } else { hinoki }),
+                wing: None,
+                pier: blocks,
+                fence_base: blocks,
+                fence_cap: Mat::CONCRETE.rgb(0x9C9990),
+                fence_slat: (variant >= 2).then_some(Mat::SMOOTH.rgb(0x4A443E)),
                 shutter: None,
                 quoins: false,
                 curved_heritage: variant == 0 && level == 3,
@@ -301,28 +308,28 @@ fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
         }
         Country::Korea => {
             let pine = Mat::WOOD.rgb(0x7A5C45);
-            // Villas are of brick or stone from the ground to the roof. Render stands
-            // on a dark brick base or on none.
+            // Villas are of pale stone with a wing of brick, or the other way round.
+            // Render stands on a dark brick base.
+            let brick = Mat::BRICK.rgb(0x8F6350);
             let wall_main = match (level, variant) {
-                (1 | 2, 0 | 1) => Mat::BRICK.wall(),
-                (_, 0) => Mat::PLASTER.wall(),
-                (3, 1) => Mat::STONE.wall(),
-                (3, 2) => Mat::PAINTED.wall(),
-                (3, _) => Mat::TRAVERTINE.rgb(0xDAD3C5),
+                (1, 0 | 1) | (2, 1) => Mat::BRICK.wall(),
+                (2 | 3, 1 | 3) | (2, 0) => Mat::ASHLAR.wall(),
                 _ => Mat::PLASTER.wall(),
             };
             let wall_lower = match (level, variant) {
                 (2 | 3, 2) => Mat::BRICK.rgb(0x5A4F4A),
-                (3, 0) => Mat::STONE.rgb(0xABA69D),
-                (3, 1) => Mat::GRANITE.rgb(0x87847E),
+                (3, 0) => Mat::ASHLAR.rgb(0xABA8A0),
                 _ => wall_main,
             };
+            let wing = match (level, variant) {
+                (2, 0 | 3) | (3, 1 | 3) => Some(brick),
+                (2, 1) => Some(Mat::ASHLAR.rgb(0xCBC8BF)),
+                _ => None,
+            };
+            let ashlar = Mat::ASHLAR.rgb(0xBAB7AE);
             let roof = match (level, variant) {
                 (1, 0) => Mat::SHINGLE.roof(),
-                (1, 1) => Mat::SEAM.roof(),
-                (2, 1) => Mat::SHINGLE.roof(),
-                (2, 2 | 3) => Mat::SEAM.roof(),
-                (3, 0) => Mat::TILES.roof(),
+                (2, 0 | 1) | (3, 0) => Mat::TILES.roof(),
                 _ => Mat::SEAM.roof(),
             };
             StyleMats {
@@ -342,17 +349,11 @@ fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
                     dark
                 },
                 wood: pine,
-                fence_base: if level == 1 {
-                    wall_main
-                } else {
-                    Mat::RUBBLE.rgb(0x858078)
-                },
+                wing,
+                pier: if level == 1 { wall_main } else { ashlar },
+                fence_base: if level == 1 { wall_main } else { ashlar },
                 fence_cap: Mat::GRANITE.rgb(0xABA79E),
-                fence_slat: if level >= 2 && variant != 0 {
-                    Some(pine)
-                } else {
-                    None
-                },
+                fence_slat: (level == 2 && variant == 2).then_some(pine),
                 shutter: None,
                 quoins: false,
                 curved_heritage: variant == 0 && level == 3,
@@ -386,9 +387,11 @@ fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
                 eave: if variant == 0 { white_trim } else { dark },
                 frame: if variant == 0 { teak } else { dark },
                 wood: teak,
+                wing: None,
+                pier: Mat::PLASTER.wall(),
                 fence_base: Mat::PLASTER.wall(),
                 fence_cap: white_trim,
-                fence_slat: if level >= 2 { Some(teak) } else { None },
+                fence_slat: (level >= 2).then_some(Mat::SMOOTH.rgb(0x565A5C)),
                 shutter: if variant == 0 || level == 1 {
                     Some(green_shut)
                 } else {
@@ -426,6 +429,45 @@ pub fn compose(b: HomeBlueprint) -> Shape {
         mesh,
         marks,
         grounds,
+    }
+}
+
+/// The roof of a detached house.
+#[derive(Clone, Copy, PartialEq)]
+enum Top {
+    Curved,
+    Flat,
+    /// Higher at the street than behind.
+    Shed,
+    Hip,
+    Gable,
+}
+
+impl Top {
+    fn of(b: HomeBlueprint, m: &StyleMats) -> Self {
+        if m.curved_heritage {
+            Self::Curved
+        } else if b.level == 3 && b.variant == 1 {
+            Self::Flat
+        } else if b.variant == 3 && b.level >= 2 && b.country != Country::China {
+            Self::Shed
+        } else if b.variant == 2
+            || b.country == Country::Singapore
+            || (b.country == Country::China && b.variant == 3)
+        {
+            Self::Hip
+        } else {
+            Self::Gable
+        }
+    }
+
+    /// How high it hangs over the front, right, back and left walls that end at `y`.
+    fn eaves(self, y: f32) -> [f32; 4] {
+        match self {
+            Self::Flat | Self::Hip => [y; 4],
+            Self::Shed => [0.0, 0.0, y, 0.0],
+            Self::Curved | Self::Gable => [y, 0.0, y, 0.0],
+        }
     }
 }
 
@@ -507,6 +549,9 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
     let back = WallFrame::of(main_x, main_z, main_w, main_d, Side::Back);
     let right = WallFrame::of(main_x, main_z, main_w, main_d, Side::Right);
     let left = WallFrame::of(main_x, main_z, main_w, main_d, Side::Left);
+
+    let roof = Top::of(b, m);
+    k.under_roof(roof.eaves(total_top));
 
     // Ground floor openings
     let door_mat = if b.variant == 2 {
@@ -681,36 +726,47 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
             let wr = WallFrame::of(wing_x, wing_z, wing_w, wing_d, Side::Right);
             let wl = WallFrame::of(wing_x, wing_z, wing_w, wing_d, Side::Left);
             let win_w = (wing_w * 0.58).clamp(1.6, 3.2);
+            // A gable to the street, a flat roof, a terrace or a lean-to.
+            k.under_roof(match (wing_top > one_top + 0.5, b.level) {
+                (true, 3) if b.variant != 1 => [0.0, wing_top, 0.0, wing_top],
+                (true, _) => [wing_top; 4],
+                (false, 3) => [one_top; 4],
+                (false, _) => [one_top, 0.0, 0.0, 0.0],
+            });
+            let (wing_lower, wing_main) = match m.wing {
+                Some(own) => (own, own),
+                None => (m.wall_lower, m.wall_main),
+            };
             k.facade(
                 &wf,
                 plinth_h,
                 one_top,
-                m.wall_lower,
+                wing_lower,
                 &[Opening::window(0.0, plinth_h + 0.62, win_w, 1.62, m.frame).with_visor(m.trim)],
             );
             k.facade(
                 &wr,
                 plinth_h,
                 one_top,
-                m.wall_lower,
+                wing_lower,
                 &[Opening::window(0.0, plinth_h + 0.80, 1.2, 1.30, m.frame)],
             );
             k.facade(
                 &wl,
                 plinth_h,
                 one_top,
-                m.wall_lower,
+                wing_lower,
                 &[Opening::window(0.0, plinth_h + 0.80, 1.2, 1.30, m.frame)],
             );
             if wing_top > one_top + 0.5 {
-                if m.wall_main != m.wall_lower {
+                if wing_main != wing_lower {
                     k.belt(wing_x, wing_z, wing_w, wing_d, one_top, 0.10, 0.045, m.trim);
                 }
                 k.facade(
                     &wf,
                     one_top,
                     wing_top,
-                    m.wall_main,
+                    wing_main,
                     &[Opening::sliding(
                         0.0,
                         one_top + 0.08,
@@ -723,14 +779,14 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
                     &wr,
                     one_top,
                     wing_top,
-                    m.wall_main,
+                    wing_main,
                     &[Opening::window(0.0, one_top + 0.8, 1.15, 1.25, m.frame)],
                 );
                 k.facade(
                     &wl,
                     one_top,
                     wing_top,
-                    m.wall_main,
+                    wing_main,
                     &[Opening::window(0.0, one_top + 0.8, 1.15, 1.25, m.frame)],
                 );
                 // Cross-gable or flat roof on 2-storey forward wing
@@ -742,7 +798,7 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
                         wing_d,
                         wing_top,
                         0.45,
-                        m.wall_main,
+                        wing_main,
                         Mat::GRAVEL.rgb(0xA6A29A),
                         m.frame,
                         None,
@@ -756,7 +812,7 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
                         wing_top,
                         1.65,
                         m.roof,
-                        m.wall_main,
+                        wing_main,
                         m.eave,
                         false,
                         0.42,
@@ -795,7 +851,7 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
                         one_top - 0.04,
                         one_top + 0.85,
                         m.roof,
-                        m.wall_lower,
+                        wing_lower,
                         m.eave,
                         0.34,
                     );
@@ -870,7 +926,7 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
         2 => 0.58,
         _ => 0.78,
     };
-    if m.curved_heritage {
+    if roof == Top::Curved {
         k.curved_roof(
             main_x,
             main_z,
@@ -887,7 +943,7 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
             m.wall_main,
             roof_over + 0.15,
         );
-    } else if b.level == 3 && b.variant == 1 {
+    } else if roof == Top::Flat {
         // Architectural cantilevered flat pavilion roof with rooftop cedar pergola!
         k.flat_roof(
             main_x,
@@ -901,7 +957,7 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
             m.frame,
             Some(m.wood),
         );
-    } else if b.variant == 3 && b.level >= 2 && b.country != Country::China {
+    } else if roof == Top::Shed {
         // Modern asymmetric mono-pitch shed roof (rising proudly toward the street
         // while keeping the rear facade low and intimate).
         k.shed_roof(
@@ -916,10 +972,7 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
             m.eave,
             roof_over,
         );
-    } else if b.variant == 2
-        || b.country == Country::Singapore
-        || (b.country == Country::China && b.variant == 3)
-    {
+    } else if roof == Top::Hip {
         // Broad overhanging hipped roof
         k.hip_roof(
             main_x,
@@ -1014,9 +1067,9 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
     );
 
     let fence_h = match b.level {
-        1 => 0.95,
-        2 => 1.28,
-        _ => 1.48,
+        1 => 1.05,
+        2 => 1.45,
+        _ => 1.65,
     };
     // Rear & side fences run right to the lot boundaries (`±fence_x`) for continuous neighborhood blocks!
     let corners = [
@@ -1099,6 +1152,13 @@ fn compose_narrow(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, 
             Opening::window(w * 0.20, plinth_h + 0.80, 1.55, 1.35, m.frame),
         ]
     };
+    // Gables to the street and behind, or a roof that rises from it.
+    let gabled = b.variant.is_multiple_of(2);
+    k.under_roof(if gabled {
+        [0.0, total_top, 0.0, total_top]
+    } else {
+        [total_top, 0.0, 0.0, 0.0]
+    });
     k.facade(&front, plinth_h, one_top, m.wall_lower, &front_g);
     k.facade(
         &back,
@@ -1183,7 +1243,7 @@ fn compose_narrow(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, 
     );
 
     // Street-facing pitched gable or modern shed roof
-    if b.variant.is_multiple_of(2) {
+    if gabled {
         k.gable_roof(
             0.0,
             z,
@@ -1272,6 +1332,15 @@ fn compose_row(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, lot
 
         let door_u = -uw * 0.24;
         let win_u = uw * 0.22;
+        let lean_to =
+            b.country == Country::Singapore && b.level >= 2 && b.variant.is_multiple_of(2);
+        k.under_roof(if lean_to {
+            [top, 0.0, 0.0, 0.0]
+        } else if gables && i % 2 == 1 {
+            [0.0, top, 0.0, top]
+        } else {
+            [top, 0.0, top, 0.0]
+        });
         k.facade(
             &front,
             plinth_h,
@@ -1409,7 +1478,7 @@ fn compose_row(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, lot
         );
 
         // Staggered roof per unit
-        if b.country == Country::Singapore && b.level >= 2 && b.variant.is_multiple_of(2) {
+        if lean_to {
             k.shed_roof(
                 ux,
                 uz,

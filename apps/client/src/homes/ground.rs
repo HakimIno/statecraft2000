@@ -2,7 +2,7 @@
 //! the land: each length of wall, gate pier and carport stands on the ground by
 //! itself, and drives and paths lie on it all the way from the door to the street.
 use super::{
-    kit::{DEEP, HomeKit, Mat},
+    kit::{DEEP, HomeKit, Ledge, Mat},
     mats_for,
 };
 use crate::{buildings::Shape, models::Country, plants::Plant};
@@ -326,7 +326,8 @@ pub fn compose(piece: Piece) -> Shape {
             } else {
                 h
             };
-            k.box_part(0.0, 0.0, long, 0.14, -DEEP, solid, m.fence_base, None);
+            let base = m.fence_base.under(Ledge::Cap, solid);
+            k.box_part(0.0, 0.0, long, 0.14, -DEEP, solid, base, None);
             let cap = Some(m.fence_cap);
             k.box_part(0.0, 0.0, long, 0.20, solid, solid + 0.05, m.fence_cap, cap);
             if let Some(slat) = m.fence_slat {
@@ -336,11 +337,17 @@ pub fn compose(piece: Piece) -> Shape {
                     k.box_part(0.0, 0.0, long, 0.035, y, y + 0.09, slat, Some(slat));
                 }
             }
-            post(&mut k, -long * 0.5, h, m.fence_base, m.fence_cap);
+            if m.fence_slat.is_some() {
+                post(&mut k, -long * 0.5, h, m.fence_base, m.fence_cap);
+            } else {
+                // A wall of one piece shows only a joint, which hides where lengths meet.
+                let x = -long * 0.5;
+                k.box_part(x, 0.0, 0.16, 0.17, -DEEP, solid, base, None);
+            }
         }
         Kind::Post { high } => post(&mut k, 0.0, metres(high), m.fence_base, m.fence_cap),
         Kind::Pier { high, letters } => {
-            k.pier(metres(high), m.fence_base, m.fence_cap, level >= 2, letters)
+            k.pier(metres(high), m.pier, m.fence_cap, level >= 2, letters)
         }
         Kind::Carport { size, posts_right } => {
             let size = size.map(|dm| f32::from(dm) * 0.1);
@@ -357,6 +364,15 @@ pub fn compose(piece: Piece) -> Shape {
 }
 
 fn post(k: &mut HomeKit, x: f32, h: f32, body: Mat, cap: Mat) {
-    k.box_part(x, 0.0, 0.24, 0.24, -DEEP, h + 0.04, body, None);
+    k.box_part(
+        x,
+        0.0,
+        0.24,
+        0.24,
+        -DEEP,
+        h + 0.04,
+        body.under(Ledge::Cap, h),
+        None,
+    );
     k.box_part(x, 0.0, 0.30, 0.30, h + 0.04, h + 0.10, cap, Some(cap));
 }

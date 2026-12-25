@@ -80,19 +80,21 @@ const PANEL: u32 = 21u;
 const FLAGS: u32 = 36u;
 const CLAPBOARD: u32 = 40u;
 const SHINGLE: u32 = 41u;
+const FACING: u32 = 42u;
+const ASHLAR: u32 = 43u;
 
 // Maps a `MATERIALS` index to its texture array slot (bit 7 = 1024 px array).
 // Verified by unit test against `material_maps::SLOTS`.
-const MATERIAL_SLOT = array<u32, 42>(
+const MATERIAL_SLOT = array<u32, 44>(
     0u, 128u, 129u, 130u, 131u, 132u, 133u, 134u, 135u, 1u,
     136u, 137u, 2u, 3u, 138u, 139u, 140u, 141u, 4u, 5u,
     142u, 143u, 144u, 6u, 7u, 8u, 9u, 10u, 11u, 12u,
     13u, 14u, 15u, 16u, 17u, 18u, 19u, 20u, 21u, 22u,
-    145u, 146u
+    145u, 146u, 147u, 148u
 );
 
 fn sample_albedo(uv: vec2<f32>, layer: u32, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
-    let slot = MATERIAL_SLOT[min(layer, 41u)];
+    let slot = MATERIAL_SLOT[min(layer, 43u)];
     if (slot & 128u) != 0u {
         return textureSampleGrad(albedo_ao_hi, material_filter, uv, slot & 127u, gx, gy);
     }
@@ -100,7 +102,7 @@ fn sample_albedo(uv: vec2<f32>, layer: u32, gx: vec2<f32>, gy: vec2<f32>) -> vec
 }
 
 fn sample_surface(uv: vec2<f32>, layer: u32, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
-    let slot = MATERIAL_SLOT[min(layer, 41u)];
+    let slot = MATERIAL_SLOT[min(layer, 43u)];
     if (slot & 128u) != 0u {
         return textureSampleGrad(normal_rm_hi, material_filter, uv, slot & 127u, gx, gy);
     }
@@ -705,7 +707,9 @@ fn coated(v: ModelIn, stands: Placed, seed: f32, above: f32) -> ModelOut {
         tint = vec4(painted(v.color[select(0u, 2u, v.finish.z >= 16u)]), 1.);
         pane = painted(v.color[1]);
     }
-    let height = above + v.position.y + v.half_size.y;
+    // Houses reach into the ground, and count from where it is.
+    let buried = select(0., BURIED, v.finish.y <= 3u && v.finish.z >= HOUSE);
+    let height = above + v.position.y + v.half_size.y - buried;
     return ModelOut(g.view_proj * vec4(world, 1.), stands.normal, tint, world,
                     vec4(shade, v.shade.a), seed, height, v.uv, v.finish, pane);
 }
@@ -1197,6 +1201,82 @@ fn woven(i: ModelOut, facing: vec3<f32>) -> vec3<f32> {
     return c*(ambient(n) + sunshine(n, vis)) + glow*(through*0.5 + ambient(-n)*0.12);
 }
 
+// What a wall of a house stands under, and how far houses reach into the ground, in
+// metres. Matches `homes/kit.rs`.
+const HOUSE: u32 = 1u;
+const EAVE: u32 = 2u;
+const SILL: u32 = 3u;
+const CAP: u32 = 4u;
+const BURIED: f32 = 1.2;
+
+// Blocks along and up in the picture of a laid wall, how far every other row is moved,
+// and how much their tones differ. Follows `tools/buildings/textures.py`.
+fn blocks(layer: u32) -> vec4<f32> {
+    switch layer {
+        case 2u: { return vec4(8., 28., 0.5, 0.34); }
+        case 3u: { return vec4(4., 8., 0.5, 0.26); }
+        case 4u: { return vec4(2., 3., 0., 0.16); }
+        case 15u: { return vec4(16., 32., 0.5, 0.18); }
+        case 27u: { return vec4(2., 4., 0.5, 0.20); }
+        case 28u: { return vec4(3., 6., 0.5, 0.22); }
+        case 42u: { return vec4(8., 8., 0., 0.13); }
+        case 43u: { return vec4(4., 8., 0.5, 0.17); }
+        default: { return vec4(0.); }
+    }
+}
+
+// The wall of a house after some years: the tone of each block, runs of dirt below
+// what the rain drips from, and damp at its foot. `spread` is how much of the picture
+// one pixel covers, and `coat` how much of it is not mortar. Also gives how much of
+// the sky the ledge above leaves.
+fn aged(i: ModelOut, bare: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, spread: f32, coat: f32) -> vec4<f32> {
+    var c = bare;
+    let far = scale_at(i.world);
+    let b = blocks(i.finish.x);
+    // The picture comes again after a few metres. The tone of a block does not.
+    if b.x > 0. {
+        let row = floor(uv.y*b.y);
+        let odd = row - 2.*floor(row*0.5);
+        let block = vec2(floor(uv.x*b.x + odd*b.z), row) + floor(i.seed*97.)*vec2(13., 7.);
+        let clear = coat*(1. - smoothstep(0.25, 0.7, spread*b.y));
+        let hue = select(0.12, 0.40, i.finish.x == 2u);
+        let warm = (hash(block + 41.3) - 0.5)*vec3(hue, 0., -hue);
+        c *= 1. + b.w*clear*(hash(block) - 0.5 + warm);
+    }
+    if abs(n.y) > 0.5 || far > 0.45 { return vec4(c, 1.); }
+    let near = 1. - smoothstep(0.20, 0.45, far);
+    // Metres along the wall, whichever way it faces.
+    let way = normalize(vec2(n.z, -n.x));
+    let at = dot(i.world.xz, way) + i.seed*61.;
+    let y = i.world.y;
+    // Render dries in clouds, and is mended here and there.
+    let cloud = 0.6*noise(vec2(at*0.45, y*0.55)) + 0.4*noise(vec2(at*1.7 + 9., y*1.9));
+    c *= 1. + near*0.13*(cloud - 0.5);
+    let thin = noise(vec2(at*8.5, y*0.30));
+    let wide = noise(vec2(at*1.5 + 17., y*0.22));
+    let below = max(f32(i.finish.w)*0.05 - i.height, 0.);
+    var dirt = 0.;
+    var sky = 1.;
+    if i.finish.z == EAVE {
+        sky = mix(0.58, 1., smoothstep(0., 1.5, below));
+        dirt = 0.12*exp(-1.8*below) + 0.42*smoothstep(0.52, 0.88, thin)*exp(-below/(0.35 + 1.7*wide));
+    } else if i.finish.z == SILL {
+        // Water runs off at both ends of a sill. The model says where they are.
+        let ends = 1. - i.shade.a;
+        dirt = ends*(0.30 + 0.75*smoothstep(0.30, 0.75, thin))*exp(-below/(0.35 + 1.1*wide));
+        sky = mix(0.72, 1., smoothstep(0., 0.35, below));
+    } else if i.finish.z == CAP {
+        dirt = (0.30 + 0.80*smoothstep(0.30, 0.72, 0.5*thin + 0.5*wide))*exp(-below/(0.10 + 0.75*wide));
+    }
+    // Splashes and damp climb to other heights from place to place.
+    let climb = 0.10 + 0.55*noise(vec2(at*0.8, 3.7))*noise(vec2(at*3.1, 8.1));
+    let damp = exp(-max(i.height, 0.)/climb);
+    let years = near*(0.55 + 0.55*fract(i.seed*7.31));
+    c *= mix(vec3(1.), vec3(0.47, 0.45, 0.40), clamp(dirt*years, 0., 0.8));
+    c *= mix(vec3(1.), vec3(0.52, 0.52, 0.42), clamp(0.75*damp*years, 0., 0.8));
+    return vec4(c, mix(1., sky, near));
+}
+
 @fragment
 fn fs_model(i: ModelOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     return built(i, front, i.world.xz);
@@ -1215,7 +1295,7 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     // mip. Laid courses move on by whole bricks from floor to floor, or every
     // floor would show the same odd brick in the same place.
     let layer = i.finish.x;
-    let coursed = (layer >= 2u && layer <= 4u) || layer == 15u || layer == PANEL || layer == 27u || layer == 28u || layer == CLAPBOARD || layer == SHINGLE;
+    let coursed = (layer >= 2u && layer <= 4u) || layer == 15u || layer == PANEL || layer == 27u || layer == 28u || layer == CLAPBOARD || layer == SHINGLE || layer >= FACING;
     let rows = select(0.25, 1./3., layer == 4u);
     var shift = select(vec2(0.), vec2(0.5,rows), coursed);
     // One panel of painted render is as wide as the picture.
@@ -1263,7 +1343,10 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     }
     if i.finish.y == CLOTH { return vec4(air(woven(i,geometric),i.world),1.); }
     let vis = visibility(i.world,geometric);
-    let open = i.shade.a*mix(0.72,1.,smoothstep(0.,1.8,i.height));
+    let house = i.finish.y <= 3u && i.finish.z >= HOUSE;
+    // Below a sill, alpha says where water runs.
+    let shaded = select(i.shade.a, 1., house && i.finish.z == SILL);
+    var open = shaded*mix(0.72,1.,smoothstep(0.,1.8,i.height));
     if i.finish.y == 4u {
         open_sky *= open;
         return vec4(air(glazing(i,geometric,vis)*mix(0.7,1.,open),i.world),1.);
@@ -1275,7 +1358,11 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     // Weather: broad patches wider than a texture, subtle vertical rainwash,
     // and natural ground-contact darkening where walls meet soil or paving.
     let along = lies.x + lies.y;
-    if scale < 0.28 {
+    if house {
+        let own = aged(i, c, geometric, uv, max(length(du), length(dv)), detail.a);
+        c = own.rgb;
+        open *= own.a;
+    } else if scale < 0.28 {
         let macro_var = 0.91 + 0.16*noise(vec2(along*0.21, i.world.y*0.16 + i.seed*40.));
         let streak = 0.96 + 0.07*noise(vec2(along*1.6 + i.seed*19., i.world.y*0.09));
         c *= macro_var*streak;
@@ -1304,7 +1391,7 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     c = snowed(c, geometric.y, lies, 1.);
     c *= 1. - 0.30*g.fall.x*max(geometric.y, 0.15);
     let facing = max(dot(relief,view),0.);
-    let f0 = select(0.04, 0.08, layer == 6u || layer == 8u || layer == 15u || layer == PANEL || layer == SHINGLE);
+    let f0 = select(0.04, 0.08, layer == 6u || layer == 8u || layer == 15u || layer == PANEL || layer == SHINGLE || layer == FACING);
     let mirror = mix(mirrored(reflect(-view,relief),i.height,rough,i.seed), ambient(relief), rough);
     let shine = g.tone.rgb*g.sun.w*vis*min(glint(relief,view,rough,f0),6.)
         + mirror*sheen(f0,rough,facing)*open_sky*hollow;
@@ -1505,7 +1592,7 @@ fn vs_canopy(v: ModelIn) -> LeafShadow {
 
 @fragment
 fn fs_canopy(i: LeafShadow) {
-    let mask = textureSample(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 41u)] & 127u).a;
+    let mask = textureSample(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 43u)] & 127u).a;
     if i.finish.y == LEAF && mask < 0.4 + 0.35*i.bare { discard; }
 }
 
@@ -1513,7 +1600,7 @@ fn fs_canopy(i: LeafShadow) {
 // melt together in the coarse mips, so those count a little more.
 @fragment
 fn fs_cut_plant(i: PlantOut) -> @builtin(sample_mask) u32 {
-    let mask = textureSampleBias(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 41u)] & 127u, -0.5).a;
+    let mask = textureSampleBias(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 43u)] & 127u, -0.5).a;
     if i.finish.y != LEAF { return 15u; }
     let texels = length(fwidth(i.uv))*512.;
     // One seen from its edge would be a bright line.
@@ -1532,7 +1619,7 @@ fn fs_cut_plant(i: PlantOut) -> @builtin(sample_mask) u32 {
 @fragment
 fn fs_plant(i: PlantOut) -> @location(0) vec4<f32> {
     look_around(i.clip);
-    let picture = textureSampleBias(albedo_ao, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 41u)] & 127u, -0.5).rgb;
+    let picture = textureSampleBias(albedo_ao, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 43u)] & 127u, -0.5).rgb;
     if all(i.leaf == vec3(0.8, 0., 0.8)) { return vec4(i.leaf, 1.); }
     let n = normalize(i.normal);
     let vis = visibility(i.world, n);
