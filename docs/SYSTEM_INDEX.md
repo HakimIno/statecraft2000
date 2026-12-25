@@ -42,7 +42,7 @@ and source link when a system acquires implementation details worth documenting.
 | World map: coasts, rivers, heights, borders, baking a map | [Simulation](agents/SIMULATION.md), [Graphics](agents/GRAPHICS.md) | [World geometry](systems/world.md#ground), [scene](systems/client.md#scene), [decision](adr/0038-a-world-with-seas.md) |
 | How roads and bridges look, and where lots lie beside them | [Graphics](agents/GRAPHICS.md) | [Scene](systems/client.md#scene), [roads](adr/0037-roads-that-run-smoothly.md), [bridges](adr/0040-bridges.md) |
 | Drawing, widening and removing roads with the mouse | [Graphics](agents/GRAPHICS.md) | [Map tools](systems/client.md#map-tools), [decision](adr/0039-roads-of-any-course.md) |
-| Ships that call at the harbours, their routes, hours and wakes | [Graphics](agents/GRAPHICS.md) | [Ships](systems/client.md#ships), [models](../assets/README.md#buildings), [decision](adr/0056-ships-that-sail.md) |
+| Ships that call at the harbours, their routes, hours and wakes | [Graphics](agents/GRAPHICS.md) | [Ships](systems/client.md#ships), [models](../assets/README.md#buildings), decisions on [routes](adr/0056-ships-that-sail.md) and [looks](adr/0076-a-harbour-that-has-seen-work.md) |
 | Street lamps, traffic lights, signs, sidewalks, queues at red | [Graphics](agents/GRAPHICS.md) | [Streets](systems/client.md#streets), [build a model](../assets/README.md#buildings), [decision](adr/0062-streets-with-lights-and-kerbs.md) |
 | Vehicle models and ambient traffic | [Graphics](agents/GRAPHICS.md) | [Build and add a vehicle](../assets/README.md#vehicles), [ambient life](systems/client.md#ambient-life), [decision](adr/0032-traffic-of-own-vehicles.md) |
 | Models of people, how they walk and what they wear | [Graphics](agents/GRAPHICS.md) | [Build and add a person](../assets/README.md#people), [ambient life](systems/client.md#ambient-life), [decision](adr/0044-people-of-our-own.md) |
@@ -139,3 +139,5 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0072 • Scenes made beside the frame](adr/0072-scenes-made-beside-the-frame.md)
 - [0073 • Shops, hedges and worn edges](adr/0073-shops-hedges-and-worn-edges.md)
 - [0074 • Lots that curve with the road](adr/0074-lots-that-curve-with-the-road.md)
+- [0076 • A harbour that has seen work](adr/0076-a-harbour-that-has-seen-work.md)
+- [0077 • Rooms behind the glass](adr/0077-rooms-behind-the-glass.md)

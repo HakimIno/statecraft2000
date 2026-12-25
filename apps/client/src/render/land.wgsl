@@ -205,6 +205,41 @@ fn contoured(c: vec3<f32>, p: vec3<f32>, scale: f32) -> vec3<f32> {
     return mix(out, chalk, min(asked, 1.)*contour_lines(at.x, steep, scale));
 }
 
+// Metres from a place to the nearest quay, and less than none on one.
+fn beside_quay(p: vec2<f32>) -> f32 {
+    var least = 1e3;
+    for (var k = 0u; k < QUAYS; k++) {
+        let q = g.quays[k];
+        if q.half.x <= 0. { break; }
+        let d = p - q.at;
+        let past = abs(vec2(d.x*q.way.y - d.y*q.way.x, dot(d, q.way))) - q.half;
+        least = min(least, length(max(past, vec2(0.))) + min(max(past.x, past.y), 0.));
+    }
+    return least;
+}
+
+// What lies at the foot of a wall: chippings right beside it, where rain drips from
+// the coping, then trodden soil that thins out into the grass. No mower gets close, so
+// grass stands high there in tufts.
+struct Foot {
+    grit: f32,
+    soil: f32,
+    weeds: f32,
+};
+
+fn at_foot(p: vec2<f32>) -> Foot {
+    let far = beside_quay(p);
+    if far > 7. { return Foot(0., 0., 0.); }
+    let broad = noise(p*0.19 + 5.) - 0.5;
+    let fine = noise(p*1.3 + 2.) - 0.5;
+    let ragged = far + 2.6*broad + 0.9*fine;
+    let grit = 1. - smoothstep(0.30, 0.85, far + 0.7*broad + 0.6*(noise(p*3.1 + 9.) - 0.5));
+    let soil = 1. - smoothstep(0.5, 3.4, ragged);
+    let clumps = smoothstep(0.30, 0.52, noise(p*0.52 + 31.) + 0.5*fine);
+    let weeds = smoothstep(0.08, 0.30, far)*(1. - smoothstep(0.7, 2.6, ragged))*clumps;
+    return Foot(grit, soil, weeds);
+}
+
 fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
     let world = i.world;
     let p = world.xz;
@@ -311,6 +346,20 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
         }
     }
 
+    // From farther up the strip is no wider than a few pixels.
+    var foot = Foot(0., 0., 0.);
+    if scale < 0.9 && g.quays[0].half.x > 0. { foot = at_foot(p); }
+    if foot.soil > 0. {
+        var trodden = unrepeated(EARTH, world, 2.1);
+        trodden.colour *= mix(vec3(1.), varied, 0.4)*(0.86 + 0.24*clumps);
+        land = settled(land, trodden, 0.86*foot.soil*(1. - 0.55*foot.weeds));
+        if foot.grit > 0. {
+            var chips = unrepeated(SCREE, world*3.4, 1.7);
+            chips.colour *= vec3(0.92, 0.90, 0.86);
+            land = settled(land, chips, 0.92*foot.grit*(1. - 0.4*foot.weeds));
+        }
+    }
+
     // The ground is darker in the rain.
     var c = land.colour;
     c *= 1. - 0.26*g.fall.x;
@@ -350,7 +399,8 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
     c = mix(c, vec3(0.80,0.84,0.90), snow);
 
     // Somebody mows the grass around houses, keeping fine turf blade micro-relief.
-    let mown = smoothstep(0.34, 0.62, town.y + 0.22*(clumps - 0.5))*(1. - max(max(rock, loose), sandy))*(1. - 0.6*forest);
+    let mown = smoothstep(0.34, 0.62, town.y + 0.22*(clumps - 0.5))*(1. - max(max(rock, loose), sandy))*(1. - 0.6*forest)
+        *(1. - max(foot.soil, foot.weeds));
     if mown > 0. {
         let turf = lawn_course(p);
         c = mix(c, turf.colour, mown);
@@ -358,7 +408,7 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
         land.lean = mix(land.lean, vec3(turf.lean.x, 0., turf.lean.y)*0.72*fade, mown);
     }
     // Long grass keeps light from the ground.
-    let long = long_grass(slope, stand, town, clumps, above, scale);
+    let long = long_grass(slope, stand, town, clumps, above, scale, foot);
     c *= 1. - mix(0.26, 0.08, smoothstep(0.02, 0.05, scale))*long;
     if paved_ > 0. {
         let rim = 1. - smoothstep(0.22, 0.22 + max(scale, 0.02), inside);

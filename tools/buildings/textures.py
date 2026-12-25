@@ -53,6 +53,10 @@ HI_MATERIALS = frozenset(
         "slat",
         "metal",
         "slab",
+        "yard",
+        "seawall",
+        "limewash",
+        "asphalt",
     }
 )
 
@@ -107,6 +111,16 @@ METRES = {
     "grille": 0.6,
     # Poured broom-finished exterior concrete floor, driveway and courtyard slabs.
     "slab": 3.2,
+    # What the sea and its wind have worn: the wall of a quay from 7 m below its top
+    # to 1 m above it, painted masonry, steel, rock, planks and roofs of tin.
+    "seawall": 8.0,
+    "limewash": 4.8,
+    "rusted": 2.4,
+    "rock": 3.0,
+    "driftwood": 2.0,
+    "tinroof": 2.4,
+    # Paint on the ground that wheels go over.
+    "lines": 3.2,
 }
 
 Y, X = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
@@ -1019,16 +1033,79 @@ def grille():
 
 
 def asphalt():
-    near, second, index = grid_cells(96, 96, 181, jitter=0.88)
-    tone = np.random.default_rng(182).random(96 * 96)[index]
-    stone_ = step(0.6, 2.4, second - near)
+    """Rolled tar: chips of stone of a centimetre or two in a dark binder. Wheels have
+    bared most of them, the binder still fills the rest, and a few cracks were sealed."""
+    px = SIDE / 512.0
+    near, second, index = grid_cells(230, 230, 181, jitter=0.95)
+    tone = np.random.default_rng(182).random(230 * 230)[index]
+    stone_ = step(0.25 * px, 1.0 * px, second - near)
     patch, broad = spectrum(183, 2, 16, 0.8), spectrum(184, 1, 4)
-    far, next_, _ = cells(14, 185)
-    wander = 5 * (spectrum(186, 6, 60, 0.8) - 0.5)
-    crack = 1 - step(0.3, 1.6, np.abs(next_ - far + wander))
-    crack = crack * step(0.45, 0.7, spectrum(187, 1, 6))
-    v = (0.70 + 0.46 * tone * stone_) * (0.82 + 0.22 * patch + 0.12 * broad) * (1 - 0.2 * crack)
-    return grey(v), 0.004 * stone_ - 0.003 * crack, 0.92 - 0.1 * patch, 1.0
+    fine = spectrum(188, 60, 480, 0.1)
+    # Where the binder still covers the chips it is darker and smoother.
+    fat = step(0.55, 0.85, spectrum(189, 3, 40, 0.8))
+    crack = fissures(185, 7, 0.9)[0] * step(0.62, 0.74, spectrum(187, 1, 6))
+    sealed = fissures(191, 3, 5.5)[0] * step(0.55, 0.66, spectrum(192, 1, 5))
+    chip = 0.76 + 0.36 * tone ** 1.4
+    v = (0.60 + (chip - 0.60) * stone_ * (1 - 0.45 * fat)) * (0.90 + 0.12 * patch + 0.10 * broad + 0.10 * (fine - 0.5))
+    v = v * (1 - 0.34 * crack) * (1 - 0.42 * sealed)
+    colour = hue(v, 0.045 * (tone - 0.45) * stone_)
+    height = 0.0016 * stone_ * (0.5 + tone) + 0.0006 * fine - 0.0040 * crack + 0.0010 * sealed
+    return colour, height, 0.93 - 0.08 * fat - 0.30 * sealed - 0.05 * patch, 1.0
+
+
+def lines():
+    """Paint on the ground that wheels go over: chips of the tar have come through, most
+    where the coat was thin. The paint takes the colour."""
+    px = SIDE / 512.0
+    near, second, index = grid_cells(120, 120, 401, jitter=0.95)
+    tone = np.random.default_rng(402).random(120 * 120)[index]
+    stone_ = step(0.3 * px, 1.4 * px, second - near)
+    thin = 0.46 * spectrum(403, 3, 40, 0.8) + 0.38 * spectrum(404, 40, 220, 0.4) + 0.16 * (1 - tone) * stone_
+    edge = np.quantile(thin, 0.955)
+    off = step(edge - 0.012, edge + 0.012, thin)
+    dust, cloud = spectrum(405, 40, 400, 0.3), spectrum(406, 1, 9)
+    crack = fissures(407, 11, 0.8)[0] * step(0.45, 0.6, spectrum(408, 1, 6))
+    v = (0.93 + 0.10 * (cloud - 0.5) + 0.08 * (dust - 0.5)) * (1 - 0.10 * step(0.72, 0.9, thin / edge)) * (1 - 0.35 * crack)
+    paint = hue(v, 0.02 * (cloud - 0.5)) * TEXTURE_MEAN
+    tar = grey((0.17 + 0.14 * tone * stone_) * (0.9 + 0.2 * dust))
+    colour = paint * (1 - off[..., None]) + tar * off[..., None]
+    height = 0.0011 * stone_ - 0.0014 * off - 0.003 * crack + 0.0004 * dust
+    return colour, height, 0.72 + 0.20 * off + 0.06 * dust, 1 - off
+
+
+def rust(seed):
+    """The colour of old rust: dark brown to orange, in crusts."""
+    crust, fine = spectrum(seed, 6, 70, 0.8), spectrum(seed + 1, 60, 240, 0.3)
+    t = np.clip(0.55 * crust + 0.45 * fine, 0, 1)[..., None]
+    return np.array([0.085, 0.036, 0.020]) * (1 - t) + np.array([0.33, 0.130, 0.045]) * t
+
+
+def below(mask, long, seed):
+    """Runs that start at a mask and fade within `long` pixels under it."""
+    out, reach = np.zeros((SIDE, SIDE)), 1
+    # Each pass looks twice as far up as the last one.
+    out = mask.copy()
+    while reach < long:
+        out = np.maximum(out, np.roll(out, reach, 0) * (1 - reach / (1.6 * long)))
+        reach *= 2
+    return out * step(0.34, 0.80, spectrum(seed, 8, 150, 0.4, (1, 26)))
+
+
+def worn(seed, share, fine=0.35):
+    """Where a coat has come off, about `share` of it, with ragged edges."""
+    n = (1 - fine) * spectrum(seed, 2, 26, 0.9) + fine * spectrum(seed + 1, 26, 220, 0.4)
+    edge = np.quantile(n, 1 - share)
+    return step(edge - 0.012, edge + 0.012, n), n - edge
+
+
+def fissures(seed, count, wide=1.0, bend=26):
+    """Cracks along the edges of large cells that no ruler has drawn, and how far a
+    texel lies from them."""
+    px = SIDE / 512.0
+    near, second, index = cells(count, seed)
+    sway = [(bend * px * (spectrum(seed + k, 1, 24, 1.1) - 0.5) + Z).astype(int) % SIDE for k, Z in ((1, Y), (2, X))]
+    ridge = (second - near)[sway[0], sway[1]]
+    return 1 - step(0.3 * px, (0.6 + wide) * px, ridge), ridge, index[sway[0], sway[1]]
 
 
 def plating():
@@ -1037,52 +1114,77 @@ def plating():
     seam_ = 1 - step(0.8, 2.6, edge)
     dent = np.sin(np.pi * ((X / SIDE * 8) % 1)) ** 2 * np.sin(np.pi * down) ** 2
     roll, fine = spectrum(242, 2, 20, 1.0), spectrum(243, 40, 230, 0.3)
-    start = step(0.66, 0.95, spectrum(244, 6, 90, 0.5, (1, 40)))
-    run = start * (1 - step(0.05, 0.75, down)) * step(0.45, 0.75, spectrum(245, 1, 6))
+    bare, _ = worn(244, 0.0003, 0.25)
+    rain = drips(245, 70, 40)
+    run = np.maximum(below(bare, 150, 246), 0.8 * below(seam_ * step(0.62, 0.9, spectrum(248, 3, 30)), 70, 249))
     scuff = step(0.86, 0.99, spectrum(246, 6, 160, 0.6, (5, 1))) * step(0.5, 0.8, spectrum(247, 1, 5))
-    v = 0.92 + 0.05 * tone + 0.07 * (roll - 0.5) + 0.04 * (fine - 0.5) - 0.13 * seam_ - 0.09 * scuff
-    colour = hue(v * (1 - 0.30 * run), 0.02 * (warm - 0.5) + 0.26 * run)
-    height = 0.004 * seam_ - 0.012 * dent + 0.0004 * fine
-    return colour, height, 0.36 + 0.10 * roll + 0.30 * run + 0.12 * scuff, 1.0
+    v = 0.95 + 0.07 * (tone - 0.5) + 0.12 * (roll - 0.5) + 0.04 * (fine - 0.5) - 0.13 * seam_ - 0.05 * scuff - 0.07 * rain
+    paint = hue(v * (1 - 0.10 * run), 0.02 * (warm - 0.5) + 0.08 * run + 0.03 * rain) * TEXTURE_MEAN
+    colour = np.where(bare[..., None] > 0.5, rust(250), paint)
+    height = 0.005 * seam_ - 0.018 * dent + 0.0004 * fine - 0.0004 * bare
+    return colour, height, 0.40 + 0.12 * roll + 0.30 * run + 0.12 * scuff + 0.2 * bare, 1 - bare
 
 
 def container():
-    """The wall of a container: folds every 30 cm with flat backs and slopes."""
+    """The wall of a container: folds every 30 cm with flat backs and slopes, faded by
+    the sun, scraped by its neighbours and rusty where the paint is gone."""
     u = (X / SIDE * 8) % 1
     fold = step(0.0, 0.16, u) - step(0.50, 0.66, u)
     slope = np.where((u < 0.16) | ((u > 0.50) & (u < 0.66)), 1.0, 0.0)
-    dirt, fine = drips(251, 90, 20), spectrum(252, 30, 220, 0.3)
-    rub = step(0.80, 0.97, spectrum(253, 4, 150, 0.6, (7, 1))) * fold
-    chip = step(0.955, 0.985, spectrum(254, 12, 120, 0.3) - 0.10 * (1 - step(0.72, 0.92, spectrum(255, 1, 7)))) * fold
-    v = (0.80 + 0.20 * fold - 0.07 * slope) * (1 - 0.14 * dirt) + 0.05 * (fine - 0.5) + 0.10 * rub
-    colour = np.where(chip[..., None] > 0.5, np.array([0.30, 0.15, 0.09]), hue(v, 0.10 * dirt) * TEXTURE_MEAN)
-    return colour, 0.036 * fold + 0.0006 * fine, 0.46 + 0.16 * dirt + 0.1 * rub, 1 - step(0.4, 0.6, chip)
+    dirt, fine, fade = drips(251, 90, 20), spectrum(252, 30, 220, 0.3), spectrum(256, 1, 6)
+    rub = step(0.74, 0.96, spectrum(253, 4, 150, 0.6, (7, 1))) * fold
+    chip = step(0.965, 0.985, 0.75 * spectrum(254, 10, 60, 0.7) + 0.25 * spectrum(260, 60, 200, 0.3) + 0.10 * step(0.55, 0.86, spectrum(255, 1, 7))) * (0.25 + 0.75 * fold)
+    chip = np.maximum(chip, 0.6 * rub * step(0.93, 0.99, spectrum(257, 3, 40, 0.8)))
+    run = below(step(0.4, 0.7, chip), 110, 258)
+    v = (0.80 + 0.20 * fold - 0.09 * slope) * (1 - 0.11 * dirt) + 0.05 * (fine - 0.5) + 0.07 * rub + 0.11 * (fade - 0.5)
+    paint = hue(v * (1 - 0.10 * run), 0.05 * dirt + 0.10 * run) * TEXTURE_MEAN
+    chip = step(0.4, 0.6, chip)
+    colour = paint * (1 - chip[..., None]) + rust(259) * chip[..., None]
+    return colour, 0.036 * fold + 0.0006 * fine - 0.0008 * chip, 0.52 + 0.18 * dirt + 0.1 * rub + 0.2 * chip, 1 - chip
 
 
 def yard():
-    """Where cargo lies: slabs of 5 m with tarred joints, dark with tyres and oil."""
+    """Where cargo lies: slabs of 5 m that lorries have worn for decades. Cracks are
+    filled with tar, holes with new concrete, and things grow in the joints."""
+    px = SIDE / 512.0
     edge, (tone, warm, _, _), _, _ = bond(2, 2, 261, offset=0)
-    wave = 1.2 * (spectrum(262, 3, 40, 0.9) - 0.5)
-    joint = 1 - step(0.8, 2.2, edge + wave)
-    grain, cloud = spectrum(263, 50, 250, 0.1), spectrum(264, 1, 9)
+    wave = 1.6 * px * (spectrum(262, 3, 60, 0.9) - 0.5)
+    joint = 1 - step(0.7 * px, 1.7 * px, edge + wave)
+    lip = 1 - step(1.7 * px, 6.0 * px, edge + 3 * wave)
+    grain, cloud = spectrum(263, 90, 480, 0.1), spectrum(264, 1, 9)
+    near, second, index = grid_cells(150, 150, 269, jitter=0.9)
+    pebble = np.random.default_rng(270).random(150 * 150)[index]
+    # The skin of the concrete has come off in places, and its pebbles show.
+    bare, _ = worn(276, 0.10, 0.4)
+    stone_ = step(0.4 * px, 1.6 * px, second - near) * bare
     wheel = np.zeros((SIDE, SIDE))
     for y, bend, phase, dark in ((70, 9, 0.4, 1.0), (108, 9, 0.4, 0.9), (236, 15, 2.0, 0.6), (274, 15, 2.0, 0.7), (401, 6, 4.0, 1.0), (439, 6, 4.0, 0.8)):
-        path = y + bend * np.sin(2 * np.pi * X / SIDE + phase)
-        wheel = np.maximum(wheel, dark * np.exp(-(((Y - path) / 6.5) ** 2)))
-    wheel = wheel * (0.35 + 0.65 * step(0.25, 0.8, spectrum(265, 2, 60, 0.7, (1, 5))))
-    oil = step(0.84, 1.0, spectrum(266, 3, 26, 1.1)) * step(0.4, 0.75, spectrum(268, 1, 5))
-    crack = cracks(267, 12, 1.1)
-    mended = np.zeros((SIDE, SIDE))
-    for x, y, a, b in ((390, 170, 44, 30), (120, 350, 26, 48)):
-        mended = np.maximum(mended, 1 - step(-1.0, 1.0, np.maximum(np.abs(X - x) - a, np.abs(Y - y) - b) + wave))
-    v = 0.90 + 0.13 * (tone - 0.5) + 0.20 * (cloud - 0.5) + 0.16 * (grain - 0.5) + 0.10 * mended
-    v = v * (1 - 0.34 * wheel) * (1 - 0.34 * oil) * (1 - 0.40 * crack) * (1 - 0.62 * joint)
-    height = 0.003 * grain - 0.010 * joint - 0.004 * crack + 0.003 * mended
-    return hue(v, 0.05 * (warm - 0.5) + 0.03 * oil), height, 0.90 - 0.22 * oil - 0.10 * wheel, 1.0
+        path = (y + bend * np.sin(2 * np.pi * X / SIDE + phase)) * px
+        wheel = np.maximum(wheel, dark * np.exp(-(((Y - path) / (6.5 * px)) ** 2)))
+    wheel = wheel * (0.25 + 0.75 * step(0.25, 0.8, spectrum(265, 2, 60, 0.7, (1, 5))))
+    oil = step(0.78, 0.98, spectrum(266, 3, 34, 1.0)) * step(0.35, 0.72, spectrum(268, 1, 5))
+    crack = fissures(267, 15, 1.4)[0] * step(0.50, 0.62, spectrum(275, 1, 7))
+    tar = fissures(277, 6, 5.0)[0] * step(0.34, 0.46, spectrum(278, 1, 5))
+    mended, dark_ = np.zeros((SIDE, SIDE)), np.zeros((SIDE, SIDE))
+    for x, y, a, b, black in ((390, 170, 44, 30, 0), (120, 350, 26, 48, 0)):
+        patch = 1 - step(-1.0 * px, 1.0 * px, np.maximum(np.abs(X - x * px) - a * px, np.abs(Y - y * px) - b * px) + wave)
+        mended, dark_ = (mended, np.maximum(dark_, patch)) if black else (np.maximum(mended, patch), dark_)
+    stain = step(0.80, 0.97, spectrum(279, 3, 60, 0.8)) * step(0.45, 0.75, spectrum(280, 1, 6))
+    moss = lip * step(0.45, 0.78, spectrum(285, 2, 40, 0.8))
+    v = 0.90 + 0.14 * (tone - 0.5) + 0.22 * (cloud - 0.5) + 0.12 * (grain - 0.5) + 0.05 * mended
+    v = v * (1 - bare * 0.16) + 0.42 * (pebble - 0.42) * stone_
+    v = v * (1 - 0.18 * wheel) * (1 - 0.18 * oil) * (1 - 0.16 * crack) * (1 - 0.62 * joint) * (1 - 0.10 * lip)
+    v = v * (1 - 0.20 * tar) * (1 - 0.30 * dark_)
+    colour = hue(v, 0.05 * (warm - 0.5) + 0.04 * oil + 0.05 * (cloud - 0.5))
+    colour = colour * (1 + stain[..., None] * np.array([0.02, -0.05, -0.12]))
+    colour = colour * (1 + moss[..., None] * np.array([-0.22, -0.13, -0.27]))
+    height = 0.0016 * grain - 0.010 * joint - 0.004 * crack + 0.003 * mended + 0.004 * stone_ - 0.0035 * bare + 0.002 * tar + 0.004 * moss
+    return colour, height, 0.90 - 0.30 * oil - 0.14 * wheel - 0.30 * tar - 0.06 * mended, 1.0
 
 
 def girder():
-    """Painted steel of a crane or a mast."""
+    """Painted steel of a crane or a mast, after years by the sea: dull, streaked
+    below its bolts and seams, and rusty where it was struck."""
     weld = np.abs((Y - 0.25 * SIDE + SIDE / 2) % SIDE - SIDE / 2)
     seam_ = 1 - step(0.8, 2.4, weld)
     from_splice = np.abs(Y - 0.75 * SIDE)
@@ -1090,25 +1192,204 @@ def girder():
     pitch = SIDE / 16
     near = np.hypot((X + pitch / 2) % pitch - pitch / 2, np.minimum(np.abs(from_splice - 13), np.abs(from_splice - 29)))
     bolt = 1 - step(3.4, 5.0, near)
-    brush, fine = spectrum(271, 3, 30, 0.9), spectrum(272, 30, 220, 0.3)
-    run = drips(273, 80, 16)
-    chip = step(0.965, 0.99, spectrum(274, 8, 130, 0.35) - 0.10 * (1 - step(0.74, 0.92, spectrum(275, 1, 6))))
-    v = 0.93 + 0.07 * (brush - 0.5) + 0.04 * (fine - 0.5) - 0.12 * seam_ - 0.10 * run + 0.05 * plate
+    brush, fine, fade = spectrum(271, 3, 30, 0.9), spectrum(272, 30, 220, 0.3), spectrum(286, 1, 5)
+    dirt = drips(273, 80, 16)
+    old = np.random.default_rng(287).random(16)[(np.floor((X + pitch / 2) / pitch).astype(int)) % 16] > 0.93
+    ring = (1 - step(3.0, 8.5, near)) * old * step(0.25, 0.6, spectrum(288, 8, 90))
+    chip = step(0.970, 0.988, 0.75 * spectrum(274, 7, 50, 0.7) + 0.25 * spectrum(297, 50, 200, 0.3) + 0.08 * step(0.55, 0.88, spectrum(298, 1, 6)))
+    chip = np.maximum(chip, seam_ * step(0.90, 0.97, spectrum(289, 3, 50)))
+    chip = np.maximum(chip, step(0.45, 0.6, ring))
+    run = below(step(0.4, 0.6, chip), 120, 290)
+    v = 0.90 + 0.10 * (brush - 0.5) + 0.05 * (fine - 0.5) - 0.11 * seam_ - 0.08 * dirt + 0.05 * plate + 0.10 * (fade - 0.5)
     v = v * (1 - 0.22 * (plate * (1 - step(38, 40, from_splice)) < 0.5) * plate) * (1 - 0.18 * step(5.0, 3.4, near) * (1 - bolt))
-    colour = np.where(chip[..., None] > 0.5, np.array([0.26, 0.13, 0.08]), hue(v, 0.12 * run) * TEXTURE_MEAN)
-    height = 0.004 * seam_ + 0.008 * plate + 0.012 * bolt + 0.0005 * fine
-    return colour, height, 0.42 + 0.1 * brush + 0.2 * run, 1 - step(0.4, 0.6, chip)
+    paint = hue(v * (1 - 0.12 * run), 0.05 * dirt + 0.10 * run) * TEXTURE_MEAN
+    chip = step(0.4, 0.6, chip)
+    colour = paint * (1 - chip[..., None]) + rust(291) * chip[..., None]
+    height = 0.004 * seam_ + 0.008 * plate + 0.012 * bolt + 0.0005 * fine - 0.001 * chip
+    return colour, height, 0.52 + 0.14 * brush + 0.2 * dirt + 0.2 * run + 0.2 * chip, 1 - chip
 
 
 def plaza():
-    """Sawn granite for a large square: 128 slabs of 0.8 by 0.4 m."""
+    """Sawn granite for a large square: 128 slabs of 0.8 by 0.4 m. Many feet and
+    much rain have gone over them."""
     edge, (tone, warm, lean, dark), _, _ = bond(8, 16, 281)
     grain, cloud = spectrum(282, 40, 250, 0.15), spectrum(283, 1, 6)
-    joint = step(0.2, 1.5, edge)
-    stain = step(0.72, 1.0, spectrum(284, 2, 14, 1.0))
-    v = 0.92 + 0.13 * (tone - 0.5) - 0.10 * (dark > 0.93) + 0.09 * (grain - 0.5) + 0.07 * (cloud - 0.5) - 0.07 * stain
-    height = 0.004 * joint + 0.0012 * lean + 0.0005 * grain
-    return hue(v * (0.62 + 0.38 * joint), 0.045 * (warm - 0.5)), height, 0.74 - 0.12 * stain + 0.06 * grain, 1.0
+    wobble = 0.8 * (spectrum(292, 8, 120, 0.7) - 0.5)
+    joint = step(0.2, 1.7, edge + wobble)
+    grime = (1 - step(1.5, 7.0, edge)) * step(0.35, 0.75, spectrum(293, 2, 30))
+    stain = step(0.62, 0.98, spectrum(284, 2, 22, 0.9))
+    gum = 1 - step(0.8, 2.2, grid_cells(26, 26, 294, jitter=0.95)[0])
+    crack = cracks(295, 9, 0.9)
+    v = 0.90 + 0.24 * (tone - 0.5) - 0.16 * (dark > 0.93) + 0.10 * (grain - 0.5) + 0.14 * (cloud - 0.5) - 0.07 * stain
+    v = v * (1 - 0.09 * grime) * (1 - 0.07 * gum * (cloud > 0.4)) * (1 - 0.10 * crack)
+    height = 0.004 * joint + 0.0016 * lean + 0.0005 * grain - 0.002 * crack
+    return hue(v * (0.46 + 0.54 * joint), 0.06 * (warm - 0.5) + 0.05 * stain), height, 0.76 - 0.16 * stain + 0.06 * grain, 1.0
+
+
+def seawall():
+    """The wall of a quay from 1 m above its top down to 7 m below it: great blocks with
+    worn edges, rust that runs from iron in them, then what the tide leaves: black and
+    green slime, and barnacles below that."""
+    z = 1.0 - 8.0 * Y / SIDE
+    px = SIDE / 512.0
+    edge, (tone, warm, _, tilt), _, _ = bond(4, 8, 351)
+    wave = spectrum(352, 4, 90, 0.8) - 0.5
+    chewed = step(0.60, 0.92, spectrum(353, 6, 60, 0.7))
+    joint = 1 - step(0.8 * px, 2.8 * px, edge + 3.0 * px * wave - 3.0 * px * chewed)
+    round_ = 1 - step(1.0 * px, 8.0 * px, edge + 3.0 * px * wave - 4.0 * px * chewed)
+    grain, cloud = spectrum(354, 80, 480, 0.15), spectrum(355, 1, 9)
+    pit = 1 - step(0.8 * px, 1.8 * px, grid_cells(80, 80, 356, 0.95)[0])
+    pit = pit * (np.random.default_rng(357).random(6400)[grid_cells(80, 80, 356, 0.95)[2]] > 0.7)
+    v = 0.42 + 0.08 * (tone - 0.5) + 0.12 * (cloud - 0.5) + 0.07 * (grain - 0.5) - 0.10 * pit
+    v = v * (1 - 0.55 * joint) * (1 - 0.14 * round_)
+    # Rain runs from the top, and iron in the wall bleeds.
+    sooty = step(0.42, 0.86, spectrum(358, 4, 150, 0.5, (1, 22))) * step(-3.0, -0.1, z)
+    v = v * (1 - 0.18 * sooty)
+    colour = hue(v, 0.09 + 0.05 * (warm - 0.5))
+    iron = 1 - step(0.8 * px, 2.6 * px, grid_cells(9, 14, 359, 0.95)[0])
+    bleed = np.clip(below(iron, 190, 360) + 0.9 * iron, 0, 1) * step(-3.2, -1.6, z)
+    colour = colour * (1 - 0.16 * bleed[..., None]) + rust(361) * 0.16 * bleed[..., None]
+    # Lime comes out of the joints.
+    lime = below(joint * step(0.6, 0.85, spectrum(362, 3, 40)), 46, 363) * step(-1.6, -0.6, z)
+    colour = colour * (1 - 0.25 * lime[..., None]) + 0.62 * 0.25 * lime[..., None]
+    rag = 0.55 * (spectrum(364, 2, 40, 0.8) - 0.5) + 0.28 * (spectrum(365, 20, 160, 0.4, (1, 5)) - 0.5)
+    zone = lambda high, soft: 1 - step(high - soft, high + soft, z + rag)
+    wet, slime, shells = zone(-1.15, 0.35), zone(-1.75, 0.28), zone(-2.35, 0.30)
+    colour = colour * (1 - 0.48 * wet[..., None])
+    weed = spectrum(366, 12, 200, 0.6, (1, 4))
+    green = np.array([0.030, 0.044, 0.016]) * (0.55 + 1.1 * weed[..., None])
+    black = np.array([0.020, 0.022, 0.017]) * (0.7 + 0.7 * weed[..., None])
+    band = zone(-2.05, 0.22)[..., None]
+    colour = colour * (1 - 0.90 * slime[..., None]) + (black * (1 - band) + green * band) * 0.90 * slime[..., None]
+    near, second, index = grid_cells(170, 170, 367, 0.95)
+    pick = np.random.default_rng(368).random(170 * 170)[index]
+    cone = np.clip(1 - near / (2.7 * px), 0, 1)
+    group = step(0.70, 0.84, spectrum(369, 3, 36, 0.9) + 0.18 * step(-2.6, -4.8, z))
+    barnacle = step(0.05, 0.30, cone) * (pick > 0.35) * group * shells
+    shade = np.array([0.24, 0.23, 0.18]) * (0.45 + 0.75 * pick[..., None]) * (1 - 0.6 * step(0.72, 0.95, cone)[..., None])
+    colour = colour * (1 - 0.88 * barnacle[..., None]) + shade * 0.88 * barnacle[..., None]
+    height = 0.002 * grain - 0.024 * joint - 0.010 * round_ - 0.004 * pit + 0.006 * tilt + 0.010 * weed * slime + 0.022 * np.minimum(cone, 0.72) * barnacle
+    rough = 0.90 - 0.22 * wet - 0.30 * slime + 0.25 * barnacle
+    return colour, height, rough, 0.0
+
+
+def limewash():
+    """Masonry by the sea under many coats of paint: blocks show through, and where salt
+    has lifted the paint an older coat or the stone lies bare."""
+    px = SIDE / 512.0
+    edge, (tone, warm, _, tilt), _, _ = bond(6, 12, 371)
+    wave = spectrum(372, 5, 90, 0.8) - 0.5
+    joint = 1 - step(0.6 * px, 3.4 * px, edge + 2.6 * px * wave)
+    brush, fine, cloud = spectrum(373, 10, 180, 0.5, (1, 5)), spectrum(374, 70, 480, 0.2), spectrum(375, 1, 8)
+    flake = 0.80 * spectrum(376, 3, 34, 1.1) + 0.12 * spectrum(377, 30, 130, 0.8) + 0.12 * joint
+    from_ = np.quantile(flake, 0.991)
+    off, bare = step(from_ - 0.006, from_ + 0.006, flake), step(from_ + 0.045, from_ + 0.055, flake)
+    rim = np.clip(soften(off, 2.2 * px) - 0.4 * off, 0, 1) * (1 - off)
+    run = np.maximum(drips(378, 110, 20), 0.8 * below(off, 90, 380))
+    iron = 1 - step(0.7 * px, 2.0 * px, grid_cells(6, 9, 381, 0.95)[0])
+    bleed = below(iron, 210, 382)
+    craze = fissures(383, 26, 0.7)[0] * step(0.5, 0.7, spectrum(384, 1, 6))
+    v = 0.93 + 0.06 * (tone - 0.5) + 0.12 * (cloud - 0.5) + 0.06 * (brush - 0.5) + 0.04 * (fine - 0.5)
+    v = v * (1 - 0.12 * run) * (1 - 0.09 * joint) * (1 - 0.05 * craze) * (1 + 0.08 * rim)
+    paint = hue(v * (1 - 0.06 * bleed), 0.03 * run + 0.08 * bleed) * TEXTURE_MEAN
+    under = hue(0.60 + 0.10 * (fine - 0.5) + 0.08 * (cloud - 0.5), np.full_like(fine, 0.10))
+    stone_ = hue(0.40 + 0.10 * (tone - 0.5) + 0.14 * (fine - 0.5), 0.12 + 0.10 * (warm - 0.5)) * (1 - 0.45 * joint[..., None])
+    colour = paint * (1 - off[..., None]) + (under * (1 - bare[..., None]) + stone_ * bare[..., None]) * off[..., None]
+    height = 0.0030 * tilt - 0.010 * joint + 0.0012 * brush + 0.0005 * fine - 0.0022 * off - 0.0022 * bare
+    return colour, height, 0.66 + 0.10 * fine + 0.18 * off + 0.08 * run, 1 - off
+
+
+def rusted():
+    """Iron under paint that is chipped here and there. The paint takes the colour."""
+    off, depth = worn(391, 0.008, 0.3)
+    fine, pits = spectrum(393, 50, 240, 0.25), spectrum(394, 20, 120, 0.5)
+    rim = np.clip(soften(off, 3.0) - 0.35 * off, 0, 1) * (1 - off)
+    run = below(off, 60, 395)
+    v = 0.92 + 0.10 * (fine - 0.5) + 0.15 * (spectrum(396, 1, 10) - 0.5)
+    paint = hue(v * (1 - 0.14 * run) * (1 - 0.12 * rim), 0.02 + 0.12 * run) * TEXTURE_MEAN
+    crust = rust(397) * (0.72 + 0.75 * np.clip(depth * 2.6, 0, 1))[..., None]
+    colour = paint * (1 - off[..., None]) + crust * off[..., None]
+    height = 0.0012 * (1 - off) + 0.0026 * pits * off + 0.0010 * rim + 0.0005 * fine
+    return colour, height, 0.62 + 0.26 * off + 0.1 * run, 1 - off
+
+
+def rock():
+    """Quarried stone on a breakwater: broken faces, cracks, and lichen in spots."""
+    split, ridge, index = fissures(401, 9, 1.2, 34)
+    own = np.random.default_rng(402).random((3, 9))[:, index]
+    # Faces step down from the cracks, and small ones break off along them.
+    plane = own[0] * step(0, 40, ridge)
+    _, _, chip = fissures(411, 70, 0.5, 20)
+    plane = plane + 0.35 * np.random.default_rng(412).random(70)[chip]
+    broken = spectrum(403, 3, 60, 1.0, (1.0, 1.5))
+    fine, speck = spectrum(404, 40, 250, 0.25), spectrum(405, 80, 250, 0.0)
+    split = split * step(0.35, 0.6, spectrum(406, 1, 9))
+    vein = step(0.90, 0.985, 1 - np.abs(2 * spectrum(407, 2, 24, 1.0, (0.5, 2.0)) - 1))
+    spot, _ = worn(408, 0.13, 0.35)
+    gold, _ = worn(410, 0.035, 0.45)
+    v = 0.80 + 0.22 * (plane - 0.6) + 0.42 * (broken - 0.5) + 0.22 * (fine - 0.5) + 0.12 * (speck > 0.93) - 0.12 * (speck < 0.08)
+    v = v * (1 - 0.50 * split) * (1 + 0.22 * vein)
+    colour = hue(v, 0.06 + 0.10 * (own[1] - 0.5))
+    colour = colour * (1 - 0.45 * spot[..., None]) + np.array([0.80, 0.86, 0.72]) * (0.8 + 0.3 * fine[..., None]) * 0.45 * spot[..., None]
+    colour = colour * (1 - 0.7 * gold[..., None]) + np.array([1.05, 0.62, 0.12]) * 0.7 * gold[..., None]
+    height = 0.050 * broken + 0.035 * plane + 0.004 * fine - 0.022 * split + 0.003 * spot
+    return colour, height, 0.90 - 0.08 * vein, 1.0
+
+
+def driftwood():
+    """Planks of a jetty that sun and salt have turned grey: split along the grain,
+    dark at their ends, held by nails that bleed. They run upward."""
+    count = 12
+    w = SIDE / count
+    board = np.floor(X / w).astype(int)
+    rng = np.random.default_rng(421)
+    shift, tone, warm, lift = rng.random((4, count))[:, board]
+    across = X - board * w
+    y = (Y + shift * SIDE) % SIDE
+    end = np.minimum(y, SIDE - y)
+    wave = 0.9 * (spectrum(422, 3, 40, 0.8, (1, 0.3)) - 0.5)
+    gap = 1 - step(1.0, 2.6, np.minimum(np.minimum(across, w - 1 - across) + wave, end * 1.4))
+    slide = (Y + np.floor(shift * 977)).astype(int) % SIDE
+    grain = spectrum(423, 24, 250, 0.35, (0.14, 5.0))[slide, X.astype(int)]
+    broad = spectrum(424, 6, 60, 0.7, (0.3, 5.0))[slide, X.astype(int)]
+    split = step(0.90, 0.985, spectrum(425, 14, 220, 0.5, (0.2, 9.0))) * step(0.40, 0.70, spectrum(426, 2, 14))
+    foot = np.exp(-end / 26.0)
+    nail = np.zeros((SIDE, SIDE))
+    for at in (14, 14 + SIDE // 2):
+        for off_ in (0.24, 0.76):
+            nail = np.maximum(nail, 1 - step(1.0, 2.3, np.hypot(across - off_ * w, (y - at + SIDE / 2) % SIDE - SIDE / 2)))
+    bleed = below(nail, 40, 427) * (1 - nail)
+    damp = step(0.55, 0.95, spectrum(428, 1, 12))
+    v = 0.84 + 0.26 * (tone - 0.5) + 0.36 * (grain - 0.5) + 0.20 * (broad - 0.5)
+    v = v * (1 - 0.76 * gap) * (1 - 0.34 * split) * (1 - 0.14 * foot) * (1 - 0.12 * damp) * (1 - 0.60 * nail) * (1 - 0.12 * bleed)
+    colour = hue(v, 0.10 * (warm - 0.35) + 0.20 * bleed + 0.06 * (broad - 0.5))
+    height = 0.0045 * grain - 0.018 * gap - 0.007 * split + 0.003 * lift - 0.003 * foot
+    return colour, height, 0.90 - 0.10 * damp, 1.0
+
+
+def tinroof():
+    """Folded sheets of zinc on a shed: laps every 80 cm across and 1.2 m down, nailed in
+    rows, and more rust the older a sheet is."""
+    wave = 0.5 + 0.5 * np.cos(2 * np.pi * X / SIDE * 32)
+    column, row = np.floor(X / SIDE * 3).astype(int), np.floor(Y / SIDE * 2).astype(int)
+    age, tone = np.random.default_rng(431).random((2, 2, 3))[:, row, column]
+    down = (Y / SIDE * 2) % 1
+    side = np.abs((X / SIDE * 3) % 1 - 0.0) * SIDE / 3
+    lap = np.maximum(1 - step(0.8, 3.2, down * SIDE / 2), 0.7 * (1 - step(0.6, 2.4, side)))
+    n = 0.62 * spectrum(432, 2, 30, 0.8, (1, 2.4)) + 0.38 * spectrum(433, 20, 200, 0.4, (1, 3))
+    n = n + 0.20 * (age - 0.5) + 0.16 * np.exp(-(1 - down) * 5) + 0.05 * (1 - wave)
+    off = step(0.95, 1.02, n)
+    bloom = 0.5 * step(0.62, 0.84, n)
+    nail = 1 - step(1.0, 2.4, np.hypot((X + 16) % 32 - 16, (Y - 9 + 64) % 128 - 64))
+    run = below(nail, 60, 434)
+    fine, spangle = spectrum(435, 50, 230, 0.3), spectrum(436, 14, 60, 0.4)
+    v = 0.86 + 0.22 * (tone - 0.5) + 0.10 * (spangle - 0.5) + 0.05 * (fine - 0.5) - 0.12 * (1 - wave) - 0.16 * bloom
+    v = v * (1 - 0.50 * lap) * (1 - 0.10 * run) * (1 - 0.5 * nail)
+    paint = hue(v, 0.18 * bloom + 0.26 * run) * TEXTURE_MEAN
+    crust = rust(437) * (0.85 + 0.35 * wave)[..., None] * (1 - 0.5 * lap)[..., None]
+    colour = paint * (1 - off[..., None]) + crust * off[..., None]
+    height = 0.010 * wave + 0.005 * (1 - down) + 0.003 * nail + 0.0008 * fine
+    return colour, height, 0.46 + 0.34 * off + 0.16 * bloom, 1 - off
 
 
 def flags():

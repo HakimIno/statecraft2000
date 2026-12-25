@@ -2,6 +2,7 @@
 use crate::{
     buildings::Placed,
     flora::{self, Site},
+    harbour::Harbour,
     land::chunk_origin,
     models::Country,
     plants::{PLANTS, Plant},
@@ -33,6 +34,10 @@ pub fn waves(x: u32, z: u32, step: u32) -> f32 {
     let far = at(i, j + 1) * (1.0 - u) + at(i + 1, j + 1) * u;
     near * (1.0 - v) + far * v
 }
+
+/// Metres from the walls of a quay up to which the ground is another. Matches
+/// `at_foot` in `render/land.wgsl`.
+const WALL: f32 = 7.0;
 
 /// How the town uses a lot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,6 +89,8 @@ pub struct Ground<'a> {
     pub roads: &'a Roads,
     /// Large buildings, which cover more than their lots.
     pub sites: &'a [Placed],
+    /// Their walls stand in the grass.
+    pub harbours: &'a [Harbour],
     /// Where the ground is paved nothing grows but what somebody
     /// [planted](crate::margins).
     pub town: &'a Town,
@@ -101,6 +108,7 @@ pub fn populate(
         beside,
         roads,
         sites,
+        harbours,
         town,
     }: Ground<'_>,
     selected: Option<Cell>,
@@ -121,7 +129,19 @@ pub fn populate(
         .collect();
     let first = out.len();
     let mut meadows = Vec::new();
+    // Grass grows up to the walls of a quay, on cells that are partly its own.
+    let by_wall = |cell: Cell| {
+        const HALF: f32 = CELL_METRES as f32 / 2.0;
+        let (x, z) = crate::scene::cell_origin(cell);
+        let middle = [x + HALF, z + HALF];
+        let near = |h: &Harbour| h.beside(middle).abs() < WALL + HALF * std::f32::consts::SQRT_2;
+        harbours.iter().any(near) && terrain::freeboard(middle[0], middle[1]) > 0.0
+    };
     for (i, &lot) in lots.iter().enumerate() {
+        let cell = Cell::from_address(chunk, i);
+        if grass && harbours.iter().any(|h| h.holds(cell)) && by_wall(cell) {
+            meadows.push(cell);
+        }
         if lot == Lot::Taken || land.at(Cell::from_address(chunk, i)) != CellUse::Unzoned {
             continue;
         }
@@ -173,10 +193,13 @@ pub fn populate(
             if !chosen {
                 grow(out, [x, z], (country, cover, close), seed, all);
             }
-            if grass && cover != Cover::Ledge && town.is_wild(cell) {
+            if grass && cover != Cover::Ledge && (town.is_wild(cell) || by_wall(cell)) {
                 meadows.push(cell);
             }
             continue;
+        }
+        if grass && by_wall(cell) {
+            meadows.push(cell);
         }
         // Beaches stay open but for a few palms in the warm south. Elsewhere
         // grass grows in the wind, with a willow or a pine here and there.
@@ -207,6 +230,19 @@ pub fn populate(
         crate::scene::cell_at(x, z).is_some_and(|c| Some(c) == selected || town.is_paved(c))
     };
     thin(out, first, bare, roads, &built, sites);
+    if all {
+        for (at, number) in harbours.iter().flat_map(Harbour::verge) {
+            let here = crate::scene::cell_at(at[0], at[1])
+                .is_some_and(|c| c.chunk_address().0 == chunk && Some(c) != selected);
+            if here
+                && terrain::freeboard(at[0], at[1]) > 1.7
+                && roads.free(at[0], at[1], 1.2)
+                && !built.iter().any(|b| b.covers(at, 1.0))
+            {
+                out.extend(weed(at, number));
+            }
+        }
+    }
     for cell in meadows {
         let (x, z) = cell.coordinates();
         // Few cells have anything on or beside them, and those take longer.
@@ -226,6 +262,22 @@ pub fn populate(
                 && !sites.iter().any(|s| s.ground.covers(p, 0.8))
         });
     }
+}
+
+/// What came up or was left at the foot of a wall. Most places stay bare.
+fn weed([x, z]: [f32; 2], number: u32) -> Option<Instance> {
+    let much = ((number >> 24) & 255) as f32 / 255.0;
+    let (plant, least, more) = match (number >> 16) % 100 {
+        0..=21 => (Plant::SilverGrass, 0.40, 0.45),
+        22..=24 => (Plant::Fern, 0.20, 0.12),
+        25..=32 => (Plant::Daisies, 0.20, 0.14),
+        33..=52 => (Plant::Stones, 0.10, 0.16),
+        53..=56 => (Plant::Bush, 0.40, 0.35),
+        _ => return None,
+    };
+    let height = least + more * much;
+    let radius = flora::radius(plant, height);
+    Some(flora::stand(plant, terrain::point(x, z), height, radius))
 }
 
 /// The stones of one cell: below cliffs, on bare slopes, in the surf at the foot of
@@ -508,6 +560,7 @@ mod tests {
                 beside: &[],
                 roads: &roads,
                 sites: &[],
+                harbours: &[],
                 town: &Town::default(),
             };
             let mut out = Vec::new();

@@ -9,7 +9,7 @@ use crate::{
     construction::{self, Tower, Works},
     drafting::Marks,
     flora,
-    harbour::{Harbour, Lorries, Rounds},
+    harbour::{Footprint, Harbour, Lorries, Rounds},
     land::{self, LandCache, Neighbourhood},
     models::{CATALOG, Catalog, Country, Item, Model, Part, Pose, Use},
     plants::Plant,
@@ -543,6 +543,8 @@ pub struct Scene {
     pub ships: Arc<Vec<Line>>,
     /// The lorries of all harbours, and how many of each there is work for.
     pub yards: Arc<Vec<(Arc<Lorries>, usize)>>,
+    /// The ground under the harbours in view.
+    pub quays: Vec<Footprint>,
     /// The cranes of the building sites.
     pub towers: Vec<Tower>,
     pub pickables: Vec<Pickable>,
@@ -570,6 +572,7 @@ impl Scene {
             callers: Vec::new(),
             ships: Arc::default(),
             yards: Arc::default(),
+            quays: Vec::new(),
             towers: Vec::new(),
             pickables,
             chart: None,
@@ -1221,6 +1224,8 @@ impl Inputs {
         let own = |s: &Structure| (s.cell, crate::grounds::part_in_town(s));
         self.selected == other.selected
             && self.paved == other.paved
+            && self.harbours.len() == other.harbours.len()
+            && (self.harbours.iter().zip(&other.harbours)).all(|(a, b)| a.lies_as(b))
             && self.beside == other.beside
             && self.standing.len() == other.standing.len()
             && self.standing().map(own).eq(other.standing().map(own))
@@ -1289,6 +1294,7 @@ fn piece(
                     beside: &made_from.beside,
                     roads,
                     sites: &made_from.sites,
+                    harbours: &made_from.harbours,
                     town,
                 },
                 selected,
@@ -1490,6 +1496,7 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         callers: Vec::new(),
         ships: land.ships.lines().clone(),
         yards: land.yards.all().clone(),
+        quays: Vec::new(),
         towers: Vec::new(),
         pickables: Vec::new(),
         chart: land.atlas.clone().map(|atlas| Chart {
@@ -1500,6 +1507,11 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         town: Some(land.town.cells().clone()),
     };
     for p in pieces() {
+        for own in p.made_from.harbours.iter().map(Harbour::footprint) {
+            if !scene.quays.contains(&own) {
+                scene.quays.push(own);
+            }
+        }
         for part in p.parts() {
             let start = scene.instances.len();
             scene.instances.extend_from_slice(&part.instances);

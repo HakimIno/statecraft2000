@@ -808,10 +808,11 @@ impl Ships {
     }
 }
 
-/// Bands and funnels of ferries, the sides of freighters, and fishing boats.
-const FERRIES: [u32; 3] = [0x1F5C99, 0x1D7A6C, 0xB4402F];
-const FREIGHTERS: [u32; 5] = [0x24506B, 0x7C2F2A, 0x2C5B46, 0x2E3338, 0x4A6FA0];
-const BOATS: [u32; 4] = [0x2F6FA3, 0x2F7F5C, 0xB2502E, 0x5A6B75];
+/// Bands and funnels of ferries, the sides of freighters, and fishing boats, in paint
+/// that sun and salt have dulled.
+const FERRIES: [u32; 3] = [0x2D5880, 0x2F6B62, 0x994536];
+const FREIGHTERS: [u32; 5] = [0x2B4C60, 0x70342E, 0x34564A, 0x31363A, 0x4E688A];
+const BOATS: [u32; 4] = [0x3C6888, 0x3B7060, 0x9C543D, 0x5A6B75];
 
 fn paints(colours: &[u32], from: usize, count: usize) -> Vec<Paint> {
     let one = |k: usize| Paint {

@@ -41,6 +41,9 @@ STEEL = Finish("chrome", 0x7F868B)
 HEAD = Finish("lamp", 0xF4F3EA)
 TAIL = Finish("lamp", 0xB0140F)
 AMBER = Finish("lamp", 0xE8830E)
+# The bowl of a lamp behind its glass, and the ink on a plate.
+BOWL = Finish("chrome", 0x8F969B)
+INK = Finish("matte", 0x24324A)
 PLATE = Finish("matte", 0xE9E8E0)
 WHITE = Finish("matte", 0xEDEBE4)
 
@@ -59,6 +62,43 @@ def spline(points):
         return p + (q - p) * (y - a) / (b - a)
 
     return at
+
+
+def softened(points, r=0.02, n=3):
+    """A shape with round corners. A corner may bring its own radius."""
+    out, count = [], len(points)
+    radii = [p[2] if len(p) > 2 else r for p in points]
+    points = [p[:2] for p in points]
+    for i, ((x, y), r) in enumerate(zip(points, radii)):
+        if r == 0:
+            out.append((x, y))
+            continue
+        (a, b), (c, d) = points[i - 1], points[(i + 1) % count]
+        first, last = math.hypot(a - x, b - y), math.hypot(c - x, d - y)
+        s, t = min(r, first * 0.45) / first, min(r, last * 0.45) / last
+        p, q = (x + (a - x) * s, y + (b - y) * s), (x + (c - x) * t, y + (d - y) * t)
+        for k in range(n + 1):
+            e = k / n
+            u, v, w = (1 - e) ** 2, 2 * e * (1 - e), e * e
+            out.append((u * p[0] + v * x + w * q[0], u * p[1] + v * y + w * q[1]))
+    return out
+
+
+def round_(x, y, r, n=10):
+    return [(x + r * math.cos(2 * math.pi * k / n), y + r * math.sin(2 * math.pi * k / n)) for k in range(n)]
+
+
+def inset(shape, d, middle=False):
+    """A shape drawn in by `d`, or grown where it is below zero. One that ends in the
+    `middle` of the body stays there."""
+    low, high = (tuple(f(p[k] for p in shape) for k in (0, 1)) for f in (min, max))
+    if middle:
+        low = (-high[0], low[1])
+    out = []
+    for p in shape:
+        q = [(low[k] + high[k]) / 2 + (p[k] - (low[k] + high[k]) / 2) * (1 - 2 * d / (high[k] - low[k])) for k in (0, 1)]
+        out.append((*q, *p[2:]))
+    return out
 
 
 def outline(front, back, half, nose=(0.08, 0.4, 0.4), tail=(0.06, 0.3, 0.3), stops=(), parts=None, fine=True, waist=0.0):
@@ -127,6 +167,28 @@ class Shell:
                 return j + max(0.0, (z - heights[j]) / (heights[j + 1] - heights[j]))
         return 0.0 if z <= heights[0] else float(self.levels - 1)
 
+    def _arcs(self):
+        if not hasattr(self, "arcs"):
+            row, self.arcs = self.grid[self.levels // 2], [0.0]
+            for a, b in zip(row, row[1:]):
+                self.arcs.append(self.arcs[-1] + math.hypot(b.x - a.x, b.y - a.y))
+        return self.arcs
+
+    def round(self, a):
+        """The station `a` metres around the body from the middle of its nose."""
+        arcs = self._arcs()
+        k = max(0, min(bisect_right(arcs, a) - 1, self.stations - 2))
+        return k + max(0.0, min(1.0, (a - arcs[k]) / max(arcs[k + 1] - arcs[k], 1e-9)))
+
+    def behind(self, a):
+        """The station `a` metres around the body from the middle of its tail."""
+        return self.round(self._arcs()[-1] - a)
+
+    def metres(self, u):
+        """How far a station lies from the middle of the nose."""
+        arcs, k = self._arcs(), min(int(u), self.stations - 2)
+        return arcs[k] + (arcs[k + 1] - arcs[k]) * (u - k)
+
     def _find(self, along, wanted, order):
         for i in order:
             a, b = along(i), along(i + 1)
@@ -165,16 +227,29 @@ class Model:
         """A model that is not `fine` is the plain one for the distance."""
         self.name, self.fine = name, fine
         self.points, self.faces = [], []
+        # What the windows show, see `cabin`.
+        self.room = GLASS
         self.random = random.Random(name)
 
     # Faces
 
     def mesh(self, points, faces, finish, smooth=False, solid=True):
         """`solid` faces shade their surroundings. Patches do not."""
+        if finish == GLASS:
+            finish = self.room
         start = len(self.points)
         self.points.extend(Vector(p) for p in points)
         for face in faces:
             self.faces.append(([start + k for k in face], finish, smooth, solid))
+
+    def cabin(self, belt, front, rows, half):
+        """Tell the client what stands behind the windows that follow: seats in `rows`
+        from `front`, the place of the backs of the first, between walls `half` apart
+        from the middle. `belt` is the height of the sills. Stands in place of the
+        colour of the glass, and `inside` in the client's shader reads it."""
+        belt, front = round(belt * 60), round((6.4 - front) * 20 - 0.5)
+        wide = max(0, min(15, round((half - 0.55) / 0.06)))
+        self.room = Finish("glass", belt << 16 | max(0, min(255, front)) << 8 | min(15, rows) << 4 | wide)
 
     def quad(self, points, finish, solid=False):
         self.mesh(points, [range(len(points))], finish, solid=solid)
@@ -350,6 +425,122 @@ class Model:
                     self._add(faces, at, ring if s > 0 else ring[::-1])
             self.mesh(points, faces, finish, True, solid=False)
 
+    def badge(self, shell, shape, finish, lift=0.007, sides=(1, -1), tail=False, fine=0.07):
+        """Lay a shape on a shell. Its corners are metres around the body from the middle
+        of the nose, or of the tail, and heights."""
+        outline_ = []
+        for (a, b), (c, d) in zip(shape, [*shape[1:], shape[0]]):
+            parts = max(1, math.ceil(math.hypot(c - a, d - b) / fine))
+            outline_ += [(a + (c - a) * k / parts, b + (d - b) * k / parts) for k in range(parts)]
+        middle = [sum(p[k] for p in outline_) / len(outline_) for k in (0, 1)]
+        reach = max(math.hypot(a - middle[0], b - middle[1]) for a, b in outline_)
+        rings = [1 - k / math.ceil(reach / (1.6 * fine)) for k in range(math.ceil(reach / (1.6 * fine)))]
+        way = shell.behind if tail else shell.round
+        for s in sides:
+            points = []
+            for a, b in [(middle[0] + (a - middle[0]) * r, middle[1] + (b - middle[1]) * r) for r in rings for a, b in outline_] + [middle]:
+                u = way(max(a, 0.0))
+                v = shell.level(u, b)
+                p = shell.at(u, v) + shell.normal(u, v) * lift
+                points.append(Vector((s * p.x if a > 1e-6 else 0.0, p.y, p.z)))
+            n, faces = len(outline_), []
+            for k in range(len(rings) - 1):
+                faces += [(k * n + i, k * n + (i + 1) % n, (k + 1) * n + (i + 1) % n, (k + 1) * n + i) for i in range(n)]
+            last = (len(rings) - 1) * n
+            faces += [(last + i, last + (i + 1) % n, len(points) - 1) for i in range(n)]
+            # The outside of the shape has to look away from the body.
+            u = way(max(middle[0], 0.0))
+            out = shell.normal(u, shell.level(u, middle[1]))
+            out = Vector((s * out.x, out.y, out.z))
+            seen = sum(((points[f[1]] - points[f[0]]).cross(points[f[2]] - points[f[0]]).dot(out) for f in faces), 0.0)
+            kept = []
+            for f in faces:
+                self._add(kept, points, f if seen > 0 else f[::-1])
+            self.mesh(points, kept, finish, True, solid=False)
+
+    def trace(self, shell, path, width=0.012, finish=SEAM, lift=0.006, sides=(1, -1), tail=False):
+        """A thin line on a shell through places given as for `badge`: a gap between two
+        panels, or a moulding."""
+        if not self.fine:
+            return
+        way, points = shell.behind if tail else shell.round, []
+        for (a, b), (c, d) in zip(path, path[1:]):
+            parts = max(1, math.ceil(abs(c - a) / 0.06), math.ceil(abs(d - b) / 0.10))
+            points += [(a + (c - a) * k / parts, b + (d - b) * k / parts) for k in range(parts)]
+        points.append(path[-1])
+        places = []
+        for a, b in points:
+            u = way(max(a, 0.0))
+            v = shell.level(u, b)
+            places.append((shell.at(u, v), shell.normal(u, v)))
+        self._ribbon(places, width, finish, lift, sides)
+
+    def _ribbon(self, places, width, finish, lift, sides):
+        for s in sides:
+            points = []
+            for k, (p, n) in enumerate(places):
+                a, b = places[max(k - 1, 0)][0], places[min(k + 1, len(places) - 1)][0]
+                across = (b - a).cross(n).normalized() * (width / 2)
+                for q in (p + across + n * lift, p - across + n * lift):
+                    points.append((s * q.x, q.y, q.z))
+            faces = [(2 * k, 2 * k + 2, 2 * k + 3, 2 * k + 1) for k in range(len(places) - 1)]
+            p, n = Vector(points[0]), Vector((s * places[0][1].x, places[0][1].y, places[0][1].z))
+            up = (Vector(points[2]) - p).cross(Vector(points[3]) - p).dot(n)
+            self.mesh(points, faces if up > 0 else [f[::-1] for f in faces], finish, True, solid=False)
+
+    def drape(self, path, width=0.012, finish=SEAM, lift=0.004, sides=(1, -1), way=(0, 0, -1)):
+        """The same on whatever lies below a path, such as a bonnet."""
+        if not self.fine:
+            return
+        lay = self.under(way)
+        points = []
+        for a, b in zip(path, path[1:]):
+            a, b = Vector(a), Vector(b)
+            parts = max(1, math.ceil((b - a).length / 0.10))
+            points += [a.lerp(b, k / parts) for k in range(parts)]
+        places = [q for q in (lay(p) for p in [*points, Vector(path[-1])]) if q]
+        if len(places) > 1:
+            self._ribbon(places, width, finish, lift, sides)
+
+    def under(self, way=(0, 0, -1)):
+        """A function that finds what a ray along `way` through a place meets first, and
+        which way that looks."""
+        solid = [f[0] for f in self.faces if f[3]]
+        tree = BVHTree.FromPolygons([tuple(p) for p in self.points], solid)
+        way = Vector(way).normalized()
+
+        def lay(p):
+            hit, n, _, _ = tree.ray_cast(Vector(p) - way * 6, way, 12)
+            return None if hit is None else (hit, -n if n.dot(way) > 0 else n)
+
+        return lay
+
+    def plate(self, y, z, way, w=0.33, h=0.12, lean=0.0):
+        """A number plate in its frame, with something written on it. `way` is -1 at the
+        nose and 1 at the tail."""
+        if not self.fine:
+            return
+        at = lambda u, v, out: (u, y + way * out - lean * v, z + v)
+        side = 1 if way < 0 else -1
+        ring = lambda a, b, c, d, out: [at(p * side, q, out) for p, q in ((a, b), (c, b), (c, d), (a, d))]
+        front = ring(-w / 2, 0, w / 2, h, 0.016)
+        back = ring(-w / 2, 0, w / 2, h, -0.03)
+        self.quad(front, BLACK)
+        for k in range(4):
+            self.quad([front[k], back[k], back[(k + 1) % 4], front[(k + 1) % 4]], BLACK)
+        self.quad(ring(-w / 2 + 0.010, 0.010, w / 2 - 0.010, h - 0.010, 0.018), PLATE)
+        count = 7
+        wide = (w - 0.05) / count
+        for k in range(count):
+            if k == 2:
+                self.quad(ring(-0.004 - w / 2 + 0.025 + (k + 0.5) * wide, h * 0.46, 0.004 - w / 2 + 0.025 + (k + 0.5) * wide, h * 0.54, 0.0195), INK)
+                continue
+            u0, u1 = -w / 2 + 0.025 + k * wide + 0.005, -w / 2 + 0.025 + (k + 1) * wide - 0.005
+            v0, v1, t = h * 0.24, h * 0.78, 0.008
+            strokes = [(u0, v0, u0 + t, v1), (u1 - t, v0, u1, v1), (u0, v1 - t, u1, v1), (u0, v0, u1, v0 + t), (u0, (v0 + v1 - t) / 2, u1, (v0 + v1 + t) / 2)]
+            for a in self.random.sample(strokes, 3):
+                self.quad(ring(*a, 0.0195), INK)
+
     def seam(self, shell, y, z, width=0.014, sides=(1, -1), finish=SEAM):
         """A gap between panels, straight up the side at `y`."""
         if self.fine:
@@ -365,7 +556,7 @@ class Model:
 
     def tyre(self, centre, s, w, outer=True):
         r, half = w.radius, w.width / 2
-        steps = 16 if self.fine else 8
+        steps = 20 if self.fine else 8
         if not self.fine:
             self.lathe(centre, (s, 0, 0), [(r, -half), (r, half)], RUBBER, steps)
             self.disc((centre[0] + s * half, centre[1], centre[2]), (s, 0, 0), r, RUBBER, steps)
@@ -374,28 +565,32 @@ class Model:
         rim = r * (0.66 if w.style != "wire" else 0.84)
         self.lathe(
             centre, (s, 0, 0),
-            [(rim, -half), (r - 0.02, -half), (r, -half + 0.025), (r, half - 0.025), (r - 0.02, half), (rim, half - 0.005)],
+            [(rim, -half + 0.02), (r - 0.035, -half), (r - 0.006, -half + 0.022), (r, half - 0.045), (r - 0.006, half - 0.022), (r - 0.035, half), (rim + 0.012, half - 0.004), (rim, half - 0.014)],
             RUBBER, steps,
         )
         if not outer:
             return
         deep = half - 0.045
-        self.lathe(centre, (s, 0, 0), [(rim, half - 0.005), (rim * 0.93, deep)], ALLOY, steps)
+        self.lathe(centre, (s, 0, 0), [(rim, half - 0.012), (rim * 0.955, half - 0.018), (rim * 0.92, deep - 0.05)], ALLOY, steps)
         face = lambda out: (centre[0] + s * out, centre[1], centre[2])
         if w.style == "alloy":
-            self.disc(face(deep - 0.01), (s, 0, 0), rim * 0.94, SHADE, steps)
+            self.brake(face, s, deep, rim, steps)
             for k in range(5):
                 a = 2 * math.pi * k / 5
-                self.spoke(centre, s, deep + 0.012, a, 0.18, 0.13, rim * 0.95, ALLOY)
-            self.disc(face(deep + 0.016), (s, 0, 0), rim * 0.24, ALLOY, 8)
+                self.spoke(centre, s, deep + 0.012, a, 0.17, 0.12, rim * 0.96, ALLOY)
+            self.lathe(face(deep), (s, 0, 0), [(rim * 0.27, 0), (rim * 0.24, 0.024), (0, 0.030)], ALLOY, 10)
         elif w.style == "multi":
-            self.disc(face(deep - 0.01), (s, 0, 0), rim * 0.94, SHADE, steps)
+            self.brake(face, s, deep, rim, steps)
             for k in range(9):
-                self.spoke(centre, s, deep + 0.012, 2 * math.pi * k / 9, 0.12, 0.07, rim * 0.95, ALLOY)
-            self.disc(face(deep + 0.016), (s, 0, 0), rim * 0.26, ALLOY, 8)
+                self.spoke(centre, s, deep + 0.012, 2 * math.pi * k / 9, 0.10, 0.06, rim * 0.96, ALLOY)
+            self.lathe(face(deep), (s, 0, 0), [(rim * 0.29, 0), (rim * 0.26, 0.024), (0, 0.030)], ALLOY, 10)
         elif w.style == "steel":
-            self.disc(face(deep), (s, 0, 0), rim * 0.95, GREY, steps)
-            self.disc(face(deep + 0.02), (s, 0, 0), rim * 0.42, BLACK, 8)
+            # A pressed cover with slots around it.
+            self.lathe(face(deep), (s, 0, 0), [(rim * 0.95, -0.004), (rim * 0.70, 0.018), (rim * 0.38, 0.012), (0, 0.022)], Finish("chrome", 0x8D9398), steps)
+            for k in range(8):
+                a = 2 * math.pi * k / 8
+                at_ = Vector(face(deep + 0.014)) + Vector((0, math.cos(a), math.sin(a))) * rim * 0.80
+                self.disc(at_, (s, 0, 0), rim * 0.085, SHADE, 6)
         else:
             # A truck's dished wheel with its ring of nuts.
             self.disc(face(deep - 0.02), (s, 0, 0), rim * 0.95, STEEL, steps)
@@ -405,13 +600,28 @@ class Model:
     def spoke(self, centre, s, out, a, inner, outer, reach, finish):
         way = Vector((0, math.cos(a), math.sin(a)))
         side = Vector((0, -math.sin(a), math.cos(a)))
-        c = Vector(centre) + Vector((s * out, 0, 0))
-        ring = [c + side * inner * reach, c - side * inner * reach, c + way * reach - side * outer * reach, c + way * reach + side * outer * reach]
-        self.quad(ring if s > 0 else ring[::-1], finish)
+        c, back = Vector(centre) + Vector((s * out, 0, 0)), Vector((-s * 0.028, 0, 0))
+        # A ridge runs along the middle, so each half catches its own light.
+        foot, end = c + Vector((s * 0.008, 0, 0)), c + way * reach + back * 0.35
+        for q in (1, -1):
+            wide = [c + side * q * inner * reach + back * 0.4, c + way * reach + side * q * outer * reach + back * 0.7]
+            deep = [p + back * 1.2 for p in wide]
+            for ring in ([foot, end, wide[1], wide[0]], [wide[0], wide[1], deep[1], deep[0]]):
+                self.quad(ring if q * s < 0 else ring[::-1], finish)
+
+    def brake(self, face, s, deep, rim, steps):
+        """The dark of a wheel with the disc of its brake."""
+        self.disc(face(deep - 0.055), (s, 0, 0), rim * 0.94, SHADE, steps)
+        self.disc(face(deep - 0.045), (s, 0, 0), rim * 0.66, STEEL, 14)
+        self.disc(face(deep - 0.040), (s, 0, 0), rim * 0.36, SHADE, 10)
 
     def footing(self, front, back, half):
         """The dark under a vehicle, just above the road."""
-        self.quad([(-half, front, 0.03), (half, front, 0.03), (half, back, 0.03), (-half, back, 0.03)], SHADE)
+        # Its corners stay under the round ones of the body.
+        cut, ends = half * 0.55, (front, back)
+        low = [(-half + cut, ends[0]), (half - cut, ends[0]), (half, ends[0] + cut), (half, ends[1] - cut)]
+        low += [(half - cut, ends[1]), (-half + cut, ends[1]), (-half, ends[1] - cut), (-half, ends[0] + cut)]
+        self.quad([(x, y, 0.03) for x, y in low], SHADE)
 
     # Output
 

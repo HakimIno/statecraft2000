@@ -196,6 +196,8 @@ designs! {
     /// landed, for people, for cargo, the steps up from the land, the gate, and
     /// the street behind it.
     HarbourEdge "harbour_edge",
+    /// Where boats land their catch, on old setts.
+    HarbourWharf "harbour_wharf",
     HarbourBerth "harbour_berth",
     HarbourDeck "harbour_deck",
     HarbourYard "harbour_yard",
@@ -243,6 +245,23 @@ designs! {
     HarbourStacker "harbour_stacker",
     HarbourMast "harbour_mast",
     HarbourShed "harbour_shed",
+    // What lies about where people have worked for long: `tools/buildings/quayside.py`.
+    QuayCrates "quay_crates",
+    /// Boxes for the catch, a table and scales.
+    QuayFish "quay_fish",
+    QuayNets "quay_nets",
+    QuayRopes "quay_ropes",
+    QuayDrums "quay_drums",
+    QuayPallets "quay_pallets",
+    QuayBuoys "quay_buoys",
+    QuayAnchors "quay_anchors",
+    QuaySpools "quay_spools",
+    /// The store of those who fish.
+    QuayHut "quay_hut",
+    /// A crane that is turned by hand.
+    QuayDerrick "quay_derrick",
+    QuayForklift "quay_forklift",
+    QuayTyres "quay_tyres",
     Ferry "ferry",
     Freighter "freighter",
     HarbourBoat "harbour_boat",
@@ -614,6 +633,8 @@ pub const ROOF: u8 = 2;
 pub const ACCENT: u8 = 3;
 /// Colours hold a room number and the pane's size over 16 m instead.
 pub const GLASS: u8 = 4;
+/// Says of glass that one great hall lies behind it instead of rooms.
+const HALL: u8 = 1;
 /// Shines by itself. In place of red stands what it shows, by halves: a wide
 /// clip, a tall one or running light.
 pub const SCREEN: u8 = 5;
@@ -926,6 +947,9 @@ pub static CATALOG: LazyLock<Option<Catalog>> = LazyLock::new(|| {
 fn finish(name: &str) -> Result<[u8; 4], String> {
     if name == "glass" {
         return Ok([0, GLASS, 0, 0]);
+    }
+    if name == "glass.hall" {
+        return Ok([0, GLASS, HALL, 0]);
     }
     if name == "screen" {
         return Ok([0, SCREEN, 0, 0]);
@@ -1418,6 +1442,7 @@ mod tests {
             use Model::*;
             let quay = [
                 HarbourEdge,
+                HarbourWharf,
                 HarbourBerth,
                 HarbourDeck,
                 HarbourYard,
@@ -1620,6 +1645,7 @@ mod tests {
         assert_eq!(finish("tiles.roof").unwrap(), [6, ROOF, 0, 0]);
         assert_eq!(finish("ceramic.accent").unwrap(), [15, ACCENT, 0, 0]);
         assert_eq!(finish("glass").unwrap()[1], GLASS);
+        assert_eq!(finish("glass.hall").unwrap(), [0, GLASS, HALL, 0]);
         assert_eq!(finish("screen").unwrap()[1], SCREEN);
         assert_eq!(finish("cloth.hung").unwrap(), [0, CLOTH, 2, 0]);
         assert_eq!(finish("lamp").unwrap(), [0, LAMP, 1, 0]);

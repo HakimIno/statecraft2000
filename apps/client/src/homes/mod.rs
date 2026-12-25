@@ -1545,8 +1545,13 @@ fn compose_row(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, lot
             k.gate_pier([door_x - 0.78, fence_front], 1.32, true);
         }
         // Dense row/terrace fronts typically have a continuous poured-concrete forecourt apron.
-        if b.level <= 2 || b.variant % 2 == 0 {
-            k.apron(ux, front_face + 0.05, Some(fence_front - 0.12), unit_w + 0.04);
+        if b.level <= 2 || b.variant.is_multiple_of(2) {
+            k.apron(
+                ux,
+                front_face + 0.05,
+                Some(fence_front - 0.12),
+                unit_w + 0.04,
+            );
         }
     }
 

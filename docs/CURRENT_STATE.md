@@ -142,6 +142,10 @@ thread beside the frame](adr/0072-scenes-made-beside-the-frame.md), and large bu
 and paved forecourts](adr/0073-shops-hedges-and-worn-edges.md). Awaiting review.
 [Lots curve with the road](adr/0074-lots-that-curve-with-the-road.md): along a bend neighbours share the line between them, inside
 and outside, where gaps lay before. Views are at protocol 18 and saves at ruleset 14. Awaiting review.
+[The harbour looks used but well kept](adr/0076-a-harbour-that-has-seen-work.md), with a new lighthouse, things that lie about on the
+quay, soil and weeds at the foot of its walls, and three new ships. Awaiting review.
+[Cars and terminals have rooms behind their glass](adr/0077-rooms-behind-the-glass.md), vehicles have real lamps, plates and gaps, and the car
+park has tar and paint that have been driven on. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 
