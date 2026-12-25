@@ -706,75 +706,158 @@ fn coated(v: ModelIn, stands: Placed, seed: f32, above: f32) -> ModelOut {
                     vec4(shade, v.shade.a), seed, height, v.uv, v.finish, pane);
 }
 
-// The room behind a pane, found by following the view ray into a box as wide
-// as the window. Curtains and blinds hang just behind the glass.
-// `at` is the place on it in metres from its lower left corner.
+// The room behind a pane, found by following the view ray into a 3D parallax
+// room box with a mid-depth furniture plane, wood floor/rug, recessed ceiling
+// lamp, back-wall decor, inner frame shadow, and curtains/blinds.
+// `at` is the place on the pane in metres from its lower left corner.
 fn room(pick: f32, size: vec2<f32>, at: vec2<f32>, n: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
     let other = fract(pick*57.31);
-    let share = at/size;
+    let tone = fract(pick*19.73);
+    let share = at/max(size, vec2(0.05));
     let right = normalize(cross(vec3(0.,1.,0.), n));
-    let ray = vec3(-dot(view,right), -view.y, max(dot(view,n),0.02));
-    let low = vec3(-0.6, -0.9, 0.);
-    let high = vec3(size.x+0.6, size.y+0.35, 4.2);
+    let ray = vec3(-dot(view,right), -view.y, max(dot(view,n),0.04));
+    let depth = 3.1 + 1.5*tone;
+    let low = vec3(-0.65, -0.85, 0.);
+    let high = vec3(size.x + 0.65, size.y + 0.42, depth);
     let ahead = ray > vec3(0.);
     // Keep the sign of a ray that runs along a wall, so it never points back.
     let safe = select(min(ray, vec3(-1e-4)), max(ray, vec3(1e-4)), ahead);
     let reach = (select(low, high, ahead) - vec3(at,0.)) / safe;
     let t = min(min(reach.x,reach.y),reach.z);
     let hit = vec3(at,0.) + ray*t;
-    let paint = mix(vec3(0.40,0.33,0.25), vec3(0.36,0.40,0.42), other);
-    var c = paint*0.8;
+
+    // Warm cream, soft greige, pale sage or warm oak wall palettes.
+    let wall_a = mix(vec3(0.56,0.50,0.42), vec3(0.46,0.49,0.50), other);
+    let wall_b = mix(vec3(0.60,0.56,0.48), vec3(0.40,0.44,0.42), tone);
+    let paint = mix(wall_a, wall_b, 0.45);
+    var c = paint*0.86;
+    var emissive = vec3(0.);
+
     if t == reach.y {
-        c = select(vec3(0.17,0.10,0.055), vec3(0.62,0.61,0.57), ray.y > 0.);
+        if ray.y > 0. {
+            // Ceiling with subtle plaster gradient and recessed warm ceiling lamp / pendant glow.
+            let mid = vec2(size.x*0.5, depth*0.46);
+            let d_lamp = length((hit.xz - mid)/vec2(max(size.x*0.32, 0.45), 0.72));
+            let fixture = smoothstep(0.42, 0.12, d_lamp);
+            let halo = exp(-d_lamp*d_lamp*1.6);
+            c = vec3(0.68,0.66,0.62)*(0.86 + 0.24*halo);
+            emissive = vec3(1.0, 0.80, 0.52)*(fixture*1.45 + halo*0.28);
+        } else {
+            // Hardwood plank floorboards with optional woven area rug.
+            let plank = 0.88 + 0.12*sin(hit.x*18. + floor(hit.z*4.)*1.7);
+            let wood = mix(vec3(0.24,0.15,0.08), vec3(0.32,0.22,0.13), other)*plank;
+            let rug = step(0.32, tone)
+                * step(abs(hit.x - size.x*0.5), size.x*0.34)
+                * step(abs(hit.z - depth*0.48), depth*0.26);
+            let rug_col = mix(vec3(0.44,0.41,0.36), vec3(0.28,0.33,0.38), other);
+            c = mix(wood, rug_col, rug);
+        }
     } else if t == reach.z {
-        // A low cupboard and a picture against the far wall.
-        c = paint;
-        let x = fract((hit.x+pick*3.)/2.3);
-        if hit.y < 0.05 && x < 0.66 { c = vec3(0.13,0.075,0.04); }
-        if hit.y > 0.5 && hit.y < 1.15 && abs(x-0.33) < 0.13 { c = mix(vec3(0.35,0.12,0.07),vec3(0.07,0.17,0.22),other); }
+        // Back wall: baseboard, media console / bookshelf, framed art or doorway.
+        c = paint*(0.92 + 0.08*smoothstep(-0.8, size.y + 0.3, hit.y));
+        if hit.y < -0.62 { c = vec3(0.70,0.68,0.63)*0.75; } // baseboard
+        let bx = fract((hit.x + pick*3.1)/2.4);
+        if hit.y < 0.08 && bx < 0.62 {
+            // Timber credenza / sideboard with subtle drawers.
+            let drawer = 0.84 + 0.16*step(0.08, fract(hit.y*4.5));
+            c = vec3(0.18,0.11,0.065)*drawer;
+        }
+        if hit.y > 0.32 && hit.y < 1.18 && abs(bx - 0.31) < 0.17 {
+            // Framed painting or wall shelf.
+            let border = step(0.145, abs(bx - 0.31)) + step(0.38, abs(hit.y - 0.75));
+            let art = mix(vec3(0.46,0.20,0.13), vec3(0.14,0.28,0.36), other);
+            c = select(art, vec3(0.16,0.12,0.09), border > 0.5);
+        } else if tone > 0.65 && bx > 0.74 && bx < 0.96 && hit.y < 1.35 {
+            // Interior timber door or sunlit inner hallway.
+            c = vec3(0.24,0.17,0.11);
+        }
+    } else {
+        // Side walls with subtle vertical light falloff and baseboard.
+        c = paint*(0.76 + 0.16*smoothstep(-0.8, size.y + 0.3, hit.y));
+        if hit.y < -0.62 { c *= 0.82; }
     }
-    let lamp = step(0.86, fract(pick*91.7));
-    c *= 0.10 + 0.34*exp(-hit.z*0.55) + lamp*vec3(1.0,0.72,0.40);
-    let cloth = mix(vec3(0.66,0.61,0.52), vec3(0.42,0.47,0.50), other)*0.50;
-    if size.x < 3.4 {
-        let side = select(0., 0.13+0.16*other, pick < 0.42);
-        if min(share.x, 1.-share.x) < side { c = cloth*(0.82+0.18*sin(at.x*42.)); }
+
+    // Mid-depth 3D parallax silhouette plane (table, sofa back, floor lamp or shelving)
+    // so objects clearly shift against the back wall as the camera orbits.
+    let mid_z = depth*0.44;
+    if ray.z > 0.05 && mid_z < hit.z {
+        let tm = mid_z / ray.z;
+        let mp = vec2(at.x + ray.x*tm, at.y + ray.y*tm);
+        let mx = fract((mp.x + other*2.7)/2.1);
+        if mp.y > -0.78 && mp.y < 0.06 && mx > 0.18 && mx < 0.72 {
+            // Sofa / dining table silhouette in warm wood or upholstery.
+            let furn = mix(vec3(0.20,0.18,0.17), vec3(0.26,0.18,0.12), tone);
+            c = furn*(0.85 + 0.25*smoothstep(-0.78, 0.06, mp.y));
+            emissive = vec3(0.);
+        } else if tone < 0.45 && abs(mx - 0.84) < 0.08 && mp.y > -0.25 && mp.y < 0.58 {
+            // Standing warm floor lamp shade inside the room.
+            let shade_on = step(0.22, mp.y);
+            c = mix(vec3(0.12,0.11,0.10), vec3(0.88,0.78,0.62), shade_on);
+            emissive = vec3(1.0, 0.74, 0.40)*shade_on*0.85;
+        }
     }
-    if pick > 0.60 && pick < 0.88 && 1.-share.y < 0.12+0.55*other {
-        c = cloth*(0.86+0.14*step(0.35,fract(at.y*9.)));
+
+    // Depth attenuation + subtle inner corner AO + soft window reveal shadow.
+    let corner_x = smoothstep(0., 0.32, min(hit.x - low.x, high.x - hit.x));
+    let corner_y = smoothstep(0., 0.28, min(hit.y - low.y, high.y - hit.y));
+    let room_ao = 0.70 + 0.30*corner_x*corner_y;
+    let day_falloff = 0.24 + 0.56*exp(-hit.z*0.44);
+    let lamp = step(0.80, fract(pick*91.7));
+    c = c*room_ao*(day_falloff + lamp*vec3(0.82,0.58,0.32)) + emissive*(0.35 + 0.85*lamp);
+
+    // Curtains and venetian blinds hang just behind the glass.
+    let cloth = mix(vec3(0.76,0.72,0.64), vec3(0.54,0.58,0.61), other)*0.68;
+    if size.x < 3.6 {
+        let side = select(0., 0.12 + 0.16*other, pick < 0.48);
+        let in_drape = min(share.x, 1. - share.x);
+        if in_drape < side {
+            let fold = 0.80 + 0.20*sin(at.x*38. + other*6.);
+            // Sheer edge lets a hint of the room glow through.
+            c = mix(cloth*fold, c*0.65 + cloth*0.55, smoothstep(side*0.72, side, in_drape));
+        }
     }
-    return c;
+    if pick > 0.56 && pick < 0.86 && 1. - share.y < 0.10 + 0.48*other {
+        let slats = 0.78 + 0.22*step(0.32, fract(at.y*12.));
+        c = mix(c*0.45, cloth*slats, 0.86);
+    }
+
+    // Soft inner reveal shadow right inside the window frame edges.
+    let frame_x = smoothstep(0., 0.08, min(share.x, 1. - share.x));
+    let frame_y = smoothstep(0., 0.09, min(share.y, 1. - share.y));
+    let reveal_ao = 0.58 + 0.42*frame_x*frame_y;
+    return c*reveal_ao;
 }
 
 fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
     let view = eye_direction(i.world);
     let own = fract(f32(u32(i.shade.r*255. + 0.5) >> 4u)/16. + i.seed*31.);
     let on = room_light(own, false);
-    var inside = vec3(0.03,0.045,0.05)*daylight();
-    var shine = on*0.42;
+    var inside = vec3(0.035,0.045,0.052)*daylight();
+    var shine = on*0.48;
     // From afar rooms and panes run together into one calm dark sheet.
-    let far = smoothstep(0.05, 0.22, scale_at(i.world));
+    let far = smoothstep(0.06, 0.26, scale_at(i.world));
     if abs(n.y) < 0.7 && far < 1. {
         let pick = own;
         let size = i.shade.gb*16.;
         let deep = room(pick, size, vec2(i.uv.x, 1.-i.uv.y)*size, n, view);
-        inside = mix(deep*0.55*daylight(), inside, far);
-        shine = mix(deep*on*2.8, shine, far);
+        inside = mix(deep*0.86*daylight(), inside, far);
+        shine = mix(deep*on*3.2, shine, far);
     }
-    // Panes never hang quite true and are never quite the same glass, so each
-    // one has its own tone. A building keeps to one family, green or blue.
+    // Subtle per-pane glass tint & wave distortion without milky flat fog.
     let code = u32(i.shade.r*255. + 0.5);
     let pane = fract(f32(code & 15u)/16. + f32(code >> 4u)*0.37 + i.seed*3.1);
-    let coat = mix(vec3(0.70,0.98,0.90), vec3(0.78,0.92,1.10), step(0.5,fract(i.seed*7.3)))
-        *(0.50 + 0.85*mix(pane, 0.35, far*0.6));
-    let ray = reflect(-view, normalize(n + vec3(0.,(pane-0.5)*0.09,0.)));
-    let fresnel = 0.10 + 0.90*pow(1.-clamp(dot(n,view),0.,1.),5.);
-    // The view looks down on the city, where a true mirror would show little but
-    // the street. Lift the ray, so that glass catches the sky and its clouds.
-    let up = normalize(vec3(ray.x, abs(ray.y)*0.8 + 0.05, ray.z));
-    let env = mirrored(up, i.height, 0.03, i.seed)*coat*mix(0.45, 1., open_sky);
-    let glare = g.tone.rgb*g.sun.w*vis*3.*pow(max(dot(ray,g.sun.xyz),0.),420.);
-    return (inside + shine)*(1.-fresnel)*mix(vec3(1.),coat,0.4) + env*(fresnel+0.24) + glare;
+    let coat = mix(vec3(0.80,0.96,0.94), vec3(0.84,0.93,1.05), step(0.5,fract(i.seed*7.3)))
+        *(0.72 + 0.42*mix(pane, 0.40, far*0.6));
+    let ray = reflect(-view, normalize(n + vec3(0.,(pane-0.5)*0.07,0.)));
+    let nv = clamp(dot(n, view), 0., 1.);
+    // Physically grounded architectural glass Fresnel: transparent straight-on,
+    // crisp sky/cloud reflection at grazing angles.
+    let fresnel = 0.055 + 0.88*pow(1. - nv, 4.4);
+    let up = normalize(vec3(ray.x, abs(ray.y)*0.82 + 0.04, ray.z));
+    let env = mirrored(up, i.height, 0.025, i.seed)*coat*mix(0.42, 1., open_sky);
+    let glare = g.tone.rgb*g.sun.w*vis*3.4*pow(max(dot(ray,g.sun.xyz),0.),480.);
+    let refl_weight = mix(fresnel + 0.055, fresnel + 0.18, far);
+    return (inside + shine)*(1. - refl_weight*0.85)*mix(vec3(1.), coat, 0.28) + env*refl_weight + glare;
 }
 
 // Facades of buildings made by the client. A plain wall holds bays and storeys,
@@ -1180,18 +1263,24 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     let scale = scale_at(i.world);
     // Tinted texels average one half, and the mask spares mortar and the like.
     var c = base.rgb*mix(vec3(1.),paint*2.,detail.a);
-    // Weather: broad patches wider than a texture, and splashes near the ground.
+    // Weather: broad patches wider than a texture, subtle vertical rainwash,
+    // and natural ground-contact darkening where walls meet soil or paving.
     let along = lies.x + lies.y;
-    if scale < 0.25 {
-        c *= 0.90 + 0.17*noise(vec2(along*0.23, i.world.y*0.17 + i.seed*40.));
-        if i.height < 0.9 {
-            c *= 1. - 0.16*(1.-abs(geometric.y))*(1.-smoothstep(0.,0.9,i.height + 0.5*noise(vec2(along*1.7,i.seed))));
+    if scale < 0.28 {
+        let macro_var = 0.91 + 0.16*noise(vec2(along*0.21, i.world.y*0.16 + i.seed*40.));
+        let streak = 0.96 + 0.07*noise(vec2(along*1.6 + i.seed*19., i.world.y*0.09));
+        c *= macro_var*streak;
+        if i.height < 1.25 {
+            let splash = 1. - smoothstep(0., 1.25, i.height + 0.45*noise(vec2(along*1.9, i.seed)));
+            c *= 1. - 0.24*(1. - abs(geometric.y))*splash;
         }
     }
-    let rough = clamp(detail.b,0.15,1.);
+    let rough = clamp(detail.b,0.14,1.);
     let view = eye_direction(i.world);
     // What the model itself shades counts against the sky, not against the sun.
-    open_sky *= open;
+    // Slightly deepen base contact & soffit crevices for crisp architectural grounding.
+    let eave_ao = mix(1., 0.80, smoothstep(-0.15, -0.75, geometric.y));
+    open_sky *= open*eave_ao;
     var hollow = base.a;
     var front_glass = 0.;
     var behind = vec3(0.);
@@ -1206,11 +1295,11 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     c = snowed(c, geometric.y, lies, 1.);
     c *= 1. - 0.30*g.fall.x*max(geometric.y, 0.15);
     let facing = max(dot(relief,view),0.);
-    let f0 = select(0.04, 0.075, layer == 8u || layer == 15u || layer == PANEL);
+    let f0 = select(0.04, 0.08, layer == 6u || layer == 8u || layer == 15u || layer == PANEL || layer == SHINGLE);
     let mirror = mix(mirrored(reflect(-view,relief),i.height,rough,i.seed), ambient(relief), rough);
     let shine = g.tone.rgb*g.sun.w*vis*min(glint(relief,view,rough,f0),6.)
         + mirror*sheen(f0,rough,facing)*open_sky*hollow;
-    let lit = c*(ambient(relief)*hollow + sunshine(relief,vis)*mix(1.,hollow,0.45));
+    let lit = c*(ambient(relief)*hollow + sunshine(relief,vis)*mix(1.,hollow,0.48));
     return vec4(air(mix(lit + shine, behind, front_glass),i.world),1.);
 }
 
@@ -2368,9 +2457,17 @@ fn lot(i: VertexOut) -> vec4<f32> {
     let pos = i.world.xz;
     var c = vec3(0.445,0.436,0.410)*0.86;
     if i.kind == 14u {
-        c = mix(vec3(0.110,0.180,0.058), vec3(0.185,0.245,0.090), noise(pos*0.09));
-        c *= laid(pos, GRASS, 4.);
-        c = mix(c, vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.42,1.10,0.62), 0.62*g.season.z);
+        // Natural, varied turf: multi-scale rotated grass blades, subtle dry/lush
+        // patches and darker earthy tone under shaded eaves/fences/trees.
+        let broad = noise(pos*0.075);
+        let patch_ = noise(pos*0.24 + 5.7);
+        let blade = 0.90 + 0.20*noise(pos*1.85);
+        c = mix(vec3(0.072,0.132,0.054), vec3(0.118,0.168,0.068), broad*0.65 + patch_*0.35);
+        c *= turf_at(pos)*blade;
+        // Soil peeks slightly under deep shade (trees, fences, wall bases).
+        let soil = vec3(0.115,0.095,0.068);
+        c = mix(soil, c, smoothstep(0.12, 0.58, open_sky));
+        c = mix(c, vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.32,1.06,0.64), 0.58*g.season.z);
         c = snowed(c, 1., pos, 1.)*(1. - 0.26*g.fall.x);
     } else {
         c *= laid(pos, PAVING, 2.4)*(0.92+0.14*noise(pos*0.35));

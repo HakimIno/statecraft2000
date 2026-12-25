@@ -145,11 +145,11 @@ def willow(p):
 def pine(p):
     """A leaning trunk with red bark and flat clouds of needles."""
     stem = [(0, 0, 0), (0.55, 0.1, 1.9), (0.25, 0.3, 3.9), (0.85, 0.1, 5.8), (0.7, 0, 7.4)]
-    p.limb(stem, 0.20, 0.06, 0x8A5337, 8, flare=0.4)
+    p.limb(stem, 0.20, 0.06, 0x6F5242, 8, flare=0.4)
     clumps = [(np.array(c, float), np.array([r, r, 0.42 + 0.12 * r]) * p.random.uniform(0.95, 1.1)) for c, r in (
         ((2.2, 0.6, 3.6), 1.05), ((-1.5, 0.9, 4.3), 1.10), ((0.5, -1.9, 4.6), 0.95), ((2.5, -0.6, 5.3), 1.10), ((-0.9, -0.9, 5.7), 1.0),
         ((0.7, 1.7, 5.6), 1.05), ((1.7, 0.7, 6.6), 1.0), ((-0.2, 0.4, 6.9), 1.05), ((0.8, -0.3, 7.6), 1.15))]
-    boughs(p, stem, clumps, 0x7A4A33, 0.07, 0.15, sag=0.05)
+    boughs(p, stem, clumps, 0x5E463A, 0.07, 0.15, sag=0.05)
     for c, s in clumps:
         p.clump(c, s, "tuft", 0.44, 1.75, body=c - (0, 0, 0.9), flat=0.6, heart=0.62)
     p.pads(most=9)
@@ -157,7 +157,7 @@ def pine(p):
 
 def cedar(p):
     """A tall dark cone: the forests of Japan and the avenues to its shrines."""
-    p.limb([(0, 0, 0), (0, 0, 6), (0, 0, 12.6)], 0.24, 0.03, 0x7A4B36, 6, flare=0.5)
+    p.limb([(0, 0, 0), (0, 0, 6), (0, 0, 12.6)], 0.24, 0.03, 0x634838, 6, flare=0.5)
     whorls = 15
     for k in range(whorls):
         t = k / whorls

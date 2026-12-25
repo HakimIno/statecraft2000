@@ -64,6 +64,19 @@ workers = 24
 duration_ticks = 900
 expected_per_slot_minor = 4200
 
+# Low-density homes start small on pioneer land (Lv.1) and evolve upward
+# (Lv.2 -> Lv.3) as local jobs, parks and clinics lift land value. Older
+# buildings in upzoned or dearer districts may also redevelop into larger ones.
+[housing.evolution]
+level2_value_ppm = 890000
+level3_value_ppm = 1020000
+min_age_ticks = 300
+bonus_slots_per_level = 1
+upgrade_cost_minor = 3000
+upgrade_material_units = 1
+max_upgrades_per_month = 4
+allow_redevelopment = true
+
 [[housing.developers]]
 nation_id = 1
 actor = 201
@@ -90,7 +103,7 @@ risk_minor = 1000
 # from it. Each takes one of these, as the place has it. One that is listed
 # twice comes twice as often.
 [zoning.lots]
-low = [[2, 3], [2, 3], [2, 4], [3, 3]]
+low = [[2, 2], [2, 3], [2, 3], [2, 4], [3, 3]]
 medium = [[3, 3], [3, 4], [4, 3], [2, 3]]
 high = [[4, 4], [3, 4], [4, 5], [3, 3]]
 mixed = [[2, 3], [3, 3], [3, 4]]

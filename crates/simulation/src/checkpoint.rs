@@ -25,7 +25,9 @@ use std::sync::Arc;
 /// 9: towns that begin at a harbour.
 /// 10: one to four nations, and maps that are made for a session.
 /// 11: harbours of 208 metres with a road for lorries.
-const RULESET: u32 = 12;
+/// 12: natural land, rock walls and contour relief.
+/// 13: organic residential evolution (Lv.1-3) and market redevelopment.
+const RULESET: u32 = 13;
 /// Bound work induced by a file's tick counter in the replay-validated v1 format.
 pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 

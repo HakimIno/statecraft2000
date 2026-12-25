@@ -139,13 +139,21 @@ fn look_around(clip: vec4<f32>) {
     open_sky = textureLoad(openness, vec2<i32>(clip.xy), 0).r;
 }
 
-// Light from everywhere but the sun: blue from above, warm from sunlit ground.
-// Corners keep some of what bounces between their walls.
+// Light from everywhere but the sun: cool sky from above, warm bounce from
+// sunlit ground and paving. Multi-bounce GTAO deepens architectural crevices
+// while keeping shadowed eaves and walls softly illuminated.
 fn ambient(n: vec3<f32>) -> vec3<f32> {
-    let sunny = 1. + 0.22*dot(n.xz, normalize(g.sun.xz));
-    let c = mix(g.ground.rgb, g.sky.rgb, n.y*0.5 + 0.5)*sunny;
-    let bounced = mix(vec3(1.10, 1.02, 0.92), vec3(1.), open_sky);
-    return c*bounced*(0.12*(1. - open_sky) + open_sky) + lamplit*(0.35 + 0.65*open_sky);
+    let sun_dir = normalize(g.sun.xz + vec2(1e-4, 0.));
+    let sunny = 1. + 0.20*dot(n.xz, sun_dir);
+    let hemi = mix(g.ground.rgb, g.sky.rgb, n.y*0.5 + 0.5)*sunny;
+    // Warm sunlit ground bounce catches soffits, eaves and shadowed facades.
+    let bounce_dir = max(-n.y, 0.)*0.42 + (1. - abs(n.y))*0.14*(0.55 - 0.45*dot(n.xz, sun_dir));
+    let ground_bounce = g.tone.rgb*vec3(0.95, 0.86, 0.72)*g.sun.w*0.26*bounce_dir;
+    // Deepened architectural crevice occlusion with warm multi-bounce tint.
+    let ao = pow(clamp(open_sky, 0., 1.), 1.24);
+    let bounced = mix(vec3(1.14, 1.04, 0.90), vec3(1.), ao);
+    let cavity = 0.09*(1. - ao) + ao;
+    return (hemi + ground_bounce)*bounced*cavity + lamplit*(0.35 + 0.65*open_sky);
 }
 
 // The light of the sky against that of a clear noon. It dims and tints what the

@@ -228,6 +228,26 @@ fn main() -> Result<(), Box<dyn Error>> {
                     event.nation.get(),
                     cell.coordinates()
                 ),
+                Fact::HousingUpgraded {
+                    cell,
+                    old_level,
+                    new_level,
+                    added_slots,
+                    cost_minor,
+                } => format!(
+                    "Nation {} upgraded home at {:?} | Lv.{old_level} -> Lv.{new_level} | +{added_slots} slots | cost {cost_minor}",
+                    event.nation.get(),
+                    cell.coordinates()
+                ),
+                Fact::HousingRedeveloped {
+                    cell,
+                    old_slots,
+                    new_slots,
+                } => format!(
+                    "Nation {} redeveloped housing at {:?} | {old_slots} -> {new_slots} slots",
+                    event.nation.get(),
+                    cell.coordinates()
+                ),
                 Fact::WorkplaceStarted {
                     cell,
                     sector,

@@ -29,7 +29,35 @@ pub(crate) struct HousingRules {
     /// any, every lot takes the standard building above.
     #[serde(default)]
     types: Vec<HousingType>,
+    /// Optional organic tier evolution (Lv.1..=3) and market redevelopment.
+    #[serde(default)]
+    pub evolution: Option<EvolutionRules>,
     pub developers: Vec<Developer>,
+}
+
+/// Organic residential growth (Lv.1 -> Lv.2 -> Lv.3) and market redevelopment
+/// of under-utilized developer lots as land value or zoning climbs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvolutionRules {
+    /// Minimum land value (ppm) for a Lv.1 residence to rise to Lv.2.
+    pub level2_value_ppm: u64,
+    /// Minimum land value (ppm) for a Lv.2 residence to rise to Lv.3.
+    pub level3_value_ppm: u64,
+    /// Minimum age in ticks per current tier before upgrading or redeveloping.
+    pub min_age_ticks: u64,
+    /// Extra housing slots added on each organic level upgrade.
+    pub bonus_slots_per_level: u32,
+    /// Renovation labour cost (developer -> households) per level upgrade.
+    pub upgrade_cost_minor: u64,
+    /// Domestic construction material units consumed per level upgrade.
+    pub upgrade_material_units: u32,
+    /// Maximum residences one nation may upgrade in a single month.
+    pub max_upgrades_per_month: u32,
+    /// Allow the developer to replace its own older building when the zone and
+    /// land value now call for at least twice as many housing slots.
+    #[serde(default)]
+    pub allow_redevelopment: bool,
 }
 
 /// One kind of housing. The permit fee, the site risk and the minimum margin
@@ -108,6 +136,15 @@ impl HousingRules {
     pub(crate) fn share(&self, amount_minor: u64, slots: u32) -> u64 {
         let scaled = u128::from(amount_minor) * u128::from(slots) / u128::from(self.slots);
         scaled.min(u64::MAX.into()) as u64
+    }
+
+    /// Starting architectural tier (1..=3) for a newly built low-density home.
+    pub(crate) fn level_for(&self, value_ppm: u64) -> u8 {
+        match self.evolution {
+            Some(ev) if value_ppm >= ev.level3_value_ppm => 3,
+            Some(ev) if value_ppm >= ev.level2_value_ppm => 2,
+            _ => 1,
+        }
     }
 
     pub(crate) fn lists_sites(&self) -> bool {
@@ -217,6 +254,18 @@ impl HousingRules {
         }
         if !(1..=MAX_PROJECTS).contains(&self.max_projects) {
             return Err(format!("housing.max_projects must be 1 to {MAX_PROJECTS}"));
+        }
+        if let Some(ev) = self.evolution
+            && (ev.level2_value_ppm == 0
+                || ev.level2_value_ppm >= ev.level3_value_ppm
+                || ev.min_age_ticks == 0
+                || ev.max_upgrades_per_month == 0)
+        {
+            return Err(
+                "housing.evolution: level2_value_ppm must be positive and below level3_value_ppm, \
+                 with positive min_age_ticks and max_upgrades_per_month"
+                    .into(),
+            );
         }
         if self.types.iter().any(|t| {
             t.slots == 0
@@ -328,9 +377,46 @@ impl Simulation {
         })
     }
 
+    /// The best already-built developer lot in `zone` that can be redeveloped
+    /// into a building with at least twice as many homes.
+    pub(super) fn redevelop_site(&self, i: usize, zone: CellUse, at: Tick) -> Option<Site> {
+        let rules = self.scenario.housing.as_ref()?;
+        let ev = rules.evolution.filter(|e| e.allow_redevelopment)?;
+        let risk_minor = self.scenario.zoning.as_ref()?.risk_minor;
+        let density = crate::land_use::density_in(zone)?;
+        let n = &self.nations[i];
+        let mut best: Option<((u64, u32, u32), Cell)> = None;
+        for b in n.buildings.iter() {
+            if self.land_use.at(b.cell) != zone || !self.land_use.reachable(b.cell) {
+                continue;
+            }
+            if at.get().saturating_sub(b.completed_at.get()) < ev.min_age_ticks {
+                continue;
+            }
+            let lv = self.scenario.land_value(i, n, &self.land_use, b.cell);
+            let Some(next) = rules.type_at(lv.value_ppm, density) else {
+                continue;
+            };
+            if next.slots < b.slots.saturating_mul(2) {
+                continue;
+            }
+            let (x, z) = b.cell.coordinates();
+            let key = (u64::MAX - lv.value_ppm, z, x);
+            if best.is_none_or(|(cur, _)| key < cur) {
+                best = Some((key, b.cell));
+            }
+        }
+        best.map(|(_, cell)| Site {
+            cell,
+            risk_minor,
+            rank: 0,
+        })
+    }
+
     /// Of the best lots of each zone, one where the fewest homes of its kind are
     /// going up, so that every zone fills. A zone that cannot be built on holds
-    /// up no other.
+    /// up no other. When a zone has no vacant lot left (for instance after
+    /// upzoning an existing neighbourhood), an eligible older lot may redevelop.
     fn plan_on_zones(&self, i: usize, at: Tick) -> Result<HousingPlan, Rejection> {
         let live = |own| {
             let projects = self.nations[i].projects.iter();
@@ -338,14 +424,36 @@ impl Simulation {
         };
         let mut sites: Vec<_> = HOMES
             .into_iter()
-            .filter_map(|zone| Some((live(zone), self.zoned_site(i, zone)?)))
+            .filter_map(|zone| {
+                if let Some(site) = self.zoned_site(i, zone) {
+                    Some((live(zone), false, zone, site))
+                } else {
+                    let site = self.redevelop_site(i, zone, at)?;
+                    Some((live(zone), true, zone, site))
+                }
+            })
             .collect();
-        sites.sort_by_key(|&(live, _)| live);
+        sites.sort_by_key(|&(live, redev, _, _)| (live, redev));
         let mut refused = None;
-        for (_, site) in &sites {
+        for &(_, redev, _, ref site) in &sites {
             match self.housing_plan(i, at, Some(site)) {
                 Ok(plan) => return Ok(plan),
-                Err(why) => refused = refused.or(Some(why)),
+                // A redevelopment site that is not yet profitable must never
+                // mask a lack of vacant land (`NoEligibleSite`) from governors.
+                Err(why) if !redev => refused = refused.or(Some(why)),
+                Err(_) => {}
+            }
+        }
+        // If a zone had a vacant site that could not be built (e.g. cheap
+        // outskirts), still allow a profitable redevelopment on a dearer lot.
+        for &(_, redev, zone, ref chosen) in &sites {
+            if !redev
+                && let Some(alt) = self
+                    .redevelop_site(i, zone, at)
+                    .filter(|s| s.cell != chosen.cell)
+                && let Ok(plan) = self.housing_plan(i, at, Some(&alt))
+            {
+                return Ok(plan);
             }
         }
         match refused {

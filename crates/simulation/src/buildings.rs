@@ -73,6 +73,18 @@ impl Buildings {
         Arc::make_mut(&mut pages[self.len / PAGE]).push(building);
         self.len += 1;
     }
+
+    /// Mutate one building in place while preserving completion order and
+    /// sharing untouched pages with retained snapshots.
+    pub(crate) fn update(&mut self, cell: Cell, f: impl FnOnce(&mut Building)) -> Option<Building> {
+        let (chunk, offset) = cell.chunk_address();
+        let index = *self.chunks.get(&chunk)?.get(&offset)?;
+        let pages = Arc::make_mut(&mut self.pages);
+        let page = Arc::make_mut(&mut pages[index / PAGE]);
+        let b = &mut page[index % PAGE];
+        f(b);
+        Some(*b)
+    }
 }
 
 impl Index<usize> for Buildings {
@@ -101,6 +113,7 @@ mod tests {
             slots: 10,
             materials_consumed: 16,
             output_minor: 32000,
+            level: 1,
         }
     }
 
@@ -136,5 +149,18 @@ mod tests {
         assert!(buildings.at(Cell::new(0, 1).unwrap()).is_none());
         buildings.insert(building(0, 1));
         assert_eq!(buildings.last(), Some(&building(0, 1)));
+        let snapshot = buildings.clone();
+        let target = Cell::new(0, 1).unwrap();
+        let updated = buildings
+            .update(target, |b| {
+                b.level = 2;
+                b.slots += 1;
+            })
+            .unwrap();
+        assert_eq!(updated.level, 2);
+        assert_eq!(updated.slots, 11);
+        assert_eq!(buildings.at(target), Some(&updated));
+        assert_eq!(snapshot.at(target).unwrap().level, 1);
+        assert!(Arc::ptr_eq(&snapshot.pages[0], &buildings.pages[0]));
     }
 }

@@ -22,6 +22,7 @@ mod governor;
 mod grounds;
 mod guides;
 mod harbour;
+mod homes;
 mod host;
 mod inspect;
 mod land;

@@ -35,6 +35,7 @@ and source link when a system acquires implementation details worth documenting.
 | AI governors for nations without a player | [Game AI](agents/GAME_AI.md) | [AI governors](systems/ai.md), [commands](contracts/COMMANDS.md), [views](contracts/EVENTS.md) |
 | Future units and logistics | [Military](agents/MILITARY.md) | [Vision](VISION.md), [order](contracts/SIMULATION_ORDER.md) |
 | Building models, textures and companies | [Graphics](agents/GRAPHICS.md) | [Build and add a design](../assets/README.md#buildings), [building models](systems/client.md#building-models), decisions on [models](adr/0031-own-building-models.md), [storeys and companies](adr/0033-stacked-buildings-and-companies.md), [walls and roofs](adr/0036-walls-and-roofs-with-detail.md) and [1024 px materials and houses](adr/0063-crisp-textures-and-varied-houses.md) |
+| Modular residential homes, 3D parallax interiors, organic Lv.1–3 evolution | [Simulation](agents/SIMULATION.md), [Construction](agents/CONSTRUCTION.md), [Graphics](agents/GRAPHICS.md) | [Modular homes](systems/client.md#modular-homes), [housing evolution](systems/construction.md#organic-evolution-and-redevelopment), [decision](adr/0065-modular-homes-and-organic-evolution.md), [on the land](adr/0067-houses-that-stand-on-their-land.md) |
 | Large buildings that the client makes | [Graphics](agents/GRAPHICS.md) | [How they are made](systems/client.md#large-buildings), decisions on [making](adr/0042-buildings-made-by-the-client.md), [making ahead](adr/0043-buildings-made-ahead.md) and [whole screens, forms and roofs](adr/0046-whole-screen-towers-and-richer-buildings.md) |
 | Video walls and their clips | [Graphics](agents/GRAPHICS.md) | [Add a video](../assets/README.md#video-walls), [how they play](systems/client.md#video-walls), [decision](adr/0041-video-walls-and-unusual-towers.md) |
 | Gardens, squares, markets and car parks on empty lots | [Graphics](agents/GRAPHICS.md) | [Open ground](systems/client.md#open-ground), [decision](adr/0035-open-ground-on-empty-lots.md) |
@@ -127,3 +128,5 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0062 • Streets with lights, signs and kerbs](adr/0062-streets-with-lights-and-kerbs.md)
 - [0063 • Crisp 1024 px materials, real parked cars and varied houses](adr/0063-crisp-textures-and-varied-houses.md)
 - [0064 • Land that looks like land](adr/0064-land-that-looks-like-land.md)
+- [0065 • Modular procedural homes, 3D parallax interiors, and organic Lv.1–Lv.3 residential evolution](adr/0065-modular-homes-and-organic-evolution.md)
+- [0067 • Houses that stand on their land](adr/0067-houses-that-stand-on-their-land.md)

@@ -788,8 +788,8 @@ fn structures(
     }
     let held = |cell| sites.iter().any(|s| s.lots.iter().any(|l| l.0 == cell));
     let mut yards: Vec<Yard> = sites.iter().filter_map(Yard::behind).collect();
-    let standing = made_from.standing.iter().filter(|(s, _)| !held(s.cell));
-    for &(s, works) in standing {
+    let standing = made_from.standing.iter().filter(|(s, _, _)| !held(s.cell));
+    for &(s, works, level) in standing {
         if let (Some(works), Some(catalog)) = (works, catalog) {
             construction::draw(out, catalog, roads, &s, works, view);
             continue;
@@ -801,6 +801,17 @@ fn structures(
             ..
         } = &mut *out;
         let lot = plot(roads, s.cell);
+        // A house and its yard follow the size of the lot and its tier.
+        if let (StructureState::Completed { slots, .. }, Some(_)) = (s.state, catalog)
+            && slots <= 7
+        {
+            let own = (Country::of(s.owner), level, slots);
+            let depth = crate::homes::place::draw(out, lot, s.cell, own, view);
+            if trees != Trees::None {
+                yards.push(Yard::of(&s, lot, depth, true));
+            }
+            continue;
+        }
         // Works and shops fill the width of their lot with halls side by side.
         let halls = match s.state {
             StructureState::Firm { .. } => halls(lot),
@@ -1035,8 +1046,8 @@ pub struct Inputs {
     /// The roads and the lots that face them, here and around.
     roads: [Option<Arc<Local>>; 9],
     selected: Option<Cell>,
-    /// What stands here, and how far the building sites are.
-    standing: Vec<(Structure, Option<Works>)>,
+    /// What stands here, how far the building sites are, and residential level (`1..=3`).
+    standing: Vec<(Structure, Option<Works>, u8)>,
     /// Built lots of other chunks that may reach into this one.
     beside: Vec<Cell>,
     /// The large buildings.
@@ -1061,7 +1072,7 @@ impl Inputs {
     }
 
     pub fn standing(&self) -> impl Iterator<Item = &Structure> {
-        self.standing.iter().map(|(s, _)| s)
+        self.standing.iter().map(|(s, _, _)| s)
     }
 
     /// What every part depends on.
@@ -1291,7 +1302,22 @@ pub fn gather(
             harbours: Harbour::of(snapshot, chunk),
             standing: world
                 .structures_in_chunk(chunk)
-                .map(|s| (s, Works::of(snapshot, &s)))
+                .map(|s| {
+                    let level = match s.state {
+                        StructureState::Completed {
+                            completed_at,
+                            level,
+                            ..
+                        } if completed_at.get() > 0 => level.clamp(1, 3),
+                        _ => match snapshot.land_value(s.cell) {
+                            Some(lv) if lv.value_ppm >= 960_000 => 3,
+                            Some(lv) if lv.value_ppm >= 860_000 => 2,
+                            Some(_) => 1,
+                            None => 2,
+                        },
+                    };
+                    (s, Works::of(snapshot, &s), level)
+                })
                 .collect(),
         };
         let held = land.pieces.get(&chunk);
@@ -2041,6 +2067,7 @@ mod tests {
             let mut cache = LandCache::default();
             let scene = build_with(&snapshot, &mut cache, &near, None, Some(&catalog));
             let mut seen = std::collections::BTreeSet::new();
+            let mut modular_homes = std::collections::BTreeSet::new();
             let mut sides = std::collections::BTreeSet::new();
             let mut squeezed = std::collections::BTreeSet::new();
             for (p, i) in scene
@@ -2048,50 +2075,67 @@ mod tests {
                 .iter()
                 .flat_map(|p| scene.instances[p.parts.clone()].iter().map(move |i| (p, i)))
             {
-                let VisualKey::Building {
-                    model,
-                    piece,
-                    floor,
-                    ..
-                } = i.key
-                else {
-                    continue;
-                };
-                seen.insert(model);
-                let own = plot(&cache.roads, p.cell);
-                assert_eq!(([i.center[0], i.center[2]], i.turn), (own.at, own.turn));
-                assert_eq!(i.half, catalog.mesh(model, piece).half);
-                assert!(
-                    i.half[0] <= LOT / 2.0 && i.half[2] <= LOT / 2.0,
-                    "{model:?}"
-                );
-                let b = Aabb::of(i);
-                assert!(floor > 0 || (b.min[1] - relief(own).1).abs() < 1e-3);
-                assert!(p.bounds.max[1] >= b.max[1] && p.bounds.min[1] <= b.min[1]);
-                // Every opening building stands on a street and fronts it,
-                // with at most its eaves over the gutter.
-                let free = |at: [f32; 2], room| {
-                    let [x, z] = own.place(at);
-                    cache.roads.free(x, z, room)
-                };
-                let ahead = (8..24).any(|d| !free([0.0, d as f32], -1.7));
-                assert!(ahead, "{:?} faces away", p.cell);
-                let [w, _, d] = i.half;
-                let walls = [[w, d], [-w, d], [w, -d], [-w, -d], [0.0, d]];
-                if !walls.into_iter().all(|at| free(at, -3.0)) {
-                    squeezed.insert(p.cell.coordinates());
+                match i.key {
+                    VisualKey::Building {
+                        model,
+                        piece,
+                        floor,
+                        ..
+                    } => {
+                        seen.insert(model);
+                        let own = plot(&cache.roads, p.cell);
+                        assert_eq!(([i.center[0], i.center[2]], i.turn), (own.at, own.turn));
+                        assert_eq!(i.half, catalog.mesh(model, piece).half);
+                        assert!(
+                            i.half[0] <= LOT / 2.0 && i.half[2] <= LOT / 2.0,
+                            "{model:?}"
+                        );
+                        let b = Aabb::of(i);
+                        assert!(floor > 0 || (b.min[1] - relief(own).1).abs() < 1e-3);
+                        assert!(p.bounds.max[1] >= b.max[1] && p.bounds.min[1] <= b.min[1]);
+                        let free = |at: [f32; 2], room| {
+                            let [x, z] = own.place(at);
+                            cache.roads.free(x, z, room)
+                        };
+                        let ahead = (8..24).any(|d| !free([0.0, d as f32], -1.7));
+                        assert!(ahead, "{:?} faces away", p.cell);
+                        let [w, _, d] = i.half;
+                        let walls = [[w, d], [-w, d], [w, -d], [-w, -d], [0.0, d]];
+                        if !walls.into_iter().all(|at| free(at, -3.0)) {
+                            squeezed.insert(p.cell.coordinates());
+                        }
+                        sides.insert(
+                            (own.turn / std::f32::consts::FRAC_PI_4)
+                                .round()
+                                .rem_euclid(8.0) as u8,
+                        );
+                    }
+                    VisualKey::Made { shape, .. } if p.lots.is_empty() => {
+                        modular_homes.insert(shape);
+                        let own = plot(&cache.roads, p.cell);
+                        let free = |at: [f32; 2], room| {
+                            let [x, z] = own.place(at);
+                            cache.roads.free(x, z, room)
+                        };
+                        let ahead = (8..24).any(|d| !free([0.0, d as f32], -1.7));
+                        assert!(ahead, "{:?} faces away", p.cell);
+                        sides.insert(
+                            (own.turn / std::f32::consts::FRAC_PI_4)
+                                .round()
+                                .rem_euclid(8.0) as u8,
+                        );
+                    }
+                    _ => {}
                 }
-                sides.insert(
-                    (own.turn / std::f32::consts::FRAC_PI_4)
-                        .round()
-                        .rem_euclid(8.0) as u8,
-                );
             }
             // Roads on all four sides may leave less room than a house needs.
             assert!(squeezed.len() <= 1, "{squeezed:?}");
-            // A town mixes many designs, small ones from files and large ones
-            // of many forms and skins.
-            assert!(seen.len() >= 4, "{seen:?}");
+            // A town mixes many designs: shops/halls from files, modular homes,
+            // and large buildings of many forms and skins.
+            assert!(
+                seen.len() + modular_homes.len() >= 4,
+                "seen={seen:?} modular={modular_homes:?}"
+            );
             let made = near
                 .chunks
                 .iter()

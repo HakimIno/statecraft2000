@@ -102,7 +102,12 @@ pub(super) fn standing(scene: &Scene) -> Vec<Lamp> {
             }
             VisualKey::Made { shape, paint } => {
                 let screen = |b: &crate::models::Block| b.part == Part::Screen;
-                if buildings::shape(shape).mesh.far.iter().any(screen) {
+                let shape = buildings::shape(shape);
+                // Garden walls and what else stands in a yard have no windows.
+                if shape.mesh.far.is_empty() {
+                    continue;
+                }
+                if shape.mesh.far.iter().any(screen) {
                     let colour = SHOWS[usize::from(paint.show) % SHOWS.len()];
                     out.push(Lamp::pool([x, foot, z], reach + 45.0, colour, 0.75));
                 } else {

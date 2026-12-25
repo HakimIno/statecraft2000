@@ -1,0 +1,1589 @@
+//! Houses of one or a few homes, made from a short description as large buildings are.
+//!
+//! A [`HomeBlueprint`] names a country, a tier, a size of lot and a variant, and always
+//! gives the same shape. The house itself is one mesh. Its [yard](ground) is a list of
+//! pieces, since the house is level and its yard is not: [`place`] puts both on the
+//! land. All of it is presentation.
+pub mod ground;
+pub mod kit;
+pub mod place;
+
+use crate::{
+    buildings::Shape,
+    companies::Paint,
+    models::{Coat, Country, Part},
+};
+use game_core::grid::Cell;
+use ground::Look;
+use kit::{HomeKit, Mat, Opening, Side, WallFrame};
+
+/// Key identifying a cached modular residential mesh.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct HomeBlueprint {
+    pub country: Country,
+    /// Organic development tier: 1 = Starter, 2 = Established, 3 = Prosperous.
+    pub level: u8,
+    /// False for detached homes (`1..=2` slots), true for multi-unit row/terrace (`3..=7` slots).
+    pub row: bool,
+    /// Quantized parcel `[width, depth]` in metres (even steps, clamped `[8..=28, 12..=32]`).
+    pub size: [u8; 2],
+    /// Architectural archetype & layout variation (`0..4`).
+    pub variant: u8,
+}
+
+impl HomeBlueprint {
+    /// Deterministic blueprint for a residential structure on a lot of `lot_size` metres.
+    pub fn pick(country: Country, level: u8, slots: u32, lot_size: [f32; 2], cell: Cell) -> Self {
+        let level = level.clamp(1, 3);
+        let row = slots >= 3;
+        let snap = |m: f32, lo: u8, hi: u8| -> u8 {
+            let even = ((m / 2.0).floor() as i32 * 2).clamp(i32::from(lo), i32::from(hi));
+            even as u8
+        };
+        let size = [snap(lot_size[0], 8, 28), snap(lot_size[1], 12, 32)];
+        let (x, z) = cell.coordinates();
+        let h = hash_cell(x, z, 7);
+        Self {
+            country,
+            level,
+            row,
+            size,
+            variant: (h % 4) as u8,
+        }
+    }
+
+    pub fn seed(&self) -> u32 {
+        let mut h = 0x811c_9dc5_u32;
+        for v in [
+            self.country as u32,
+            u32::from(self.level),
+            u32::from(self.row),
+            u32::from(self.size[0]),
+            u32::from(self.size[1]),
+            u32::from(self.variant),
+        ] {
+            h = (h ^ v).wrapping_mul(0x0100_0193);
+        }
+        h ^ (h >> 13)
+    }
+}
+
+fn hash_cell(x: u32, z: u32, salt: u32) -> u32 {
+    let h =
+        x.wrapping_mul(0x9e37_79b9) ^ z.wrapping_mul(0x85eb_ca6b) ^ salt.wrapping_mul(0xc2b2_ae35);
+    let h = (h ^ (h >> 15)).wrapping_mul(0x2c1b_3c6d);
+    let h = (h ^ (h >> 12)).wrapping_mul(0x297a_2d39);
+    h ^ (h >> 15)
+}
+
+/// Bricks as they are burnt in each country. Paint never has these colours.
+const BRICKS: [&[u32]; 4] = [
+    &[0x7F7D78, 0x8B8882, 0x72706C],
+    &[0x7A5B4D, 0x8E7F70, 0x66584F],
+    &[0x8A5343, 0x75594D, 0x9C8573, 0xA89A88, 0x6A564E],
+    &[0x8C5A48, 0xA08873],
+];
+
+/// The colours of a house: bricks for a wall of bricks, and render or siding for
+/// others.
+pub fn paint_of(b: HomeBlueprint, cell: Cell) -> Paint {
+    let HomeBlueprint {
+        country,
+        level,
+        row,
+        variant,
+        ..
+    } = b;
+    let (x, z) = cell.coordinates();
+    let pick = |slice: &[u32], salt: u32| slice[hash_cell(x, z, salt) as usize % slice.len()];
+    let (walls, roofs): (&[u32], &[u32]) = match (country, level) {
+        (Country::China, 1) => (
+            &[0xE9E2D2, 0xDFD7C6, 0xD8CFC0, 0xECE6DA],
+            &[0x535A60, 0x484F54, 0x62605C],
+        ),
+        (Country::China, 2) => (
+            &[0xF2ECE0, 0xE9D9BE, 0xE2CCB0, 0xE5DFD4, 0xDCD5C8],
+            &[0x4A5258, 0x5C6368, 0x6D4A3D, 0x434B52],
+        ),
+        (Country::China, _) => (
+            &[0xF4EFE4, 0xEAE0CC, 0xDFD4C0, 0xE8E4DC, 0xD8CFC0],
+            &[0x40484F, 0x525960, 0x6A483A, 0x4B535A],
+        ),
+        (Country::Japan, 1) => (
+            &[0xE6DFCF, 0xD9D0BE, 0xCFC9BE, 0xEAE5D8, 0xC9C6B8],
+            &[0x555E65, 0x64554A, 0x4C5852, 0x5E6264],
+        ),
+        (Country::Japan, 2) => (
+            &[0xF2EDE2, 0xE7DFCE, 0xD9CEBC, 0xCBD1D4, 0xE2D6C3, 0xC6CEBE],
+            &[0x465058, 0x5B6369, 0x6C4A3B, 0x3D4956, 0x4E5B4E],
+        ),
+        (Country::Japan, _) => (
+            &[0xF2F0EA, 0xE5DFD2, 0x52575D, 0xDCD8CE, 0xC6CBD0, 0xEAE3D4],
+            &[0x3E4750, 0x4D555C, 0x634438, 0x46524B],
+        ),
+        (Country::Korea, 1) => (
+            &[0xDDD4C4, 0xCDC3B2, 0xE4DDD0, 0xC2B9AA],
+            &[0x50565B, 0x5C6C5F, 0x6E584B],
+        ),
+        (Country::Korea, 2) => (
+            &[0xE9E5DB, 0xDDD6C8, 0xD0C9BC, 0xDFD2BF, 0xBEB8AD],
+            &[0x464E54, 0x58685B, 0x6E594D, 0x3D464E, 0x6D483C],
+        ),
+        (Country::Korea, _) => (
+            &[0xEFECE4, 0xDDD8CE, 0xCFCAC0, 0xE6DFD2, 0xD3C9BC],
+            &[0x3F464D, 0x4E565B, 0x58665B, 0x624E42],
+        ),
+        (Country::Singapore, 1) => (
+            &[0xEFE7D4, 0xE2D7BA, 0xCBE0D8, 0xEBD0BC, 0xD7E1CE],
+            &[0x9A5F4A, 0x8A5140, 0x666A68, 0x7D4B3B],
+        ),
+        (Country::Singapore, 2) => (
+            &[0xF4EFE2, 0xEBDDBB, 0xC2DBD4, 0xEFCBB7, 0xC9D8E6, 0xEFE6D4],
+            &[0x9A5F4A, 0x8D5443, 0x52595E, 0x7D4B3B, 0xA67458],
+        ),
+        (Country::Singapore, _) => (
+            &[0xF5F1E8, 0xECE5D8, 0xE2DACB, 0xD8E0DB, 0xEFEAE0],
+            &[0x4A5156, 0x8E5644, 0x5C5046, 0x3E474E],
+        ),
+    };
+    const ACCENTS: &[u32] = &[
+        0x2F6A6A, 0x7B3029, 0x2E4C74, 0x3E6440, 0x9C6B38, 0x40494F, 0x8E4E33,
+    ];
+    let bricks = mats_for(country, level, variant).wall_main.layer == Mat::BRICK.layer;
+    let walls = if bricks {
+        BRICKS[country as usize]
+    } else {
+        walls
+    };
+    Paint {
+        wall: pick(walls, 17),
+        roof: pick(roofs, 23),
+        accent: pick(ACCENTS, if row { 31 } else { 29 }),
+        show: (hash_cell(x, z, 37) & 0xFF) as u8,
+    }
+}
+
+/// Country-specific material palette for modular components.
+struct StyleMats {
+    wall_main: Mat,
+    wall_lower: Mat,
+    roof: Mat,
+    plinth: Mat,
+    trim: Mat,
+    /// The edge of the roof and its gutter.
+    eave: Mat,
+    frame: Mat,
+    wood: Mat,
+    fence_base: Mat,
+    fence_cap: Mat,
+    fence_slat: Option<Mat>,
+    shutter: Option<Mat>,
+    quoins: bool,
+    curved_heritage: bool,
+}
+
+fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
+    let dark = Mat::SMOOTH.rgb(0x2F3438);
+    let white_trim = Mat::SMOOTH.rgb(0xD9D5CA);
+    let stone_trim = Mat::STONE.rgb(0xA8A196);
+    match country {
+        Country::China => {
+            let grey_brick = Mat::BRICK.rgb(0x7C7A75);
+            let red_wood = Mat::WOOD.rgb(0x6B3A2E);
+            let dark_wood = Mat::WOOD.rgb(0x5E3E2A);
+            let wall_main = if level == 1 {
+                Mat::PLASTER.wall()
+            } else if variant == 3 {
+                Mat::PAINTED.wall()
+            } else {
+                Mat::PLASTER.wall()
+            };
+            let wall_lower = match (level, variant % 3) {
+                (1, _) => grey_brick,
+                (2, 0) => Mat::STONE.rgb(0x8C8980),
+                (2, 1) => Mat::BRICK.rgb(0x985A44),
+                (2, _) => grey_brick,
+                (_, 0) => Mat::GRANITE.rgb(0x8A8780),
+                (_, 1) => Mat::TRAVERTINE.rgb(0xD5CBB8),
+                _ => Mat::STONE.rgb(0x7E7B74),
+            };
+            StyleMats {
+                wall_main,
+                wall_lower,
+                roof: if variant == 2 && level >= 2 {
+                    Mat::SLATE.roof()
+                } else {
+                    Mat::TILES.roof()
+                },
+                plinth: Mat::GRANITE.rgb(0x76746E),
+                trim: if level == 3 { stone_trim } else { dark_wood },
+                eave: dark_wood,
+                frame: if level == 1 || variant == 0 {
+                    red_wood
+                } else {
+                    dark
+                },
+                wood: if variant == 0 { red_wood } else { dark_wood },
+                fence_base: if level == 1 {
+                    grey_brick
+                } else {
+                    Mat::PLASTER.wall()
+                },
+                fence_cap: Mat::TILES.roof(),
+                fence_slat: if level == 2 && variant == 2 {
+                    Some(dark_wood)
+                } else {
+                    None
+                },
+                shutter: if variant == 1 && level >= 2 {
+                    Some(dark_wood)
+                } else {
+                    None
+                },
+                quoins: false,
+                curved_heritage: variant == 0 || (level == 1 && variant == 1),
+            }
+        }
+        Country::Japan => {
+            let hinoki = Mat::WOOD.rgb(0x8C6C50);
+            let cedar = Mat::WOOD.rgb(0x5E4636);
+            let wall_main = match (level, variant) {
+                (1, 0 | 2) => Mat::CLAPBOARD.wall(),
+                (1, _) => Mat::PLASTER.wall(),
+                (2, 0 | 2) => Mat::CLAPBOARD.wall(),
+                (2, 1) => Mat::PLASTER.wall(),
+                (2, _) => Mat::PAINTED.wall(),
+                (_, 1) => Mat::PAINTED.wall(),
+                (_, 2) => Mat::CLAPBOARD.wall(),
+                _ => Mat::PLASTER.wall(),
+            };
+            let wall_lower = match (level, variant) {
+                (1, _) => wall_main,
+                (2, 0 | 3) => Mat::CERAMIC.rgb(0x686560),
+                (2, 1) => Mat::CLAPBOARD.wall(),
+                (2, _) => Mat::STONE.rgb(0x9C978E),
+                (_, 1) => Mat::CONCRETE.rgb(0xC2C0B8),
+                (_, 2) => Mat::CERAMIC.rgb(0x474A4E),
+                _ => Mat::PLASTER.wall(),
+            };
+            let roof = match (level, variant) {
+                (1, 1) => Mat::CORRUGATED.roof(),
+                (1, 2) => Mat::SHINGLE.roof(),
+                (2, 2) => Mat::SHINGLE.roof(),
+                (2, 3) => Mat::SEAM.roof(),
+                (3, 1 | 2) => Mat::SEAM.roof(),
+                _ => Mat::TILES.roof(),
+            };
+            StyleMats {
+                wall_main,
+                wall_lower,
+                roof,
+                plinth: Mat::CONCRETE.rgb(0x8D8B84),
+                trim: if variant == 1 && level >= 2 {
+                    dark
+                } else {
+                    cedar
+                },
+                eave: if variant == 0 { cedar } else { dark },
+                frame: if variant == 0 { cedar } else { dark },
+                wood: hinoki,
+                fence_base: Mat::CONCRETE.rgb(0x9C9A92),
+                fence_cap: if variant == 0 {
+                    Mat::TILES.roof()
+                } else {
+                    dark
+                },
+                fence_slat: Some(if variant == 0 { cedar } else { hinoki }),
+                shutter: None,
+                quoins: false,
+                curved_heritage: variant == 0 && level == 3,
+            }
+        }
+        Country::Korea => {
+            let pine = Mat::WOOD.rgb(0x7A5C45);
+            // Villas are of brick or stone from the ground to the roof. Render stands
+            // on a dark brick base or on none.
+            let wall_main = match (level, variant) {
+                (1 | 2, 0 | 1) => Mat::BRICK.wall(),
+                (_, 0) => Mat::PLASTER.wall(),
+                (3, 1) => Mat::STONE.wall(),
+                (3, 2) => Mat::PAINTED.wall(),
+                (3, _) => Mat::TRAVERTINE.rgb(0xDAD3C5),
+                _ => Mat::PLASTER.wall(),
+            };
+            let wall_lower = match (level, variant) {
+                (2 | 3, 2) => Mat::BRICK.rgb(0x5A4F4A),
+                (3, 0) => Mat::STONE.rgb(0xABA69D),
+                (3, 1) => Mat::GRANITE.rgb(0x87847E),
+                _ => wall_main,
+            };
+            let roof = match (level, variant) {
+                (1, 0) => Mat::SHINGLE.roof(),
+                (1, 1) => Mat::SEAM.roof(),
+                (2, 1) => Mat::SHINGLE.roof(),
+                (2, 2 | 3) => Mat::SEAM.roof(),
+                (3, 0) => Mat::TILES.roof(),
+                _ => Mat::SEAM.roof(),
+            };
+            StyleMats {
+                wall_main,
+                wall_lower,
+                roof,
+                plinth: Mat::GRANITE.rgb(0x827F78),
+                trim: if variant == 1 && level == 2 {
+                    white_trim
+                } else {
+                    stone_trim
+                },
+                eave: Mat::SMOOTH.rgb(0x4B4F52),
+                frame: if variant == 1 && level == 2 {
+                    white_trim
+                } else {
+                    dark
+                },
+                wood: pine,
+                fence_base: if level == 1 {
+                    wall_main
+                } else {
+                    Mat::RUBBLE.rgb(0x858078)
+                },
+                fence_cap: Mat::GRANITE.rgb(0xABA79E),
+                fence_slat: if level >= 2 && variant != 0 {
+                    Some(pine)
+                } else {
+                    None
+                },
+                shutter: None,
+                quoins: false,
+                curved_heritage: variant == 0 && level == 3,
+            }
+        }
+        Country::Singapore => {
+            let teak = Mat::WOOD.rgb(0x7A563C);
+            let green_shut = Mat::WOOD.rgb(0x2F5E48);
+            let wall_main = if level == 3 && variant != 0 {
+                Mat::PAINTED.wall()
+            } else {
+                Mat::PLASTER.wall()
+            };
+            let wall_lower = if level == 3 && variant == 2 {
+                Mat::STONE.rgb(0xA49C8E)
+            } else {
+                wall_main
+            };
+            let roof = match (level, variant) {
+                (1, 1) => Mat::CORRUGATED.roof(),
+                (2, 2 | 3) => Mat::SEAM.roof(),
+                (3, 1 | 2) => Mat::SEAM.roof(),
+                _ => Mat::TILES.roof(),
+            };
+            StyleMats {
+                wall_main,
+                wall_lower,
+                roof,
+                plinth: Mat::STONE.rgb(0x9C9486),
+                trim: white_trim,
+                eave: if variant == 0 { white_trim } else { dark },
+                frame: if variant == 0 { teak } else { dark },
+                wood: teak,
+                fence_base: Mat::PLASTER.wall(),
+                fence_cap: white_trim,
+                fence_slat: if level >= 2 { Some(teak) } else { None },
+                shutter: if variant == 0 || level == 1 {
+                    Some(green_shut)
+                } else {
+                    None
+                },
+                quoins: variant == 0 && level >= 2,
+                curved_heritage: false,
+            }
+        }
+    }
+}
+
+/// Build the complete modular [`Shape`] for a [`HomeBlueprint`].
+pub fn compose(b: HomeBlueprint) -> Shape {
+    let look = Look {
+        country: b.country,
+        level: b.level,
+        variant: b.variant,
+    };
+    let mut k = HomeKit::new(b.seed(), look);
+    let mats = mats_for(b.country, b.level, b.variant);
+    let lot_w = f32::from(b.size[0]);
+    let lot_d = f32::from(b.size[1]);
+    if b.row {
+        compose_row(&mut k, b, &mats, lot_w, lot_d);
+    } else if lot_w <= 10.5 {
+        compose_narrow(&mut k, b, &mats, lot_w, lot_d);
+    } else {
+        compose_detached(&mut k, b, &mats, lot_w, lot_d);
+    }
+    k.garden([lot_w, lot_d], b.seed());
+    let grounds = std::mem::take(&mut k.grounds);
+    let (mesh, marks) = k.finish();
+    Shape {
+        mesh,
+        marks,
+        grounds,
+    }
+}
+
+/// Modular detached residence adapting cleanly to small (16×16), deep (16×24),
+/// and grand estate (24×24) lots across Lv.1 Starter → Lv.2 Family → Lv.3 Villa.
+fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, lot_d: f32) {
+    let hw = lot_w * 0.5;
+    let hd = lot_d * 0.5;
+    let fence_x = hw - 0.14;
+    let fence_back = -(hd - 0.28);
+    let fence_front = hd - 0.45;
+    let drive_right = b.variant.is_multiple_of(2);
+    let drive_sign = if drive_right { 1.0_f32 } else { -1.0 };
+
+    // Driveway width scales with level & lot width (Lv.1 humble compact bay, Lv.3 grand double drive)
+    let drive_w = match (b.level, lot_w >= 20.0) {
+        (1, _) => 2.75,
+        (2, _) => 3.25,
+        (_, true) => 4.8,
+        (_, false) => 3.55,
+    };
+    let drive_x = drive_sign * (hw - drive_w * 0.5 - 0.55);
+
+    // Main house footprint scales organically with level & lot size:
+    // Lv.1 = compact 1-storey starter cottage
+    // Lv.2 = articulated 2-storey L-shape / main+porch family home
+    // Lv.3 = grand multi-wing / cantilevered 2-3 storey villa filling deep/wide estate lots!
+    let avail_w = (lot_w - drive_w - 2.2).max(5.6);
+    let (main_w, main_d, storeys, floor_h, plinth_h) = match b.level {
+        1 => (
+            avail_w.clamp(5.8, 8.6),
+            (lot_d * 0.42).clamp(5.6, 7.6),
+            1_u8,
+            2.85_f32,
+            0.38_f32,
+        ),
+        2 => (
+            (avail_w + 0.6).clamp(7.4, 11.2),
+            (lot_d * 0.48).clamp(7.0, 9.4),
+            2_u8,
+            2.95_f32,
+            0.48_f32,
+        ),
+        _ => (
+            (lot_w * 0.68).clamp(9.4, 16.4),
+            (lot_d * 0.50).clamp(7.8, 11.4),
+            if b.variant == 2 && lot_w < 20.0 { 3 } else { 2 },
+            3.15_f32,
+            0.55_f32,
+        ),
+    };
+
+    // Shift main volume slightly opposite the driveway so carport & front garden breathe cleanly.
+    let main_x = if b.level == 3 && lot_w < 18.0 && b.variant == 1 {
+        -drive_sign * 1.4
+    } else {
+        -drive_sign * ((hw - main_w * 0.5 - 1.05).max(0.0)).min(drive_w * 0.42)
+    };
+    let main_z = -((hd - main_d * 0.5 - 2.6).clamp(0.4, 4.2));
+    let one_top = plinth_h + floor_h;
+    let total_top = plinth_h + f32::from(storeys) * floor_h;
+
+    // 1. Stepped chamfered foundation plinth + corner pilasters/quoins.
+    k.plinth(main_x, main_z, main_w, main_d, plinth_h, m.plinth, m.trim);
+    if m.quoins {
+        k.corner_pilasters(
+            main_x, main_z, main_w, main_d, plinth_h, total_top, m.trim, 0.30,
+        );
+    }
+
+    // 2. Main volume facades — carved 3D recessed windows, doors, shutters & rain visors on ALL 4 sides!
+    let door_u = if drive_right {
+        (main_w * 0.22).min(2.1)
+    } else {
+        -(main_w * 0.22).min(2.1)
+    };
+    let living_u = -door_u * 0.95;
+    let front = WallFrame::of(main_x, main_z, main_w, main_d, Side::Front);
+    let back = WallFrame::of(main_x, main_z, main_w, main_d, Side::Back);
+    let right = WallFrame::of(main_x, main_z, main_w, main_d, Side::Right);
+    let left = WallFrame::of(main_x, main_z, main_w, main_d, Side::Left);
+
+    // Ground floor openings
+    let door_mat = if b.variant == 2 {
+        Mat::WOOD.accent()
+    } else {
+        m.wood
+    };
+    let mut front_g = vec![Opening::door(
+        door_u,
+        plinth_h,
+        if b.level == 3 { 1.45 } else { 1.15 },
+        if b.level == 3 { 2.40 } else { 2.20 },
+        door_mat,
+        m.frame,
+    )];
+    let liv_w = (main_w * 0.36).clamp(1.7, 3.6);
+    let mut living_op = if b.level >= 2 && (b.country == Country::Singapore || b.variant >= 2) {
+        Opening::sliding(living_u, plinth_h + 0.04, liv_w, floor_h - 0.62, m.frame)
+    } else {
+        Opening::window(living_u, plinth_h + 0.72, liv_w, 1.48, m.frame)
+    };
+    if let Some(sh) = m.shutter {
+        living_op = living_op.with_shutter(sh);
+    }
+    if b.level >= 2 && b.variant != 1 {
+        living_op = living_op.with_visor(m.trim);
+    }
+    front_g.push(living_op);
+    if main_w >= 11.0 {
+        let extra_u = if drive_right {
+            -main_w * 0.36
+        } else {
+            main_w * 0.36
+        };
+        front_g.push(Opening::window(
+            extra_u,
+            plinth_h + 0.78,
+            1.65,
+            1.42,
+            m.frame,
+        ));
+    }
+    k.facade(&front, plinth_h, one_top, m.wall_lower, &front_g);
+
+    // Back ground floor: sliding patio doors + kitchen window
+    let back_g = vec![
+        Opening::sliding(
+            -main_w * 0.16,
+            plinth_h + 0.04,
+            (main_w * 0.34).clamp(2.0, 3.4),
+            floor_h - 0.68,
+            m.frame,
+        )
+        .with_visor(m.trim),
+        Opening::window(main_w * 0.28, plinth_h + 0.85, 1.5, 1.28, m.frame),
+    ];
+    k.facade(&back, plinth_h, one_top, m.wall_lower, &back_g);
+
+    // Side walls ground floor
+    for f in [&right, &left] {
+        let mut side_ops = Vec::new();
+        if main_d >= 7.0 {
+            side_ops.push(Opening::window(
+                -main_d * 0.24,
+                plinth_h + 0.85,
+                1.35,
+                1.25,
+                m.frame,
+            ));
+            side_ops.push(Opening::window(
+                main_d * 0.24,
+                plinth_h + 0.85,
+                1.35,
+                1.25,
+                m.frame,
+            ));
+        } else {
+            side_ops.push(Opening::window(0.0, plinth_h + 0.85, 1.45, 1.25, m.frame));
+        }
+        k.facade(f, plinth_h, one_top, m.wall_lower, &side_ops);
+    }
+
+    // Upper storeys (Lv.2 & Lv.3)
+    for s in 1..storeys {
+        let y0 = plinth_h + f32::from(s) * floor_h;
+        let y1 = y0 + floor_h;
+        if s == 1 && m.wall_main != m.wall_lower {
+            k.belt(main_x, main_z, main_w, main_d, y0, 0.10, 0.045, m.trim);
+        }
+
+        let mut fg = Vec::new();
+        if s == 1 {
+            // Balcony glass sliding door + bedroom window(s)
+            fg.push(Opening::sliding(
+                living_u,
+                y0 + 0.06,
+                liv_w.min(3.0),
+                floor_h - 0.65,
+                m.frame,
+            ));
+            let mut bw = Opening::window(door_u, y0 + 0.78, 1.55, 1.38, m.frame);
+            if let Some(sh) = m.shutter {
+                bw = bw.with_shutter(sh);
+            }
+            fg.push(bw);
+            if main_w >= 11.0 {
+                let extra_u = if drive_right {
+                    -main_w * 0.36
+                } else {
+                    main_w * 0.36
+                };
+                fg.push(Opening::window(extra_u, y0 + 0.78, 1.55, 1.38, m.frame));
+            }
+        } else {
+            // 3rd storey terrace doors
+            fg.push(Opening::sliding(
+                0.0,
+                y0 + 0.06,
+                (main_w * 0.42).clamp(2.4, 4.0),
+                floor_h - 0.68,
+                m.frame,
+            ));
+        }
+        k.facade(&front, y0, y1, m.wall_main, &fg);
+
+        let bg = vec![
+            Opening::window(-main_w * 0.26, y0 + 0.78, 1.6, 1.32, m.frame),
+            Opening::window(main_w * 0.26, y0 + 0.78, 1.6, 1.32, m.frame),
+        ];
+        k.facade(&back, y0, y1, m.wall_main, &bg);
+
+        for f in [&right, &left] {
+            let side_ops = if main_d >= 7.2 {
+                vec![
+                    Opening::window(-main_d * 0.24, y0 + 0.80, 1.30, 1.25, m.frame),
+                    Opening::window(main_d * 0.24, y0 + 0.80, 1.30, 1.25, m.frame),
+                ]
+            } else {
+                vec![Opening::window(0.0, y0 + 0.80, 1.40, 1.25, m.frame)]
+            };
+            k.facade(f, y0, y1, m.wall_main, &side_ops);
+        }
+    }
+
+    // Distant LOD wall proxy
+    k.far_block(
+        main_x,
+        main_z,
+        main_w * 0.94,
+        main_d * 0.94,
+        0.0,
+        total_top,
+        Part::Wall,
+        Coat::Wall,
+    );
+
+    // 3. Secondary Articulated Wing (breaks the single-box silhouette on Lv.2 & Lv.3!)
+    let has_wing = b.level >= 2 && (lot_d >= 16.0 || lot_w >= 18.0);
+    if has_wing {
+        let wing_w = (main_w * 0.46).clamp(3.6, 6.2);
+        let wing_d = (lot_d * 0.20).clamp(2.4, 4.2);
+        let wing_x = main_x - drive_sign * (main_w * 0.5 - wing_w * 0.5);
+        let wing_z = main_z + main_d * 0.5 + wing_d * 0.5 - 0.12;
+        if wing_z + wing_d * 0.5 < fence_front - 2.0 {
+            let wing_top = if b.level == 3 && b.variant % 2 == 1 {
+                total_top
+            } else {
+                one_top
+            };
+            k.plinth(wing_x, wing_z, wing_w, wing_d, plinth_h, m.plinth, m.trim);
+            let wf = WallFrame::of(wing_x, wing_z, wing_w, wing_d, Side::Front);
+            let wr = WallFrame::of(wing_x, wing_z, wing_w, wing_d, Side::Right);
+            let wl = WallFrame::of(wing_x, wing_z, wing_w, wing_d, Side::Left);
+            let win_w = (wing_w * 0.58).clamp(1.6, 3.2);
+            k.facade(
+                &wf,
+                plinth_h,
+                one_top,
+                m.wall_lower,
+                &[Opening::window(0.0, plinth_h + 0.62, win_w, 1.62, m.frame).with_visor(m.trim)],
+            );
+            k.facade(
+                &wr,
+                plinth_h,
+                one_top,
+                m.wall_lower,
+                &[Opening::window(0.0, plinth_h + 0.80, 1.2, 1.30, m.frame)],
+            );
+            k.facade(
+                &wl,
+                plinth_h,
+                one_top,
+                m.wall_lower,
+                &[Opening::window(0.0, plinth_h + 0.80, 1.2, 1.30, m.frame)],
+            );
+            if wing_top > one_top + 0.5 {
+                if m.wall_main != m.wall_lower {
+                    k.belt(wing_x, wing_z, wing_w, wing_d, one_top, 0.10, 0.045, m.trim);
+                }
+                k.facade(
+                    &wf,
+                    one_top,
+                    wing_top,
+                    m.wall_main,
+                    &[Opening::sliding(
+                        0.0,
+                        one_top + 0.08,
+                        win_w,
+                        floor_h - 0.68,
+                        m.frame,
+                    )],
+                );
+                k.facade(
+                    &wr,
+                    one_top,
+                    wing_top,
+                    m.wall_main,
+                    &[Opening::window(0.0, one_top + 0.8, 1.15, 1.25, m.frame)],
+                );
+                k.facade(
+                    &wl,
+                    one_top,
+                    wing_top,
+                    m.wall_main,
+                    &[Opening::window(0.0, one_top + 0.8, 1.15, 1.25, m.frame)],
+                );
+                // Cross-gable or flat roof on 2-storey forward wing
+                if b.level == 3 && b.variant == 1 {
+                    k.flat_roof(
+                        wing_x,
+                        wing_z,
+                        wing_w,
+                        wing_d,
+                        wing_top,
+                        0.45,
+                        m.wall_main,
+                        Mat::GRAVEL.rgb(0xA6A29A),
+                        m.frame,
+                        None,
+                    );
+                } else {
+                    k.gable_roof(
+                        wing_x,
+                        wing_z,
+                        wing_w,
+                        wing_d + 0.6,
+                        wing_top,
+                        1.65,
+                        m.roof,
+                        m.wall_main,
+                        m.eave,
+                        false,
+                        0.42,
+                        0.42,
+                    );
+                }
+            } else {
+                // Single-storey forward bay gets a sloped roof or walkable 2nd-floor terrace!
+                if b.level == 3 {
+                    k.box_part(
+                        wing_x,
+                        wing_z,
+                        wing_w + 0.24,
+                        wing_d + 0.24,
+                        one_top - 0.04,
+                        one_top + 0.18,
+                        m.trim,
+                        Some(m.wood),
+                    );
+                    k.balcony(
+                        &wf,
+                        0.0,
+                        one_top + 0.18,
+                        wing_w - 0.2,
+                        0.16,
+                        m.trim,
+                        m.frame,
+                        true,
+                    );
+                } else {
+                    k.shed_roof(
+                        wing_x,
+                        wing_z,
+                        wing_w,
+                        wing_d + 0.2,
+                        one_top - 0.04,
+                        one_top + 0.85,
+                        m.roof,
+                        m.wall_lower,
+                        m.eave,
+                        0.34,
+                    );
+                }
+            }
+            k.far_block(
+                wing_x,
+                wing_z,
+                wing_w * 0.92,
+                wing_d * 0.92,
+                0.0,
+                wing_top,
+                Part::Wall,
+                Coat::Wall,
+            );
+        }
+    }
+
+    // 4. Sculpted Entry Porch + Upper Balcony + Rear Wooden Deck + Utilities.
+    let porch_d = if b.level == 1 { 1.15 } else { 1.55 };
+    k.entry_porch(
+        &front,
+        door_u,
+        plinth_h,
+        one_top - 0.12,
+        if b.level == 3 { 2.6 } else { 2.0 },
+        porch_d,
+        m.plinth,
+        if b.level >= 2 { m.wood } else { m.trim },
+        m.roof,
+    );
+    if storeys >= 2 {
+        k.balcony(
+            &front,
+            living_u,
+            one_top + 0.06,
+            (liv_w + 0.8).min(main_w * 0.56),
+            1.15,
+            m.trim,
+            m.frame,
+            b.level == 3 || b.variant >= 2,
+        );
+    }
+
+    // Rear wooden patio deck cleanly clear of rear fence
+    let rear_space = (main_z - main_d * 0.5) - fence_back;
+    if rear_space > 1.35 {
+        let deck_d = (rear_space - 0.45).clamp(0.95, 2.2);
+        let deck_z = main_z - main_d * 0.5 - deck_d * 0.5;
+        k.deck(
+            main_x - main_w * 0.12,
+            deck_z,
+            (main_w * 0.52).clamp(2.8, 5.8),
+            deck_d,
+            plinth_h * 0.85,
+            m.wood,
+            m.plinth,
+        );
+    }
+
+    // Rainwater downpipes & AC condenser unit on non-driveway side wall
+    let util_side = if drive_right { &left } else { &right };
+    k.downpipe(util_side, -main_d * 0.44, total_top - 0.05, m.frame);
+    k.ac_unit(util_side, main_d * 0.22, 0.10);
+    if storeys >= 2 {
+        k.ac_unit(util_side, main_d * 0.22, 0.72);
+    }
+
+    // 5. Roof Module (5 non-boxy silhouettes across country, level & variant!)
+    let roof_over = match b.level {
+        1 => 0.42,
+        2 => 0.58,
+        _ => 0.78,
+    };
+    if m.curved_heritage {
+        k.curved_roof(
+            main_x,
+            main_z,
+            main_w,
+            main_d,
+            total_top,
+            match b.level {
+                1 => 1.60,
+                2 => 2.30,
+                _ => 2.75,
+            },
+            m.roof,
+            m.wood,
+            m.wall_main,
+            roof_over + 0.15,
+        );
+    } else if b.level == 3 && b.variant == 1 {
+        // Architectural cantilevered flat pavilion roof with rooftop cedar pergola!
+        k.flat_roof(
+            main_x,
+            main_z,
+            main_w,
+            main_d,
+            total_top,
+            0.75,
+            m.wall_main,
+            Mat::GRAVEL.rgb(0xABA69D),
+            m.frame,
+            Some(m.wood),
+        );
+    } else if b.variant == 3 && b.level >= 2 && b.country != Country::China {
+        // Modern asymmetric mono-pitch shed roof (rising proudly toward the street
+        // while keeping the rear facade low and intimate).
+        k.shed_roof(
+            main_x,
+            main_z,
+            main_w,
+            main_d,
+            total_top + 1.45,
+            total_top,
+            m.roof,
+            m.wall_main,
+            m.eave,
+            roof_over,
+        );
+    } else if b.variant == 2
+        || b.country == Country::Singapore
+        || (b.country == Country::China && b.variant == 3)
+    {
+        // Broad overhanging hipped roof
+        k.hip_roof(
+            main_x,
+            main_z,
+            main_w,
+            main_d,
+            total_top,
+            match b.level {
+                1 => 1.55,
+                2 => 2.15,
+                _ => 2.65,
+            },
+            m.roof,
+            m.eave,
+            roof_over,
+        );
+    } else {
+        // Classic pitched gable with optional dormer & chimney on Lv.2–3
+        let rise = match b.level {
+            1 => 1.60,
+            2 => 2.25,
+            _ => 2.75,
+        };
+        k.gable_roof(
+            main_x,
+            main_z,
+            main_w,
+            main_d,
+            total_top,
+            rise,
+            m.roof,
+            m.wall_main,
+            m.eave,
+            true,
+            roof_over,
+            0.42,
+        );
+        if b.level >= 2 && main_w >= 7.5 {
+            k.dormer(
+                main_x - drive_sign * 1.3,
+                main_z + main_d * 0.22,
+                total_top + 0.45,
+                1.75,
+                1.25,
+                1.8,
+                m.wall_main,
+                m.roof,
+                m.frame,
+            );
+            if b.country != Country::Singapore {
+                k.chimney(
+                    main_x + drive_sign * (main_w * 0.30),
+                    main_z - main_d * 0.16,
+                    total_top + 0.8,
+                    total_top + rise + 0.85,
+                    m.wall_lower,
+                    m.trim,
+                );
+            }
+        }
+    }
+
+    // 6. Driveway / Carport + Real Parked Vehicles + Seamless Street Approach!
+    let drive_d = (hd - main_z).clamp(4.8, 7.6);
+    let drive_z = fence_front - drive_d * 0.5 + 0.25;
+    let start = drive_z - drive_d * 0.5;
+    let car = ([drive_x, drive_z + 0.2], b.level == 1);
+    if b.level == 3 && lot_w >= 20.0 {
+        k.driveway(
+            drive_x,
+            start,
+            drive_w,
+            ([drive_x - 1.15, drive_z + 0.2], false),
+        );
+        k.car_mark(drive_x + 1.15, drive_z - 0.1, 0.0, true, 0.0);
+    } else {
+        k.driveway(drive_x, start, drive_w, car);
+    }
+    if b.level == 2 {
+        k.carport([drive_x, drive_z], [drive_w, drive_d.min(5.6)], drive_right);
+    }
+
+    // 7. Front Walkway + Fence-to-Fence Boundary Enclosure + Glowing Gate Piers!
+    let walk_x = main_x + door_u;
+    let walk_w = if b.level == 3 { 1.55 } else { 1.25 };
+    k.walkway(
+        walk_x,
+        main_z + main_d * 0.5 + porch_d,
+        fence_front,
+        walk_w,
+        b.level != 1 && b.variant % 2 == 1,
+    );
+
+    let fence_h = match b.level {
+        1 => 0.95,
+        2 => 1.28,
+        _ => 1.48,
+    };
+    // Rear & side fences run right to the lot boundaries (`±fence_x`) for continuous neighborhood blocks!
+    let corners = [
+        [-fence_x, fence_front],
+        [-fence_x, fence_back],
+        [fence_x, fence_back],
+        [fence_x, fence_front],
+    ];
+    k.fence(&corners, fence_h, false);
+
+    // Front fence segments leaving clean openings for both the pedestrian gate and the driveway!
+    let gate_lo = walk_x - walk_w * 0.5 - 0.28;
+    let gate_hi = walk_x + walk_w * 0.5 + 0.28;
+    let drv_lo = drive_x - drive_w * 0.5 - 0.24;
+    let drv_hi = drive_x + drive_w * 0.5 + 0.24;
+    let mut gaps = [(gate_lo, gate_hi), (drv_lo, drv_hi)];
+    gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut fx = -fence_x;
+    for (g0, g1) in gaps {
+        if g0 > fx + 0.55 {
+            // The first post is that of the corner or beside the last gap.
+            let (from, to) = ([g0, fence_front], [fx, fence_front]);
+            k.fence(&[from, to], fence_h, fx <= -fence_x);
+        }
+        fx = fx.max(g1);
+    }
+    if fence_x > fx + 0.55 {
+        k.fence(&[[fx, fence_front], [fence_x, fence_front]], fence_h, true);
+    }
+
+    // Glowing dusk gate piers flanking the front walkway
+    let pier_h = fence_h + 0.22;
+    k.gate_pier([gate_lo, fence_front], pier_h, true);
+    k.gate_pier([gate_hi, fence_front], pier_h, false);
+
+    // 8. Lv.3 Water Feature (Pool in Singapore / Koi Pond in East Asia) & Authentic Garden Flora!
+    let front_yard_z = (main_z + main_d * 0.5 + fence_front) * 0.5;
+    if b.level == 3 && (lot_d >= 20.0 || lot_w >= 18.0) {
+        let is_pool = b.country == Country::Singapore || b.variant == 1;
+        let wx = if drive_right { -hw + 3.2 } else { hw - 3.2 };
+        let wz = if lot_d >= 22.0 {
+            fence_back + 2.4
+        } else {
+            front_yard_z.min(fence_front - 1.8)
+        };
+        k.water_feature([wx, wz], is_pool);
+    }
+}
+
+/// Compact narrow-lot urban home (`8×16 m` / `10×16 m` starter or urban slim townhouse).
+fn compose_narrow(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, lot_d: f32) {
+    let hw = lot_w * 0.5;
+    let hd = lot_d * 0.5;
+    let w = (lot_w - 1.1).clamp(5.6, 8.8);
+    let d = (lot_d * 0.50).clamp(6.4, 8.8);
+    let z = -1.2;
+    let storeys = b.level.clamp(1, 3);
+    // Cars drive in, so the floor of a house with a garage lies low.
+    let garage = b.level >= 2 && w >= 6.4;
+    let plinth_h = if garage { 0.16 } else { 0.38 };
+    let floor_h = 2.90;
+    let one_top = plinth_h + floor_h;
+    let total_top = plinth_h + f32::from(storeys) * floor_h;
+
+    k.plinth(0.0, z, w, d, plinth_h, m.plinth, m.trim);
+    let front = WallFrame::of(0.0, z, w, d, Side::Front);
+    let back = WallFrame::of(0.0, z, w, d, Side::Back);
+    let right = WallFrame::of(0.0, z, w, d, Side::Right);
+    let left = WallFrame::of(0.0, z, w, d, Side::Left);
+
+    // Lv.3 narrow urban house gets a built-in garage door on the ground floor!
+    let front_g = if garage {
+        vec![
+            Opening::door(-w * 0.28, plinth_h, 1.10, 2.20, m.wood, m.frame),
+            Opening::garage(w * 0.18, plinth_h, 2.70, 2.35, m.wood, m.frame),
+        ]
+    } else {
+        vec![
+            Opening::door(-w * 0.24, plinth_h, 1.05, 2.15, m.wood, m.frame),
+            Opening::window(w * 0.20, plinth_h + 0.80, 1.55, 1.35, m.frame),
+        ]
+    };
+    k.facade(&front, plinth_h, one_top, m.wall_lower, &front_g);
+    k.facade(
+        &back,
+        plinth_h,
+        one_top,
+        m.wall_lower,
+        &[Opening::sliding(
+            0.0,
+            plinth_h + 0.06,
+            (w * 0.48).min(2.6),
+            2.15,
+            m.frame,
+        )],
+    );
+    for f in [&right, &left] {
+        k.facade(
+            f,
+            plinth_h,
+            one_top,
+            m.wall_lower,
+            &[Opening::window(0.0, plinth_h + 0.90, 1.15, 1.20, m.frame)],
+        );
+    }
+
+    for s in 1..storeys {
+        let y0 = plinth_h + f32::from(s) * floor_h;
+        let y1 = y0 + floor_h;
+        if s == 1 && m.wall_main != m.wall_lower {
+            k.belt(0.0, z, w, d, y0, 0.10, 0.045, m.trim);
+        }
+        k.facade(
+            &front,
+            y0,
+            y1,
+            m.wall_main,
+            &[Opening::sliding(
+                0.0,
+                y0 + 0.08,
+                (w * 0.56).min(3.0),
+                2.15,
+                m.frame,
+            )],
+        );
+        k.facade(
+            &back,
+            y0,
+            y1,
+            m.wall_main,
+            &[Opening::window(0.0, y0 + 0.80, 1.8, 1.30, m.frame)],
+        );
+        for f in [&right, &left] {
+            k.facade(
+                f,
+                y0,
+                y1,
+                m.wall_main,
+                &[Opening::window(0.0, y0 + 0.85, 1.10, 1.15, m.frame)],
+            );
+        }
+        if s == 1 {
+            k.balcony(
+                &front,
+                0.0,
+                y0 + 0.08,
+                (w * 0.68).min(3.8),
+                1.0,
+                m.trim,
+                m.frame,
+                b.level == 3,
+            );
+        }
+    }
+    k.far_block(
+        0.0,
+        z,
+        w * 0.94,
+        d * 0.94,
+        0.0,
+        total_top,
+        Part::Wall,
+        Coat::Wall,
+    );
+
+    // Street-facing pitched gable or modern shed roof
+    if b.variant.is_multiple_of(2) {
+        k.gable_roof(
+            0.0,
+            z,
+            w,
+            d,
+            total_top,
+            1.65,
+            m.roof,
+            m.wall_main,
+            m.eave,
+            false,
+            0.34,
+            0.42,
+        );
+    } else {
+        k.shed_roof(
+            0.0,
+            z,
+            w,
+            d,
+            total_top,
+            total_top + 1.25,
+            m.roof,
+            m.wall_main,
+            m.eave,
+            0.34,
+        );
+    }
+    k.porch_lamp(&front, -w * 0.14, plinth_h + 2.0, m.frame);
+
+    // The drive ends at the garage and the path at the steps of the door.
+    let front_z = z + d * 0.5;
+    let yard_d = (hd - front_z).max(2.6);
+    let door_u = if garage { -w * 0.28 } else { -w * 0.24 };
+    k.stoop(&front, door_u, plinth_h, 1.35, m.plinth);
+    if garage {
+        k.garage([w * 0.18, front_z], 2.7, plinth_h);
+        let car = [w * 0.18, front_z + yard_d * 0.5 + 0.25];
+        k.driveway(w * 0.18, front_z, 2.75, (car, true));
+    }
+    k.walkway(door_u, front_z + 0.8, hd - 0.3, 1.10, !garage);
+    let fx = hw - 0.14;
+    let fz_back = -(hd - 0.28);
+    k.fence(&[[-fx, fz_back], [fx, fz_back]], 1.15, false);
+}
+
+/// Multi-unit staggered terrace / row houses scaling cleanly across ANY lot width
+/// (e.g. 2 units on 10 m, 3 units on 16 m, 4–5 units on 24 m) and across Lv.1–3!
+fn compose_row(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32, lot_d: f32) {
+    let hw = lot_w * 0.5;
+    let hd = lot_d * 0.5;
+    let units = ((lot_w / 5.0).round() as usize).clamp(2, 5);
+    let usable_w = lot_w - 0.40;
+    let unit_w = usable_w / units as f32;
+    let unit_d = (lot_d * 0.48).clamp(6.8, 9.2);
+    let base_z = -((hd - unit_d * 0.5 - 2.4).clamp(0.4, 3.6));
+    let storeys = match b.level {
+        1 => 2_u8,
+        2 => 2_u8,
+        _ => 3_u8,
+    };
+    let plinth_h = 0.38;
+    let floor_h = if b.level == 3 { 3.05 } else { 2.90 };
+    let fence_x = hw - 0.14;
+    let fence_back = -(hd - 0.28);
+    let fence_front = hd - 0.42;
+
+    // A terrace is built at once, of one wall. Some have gables to the street.
+    let gables = b.variant.is_multiple_of(2);
+    let u_wall = m.wall_main;
+
+    for i in 0..units {
+        let ux = -usable_w * 0.5 + (i as f32 + 0.5) * unit_w;
+        let stagger = if i % 2 == 1 { 0.42 } else { 0.0 };
+        let rise_step = if gables && i % 2 == 1 { 0.38 } else { 0.0 };
+        let uz = base_z + stagger;
+        let top = plinth_h + f32::from(storeys) * floor_h + rise_step;
+        let one = plinth_h + floor_h;
+        let uw = unit_w - 0.06;
+
+        k.plinth(ux, uz, uw, unit_d, plinth_h, m.plinth, m.trim);
+        let front = WallFrame::of(ux, uz, uw, unit_d, Side::Front);
+        let back = WallFrame::of(ux, uz, uw, unit_d, Side::Back);
+        let right = WallFrame::of(ux, uz, uw, unit_d, Side::Right);
+        let left = WallFrame::of(ux, uz, uw, unit_d, Side::Left);
+
+        let door_u = -uw * 0.24;
+        let win_u = uw * 0.22;
+        k.facade(
+            &front,
+            plinth_h,
+            one,
+            m.wall_lower,
+            &[
+                Opening::door(door_u, plinth_h, 1.05, 2.20, m.wood, m.frame).with_visor(m.frame),
+                Opening::window(
+                    win_u,
+                    plinth_h + 0.72,
+                    (uw * 0.36).clamp(1.2, 1.9),
+                    1.42,
+                    m.frame,
+                ),
+            ],
+        );
+        k.facade(
+            &back,
+            plinth_h,
+            one,
+            m.wall_lower,
+            &[Opening::sliding(
+                0.0,
+                plinth_h + 0.06,
+                (uw * 0.52).clamp(1.8, 2.6),
+                2.15,
+                m.frame,
+            )
+            .with_visor(m.frame)],
+        );
+        if i == 0 {
+            k.facade(
+                &left,
+                plinth_h,
+                one,
+                m.wall_lower,
+                &[
+                    Opening::window(-unit_d * 0.24, plinth_h + 0.85, 1.25, 1.25, m.frame),
+                    Opening::window(unit_d * 0.24, plinth_h + 0.85, 1.25, 1.25, m.frame),
+                ],
+            );
+            k.downpipe(&left, -unit_d * 0.44, top - 0.05, m.frame);
+        }
+        if i + 1 == units {
+            k.facade(
+                &right,
+                plinth_h,
+                one,
+                m.wall_lower,
+                &[
+                    Opening::window(-unit_d * 0.24, plinth_h + 0.85, 1.25, 1.25, m.frame),
+                    Opening::window(unit_d * 0.24, plinth_h + 0.85, 1.25, 1.25, m.frame),
+                ],
+            );
+            k.downpipe(&right, unit_d * 0.44, top - 0.05, m.frame);
+        }
+
+        for s in 1..storeys {
+            let y0 = plinth_h + f32::from(s) * floor_h;
+            let y1 = if s + 1 == storeys { top } else { y0 + floor_h };
+            if s == 1 && m.wall_main != m.wall_lower {
+                k.belt(ux, uz, uw, unit_d, y0, 0.10, 0.045, m.trim);
+            }
+            let mut fg = vec![Opening::sliding(
+                win_u * 0.5,
+                y0 + 0.06,
+                (uw * 0.50).clamp(1.8, 2.8),
+                2.10,
+                m.frame,
+            )];
+            if uw >= 4.4 {
+                fg.push(Opening::window(-uw * 0.32, y0 + 0.80, 0.95, 1.25, m.frame));
+            }
+            k.facade(&front, y0, y1, u_wall, &fg);
+            k.facade(
+                &back,
+                y0,
+                y1,
+                u_wall,
+                &[Opening::window(
+                    0.0,
+                    y0 + 0.80,
+                    (uw * 0.45).min(2.1),
+                    1.30,
+                    m.frame,
+                )],
+            );
+            if i == 0 {
+                k.facade(
+                    &left,
+                    y0,
+                    y1,
+                    u_wall,
+                    &[
+                        Opening::window(-unit_d * 0.24, y0 + 0.85, 1.20, 1.25, m.frame),
+                        Opening::window(unit_d * 0.24, y0 + 0.85, 1.20, 1.25, m.frame),
+                    ],
+                );
+            }
+            if i + 1 == units {
+                k.facade(
+                    &right,
+                    y0,
+                    y1,
+                    u_wall,
+                    &[
+                        Opening::window(-unit_d * 0.24, y0 + 0.85, 1.20, 1.25, m.frame),
+                        Opening::window(unit_d * 0.24, y0 + 0.85, 1.20, 1.25, m.frame),
+                    ],
+                );
+            }
+            if s == 1 {
+                k.balcony(
+                    &front,
+                    win_u * 0.5,
+                    y0 + 0.06,
+                    (uw * 0.62).min(3.2),
+                    1.05,
+                    m.trim,
+                    m.frame,
+                    b.level >= 2 && i % 2 == 1,
+                );
+            }
+        }
+        k.porch_lamp(&front, door_u + 0.72, plinth_h + 2.0, m.frame);
+        k.far_block(
+            ux,
+            uz,
+            uw * 0.92,
+            unit_d * 0.92,
+            0.0,
+            top,
+            Part::Wall,
+            Coat::Wall,
+        );
+
+        // Staggered roof per unit
+        if b.country == Country::Singapore && b.level >= 2 && b.variant.is_multiple_of(2) {
+            k.shed_roof(
+                ux,
+                uz,
+                uw,
+                unit_d,
+                top,
+                top + 1.25,
+                m.roof,
+                u_wall,
+                m.eave,
+                0.22,
+            );
+        } else if gables && i % 2 == 1 {
+            k.gable_roof(
+                ux, uz, uw, unit_d, top, 1.75, m.roof, u_wall, m.eave, false, 0.14, 0.36,
+            );
+        } else {
+            k.gable_roof(
+                ux, uz, uw, unit_d, top, 1.65, m.roof, u_wall, m.eave, true, 0.38, 0.08,
+            );
+        }
+
+        // Rear wooden deck cleanly clear of rear fence
+        let rear_space = (uz - unit_d * 0.5) - fence_back;
+        if rear_space > 1.15 {
+            let dd = (rear_space - 0.38).clamp(0.85, 1.6);
+            k.deck(
+                ux,
+                uz - unit_d * 0.5 - dd * 0.5,
+                uw * 0.66,
+                dd,
+                0.28,
+                m.wood,
+                m.plinth,
+            );
+        }
+
+        // Steps and a path to every door. Beside it is a garden, and before the
+        // outer houses a car, clear of the way in.
+        let front_face = uz + unit_d * 0.5;
+        let yard_d = (fence_front - front_face).max(2.8);
+        let door_x = ux + door_u;
+        k.stoop(&front, door_u, plinth_h, 1.30, m.plinth);
+        k.walkway(door_x, front_face + 0.8, fence_front, 1.05, i % 2 == 1);
+        let aside = door_x + 0.62;
+        let room = ux + uw * 0.5 - aside;
+        if (i == 0 || i + 1 == units) && room >= 2.3 {
+            let width = room.min(2.6);
+            let x = aside + room * 0.5;
+            let car = [x, front_face + yard_d * 0.5 + 0.1];
+            k.driveway(x, front_face + 0.25, width, (car, true));
+        } else {
+            k.gate_pier([door_x - 0.78, fence_front], 1.32, true);
+        }
+    }
+
+    // Continuous rear fence & rear trees
+    k.fence(
+        &[[-fence_x, fence_back], [fence_x, fence_back]],
+        1.22,
+        false,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::Item;
+
+    #[test]
+    fn every_country_level_and_lot_size_composes_valid_grounded_homes() {
+        let sizes = [[8, 16], [16, 16], [16, 24], [24, 24]];
+        for country in Country::ALL {
+            for level in 1..=3 {
+                for row in [false, true] {
+                    for size in sizes {
+                        if row && size[0] < 12 {
+                            continue;
+                        }
+                        for variant in 0..4 {
+                            let bp = HomeBlueprint {
+                                country,
+                                level,
+                                row,
+                                size,
+                                variant,
+                            };
+                            let shape = compose(bp);
+                            assert!(
+                                !shape.mesh.vertices.is_empty() && !shape.mesh.indices.is_empty(),
+                                "{bp:?} empty mesh"
+                            );
+                            assert!(!shape.mesh.far.is_empty(), "{bp:?} missing far blocks");
+                            let hw = f32::from(size[0]) * 0.5 + 0.35;
+                            let hd = f32::from(size[1]) * 0.5 + 0.35;
+                            assert!(
+                                shape.mesh.half[0] <= hw && shape.mesh.half[2] <= hd,
+                                "{bp:?} exceeds lot bounds: half={:?} vs [{hw}, {hd}]",
+                                shape.mesh.half
+                            );
+                            // Every home has real recessed glass panes and at least one street approach.
+                            assert!(
+                                shape
+                                    .mesh
+                                    .vertices
+                                    .iter()
+                                    .any(|v| v.finish[1] == crate::models::GLASS),
+                                "{bp:?} missing glass"
+                            );
+                            let grounds = &shape.grounds;
+                            let doors = grounds.entries.iter().filter(|e| !e.cars);
+                            assert!(doors.clone().count() > 0, "{bp:?} no door");
+                            // A path leads from every door to the street, and no car
+                            // stands on it.
+                            for door in doors {
+                                let paths = grounds
+                                    .strips
+                                    .iter()
+                                    .filter(|s| (s.x - door.at[0]).abs() < 0.3 && s.width < 2.0);
+                                assert!(paths.clone().any(|s| s.to.is_none()), "{bp:?}");
+                                let first = paths.map(|s| s.from).fold(f32::MAX, f32::min);
+                                assert!(first < door.at[1] + 0.3, "{bp:?} {first} {door:?}");
+                                for m in &shape.marks {
+                                    let aside = (m.at[0] - door.at[0]).abs();
+                                    let car = matches!(m.item, Item::Car { .. });
+                                    assert!(!car || aside > 1.2, "{bp:?} car at the door");
+                                }
+                            }
+                            for v in &shape.mesh.vertices {
+                                assert!(v.normal != [0; 4], "{bp:?} zero normal");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn higher_levels_grow_taller_than_starter_homes() {
+        for country in Country::ALL {
+            let l1 = compose(HomeBlueprint {
+                country,
+                level: 1,
+                row: false,
+                size: [16, 16],
+                variant: 0,
+            });
+            let l2 = compose(HomeBlueprint {
+                country,
+                level: 2,
+                row: false,
+                size: [16, 16],
+                variant: 0,
+            });
+            let l3 = compose(HomeBlueprint {
+                country,
+                level: 3,
+                row: false,
+                size: [24, 24],
+                variant: 0,
+            });
+            assert!(
+                l2.mesh.half[1] > l1.mesh.half[1] + 0.5,
+                "{country:?} L2 ({}) not taller than L1 ({})",
+                l2.mesh.half[1] * 2.0,
+                l1.mesh.half[1] * 2.0
+            );
+            assert!(
+                l3.mesh.half[0] > l2.mesh.half[0] + 1.0 && l3.mesh.half[1] >= l2.mesh.half[1],
+                "{country:?} L3 ({:?}) did not expand over L2 ({:?})",
+                l3.mesh.half,
+                l2.mesh.half
+            );
+        }
+    }
+}

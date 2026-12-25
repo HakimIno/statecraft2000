@@ -59,7 +59,11 @@ households may look for work at once.
 
 In `[housing]`, a developer may give a `site_area` of `min`, `end` and
 `risk_minor` instead of, or besides, `sites`. Optional `hires_from_jobs`
-lets construction draw workers from regular jobs.
+lets construction draw workers from regular jobs. Optional `[housing.evolution]`
+enables organic Lv.1–Lv.3 upgrades and market redevelopment with positive
+`level2_value_ppm < level3_value_ppm`, positive `min_age_ticks` and
+`max_upgrades_per_month`, `bonus_slots_per_level`, `upgrade_cost_minor`,
+`upgrade_material_units`, and optional `allow_redevelopment` (false by default).
 
 The optional `[budget]` table enables the [monthly money cycle](../systems/budget.md).
 It gives `wage_minor`, `rent_per_slot_minor`, `consumption_ppm` (monthly),

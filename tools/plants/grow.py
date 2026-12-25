@@ -144,10 +144,19 @@ class Plant:
         surface = 4 * math.pi * (((a * b) ** 1.6 + (a * c) ** 1.6 + (b * c) ** 1.6) / 3) ** (1 / 1.6)
         grow = 1.0 if self.level == FINE else 1.85
         spread = card * grow
-        count = max(3, round(cover * (1 if self.level == FINE else 1.05) * surface / (3.0 * spread * spread)))
-        if heart:
-            # It stops the view through the clump.
+        count = max(3, round(cover * (1.2 if self.level == FINE else 1.1) * surface / (3.0 * spread * spread)))
+        if heart and neat:
+            # It stops the view through what is clipped.
             self.lump(center, size * heart, dark, petals, 1 if self.level == FINE and max(size) > 0.5 else 0)
+        elif heart:
+            # Twigs in the shade do so in a crown. They go with its leaves in winter,
+            # when a solid heart would hang in the boughs.
+            inner = max(2, round(count * 0.34))
+            for out in around(inner, self.toss.random() * 6):
+                at = center + out * size * self.toss.uniform(0.15, 0.62)
+                face = unit(out + self.toss.normal(size=3) * 0.5)
+                own = unit(out + np.array([0, 0, 0.3]))
+                self.card(at, face, unit(self.toss.normal(size=3)), spread * 1.08, picture, own, tone * self.toss.uniform(0.50, 0.68), self.toss.random())
         for i, out in enumerate(around(count, self.toss.random() * 6)):
             at = center + out * size * (self.toss.uniform(0.88, 0.96) if neat else self.toss.uniform(0.62, 1.04))
             face = unit(out / size * size.mean() + self.toss.normal(size=3) * (0.14 if neat else 0.45) + np.array([0, 0, flat]))

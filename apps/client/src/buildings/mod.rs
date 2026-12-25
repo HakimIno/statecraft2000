@@ -16,6 +16,10 @@ pub mod style;
 
 use crate::{
     companies::Paint,
+    homes::{
+        self, HomeBlueprint,
+        ground::{Grounds, Piece},
+    },
     land::{self, Around},
     models::{Country, Mark, ModelMesh},
     roads::{Local, Plot, Roads},
@@ -69,13 +73,26 @@ impl Blueprint {
 pub struct Shape {
     pub mesh: ModelMesh,
     pub marks: Vec<Mark>,
+    /// The yard of a house. Nothing for anything else.
+    pub grounds: Grounds,
 }
 
 impl Shape {
     pub fn new(b: &Blueprint) -> Self {
         let (mesh, marks) = form::build(b);
-        Self { mesh, marks }
+        Self {
+            mesh,
+            marks,
+            grounds: Grounds::default(),
+        }
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+enum Key {
+    Large(Blueprint),
+    Home(HomeBlueprint),
+    Piece(Piece),
 }
 
 /// Every mesh made so far. It only grows, so a number stays valid. Numbers
@@ -83,10 +100,35 @@ impl Shape {
 #[derive(Default)]
 struct Library {
     shapes: Vec<Arc<Shape>>,
-    numbers: HashMap<Blueprint, u16>,
+    numbers: HashMap<Key, u16>,
 }
 
 static LIBRARY: LazyLock<RwLock<Library>> = LazyLock::new(Default::default);
+
+/// The number of the shape of a house.
+pub fn home_shape(b: HomeBlueprint) -> u16 {
+    held_or(Key::Home(b), || homes::compose(b))
+}
+
+/// The number of the shape of something that stands in a yard.
+pub fn piece_shape(p: Piece) -> u16 {
+    held_or(Key::Piece(p), || homes::ground::compose(p))
+}
+
+fn held_or(key: Key, make: impl FnOnce() -> Shape) -> u16 {
+    if let Some(&n) = LIBRARY.read().expect("library").numbers.get(&key) {
+        return n;
+    }
+    let shape = make();
+    let mut held = LIBRARY.write().expect("library");
+    if let Some(&n) = held.numbers.get(&key) {
+        return n;
+    }
+    let number = u16::try_from(held.shapes.len()).expect("few kinds of building");
+    held.shapes.push(Arc::new(shape));
+    held.numbers.insert(key, number);
+    number
+}
 
 /// Threads that make shapes for a frame that waits for them.
 pub fn hands() -> usize {
@@ -100,7 +142,7 @@ pub fn shapes_of(wanted: &[Blueprint], hands: usize) -> Vec<u16> {
         let held = LIBRARY.read().expect("library");
         let new: HashSet<_> = wanted
             .iter()
-            .filter(|b| !held.numbers.contains_key(b))
+            .filter(|b| !held.numbers.contains_key(&Key::Large(**b)))
             .copied()
             .collect();
         let mut new: Vec<_> = new.into_iter().collect();
@@ -120,16 +162,20 @@ pub fn shapes_of(wanted: &[Blueprint], hands: usize) -> Vec<u16> {
         });
         let mut held = LIBRARY.write().expect("library");
         for (b, shape) in missing.into_iter().zip(made) {
-            if held.numbers.contains_key(&b) {
+            let key = Key::Large(b);
+            if held.numbers.contains_key(&key) {
                 continue;
             }
             let number = u16::try_from(held.shapes.len()).expect("few kinds of building");
             held.shapes.push(Arc::new(shape));
-            held.numbers.insert(b, number);
+            held.numbers.insert(key, number);
         }
     }
     let held = LIBRARY.read().expect("library");
-    wanted.iter().map(|b| held.numbers[b]).collect()
+    wanted
+        .iter()
+        .map(|b| held.numbers[&Key::Large(*b)])
+        .collect()
 }
 
 /// How many shapes there are. Their numbers count from zero.

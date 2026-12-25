@@ -458,6 +458,7 @@ suits = "Suits a building of {n} homes"
 building = "Under construction: {progress}"
 crew = { one = "{n} worker", other = "{n} workers" }
 homes = "Homes for {n} households"
+level = "Level {level}"
 from_start = "Here since the start"
 built = "Built {date}"
 opened = "Opened {date}"
@@ -733,6 +734,8 @@ active = "{what} now {value}"
 founded = "The town is founded"
 homes_started = { one = "Homes started at ({x}, {z}) with {n} worker", other = "Homes started at ({x}, {z}) with {n} workers" }
 homes_completed = { one = "{n} home finished at ({x}, {z})", other = "{n} homes finished at ({x}, {z})" }
+homes_upgraded = { one = "Home at ({x}, {z}) upgraded to level {level} (+{n} home)", other = "Home at ({x}, {z}) upgraded to level {level} (+{n} homes)" }
+homes_redeveloped = "Site at ({x}, {z}) redeveloped from {old} to {new} homes"
 homes_wanted = { one = "{homes}. {n} household still lacks one.", other = "{homes}. {n} households still lack one." }
 road_built = "{road}: {n} m built"
 road_removed = "{n} m of road removed"

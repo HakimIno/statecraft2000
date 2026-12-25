@@ -196,10 +196,10 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
         let own = Cover(turf.colour*mix(vec3(1.), land.colour/MEADOW_MEAN, 0.75), turf.height, turf.lean*0.75, turf.open);
         land = over(land, own, close);
     }
-    // Hollows hold water and stay green. Ridges and sunny slopes dry out.
+    // Hollows hold water and stay lush olive-green. Ridges and sunny slopes dry gently.
     let wet = clamp(1. - above/9., 0., 1.);
     let dry = smoothstep(0.38, 0.78, 0.50*broad + 0.32*grove + 0.22*clumps + 0.35*(slope - 0.12) - 0.22*wet);
-    land.colour *= varied*mix(vec3(0.80,0.98,0.80), vec3(1.42,1.13,1.02), dry);
+    land.colour *= varied*mix(vec3(0.72,0.88,0.72), vec3(1.08,0.96,0.82), dry);
 
     // Trees stand where the rules know a forest, as `woods.rs` plants them. Below
     // them lie leaves, and from afar their crowns are all there is to see.

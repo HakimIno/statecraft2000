@@ -71,6 +71,7 @@ impl Works {
         let homes = homes.map(|p| StructureState::Completed {
             completed_at: finish_at,
             slots: p.slots,
+            level: p.level,
         });
         let firm = || {
             let p = nation.business_projects.iter().find(|p| p.id == id)?;

@@ -80,11 +80,11 @@ fn fs_grow(i: Out) -> @location(0) vec4<f32> {
 }
 
 // A short toe, a straight middle and a long shoulder (Uchimura 2017): colours
-// stay as they were painted, and white walls in the sun keep their detail.
+// stay realistic and filmic, and white walls in the sun keep their detail.
 fn film(x: vec3<f32>) -> vec3<f32> {
     let start = 0.18;     // where the straight part begins
     let long = 0.36;      // how far it goes
-    let bend = 1.30;      // how dark the toe is
+    let bend = 1.36;      // crisp filmic shadow toe
     let end = start + (1. - start)*long;
     let toe = start*pow(max(x, vec3(0.))/start, vec3(bend));
     let shoulder = 1. - (1. - end)*exp(-(x - end)/(1. - end));
@@ -94,7 +94,9 @@ fn film(x: vec3<f32>) -> vec3<f32> {
 }
 
 fn picture(light: vec3<f32>) -> vec3<f32> {
-    let c = max(mix(vec3(dot(light, vec3(0.2126,0.7152,0.0722))), light, 1.10), vec3(0.));
+    let luma = dot(light, vec3(0.2126, 0.7152, 0.0722));
+    // Natural photographic saturation instead of cartoon oversaturation.
+    let c = max(mix(vec3(luma), light, 1.03), vec3(0.));
     // Very bright colours turn white, as they do on film.
     let b = brightest(c);
     return film(mix(c, vec3(b), 0.55*smoothstep(1.2, 7., b)));

@@ -169,13 +169,18 @@ fn structure(s: &simulation::Structure, now: Tick) -> Vec<String> {
         StructureState::Completed {
             completed_at,
             slots,
-        } => vec![
-            t!("lot.homes", n = slots),
-            match s.id {
+            level,
+        } => {
+            let mut out = vec![t!("lot.homes", n = slots)];
+            if slots <= 7 && matches!(s.id, StructureId::Request(_)) {
+                out.push(t!("lot.level", level = u32::from(level)));
+            }
+            out.push(match s.id {
                 StructureId::Opening(_) => t!("lot.from_start").into(),
                 StructureId::Request(_) => t!("lot.built", date = date(completed_at)),
-            },
-        ],
+            });
+            out
+        }
         StructureState::Workplace { jobs } => {
             vec![t!("lot.workplace", n = jobs), t!("lot.from_start").into()]
         }
@@ -259,8 +264,9 @@ fn technical(snapshot: &Snapshot, cell: Cell) -> String {
                 StructureState::Completed {
                     completed_at,
                     slots,
+                    level,
                 } => format!(
-                    " | housing completed at tick {} | {slots} slots | {id}",
+                    " | housing completed at tick {} | {slots} slots | level {level} | {id}",
                     completed_at.get()
                 ),
                 StructureState::Workplace { jobs } => format!(" | workplace | {jobs} jobs | {id}"),

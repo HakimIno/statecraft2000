@@ -44,6 +44,35 @@ pub fn fact_text(fact: &Fact) -> String {
                 n => t!("event.homes_wanted", homes = homes, n = n),
             }
         }
+        Fact::HousingUpgraded {
+            cell,
+            new_level,
+            added_slots,
+            ..
+        } => {
+            let (x, z) = cell.coordinates();
+            t!(
+                "event.homes_upgraded",
+                x = x,
+                z = z,
+                level = u32::from(new_level),
+                n = added_slots
+            )
+        }
+        Fact::HousingRedeveloped {
+            cell,
+            old_slots,
+            new_slots,
+        } => {
+            let (x, z) = cell.coordinates();
+            t!(
+                "event.homes_redeveloped",
+                x = x,
+                z = z,
+                old = old_slots,
+                new = new_slots
+            )
+        }
         Fact::TownFounded { .. } => t!("event.founded").into(),
         Fact::RoadBuilt { kind, metres, .. } => {
             t!("event.road_built", road = road_name(kind), n = metres)

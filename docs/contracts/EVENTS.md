@@ -7,7 +7,7 @@ describes current state at a completed tick.
 | --- | --- | --- |
 | Policy | Fee change scheduled, fee activated | Nation, old and new fee, effective tick |
 | Economy | Transfer posted, materials consumed | Transaction or project ID, accounts or inventory, amounts and units |
-| Construction | Project started, housing completed | Project, parcel, developer, building ID when available |
+| Construction | Project started, housing completed, housing upgraded, housing redeveloped | Project, parcel, developer, building ID when available, tier change or slot replacement |
 | Population | Employment or unmet housing changed | Nation or district, before and after counts |
 | World | Road built, road removed, zone changed | Path, or the corners around the lots, and cells changed, after `AdministrationPaid` unless free |
 | Budget | Tax rate scheduled and activated, borrowed, repaid | Tax, old and new rate, effective tick; amount and resulting debt |

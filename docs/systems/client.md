@@ -741,6 +741,28 @@ pane, and no two panes have quite the same tone.
 Shops, works, clinics and hospitals are designs as well. Homes for more households and
 workplaces of more than 20 jobs are [made by the client](#large-buildings).
 
+### Modular homes
+
+Homes of up to seven households are made by [homes](../../apps/client/src/homes/mod.rs) from a
+short description and kept in `buildings::Library` beside large buildings
+([ADR 0065](../adr/0065-modular-homes-and-organic-evolution.md),
+[ADR 0067](../adr/0067-houses-that-stand-on-their-land.md)). Presentation only.
+
+- **Follows from:** country, tier (1 to 3), row or detached, size of the lot (`8×16`, `16×16`,
+  `16×24` or `24×24` m) and one of four variants by the cell. Built homes take the tier from
+  `StructureState::Completed { level, .. }`, and those of an opening town from the value of their land.
+
+| Part | What it does |
+| --- | --- |
+| [Kit](../../apps/client/src/homes/kit.rs) | Walls with openings, roofs, porches, balconies. Lays textures by place, so courses run on |
+| [Ground](../../apps/client/src/homes/ground.rs) | The yard as a list: lengths of wall, gates, carports, ponds, paved ways, entries, trees and shrubs |
+| [Place](../../apps/client/src/homes/place.rs) | Puts the house level on the land and each thing of the yard on the ground below it. Adds steps, garage ramps and, where the ground falls more than 1.2 m, a base |
+
+- **Holds always:** a paved way leads from each door to the street, no car stands on it, and nothing
+  but the house is raised above the ground.
+- **Checks:** tests in `homes/mod.rs` make all 336 combinations. Tests in `homes/place.rs` put homes of
+  all countries on flat land and on hills.
+
 ### Large buildings
 
 [Buildings](../../apps/client/src/buildings/mod.rs) makes offices, malls and blocks of

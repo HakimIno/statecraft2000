@@ -146,14 +146,14 @@ def twigs(p, count, reach=0.7, kind=WOOD):
 
 def broad(p):
     twigs(p, 9)
-    for x, y, z, a, level in scatter(p, 430, 0.82):
-        p.leaf((x, y, z), a + p.random.normal() * 0.8, p.random.uniform(0.125, 0.185), 0.074, tone(p, level), pitch=p.random.normal() * 0.35, roll=p.random.normal() * 0.5)
+    for x, y, z, a, level in scatter(p, 520, 0.92, boughs=15):
+        p.leaf((x, y, z), a + p.random.normal() * 0.9, p.random.uniform(0.085, 0.130), 0.052, tone(p, level), pitch=p.random.normal() * 0.35, roll=p.random.normal() * 0.5)
 
 
 def fine(p):
     twigs(p, 9)
-    for x, y, z, a, level in scatter(p, 620, 0.86, boughs=13):
-        p.leaf((x, y, z), a + p.random.normal() * 0.9, p.random.uniform(0.085, 0.125), 0.056, tone(p, level), pitch=p.random.normal() * 0.4, roll=p.random.normal() * 0.6)
+    for x, y, z, a, level in scatter(p, 640, 0.94, boughs=17):
+        p.leaf((x, y, z), a + p.random.normal() * 1.0, p.random.uniform(0.070, 0.105), 0.042, tone(p, level), pitch=p.random.normal() * 0.4, roll=p.random.normal() * 0.6)
 
 
 def needles(p):
@@ -186,14 +186,14 @@ def frond(p):
 
 def maple(p):
     twigs(p, 7)
-    for x, y, z, a, level in scatter(p, 190, 0.80):
-        p.star((x, y, z), a + p.random.normal() * 0.8, p.random.uniform(0.115, 0.165), tone(p, level), p.random.normal() * 0.4, p.random.normal() * 0.3)
+    for x, y, z, a, level in scatter(p, 250, 0.90, boughs=14):
+        p.star((x, y, z), a + p.random.normal() * 0.8, p.random.uniform(0.075, 0.115), tone(p, level), p.random.normal() * 0.4, p.random.normal() * 0.3)
 
 
 def ginkgo(p):
     twigs(p, 6)
-    for x, y, z, a, level in scatter(p, 240, 0.80):
-        p.fan((x, y, z), a + p.random.normal() * 0.8, p.random.uniform(0.105, 0.150), tone(p, level), p.random.normal() * 0.4, p.random.normal() * 0.3)
+    for x, y, z, a, level in scatter(p, 330, 0.90, boughs=14):
+        p.fan((x, y, z), a + p.random.normal() * 0.8, p.random.uniform(0.075, 0.110), tone(p, level), p.random.normal() * 0.4, p.random.normal() * 0.3)
 
 
 def blossom(p):
@@ -207,16 +207,14 @@ def blossom(p):
 
 
 def tuft(p):
-    """Pine needles round a few shoots."""
-    for k in range(9):
-        r = 0.0 if k == 0 else 0.46
-        a = math.tau * k / 8
-        cx, cy = r * math.cos(a), r * math.sin(a)
-        for i in range(105):
-            level = i / 105
-            b = p.random.random() * math.tau
-            p.leaf((cx, cy, 0.02 + 0.3 * level), b, p.random.uniform(0.30, 0.46), 0.017, tone(p, level, 0.55, 1.2), LEAF, "blade", 0.2 + 0.7 * level, 0, 0.05, 0)
-        p.leaf((cx, cy, 0.42), a, 0.07, 0.05, 1.2, WOOD, "oval", 1.2)
+    """Pine needles in brushes at the ends of twigs, with sky between them."""
+    twigs(p, 8, 0.62)
+    for x, y, z, a, level in scatter(p, 46, 0.84, boughs=12):
+        long = p.random.uniform(0.15, 0.24)
+        for _ in range(26):
+            # Most point the way the twig grows.
+            b = a + p.random.normal() * 0.95
+            p.leaf((x, y, z), b, long * p.random.uniform(0.7, 1.1), 0.016, tone(p, level, 0.60, 1.15), LEAF, "blade", p.random.uniform(0.0, 0.7), 0, 0.05, 0)
 
 
 def willow(p):

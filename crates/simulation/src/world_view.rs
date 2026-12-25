@@ -33,6 +33,7 @@ pub enum StructureState {
     Completed {
         completed_at: Tick,
         slots: u32,
+        level: u8,
     },
     Workplace {
         jobs: u32,
@@ -125,6 +126,7 @@ impl Structure {
             state: StructureState::Completed {
                 completed_at: b.completed_at,
                 slots: b.slots,
+                level: b.level,
             },
         }
     }
@@ -138,6 +140,13 @@ impl Structure {
                 Use::Housing { slots } => StructureState::Completed {
                     completed_at: Tick::ZERO,
                     slots,
+                    level: if slots <= 2 {
+                        1
+                    } else if slots <= 7 {
+                        2
+                    } else {
+                        3
+                    },
                 },
                 Use::Work { jobs } => StructureState::Workplace { jobs },
             },

@@ -6,6 +6,10 @@ use game_core::{
 };
 use serde::Deserialize;
 
+pub(crate) fn default_level() -> u8 {
+    1
+}
+
 /// The originating request remains the stable ID after completion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -16,6 +20,9 @@ pub struct Building {
     pub slots: u32,
     pub materials_consumed: u32,
     pub output_minor: u64,
+    /// Architectural and living-standard tier (1..=3) for low-density homes.
+    #[serde(default = "default_level")]
+    pub level: u8,
 }
 
 impl crate::Scenario {
@@ -47,6 +54,7 @@ impl Nation {
             slots: p.slots,
             materials_consumed: p.escrow.material_units,
             output_minor: p.materials_minor + p.escrow.wages_minor,
+            level: p.level,
         });
         self.housing_slots += p.slots;
     }

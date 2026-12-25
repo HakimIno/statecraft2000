@@ -39,7 +39,7 @@ pub use checkpoint::{Checkpoint, MAX_SAVE_TICK};
 pub use commands::COMMAND_WINDOW;
 pub use construction::Project;
 pub use demolition::{Cleared, Razed};
-pub use developer::{DeveloperDecision, HousingType};
+pub use developer::{DeveloperDecision, EvolutionRules, HousingType};
 pub use economy::Escrow;
 pub use founding::{
     BERTH, Facing, Founding, FoundingRules, HALF_QUAY, Harbour, QUAY, Survey, YARD_GATE,
@@ -194,6 +194,7 @@ impl Simulation {
         self.advance_population(next);
         self.advance_budget(next);
         if next.is_due(BUDGET_INTERVAL) {
+            self.advance_evolution(next);
             self.post_prices();
         }
         self.tick = next;
