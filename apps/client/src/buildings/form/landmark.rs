@@ -1,6 +1,6 @@
 //! Workplaces that a town is known by: towers that are one screen from foot to
 //! roof, globes, gates, ships in the sky and other shapes nobody mistakes.
-use super::{DARK, DECK, GOLD, PALE, POOL, TURF, WHITE, Work};
+use super::{DARK, DECK, GOLD, PALE, TURF, WHITE, Work};
 use crate::{
     buildings::{
         mason::{Cover, Mason, level},
@@ -316,9 +316,7 @@ impl Work<'_> {
             -w * 0.12,
             slim * 0.28,
         );
-        self.m
-            .sheet(&outline::grown(&pool, 0.3), y + 0.1, true, PALE);
-        self.m.sheet(&pool, y + 0.14, true, POOL);
+        self.m.pool(&pool, y);
         let bar = outline::moved(&outline::oval(7.0, slim * 0.5, 1.6, 16), w * 0.30, 0.0);
         self.m.wall(&bar, y, y + 3.2, self.trim.skin(Skin::Lobby));
         self.m.belt(&bar, 0.8, y + 3.2, y + 3.6, PALE);

@@ -360,6 +360,7 @@ pub fn compose(piece: Piece) -> Shape {
         mesh,
         marks,
         grounds: Grounds::default(),
+        glass: 0,
     }
 }
 

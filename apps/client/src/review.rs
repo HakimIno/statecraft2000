@@ -7,10 +7,14 @@ use crate::{
     inspect,
     land::LandCache,
     models::CATALOG,
+    palette::Palette,
     portraits::Picture,
-    roads::Plot,
+    render::Packed,
+    roads::{Plot, Roads},
     scene::{self, Scene, Shown, ViewParams},
-    terrain, zones,
+    terrain,
+    workshop::{Done, Job, Stopped, Workshop},
+    zones,
 };
 use game_core::{
     NationId,
@@ -19,6 +23,7 @@ use game_core::{
     plot::Plot as Lot,
 };
 use simulation::{Snapshot, Survey};
+use std::sync::Arc;
 
 /// What the player is about to do with a map tool.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,8 +63,14 @@ impl Plan {
 pub struct Review {
     snapshots: Vec<Snapshot>,
     index: usize,
-    /// Held snapshots share one scenario, so meshed land is shared too.
-    land: LandCache,
+    /// Held snapshots share one scenario, so meshed land is shared too. The
+    /// workshop has it while it makes a scene.
+    land: Option<LandCache>,
+    shop: Option<Workshop>,
+    /// The view or the snapshot has changed since the workshop began.
+    behind: bool,
+    /// What the frame asks for while the land is away.
+    known: Known,
     params: ViewParams,
     /// Selection is a parcel. It survives snapshot changes and completion.
     selected: Option<Cell>,
@@ -72,6 +83,18 @@ pub struct Review {
     /// What the scene was joined for, and how often it was.
     drawn: Option<(ViewParams, Option<Cell>, Option<Shown>)>,
     revision: u64,
+    /// The scene for the graphics card, if the workshop made it.
+    packed: Option<Packed>,
+}
+
+#[derive(Default)]
+struct Known {
+    roads: Arc<Roads>,
+    atlas: Option<Arc<Atlas>>,
+    layer: Option<MapLayer>,
+    zones: bool,
+    /// The large building on the selected lot.
+    picture: Option<Picture>,
 }
 
 impl Review {
@@ -84,7 +107,10 @@ impl Review {
         let mut review = Self {
             snapshots,
             index,
-            land,
+            land: Some(land),
+            shop: None,
+            behind: false,
+            known: Known::default(),
             params,
             selected,
             plan: None,
@@ -93,6 +119,7 @@ impl Review {
             scene,
             drawn: None,
             revision: 0,
+            packed: None,
         };
         review.rebuild();
         review
@@ -103,16 +130,160 @@ impl Review {
         self.revision
     }
 
+    /// Make scenes beside the frame from now on. For play: pictures and tests
+    /// wait for each.
+    pub fn open_workshop(&mut self, palette: &Palette) {
+        self.shop = Workshop::open(palette.clone());
+    }
+
+    /// Take the land into use, once it is back.
+    fn settle(&mut self) -> &mut LandCache {
+        if self.land.is_none() {
+            let done = self.shop.as_ref().and_then(Workshop::wait);
+            match done {
+                Some(done) => self.accept(done),
+                None => self.start_over(),
+            }
+        }
+        self.land.as_mut().expect("just came back")
+    }
+
+    /// The workshop is gone, and the land with it. The frame makes everything
+    /// again by itself.
+    fn start_over(&mut self) {
+        self.shop = None;
+        self.drawn = None;
+        let mut land = LandCache::default();
+        land.layer = self.known.layer;
+        land.zones = self.known.zones;
+        land.ahead = CATALOG.is_some();
+        self.land = Some(land);
+    }
+
+    /// Remember what the frame may ask for while the land is away.
+    fn note(&mut self) {
+        let Some(land) = &self.land else { return };
+        self.known = Known {
+            roads: land.roads.clone(),
+            atlas: land.atlas.clone(),
+            layer: land.layer,
+            zones: land.zones,
+            picture: self
+                .selected
+                .and_then(|cell| land.sites.at(cell))
+                .map(|site| Picture::Made(site.shape, site.paint)),
+        };
+    }
+
+    fn accept(&mut self, done: Done) {
+        let Done { job, made } = done;
+        self.land = Some(job.land);
+        let tick = job.snapshot.tick();
+        match made {
+            Some((scene, packed)) => {
+                self.revision += 1;
+                self.scene = scene;
+                self.packed = Some(packed);
+                self.drawn = Some((job.params, job.selected, None));
+            }
+            None => self.scene.tick = tick,
+        }
+        self.note();
+    }
+
+    /// Whether another scene is being made.
+    pub fn is_busy(&self) -> bool {
+        self.land.is_none()
+    }
+
+    /// Take over the scene that the workshop has made, if it is done, and have it
+    /// make the next one if something has changed since. Call it once a frame.
+    pub fn receive(&mut self) {
+        if self.land.is_none()
+            && let Some(shop) = &self.shop
+        {
+            match shop.ready() {
+                Ok(Some(done)) => self.accept(done),
+                Ok(None) => return,
+                Err(Stopped) => {
+                    self.start_over();
+                    self.behind = true;
+                }
+            }
+        }
+        if std::mem::take(&mut self.behind) {
+            self.rebuild_beside();
+        }
+    }
+
+    /// Whether the scene can come a few frames later: nothing that the player is
+    /// about to do hangs on it, and most of the view is there already. A chunk
+    /// comes into view with its empty edge first, so few see it arrive late.
+    fn can_wait(&self) -> bool {
+        self.shop.is_some()
+            && self.plan.is_none()
+            && matches!(self.drawn, Some((_, _, None)))
+            && 2 * self.missing() <= self.params.chunks.len()
+    }
+
+    /// Chunks in view that the scene does not have yet.
+    pub fn missing(&self) -> usize {
+        let held = self.drawn.as_ref().map_or(&[][..], |d| &d.0.chunks);
+        let seen = self.params.chunks.iter().filter(|v| !v.beside);
+        // Both are in the order of the map.
+        seen.filter(|v| held.binary_search_by_key(&v.index, |h| h.index).is_err())
+            .count()
+    }
+
+    /// Have the workshop make the scene, or make it now if it cannot wait.
+    fn rebuild_beside(&mut self) {
+        // To wait for the scene in hand and then make another would halt the frame
+        // twice. As long as there is something to see, this one comes after it.
+        let some = self.missing() < self.params.chunks.len();
+        if self.is_busy() && self.plan.is_none() && some {
+            self.behind = true;
+            return;
+        }
+        if !self.can_wait() {
+            return self.rebuild();
+        }
+        let Some(land) = self.land.take() else {
+            return self.rebuild();
+        };
+        self.answer = None;
+        self.survey = None;
+        let drawn = self.drawn.as_ref();
+        let anyway = !drawn.is_some_and(|(params, selected, _)| {
+            *params == self.params && *selected == self.selected
+        });
+        let job = Job {
+            snapshot: self.snapshots[self.index].clone(),
+            land,
+            params: self.params.clone(),
+            selected: self.selected,
+            anyway,
+        };
+        let shop = self.shop.as_ref().expect("it can wait");
+        if let Err(job) = shop.start(job) {
+            self.shop = None;
+            self.land = Some(job.land);
+            self.rebuild();
+        }
+    }
+
     fn rebuild(&mut self) {
+        self.settle();
+        self.behind = false;
+        let mut land = self.land.take().expect("settled");
+        self.rebuild_with(&mut land);
+        self.land = Some(land);
+        self.note();
+    }
+
+    fn rebuild_with(&mut self, land: &mut LandCache) {
         let snapshot = &self.snapshots[self.index];
         let catalog = CATALOG.as_ref();
-        let changed = scene::gather(
-            snapshot,
-            &mut self.land,
-            &self.params,
-            self.selected,
-            catalog,
-        );
+        let changed = scene::gather(snapshot, land, &self.params, self.selected, catalog);
         self.answer = None;
         self.survey = None;
         let shown = self.plan.clone().map(|plan| match plan {
@@ -150,13 +321,14 @@ impl Review {
             return;
         }
         self.revision += 1;
-        self.scene = scene::join(snapshot.tick(), &self.land, &self.params, self.selected);
+        self.packed = None;
+        self.scene = scene::join(snapshot.tick(), land, &self.params, self.selected);
         if let Some(chart) = &mut self.scene.chart {
             // A town wants level ground, so its search shows heights as well.
             chart.lines |= matches!(self.plan, Some(Plan::Town(..)));
         }
         if let Some(shown) = &wanted.2 {
-            scene::preview(&mut self.scene, &self.land.roads, &self.params, shown);
+            scene::preview(&mut self.scene, &land.roads, &self.params, shown);
         }
         self.drawn = Some(wanted);
     }
@@ -164,24 +336,35 @@ impl Review {
     /// Work out places before they come into view, from now on. For play:
     /// pictures and tests make what they show, and look the same.
     pub fn look_ahead(&mut self) {
-        self.land.ahead = CATALOG.is_some();
-        if self.land.ahead {
-            scene::look_ahead(&self.snapshots[self.index], &mut self.land, &self.params);
+        self.settle();
+        let land = self.land.as_mut().expect("settled");
+        land.ahead = CATALOG.is_some();
+        if land.ahead {
+            scene::look_ahead(&self.snapshots[self.index], land, &self.params);
         }
     }
 
-    pub fn roads(&self) -> &crate::roads::Roads {
-        &self.land.roads
+    /// The scene for the graphics card, once, if it does not have to be packed.
+    pub fn take_packed(&mut self) -> Option<Packed> {
+        self.packed.take()
+    }
+
+    pub fn packed(&self) -> Option<&Packed> {
+        self.packed.as_ref()
+    }
+
+    pub fn roads(&self) -> &Roads {
+        &self.known.roads
     }
 
     pub fn layer(&self) -> Option<MapLayer> {
-        self.land.layer
+        self.known.layer
     }
 
     /// Colour the ground for something else, or for nothing.
     pub fn set_layer(&mut self, layer: Option<MapLayer>) {
-        if layer != self.land.layer {
-            self.land.layer = layer;
+        if layer != self.known.layer {
+            self.settle().layer = layer;
             self.drawn = None;
             self.rebuild();
         }
@@ -189,14 +372,15 @@ impl Review {
 
     /// Borders, and what the land holds.
     pub fn atlas(&self) -> &Atlas {
-        self.land.atlas.as_deref().expect("since the first scene")
+        let atlas = self.known.atlas.as_deref();
+        atlas.expect("since the first scene")
     }
 
     /// Show or hide zone tints. Returns whether the scene was rebuilt.
     pub fn set_zones(&mut self, on: bool) -> bool {
-        let changed = on != self.land.zones;
+        let changed = on != self.known.zones;
         if changed {
-            self.land.zones = on;
+            self.settle().zones = on;
             self.rebuild();
         }
         changed
@@ -281,13 +465,16 @@ impl Review {
     /// Live mode: the current snapshot moves forward in place.
     pub fn replace_current(&mut self, snapshot: Snapshot) {
         // A new game may be on another map, or on this one with other goods in it.
-        let moved = terrain::play_on(snapshot.relief());
-        if moved || !snapshot.same_land(&self.snapshots[self.index]) {
-            self.land.forget_ground();
+        let held = &self.snapshots[self.index];
+        if !Arc::ptr_eq(snapshot.relief(), held.relief()) || !snapshot.same_land(held) {
+            // Nobody may look at the ground while it changes.
+            self.settle();
+            terrain::play_on(snapshot.relief());
+            self.settle().forget_ground();
             self.drawn = None;
         }
         self.snapshots[self.index] = snapshot;
-        self.rebuild();
+        self.rebuild_beside();
     }
 
     /// Returns true when the visible chunks, detail or outline changed.
@@ -296,7 +483,7 @@ impl Review {
             return false;
         }
         self.params = params;
-        self.rebuild();
+        self.rebuild_beside();
         true
     }
 
@@ -308,8 +495,7 @@ impl Review {
     /// What stands on the selected lot, for its picture.
     pub fn picture(&self) -> Option<Picture> {
         let cell = self.selected?;
-        let made = self.land.sites.at(cell);
-        let made = made.map(|site| Picture::Made(site.shape, site.paint));
+        let made = self.known.picture;
         made.or_else(|| inspect::picture(self.snapshot(), cell))
     }
 
@@ -602,5 +788,91 @@ mod tests {
             "{}",
             review.scene().instances.len()
         );
+    }
+
+    /// Go on, as frames do, until the scene shows what it should.
+    fn arrive(review: &mut Review) {
+        while review.is_busy() || review.behind {
+            std::thread::yield_now();
+            review.receive();
+        }
+    }
+
+    /// A review of the first of these that has the others still to come.
+    fn with_workshop(held: &[Snapshot]) -> Review {
+        let mut review = Review::new(vec![held[0].clone()], near(), Some(site()));
+        review.open_workshop(&Palette::empty());
+        review
+    }
+
+    #[test]
+    fn a_workshop_makes_the_scenes_that_the_frame_would() {
+        let held = fixture();
+        let mut review = with_workshop(&held);
+        for snapshot in &held[1..] {
+            let before = review.revision();
+            review.replace_current(snapshot.clone());
+            assert!(review.is_busy(), "the frame does not wait");
+            assert_eq!(review.revision(), before, "and shows what it had");
+            arrive(&mut review);
+            assert!(review.revision() > before && review.packed().is_some());
+            let fresh = Review::new(vec![snapshot.clone()], near(), Some(site()));
+            assert!(review.scene() == fresh.scene());
+            assert_eq!(review.picture(), fresh.picture());
+        }
+        // Nothing has changed, so there is nothing new to send.
+        let before = review.revision();
+        review.replace_current(held[2].clone());
+        arrive(&mut review);
+        assert_eq!(review.revision(), before);
+    }
+
+    #[test]
+    fn a_view_that_moves_on_comes_after_the_scene_in_hand() {
+        let held = fixture();
+        let mut review = with_workshop(&held);
+        review.replace_current(held[1].clone());
+        // The land has not come back yet, so the scene for this view is the next.
+        let wide = ViewParams::from_camera(&camera(60.0));
+        assert!(review.set_view(wide.clone()) && review.is_busy());
+        arrive(&mut review);
+        let fresh = Review::new(vec![held[1].clone()], wide, Some(site()));
+        assert!(review.scene() == fresh.scene());
+        assert_eq!(review.missing(), 0);
+    }
+
+    #[test]
+    fn what_the_player_plans_is_there_at_once() {
+        let held = fixture();
+        let mut review = with_workshop(&held);
+        review.replace_current(held[1].clone());
+        let plan = Plan::Site(Service::Clinic, Cell::new(98, 100).unwrap());
+        assert!(review.set_plan(Some(plan.clone())) && !review.is_busy());
+        let mut fresh = Review::new(vec![held[1].clone()], near(), Some(site()));
+        fresh.set_plan(Some(plan));
+        assert!(review.scene() == fresh.scene());
+        assert!(review.packed().is_none(), "the old one must not be sent");
+        // A step under a plan does not wait either, since the plan follows the town.
+        review.replace_current(held[2].clone());
+        assert!(!review.is_busy());
+    }
+
+    #[test]
+    fn the_frame_goes_on_when_the_workshop_has_stopped() {
+        let held = fixture();
+        let fresh = Review::new(vec![held[1].clone()], near(), Some(site()));
+        // Before it was given the land, and while it had it.
+        for lost in [false, true] {
+            let mut review = with_workshop(&held);
+            review.set_zones(false);
+            review.shop = Some(Workshop::closed());
+            if lost {
+                review.land = None;
+            }
+            review.replace_current(held[1].clone());
+            arrive(&mut review);
+            assert!(review.shop.is_none(), "lost: {lost}");
+            assert!(review.scene() == fresh.scene(), "lost: {lost}");
+        }
     }
 }

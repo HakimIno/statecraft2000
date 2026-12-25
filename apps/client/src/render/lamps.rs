@@ -316,8 +316,9 @@ impl Lamps {
         }
     }
 
-    pub(super) fn stand(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene) {
-        self.standing.write(device, queue, &standing(scene));
+    /// Send what `standing` found.
+    pub(super) fn stand(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, lamps: &[Lamp]) {
+        self.standing.write(device, queue, lamps);
     }
 
     /// Fill both maps for a frame, with the lamps of vehicles as they are now.

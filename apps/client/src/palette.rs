@@ -86,6 +86,7 @@ pub fn muted(hex: u32) -> u32 {
     mix(16) | mix(8) | mix(0)
 }
 
+#[derive(Clone)]
 pub struct Palette(HashMap<VisualKey, Rgba>);
 
 impl Palette {

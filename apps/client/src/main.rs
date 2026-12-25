@@ -64,6 +64,7 @@ mod vehicles;
 mod warnings;
 mod window;
 mod woods;
+mod workshop;
 mod yard;
 mod zones;
 

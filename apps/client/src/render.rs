@@ -9,6 +9,7 @@ mod ground;
 mod lamps;
 mod materials;
 pub mod meadow;
+mod relief;
 mod screens;
 mod ships;
 pub mod timing;
@@ -39,6 +40,7 @@ use game_core::grid::CELLS_PER_SIDE;
 use lamps::{Lamps, POOLS};
 use materials::Materials;
 use meadow::Meadow;
+use relief::{Laid, Relief, Tools};
 use screens::Screens;
 use ships::{Ships, WAKES, Wake};
 use std::{collections::HashMap, sync::Arc};
@@ -46,6 +48,8 @@ use timing::Timing;
 use traffic::Traffic;
 use wgpu::util::DeviceExt;
 
+/// What one percent of glass adds to the number of a clip. Matches `boxes.wgsl`.
+const GLASS: f32 = 256.0;
 /// Patches of the road.
 const ROAD: u32 = 64;
 /// The road on a piece of a bridge.
@@ -56,6 +60,8 @@ const SLOPING: u32 = 17;
 const SCREEN: u32 = 18;
 /// The head of a street lamp.
 const LANTERN: u32 = 19;
+/// The slab under a building, which is paved as far as it shows.
+const FORECOURT: u32 = 21;
 /// The squares of a zone, each with a firm edge.
 const LOT: u32 = 20;
 /// The road lies this far above the ground.
@@ -115,6 +121,8 @@ struct Globals {
     /// The colour of what it holds, and of each country.
     wealth: [f32; 4],
     countries: [[f32; 4]; 4],
+    /// The town from above and the light in its air.
+    laid: Laid,
     /// Ships that move, the nearest first.
     wakes: [Wake; WAKES],
 }
@@ -140,6 +148,8 @@ pub struct Batches {
     meadows: u32,
     terrain: u32,
     overlays: u32,
+    /// Roads that are there, among what is laid over the land.
+    roads: std::ops::Range<u32>,
 }
 
 impl Batches {
@@ -193,16 +203,24 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             _ => last.insert((key, palette.resolve(key))).1,
         }
     };
+    // Many buildings in a row share a shape.
+    let mut seen = (u16::MAX, 0);
+    let mut glass = |key: VisualKey| match key {
+        VisualKey::Made { shape, .. } => {
+            if seen.0 != shape {
+                seen = (shape, buildings::shape(shape).glass);
+            }
+            seen.1
+        }
+        _ => buildings::Shape::WINDOWS,
+    };
     let mut convert = |i: &crate::scene::Instance| GpuBox {
         center: i.center,
         contact: match i.key {
             // Buildings carry the number of floors below the mesh.
             VisualKey::Building { floor, .. } => f32::from(floor),
             VisualKey::Made { .. } => 0.0,
-            VisualKey::Foundation
-            | VisualKey::Frame
-            | VisualKey::Scaffold
-            | VisualKey::Apartment => 1.0,
+            VisualKey::Frame | VisualKey::Scaffold | VisualKey::Apartment => 1.0,
             VisualKey::Bridge { slope, .. } | VisualKey::Wire { slope } => {
                 f32::from(slope) / VisualKey::SLOPE
             }
@@ -211,12 +229,13 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         half: i.half,
         color: match (resolve(i.key), i.key) {
             (FALLBACK, _) => FALLBACK,
-            // Three colours of 24 bits, which a float holds exactly.
+            // Three colours of 24 bits, which a float holds exactly. After the
+            // number of the clip comes how much of the front is glass.
             (_, VisualKey::Building { paint, .. } | VisualKey::Made { paint, .. }) => [
                 paint.wall as f32,
                 paint.roof as f32,
                 paint.accent as f32,
-                f32::from(paint.show),
+                f32::from(paint.show) + GLASS * f32::from(glass(i.key)),
             ],
             // Which clip runs on it.
             (
@@ -243,6 +262,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Water => 3,
             VisualKey::Paving => 7,
             VisualKey::Lamp => LANTERN,
+            VisualKey::Foundation => FORECOURT,
             VisualKey::Lawn => 14,
             VisualKey::ContactShadow => 13,
             VisualKey::Lot { .. } => LOT,
@@ -343,20 +363,45 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         out.append(&mut groups[id]);
         out.len() as u32
     };
-    let ends = Batches {
+    let mut ends = Batches {
         models,
         solid,
         plants,
         meadows: batch(1),
         terrain: batch(2),
         overlays: batch(3),
+        roads: 0..0,
     };
     // Patches of a few cells, laid over each other in this order: they blend
     // at their edges and write no depth.
-    for layer in [4, 6, 8, 9] {
-        batch(layer);
-    }
+    batch(4);
+    ends.roads = batch(6)..batch(8);
+    batch(9);
     (out, ends)
+}
+
+/// A scene as the graphics card wants it. Making it takes longer than sending it, and
+/// needs no card.
+pub struct Packed {
+    solids: Solids,
+    batches: Batches,
+    /// The made buildings among it, by number.
+    shapes: Vec<u16>,
+    lamps: Vec<lamps::Lamp>,
+}
+
+pub fn pack(scene: &Scene, palette: &Palette) -> Packed {
+    let (boxes, batches) = gpu_instances(scene, palette);
+    let shapes = batches.model_ranges().filter_map(|(mesh, _)| match mesh {
+        BuildingMesh::Made(shape) => Some(shape),
+        BuildingMesh::Design(..) => None,
+    });
+    Packed {
+        shapes: shapes.collect(),
+        solids: Solids::new(boxes, &batches),
+        batches,
+        lamps: lamps::standing(scene),
+    }
 }
 
 /// What each view of a frame would draw, without a device.
@@ -366,7 +411,7 @@ pub fn shown(scene: &Scene, camera: &Camera) -> Shown {
     let mut shown = Shown::default();
     let toward = Look::studio().toward();
     let cascades = shadows::fit(camera, 2048, toward);
-    shown.find(&Solids::new(&boxes, &batches), camera, &cascades, toward);
+    shown.find(&Solids::new(boxes, &batches), camera, &cascades, toward);
     shown
 }
 
@@ -526,6 +571,25 @@ impl Made {
         }
     }
 
+    /// Send some of these shapes, and tell whether all are held.
+    fn approach(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, shown: &[u16]) -> bool {
+        let missing: Vec<u16> = {
+            let missing = shown.iter().filter(|s| !self.parts.contains_key(s));
+            missing.copied().collect()
+        };
+        let mut bytes = 0;
+        let some = missing.iter().take_while(|&&number| {
+            let before = bytes;
+            bytes += size_of_mesh(number);
+            before < AHEAD
+        });
+        let some: Vec<u16> = some.copied().collect();
+        if !some.is_empty() {
+            self.add(device, queue, &some, self.pages.len().saturating_sub(1));
+        }
+        some.len() == missing.len()
+    }
+
     /// Send a few of the shapes that were made ahead.
     fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let new = self.ahead();
@@ -542,8 +606,7 @@ impl Made {
             let number = self.next as u16;
             self.next += 1;
             if !self.parts.contains_key(&number) {
-                let mesh = &buildings::shape(number).mesh;
-                bytes += size_of_val(&mesh.vertices[..]) + size_of_val(&mesh.indices[..]);
+                bytes += size_of_mesh(number);
                 out.push(number);
             }
         }
@@ -621,6 +684,32 @@ impl Page {
             ),
             indices: buffer(PAGE[1] * size_of::<u16>(), wgpu::BufferUsages::INDEX),
             used: [0; 2],
+        }
+    }
+}
+
+/// Bytes of the mesh of a made building.
+fn size_of_mesh(number: u16) -> usize {
+    let mesh = &buildings::shape(number).mesh;
+    size_of_val(&mesh.vertices[..]) + size_of_val(&mesh.indices[..])
+}
+
+/// The page that holds a building, its place there and the buffers of the page.
+/// Designs from files have a page of their own.
+fn held<'a>(
+    models: &'a Models,
+    made: &'a Made,
+    mesh: BuildingMesh,
+) -> (usize, &'a Part, &'a wgpu::Buffer, &'a wgpu::Buffer) {
+    match mesh {
+        BuildingMesh::Design(model, piece) => {
+            let part = &models.parts[model as usize][usize::from(piece)];
+            (usize::MAX, part, &models.vertices, &models.indices)
+        }
+        BuildingMesh::Made(shape) => {
+            let (page, part) = &made.parts[&shape];
+            let p = &made.pages[*page];
+            (*page, part, &p.vertices, &p.indices)
         }
     }
 }
@@ -717,6 +806,7 @@ pub struct Renderer {
     sky_pipeline: wgpu::RenderPipeline,
     fall: Fall,
     lamps: Lamps,
+    relief: Relief,
     /// What the sky does over the town.
     look: Look,
     opaque_pipeline: wgpu::RenderPipeline,
@@ -796,8 +886,10 @@ impl Renderer {
             label: Some("boxes"),
             source: wgpu::ShaderSource::Wgsl(
                 [
+                    relief::switch(quality),
                     include_str!("render/globals.wgsl"),
                     include_str!("render/light.wgsl"),
+                    include_str!("render/relief.wgsl"),
                     include_str!("render/water.wgsl"),
                     &heights_table(),
                     include_str!("render/land.wgsl"),
@@ -807,6 +899,7 @@ impl Renderer {
                     include_str!("render/meadow.wgsl"),
                     include_str!("render/crag.wgsl"),
                     include_str!("render/fall.wgsl"),
+                    include_str!("render/uplift.wgsl"),
                 ]
                 .concat()
                 .into(),
@@ -828,7 +921,7 @@ impl Renderer {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -1059,6 +1152,27 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        let lamps = Lamps::new(device, &layout);
+        let corners = |array_stride, attributes| wgpu::VertexBufferLayout {
+            array_stride,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes,
+        };
+        let relief = Relief::new(
+            device,
+            &shader,
+            [&layout, &shadows.caster_layout, &surface_layout],
+            (&lamps.view, &lamps.sampler),
+            [
+                corners(size_of::<Vertex>() as u64, &vertex_attrs),
+                corners(size_of::<ModelVertex>() as u64, &model_attrs),
+                wgpu::VertexBufferLayout {
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    ..corners(size_of::<GpuBox>() as u64, &instance_attrs)
+                },
+            ],
+            quality,
+        );
         let capacity = 1024;
         let grass = Meadow::new();
         let (plants, card) = {
@@ -1116,7 +1230,8 @@ impl Renderer {
             depth_vehicle: pipeline("vs_vehicle", None, false),
             sky_pipeline,
             fall: Fall::new(device, &shader, &pipeline_layout, quality),
-            lamps: Lamps::new(device, &layout),
+            lamps,
+            relief,
             look: Look::studio(),
             opaque_pipeline: pipeline("vs_main", Some("fs_main"), false),
             overlay_pipeline: pipeline("vs_ground", Some("fs_ground"), true),
@@ -1229,6 +1344,7 @@ impl Renderer {
             + self.frame.bytes()
             + self.shadows.bytes()
             + self.lamps.bytes()
+            + self.relief.bytes()
             + materials::BYTES
             + self.screens.bytes()
     }
@@ -1276,12 +1392,36 @@ impl Renderer {
         scene: &Scene,
         palette: &Palette,
     ) {
-        let (boxes, batches) = gpu_instances(scene, palette);
-        let shown = batches.model_ranges().filter_map(|(mesh, _)| match mesh {
-            BuildingMesh::Made(shape) => Some(shape),
-            BuildingMesh::Design(..) => None,
-        });
-        self.made.hold(device, queue, &shown.collect::<Vec<_>>());
+        self.send(device, queue, (scene, pack(scene, palette)), palette);
+    }
+
+    /// Send some of the buildings that a scene needs and that are not here yet.
+    /// Returns whether all of them are, so that `send` holds up no frame.
+    pub fn approach(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        packed: &Packed,
+    ) -> bool {
+        self.made.approach(device, queue, &packed.shapes)
+    }
+
+    /// The same as `upload` for a scene that was packed before.
+    pub fn send(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        (scene, packed): (&Scene, Packed),
+        palette: &Palette,
+    ) {
+        let Packed {
+            solids,
+            batches,
+            shapes: made,
+            lamps,
+        } = packed;
+        self.made.hold(device, queue, &made);
+        let boxes = &solids.boxes;
         if boxes.len() > self.capacity {
             self.capacity = boxes.len().next_power_of_two();
             self.instances = Self::instance_buffer(device, self.capacity);
@@ -1325,10 +1465,11 @@ impl Renderer {
             queue.write_buffer(&self.towns, 0, town);
             self.town = Some(town.clone());
         }
-        self.lamps.stand(device, queue, scene);
-        self.solids = Solids::new(&boxes, &batches);
-        self.batches = batches;
+        self.lamps.stand(device, queue, &lamps);
+        self.relief.refresh();
         self.total = boxes.len() as u32;
+        self.solids = solids;
+        self.batches = batches;
         let painted = palette.resolve(VisualKey::Vehicle) != FALLBACK;
         self.traffic.upload(
             (&scene.traffic, &scene.streams),
@@ -1489,19 +1630,7 @@ impl Renderer {
         for Draw { kind, level, range } in &self.shown.views[view] {
             let (mesh, pipeline) = match *kind {
                 Kind::Model(mesh) => {
-                    // Designs from files have a page of their own.
-                    let (page, part, vertices, indices) = match mesh {
-                        BuildingMesh::Design(model, piece) => {
-                            let m = &self.models;
-                            let part = &m.parts[model as usize][usize::from(piece)];
-                            (usize::MAX, part, &m.vertices, &m.indices)
-                        }
-                        BuildingMesh::Made(shape) => {
-                            let (page, part) = &self.made.parts[&shape];
-                            let p = &self.made.pages[*page];
-                            (*page, part, &p.vertices, &p.indices)
-                        }
-                    };
+                    let (page, part, vertices, indices) = held(&self.models, &self.made, mesh);
                     if last != Some(Bound::Page(page)) {
                         pass.set_pipeline(by.model);
                         pass.set_vertex_buffer(0, vertices.slice(..));
@@ -1603,9 +1732,13 @@ impl Renderer {
         } else {
             shadows::fit(camera, self.shadows.size, toward)
         };
-        let resized = self
-            .frame
-            .fit(device, camera.viewport(), &self.shadows, &self.lamps);
+        let resized = self.frame.fit(
+            device,
+            camera.viewport(),
+            &self.shadows,
+            &self.lamps,
+            &self.relief,
+        );
         let view_proj = camera.view_proj();
         // A cut, such as a picture of another time, remembers nothing.
         let past = self.last.take().filter(|&(_, at)| {
@@ -1621,6 +1754,12 @@ impl Renderer {
             self.last = Some((view_proj, self.weather));
         }
         self.ships.sail(device, queue, camera, self.clock);
+        // A portrait stands alone in a studio.
+        let laid = if sky {
+            self.relief.lay(camera)
+        } else {
+            Laid::default()
+        };
         let globals = Globals {
             view_proj,
             look: Look {
@@ -1667,6 +1806,7 @@ impl Renderer {
                     .map_or(0, |c| c.nation.get() as usize);
                 srgb(COUNTRIES[own.saturating_sub(1) % COUNTRIES.len()], 1.0)
             }),
+            laid,
             wakes: self.ships.wakes,
         };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
@@ -1689,6 +1829,43 @@ impl Renderer {
             let globals = &self.bind_group;
             self.lamps
                 .shine(device, queue, &mut encoder, globals, &moving, &self.timing);
+        }
+        if sky {
+            let (models, made, cube) = (&self.models, &self.made, &self.cube);
+            let tools = Tools {
+                globals: &self.bind_group,
+                materials: &self.materials,
+                grid: (&self.grid.vertices, &self.grid.indices, 3 * 3 * 6),
+                land: &self.instances,
+                roads: self.batches.roads.clone(),
+                solids: &self.solids,
+            };
+            self.relief.work(
+                (device, queue),
+                &mut encoder,
+                &tools,
+                (laid, toward, past.is_none()),
+                |pass, draws, [model, block]| {
+                    let mut last = None;
+                    for Draw { kind, level, range } in draws {
+                        let Kind::Model(mesh) = *kind else {
+                            cube.draw(pass, block, range.clone());
+                            last = None;
+                            continue;
+                        };
+                        let (page, part, vertices, indices) = held(models, made, mesh);
+                        if last != Some(page) {
+                            pass.set_pipeline(model);
+                            pass.set_vertex_buffer(0, vertices.slice(..));
+                            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
+                            last = Some(page);
+                        }
+                        let end = part.first + part.counts[*level];
+                        pass.draw_indexed(part.first..end, part.base, range.clone());
+                    }
+                },
+                &self.timing,
+            );
         }
         for (i, square) in cascades.iter().enumerate().filter(|(_, c)| c.radius > 0.0) {
             let layer = &self.shadows.layers[i];

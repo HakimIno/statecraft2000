@@ -59,6 +59,10 @@ struct Globals {
     // The colour of what it holds, and of each country.
     wealth: vec4<f32>,
     countries: array<vec4<f32>, 4>,
+    // Squares of the town as `render/relief.rs` sees it from above, and the lowest
+    // places of the two grids of light in its air, w how much they count.
+    relief: array<Cascade, 2>,
+    air: array<vec4<f32>, 2>,
     // The nearest first.
     wakes: array<Wake, WAKES>,
 };

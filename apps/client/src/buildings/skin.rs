@@ -130,6 +130,15 @@ impl Skin {
         }
     }
 
+    /// How much of a wall is glass, in percent.
+    pub fn glass(self) -> u8 {
+        let l = self.layout();
+        let across = 1.0 - 2.0 * l.pier / l.bay;
+        // Before its floors a glass front has dark panes too.
+        let solid = if l.glassy { l.head } else { l.sill + l.head };
+        (across * (1.0 - solid / l.storey) * 100.0).round() as u8
+    }
+
     /// The table that the shader reads.
     pub fn table() -> String {
         let rows: Vec<String> = Self::ALL
@@ -168,6 +177,7 @@ mod tests {
                 l.bay - 2.0 * l.pier > 0.2 && l.storey - l.sill - l.head > 1.0,
                 "{skin:?}"
             );
+            assert!((25..=100).contains(&skin.glass()), "{skin:?}");
             assert!(l.deep > 0.0 && l.panes >= 1.0 && l.rows >= 1.0);
         }
         assert_eq!(Skin::table().matches("Skin(").count(), Skin::ALL.len());

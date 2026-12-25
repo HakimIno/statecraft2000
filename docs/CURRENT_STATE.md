@@ -137,6 +137,9 @@ air conditioners](adr/0066-the-look-of-a-city.md) on their large buildings, and
 [ArchViz 1024 px materials, analytical window reveals, universal weathering, 3D parapet/balcony/plinth relief, textured lawns, calmed vehicles/foliage and de-cartoonified parks, homes and shops](adr/0068-archviz-buildings-and-materials.md). Awaiting review.
 [Woods and meadows](adr/0069-woods-and-meadows-that-look-alive.md) have undergrowth, leaf litter and trees that keep their twigs in the
 distance, and [long grass stands in closed fields](adr/0070-meadows-of-single-blades.md) of single blades. Awaiting review.
+[Glass, water and shade show the real town](adr/0071-the-town-in-its-glass.md) on graphics cards of their own, [scenes are made on a
+thread beside the frame](adr/0072-scenes-made-beside-the-frame.md), and large buildings have [shops with goods, planted beds, worn edges
+and paved forecourts](adr/0073-shops-hedges-and-worn-edges.md). Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

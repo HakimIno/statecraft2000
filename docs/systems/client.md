@@ -76,6 +76,7 @@ industry nearby.
 | [app/building.rs](../../apps/client/src/app/building.rs) | The tool in hand and the orders it gives. The player's commands pass here, except the permit fee |
 | [app/pointer.rs](../../apps/client/src/app/pointer.rs), [app/keys.rs](../../apps/client/src/app/keys.rs), [app/movement.rs](../../apps/client/src/app/movement.rs) | The mouse, single keys, and what moves the camera |
 | [app/frame.rs](../../apps/client/src/app/frame.rs) | Drawing a frame |
+| [review.rs](../../apps/client/src/review.rs), [workshop.rs](../../apps/client/src/workshop.rs) | The scene that is shown, and the thread that makes the next one |
 
 A new action goes to the part that it concerns. `app.rs` only hands it on.
 
@@ -369,7 +370,7 @@ each side ([ADR 0066](../adr/0066-the-look-of-a-city.md)). Presentation only.
 
 A chunk is worked out again when something is finished or torn down in it or next to it. The shader reads all cells
 from one buffer, eight bits for each. On paved cells nothing grows but what
-[margins](../../apps/client/src/margins.rs) plants: trees in gratings, and around each large building hedges,
+[margins](../../apps/client/src/margins.rs) plants: trees in gratings, and around each large building hedges, mixed beds,
 bicycles, parked cars and [places to buy a drink](../../assets/README.md#buildings). They keep off roads, built
 lots and each other.
 
@@ -382,11 +383,17 @@ lots and each other.
 | --- | --- | --- |
 | Shadows | Three squares around the view, each coarser and wider | [shadows.rs](../../apps/client/src/shadows.rs) |
 | Depth | What lies in front, at 4× MSAA, with leaves cut out | [frame.rs](../../apps/client/src/render/frame.rs) |
+| From above | Heights and colours of the town around the view, in two squares, drawn only when the scene or the view has changed enough. Only at `High` | [relief.rs](../../apps/client/src/render/relief.rs), [uplift.wgsl](../../apps/client/src/render/uplift.wgsl) |
+| Bounce | Light that has met a wall or the ground before, for places in the air, some of them each frame. Only at `High` | [bounce.wgsl](../../apps/client/src/render/bounce.wgsl) |
 | Openness | How much sky each point sees among its neighbours, from one depth for each pixel | [occlusion.wgsl](../../apps/client/src/render/occlusion.wgsl) |
 | Lamplight | Pools of lamps, headlights and video walls seen from above, only while lamps burn | [lamps.rs](../../apps/client/src/render/lamps.rs) |
 | Scene | Light and colour in high range, then rain and snow | [boxes.wgsl](../../apps/client/src/boxes.wgsl), [light.wgsl](../../apps/client/src/render/light.wgsl), [water.wgsl](../../apps/client/src/render/water.wgsl), [fall.wgsl](../../apps/client/src/render/fall.wgsl) |
 | Steady | Edges resolved, then held still by the light of the last frame, and an exposure that follows slowly ([ADR 0048](../adr/0048-a-picture-that-stays-still.md)) | [steady.wgsl](../../apps/client/src/render/steady.wgsl) |
 | Picture | Glow, film curve, sharpening | [post.wgsl](../../apps/client/src/render/post.wgsl) |
+
+Glass, wet ground, water and paint of cars mirror what a ray finds in the heights from above
+([relief.wgsl](../../apps/client/src/render/relief.wgsl)), and shade takes its light from the bounce
+([ADR 0071](../adr/0071-the-town-in-its-glass.md)). `Light` keeps a made-up skyline and the light of the sky.
 
 Before the first frame, [afar.rs](../../apps/client/src/render/afar.rs) takes the [pictures of plants](#plants) for the distance.
 
@@ -402,6 +409,10 @@ each is made again only when something that it follows from has changed:
 | Buildings | What stands there, and how far the building sites are, in 32 steps |
 | Open lots | Where homes and work stand, tall or not, built lots just outside the chunk, the selection |
 | Woods | The same, and which lots are filled |
+
+In play a [thread](../../apps/client/src/workshop.rs) does this while the last scene stays on the screen
+([ADR 0072](../adr/0072-scenes-made-beside-the-frame.md)). Plans, selections, map layers and views that are mostly new are made
+in the frame, as are all pictures and tests. If the thread stops, the frame makes every scene.
 
 So a building site that grows by a storey leaves the other three alone. A test plays the term and
 compares each scene with one made at once.
@@ -432,7 +443,7 @@ a late morning, as `Look::studio` gives it.
 
 ## Plants
 
-[40 plants](../../apps/client/src/plants.rs), rocks among them, are our own [models](../../assets/README.md#plants)
+[42 plants](../../apps/client/src/plants.rs), rocks among them, are our own [models](../../assets/README.md#plants)
 ([ADR 0045](../adr/0045-plants-of-our-own.md)). [Flora](../../apps/client/src/flora.rs) lists what
 grows in each country, how large, and in which colours of leaf and petal. The colours are those of
 summer, and the shader turns them in autumn as `Plant::autumn` says.
@@ -856,6 +867,11 @@ cargo run --release -p client -- --forms --capture forms
 
 - **Before the walls:** [canvas and flat canopies over shops, upright boards, closed balconies, bedding over rails, timber-slat and framed metal balconies with planters, ground plinths, floor ledges, roof coping caps, equipment pads and air
   conditioners](../../apps/client/src/buildings/form.rs), each by the habits of the country ([ADR 0068](../adr/0068-archviz-buildings-and-materials.md)).
+- **Edges:** belts, blocks and upright corners are worn, not sharp, and the building stands on a paved forecourt with a kerb and
+  a drain ([ADR 0073](../adr/0073-shops-hedges-and-worn-edges.md)). Beds are rows of the plants `hedgerow` and `border`. A building
+  that would pass 16,000 corners with worn edges is built with sharp ones.
+- **Shops:** the shader draws goods, clothes, a café or a pharmacy behind the glass (`shop_room` in
+  [boxes.wgsl](../../apps/client/src/boxes.wgsl)), and a door in each bay.
 - **Signs of shops:** one sheet of 32 boards for each country, painted by [a script](../../assets/README.md#signs-of-shops). The
   shader picks by the bay, so neighbours never sell the same.
 
@@ -1210,6 +1226,20 @@ Two profile runs each, in turn, show what it costs. The passes on the card take 
 longer, and the p50 frame between 1.4 ms less and 0.7 ms more, mostly 0.3 to 0.5 ms more. The targets
 take 22 MiB more.
 
+On 25 December 2026, one run each of `5d9d4e2` and of the same with [mirrors and light from walls](../adr/0071-the-town-in-its-glass.md)
+and [new shops, beds and edges](../adr/0073-shops-hedges-and-worn-edges.md), on an RTX 5060 Laptop at `High`:
+
+| View | Camera creeps, before | After | Time goes on, before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Street | 104.5 | 107.5 | 148.8 | 152.7 |
+| Block | 0.1 | 0.3 | 127.3 | 124.5 |
+| Facades | 0.2 | 0.3 | 0.0 | 0.1 |
+| Town | 2.4 | 2.2 | 18.5 | 17.9 |
+| Skyline | 5.1 | 5.3 | 8.3 | 8.4 |
+| Country | 4.3 | 4.7 | 0.1 | 0.1 |
+
+The street blinked more than on 23 December before this change already. The cause was not looked for.
+
 ### A moving camera
 
 On 23 December 2026 three runs of `main` at `10d6218` and three with
@@ -1243,6 +1273,9 @@ The close-up gains 3 ms and most views 1 to 2. The term town gains nothing that 
 
 Most of a frame is the cost of its pixels. The border view takes 3.9 ms at 400 × 225, 5.6 at 800 × 450,
 15.1 at 1600 × 900 and 28.2 at 2400 × 1350, with 10 to 30 draws.
+
+[Scenes made beside the frame](../adr/0072-scenes-made-beside-the-frame.md) came later. The last column of `--pan` counts frames in
+which a chunk at the edge of the view was not there yet.
 
 ### A growing town
 
@@ -1529,7 +1562,9 @@ that every point is painted once. The
 `term_2000.toml` from one frame to the next. The
 [queue tests](../../apps/client/src/queues.rs) follow everyone in its streams with lights for half a minute: nobody passes a line on red, touches
 whoever is ahead or jumps between two calculations, and callers reach the gate of a harbour on time. Others
-compare the lights in the shader with those of the vehicles, and look for a light beside every line.
+compare the lights in the shader with those of the vehicles, and look for a light beside every line. The [review tests](../../apps/client/src/review.rs) compare scenes of the thread with those
+made in the frame, and let the thread stop. The [mason tests](../../apps/client/src/buildings/mason.rs) check that worn edges keep the
+outline of a building and that beds are filled.
 For step 15B the [menu tests](../../apps/client/src/menu.rs) list the empty slots, keep the menu usable after a bad slot, and play a whole
 term through the start screen: nation 3 at 2×, a save, a load and 4× to the
 report. Host tests cover the chosen nation, speed and saves. The [tests of a new game](../../apps/client/src/newgame.rs) cover its

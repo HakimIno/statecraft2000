@@ -350,6 +350,7 @@ mod tests {
             detail: Detail::Near,
             trees: Trees::All,
             grass: false,
+            beside: false,
         };
         for country in Country::ALL {
             let mut out = Drawing::default();

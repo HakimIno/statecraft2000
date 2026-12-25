@@ -1,5 +1,5 @@
 //! Houses of flats that differ in outline and not only in colour.
-use super::{DECK, PALE, POOL, TURF, Work, perimeter};
+use super::{DECK, PALE, TURF, Work, perimeter};
 use crate::buildings::{
     mason::Cover,
     outline::{self, Outline, Point},
@@ -186,11 +186,14 @@ impl Work<'_> {
                 let free = outline::rect(was - wide - 0.03, d);
                 let free = outline::moved(&free, x - side * (wide + 0.03) * 0.5, 0.0);
                 self.m.roof(&free, y, 1.0, TURF, self.wall);
-                self.m.garden(&free, y + 0.05, self.seed ^ k, &[]);
-                if k == 1 && self.w > 25.0 {
-                    let pool =
-                        outline::moved(&outline::rect(1.8, d * 0.5), -side * (w * 0.5 - 1.9), 0.0);
-                    self.m.sheet(&pool, y + 0.14, true, POOL);
+                let pool = (k == 1 && self.w > 25.0).then(|| {
+                    outline::moved(&outline::rect(1.8, d * 0.5), -side * (w * 0.5 - 1.9), 0.0)
+                });
+                // Nothing grows in the water.
+                self.m
+                    .garden(&free, y + 0.05, self.seed ^ k, pool.as_slice());
+                if let Some(pool) = &pool {
+                    self.m.pool(pool, y + 0.05);
                 }
             }
             let top = y + own as f32 * 3.0;

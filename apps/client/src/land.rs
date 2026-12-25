@@ -306,7 +306,9 @@ pub struct LandCache {
     pub town: Town,
     /// Show the lots beside roads and their zones, while the player plans.
     pub zones: bool,
-    pub roads: Roads,
+    /// Shared with the frame, which asks for them while a [`crate::workshop`] has the
+    /// rest.
+    pub roads: Arc<Roads>,
     /// The large buildings of each chunk.
     pub sites: Sites,
     /// Who sails where from the harbours.
@@ -330,7 +332,7 @@ impl Default for LandCache {
             atlas: None,
             town: Town::default(),
             zones: false,
-            roads: Roads::default(),
+            roads: Arc::default(),
             sites: Sites::default(),
             ships: Ships::default(),
             yards: Yards::default(),
@@ -474,7 +476,7 @@ mod tests {
         let after = sim.snapshot();
         let changed = Cell::new(70, 120).unwrap().chunk_address().0;
         let patches = |cache: &mut LandCache, s: &Snapshot| {
-            cache.roads.refresh(s);
+            Arc::make_mut(&mut cache.roads).refresh(s);
             cache.roads.local(changed).clone()
         };
         let (old, new) = (patches(&mut cache, &before), patches(&mut cache, &after));

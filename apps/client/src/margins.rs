@@ -215,9 +215,11 @@ fn around(
                     whole = false;
                     continue;
                 }
+                // Before some walls a gardener lets the shrubs grow.
+                let wild = own >> 20 & 3 == 0;
                 let hedge = Grown {
-                    plant: Plant::Hedge,
-                    height: 0.86,
+                    plant: if wild { Plant::Border } else { Plant::Hedgerow },
+                    height: if wild { 1.05 } else { 0.86 },
                     radius: 0.98,
                     petal: None,
                     leaf: None,
@@ -326,7 +328,7 @@ mod tests {
                 matches!(
                     i.key,
                     VisualKey::Plant {
-                        plant: Plant::Hedge,
+                        plant: Plant::Hedgerow | Plant::Border,
                         ..
                     }
                 )

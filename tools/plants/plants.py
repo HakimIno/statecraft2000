@@ -365,6 +365,89 @@ def hedge(p):
                     p.card(at, unit(n + p.toss.normal(size=3) * 0.22), unit(p.toss.normal(size=3)), step * 0.86, "fine", unit(n + (0, 0, 0.35)), p.toss.uniform(0.42, 0.58), p.toss.random())
 
 
+def hedgerow(p):
+    """A clipped bed on a roof or a square, three metres long. Its edges are round
+    and its top is not quite level, as shears leave it."""
+    half = np.array([1.5, 0.58, 0.40])
+    middle = np.array([0, 0, 0.40])
+
+    def skin(way, share=1.0):
+        """Where a ray from the middle leaves it. A high power keeps it a box."""
+        way = np.asarray(way, float)
+        reach = (np.abs(way / half) ** 7).sum() ** (-1 / 7)
+        at = middle + way * reach * share
+        wave = 0.030 * math.sin(3.1 * at[0] + 0.7) + 0.022 * math.sin(7.3 * at[0] + 4.1 * at[1])
+        return at + np.array([0, wave * 0.8, wave if at[2] > 0.4 else 0])
+
+    def out(at):
+        d = (at - middle) / half
+        return unit(np.sign(d) * np.abs(d) ** 6 / half)
+
+    # Light is held back as by a row of balls.
+    for x in np.linspace(-1.1, 1.1, 4):
+        p.clumps.append((np.array([x, 0, 0.38]), np.array([0.62, 0.60, 0.42])))
+    # A plain body stops the view through it.
+    long, high, share = [(12, 8, 0.93), (8, 6, 0.90), (6, 6, 1.0)][p.level]
+    rows = []
+    for i in range(long + 1):
+        x = math.cos(math.pi * i / long)
+        row = []
+        for j in range(high):
+            a = math.tau * (j + 0.5) / high
+            r = math.sqrt(max(0.0, 1 - x * x))
+            at = skin(unit(np.array([x * 1.5, r * math.cos(a) * 0.62, r * math.sin(a) * 0.45]) + 1e-6), share)
+            tone = 0.42 if p.level == FAR else 0.26
+            row.append(p.corner(at, out(at) + (0, 0, 0.2), p.leafy((at[0], at[1], 0)), (tone, 0, 0.5)))
+        rows.append(row)
+    for a, b in zip(rows, rows[1:]):
+        for j in range(high):
+            k = (j + 1) % high
+            p.faces[p.crown()].append((a[j], a[k], b[k], b[j]))
+    if p.level == FAR:
+        return
+    step = 0.165 if p.level == FINE else 0.33
+    for axis, sign in ((2, 1), (1, 1), (1, -1), (0, 1), (0, -1)):
+        u, v = [k for k in range(3) if k != axis]
+        columns, lines = (max(2, round(2 * half[k] / step)) for k in (u, v))
+        for i in range(columns):
+            for j in range(lines):
+                way = np.zeros(3)
+                way[axis] = sign * half[axis]
+                way[u] = half[u] * (2 * (i + 0.5 + p.toss.normal() * 0.16) / columns - 1)
+                way[v] = half[v] * (2 * (j + 0.5 + p.toss.normal() * 0.16) / lines - 1)
+                at = skin(unit(way), p.toss.uniform(0.955, 1.0))
+                n = out(at)
+                # Young leaves on top are brighter than old ones at the foot.
+                tone = 0.40 + 0.13 * at[2] / 0.8 + p.toss.normal() * 0.035
+                p.card(at, unit(n + p.toss.normal(size=3) * 0.26), unit(p.toss.normal(size=3)), step * p.toss.uniform(0.76, 0.98), "fine", unit(n + (0, 0, 0.35)), tone, p.toss.random())
+
+
+def border(p):
+    """A bed that a gardener let grow: shrubs of several kinds and heights that lean
+    into each other, flowers in front and grass between them."""
+    kinds = (
+        # place, size, picture, petals, brightness
+        ((-1.12, 0.06, 0.40), (0.46, 0.44, 0.42), "fine", 0.0, 0.46),
+        ((-0.62, -0.20, 0.27), (0.38, 0.32, 0.28), "azalea", 0.45, 0.52),
+        ((-0.36, 0.20, 0.50), (0.44, 0.38, 0.50), "broad", 0.0, 0.44),
+        ((0.16, -0.14, 0.30), (0.42, 0.36, 0.31), "fine", 0.0, 0.58),
+        ((0.44, 0.24, 0.42), (0.40, 0.34, 0.42), "hydrangea", 0.25, 0.50),
+        ((0.80, -0.18, 0.25), (0.36, 0.32, 0.26), "azalea", 0.45, 0.54),
+        ((1.16, 0.08, 0.44), (0.44, 0.42, 0.46), "fine", 0.0, 0.43),
+        ((-0.90, 0.34, 0.24), (0.34, 0.24, 0.25), "fine", 0.0, 0.56),
+        ((0.06, 0.40, 0.25), (0.34, 0.22, 0.26), "fine", 0.0, 0.50),
+    )
+    for c, s, picture, petals, tone in kinds:
+        card = {"fine": 0.150, "azalea": 0.150, "broad": 0.205, "hydrangea": 0.200}[picture]
+        p.clump(c, s, picture, card, 1.55, body=(c[0] * 0.8, c[1] * 0.5, 0), petals=petals, flat=0.35, heart=0.72, tone=tone, dark=0.24)
+    p.pads(petals=0.12, most=9)
+    if p.level != FAR:
+        for x, y, size in ((-0.02, 0.12, 0.44), (-1.42, -0.16, 0.36), (0.98, 0.34, 0.42), (-0.66, 0.38, 0.38)):
+            for k in range(3 if p.level == FINE else 2):
+                a = k * math.pi / 3 + x * 5
+                p.card((x, y, 0.02), (math.cos(a), math.sin(a), 0), (0.1 * math.sin(a), 0.1, 1), size, "plume", (0, 0, 1), 0.52, p.toss.random(), 0.8, True)
+
+
 # Flowers of a bed
 
 
@@ -572,7 +655,7 @@ def thicket(p):
 
 DESIGNS = [
     camphor, plane, ginkgo, cherry, maple, zelkova, willow, pine, cedar, bamboo, raintree, magnolia, poplar, coconut, royalpalm,
-    bush, boxwood, azalea, hydrangea, silvergrass, strelitzia, fern, bougainvillea, hedge,
+    bush, boxwood, azalea, hydrangea, silvergrass, strelitzia, fern, bougainvillea, hedge, hedgerow, border,
     tulips, lavender, daisies, cabbage,
     geranium_pot, kumquat_pot, bonsai_pot, boxwood_pot, snake_pot, hydrangea_pot, areca_pot,
     boulder, slab, stones, stack, thicket,

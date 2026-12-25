@@ -219,7 +219,8 @@ pub fn leaf(plant: Plant, own: u32) -> u32 {
         Poplar => [0x4E5B2A, 0x646932],
         Coconut | RoyalPalm => [0x425425, 0x5B652E],
         Bush => [0x3D4D24, 0x58612D],
-        Boxwood | Hedge | BoxwoodPot => [0x344721, 0x495B29],
+        Boxwood | Hedge | Hedgerow | BoxwoodPot => [0x3A4D24, 0x52652D],
+        Border => [0x42562A, 0x5A6C33],
         Azalea | Bougainvillea => [0x394B26, 0x4B5C2B],
         Hydrangea | HydrangeaPot => [0x3C5026, 0x50612E],
         Thicket => [0x344320, 0x525E2F],
@@ -242,7 +243,7 @@ pub fn petal(plant: Plant, own: u32) -> u32 {
     let colours: &[u32] = match plant {
         Cherry => &[0xDCC0C8, 0xE2CFD6, 0xD2B0BC],
         Magnolia => &[0xDFD8D9, 0xC6A2B4, 0xDFD8D9],
-        Azalea => &[0xA45C6C, 0xBC8492, 0xD6D2C9, 0x886280],
+        Azalea | Border => &[0xA45C6C, 0xBC8492, 0xD6D2C9, 0x886280],
         Hydrangea | HydrangeaPot => &[0x6C7FA8, 0x8676A4, 0xB48094, 0xCFD4DC],
         Bougainvillea => &[0x964564, 0x8D4E6E, 0xA86048],
         SilverGrass => &[0xD4CCBA, 0xC8BAAC],

@@ -49,9 +49,9 @@ and source link when a system acquires implementation details worth documenting.
 | Time of day, weather, seasons, lamps at night | [Graphics](agents/GRAPHICS.md) | [Hours and weather](systems/client.md#hours-and-weather), [decision](adr/0047-hours-weather-and-seasons.md) |
 | Paved and mown ground in towns, hedges, signs of shops, wires, where screens stand | [Graphics](agents/GRAPHICS.md) | [Ground in a town](systems/client.md#ground-in-a-town), [large buildings](systems/client.md#large-buildings), [paint a sign](../assets/README.md#signs-of-shops), [decision](adr/0066-the-look-of-a-city.md) |
 | Ground, cliffs, stones, grass and contour lines | [Graphics](agents/GRAPHICS.md) | [Natural land](systems/client.md#natural-land), [make a layer](../assets/README.md#ground), [decision](adr/0064-land-that-looks-like-land.md) |
-| Trees, shrubs, flowers and pots, and what grows where | [Graphics](agents/GRAPHICS.md) | [Build and add a plant](../assets/README.md#plants), [plants](systems/client.md#plants), [decision](adr/0045-plants-of-our-own.md), [woods, meadows and plants in the distance](adr/0069-woods-and-meadows-that-look-alive.md), [long grass](adr/0070-meadows-of-single-blades.md) |
+| Trees, shrubs, flowers and pots, and what grows where | [Graphics](agents/GRAPHICS.md) | [Build and add a plant](../assets/README.md#plants), [plants](systems/client.md#plants), [decision](adr/0045-plants-of-our-own.md), [woods, meadows and plants in the distance](adr/0069-woods-and-meadows-that-look-alive.md), [long grass](adr/0070-meadows-of-single-blades.md), [hedges and beds](adr/0073-shops-hedges-and-worn-edges.md) |
 | Client, UI, visuals, terrain and picking | [Graphics](agents/GRAPHICS.md) | [Phase 7 brief](PHASE_7.md), [review client](systems/client.md), [views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
-| Renderer: passes, light, shadows, culling | [Graphics](agents/GRAPHICS.md) | [Drawing a frame](systems/client.md#drawing-a-frame), decisions on [passes](adr/0034-frame-and-culling.md) and [a still picture](adr/0048-a-picture-that-stays-still.md) |
+| Renderer: passes, light, shadows, culling | [Graphics](agents/GRAPHICS.md) | [Drawing a frame](systems/client.md#drawing-a-frame), decisions on [passes](adr/0034-frame-and-culling.md), [a still picture](adr/0048-a-picture-that-stays-still.md), [mirrors and light from walls](adr/0071-the-town-in-its-glass.md) and [the thread that makes scenes](adr/0072-scenes-made-beside-the-frame.md) |
 | Interface toolkit, screens, fonts and pictograms | [Graphics](agents/GRAPHICS.md) | [Interface](systems/client.md#interface), [decision](adr/0028-own-interface.md) |
 | Player-facing wording, translations, a new language | [Graphics](agents/GRAPHICS.md) | [Languages](systems/client.md#languages), [decision and word list](adr/0030-languages.md) |
 | Website for players, points to improve, its pictures | [Graphics](agents/GRAPHICS.md) | [How to use it](../site/README.md), [decision](adr/0057-a-website-beside-the-game.md) |
@@ -135,3 +135,6 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0068 • ArchViz materials, shader relief and architectural detail on large buildings](adr/0068-archviz-buildings-and-materials.md)
 - [0069 • Woods and meadows that look alive](adr/0069-woods-and-meadows-that-look-alive.md)
 - [0070 • Meadows of single blades](adr/0070-meadows-of-single-blades.md)
+- [0071 • The town in its glass](adr/0071-the-town-in-its-glass.md)
+- [0072 • Scenes made beside the frame](adr/0072-scenes-made-beside-the-frame.md)
+- [0073 • Shops, hedges and worn edges](adr/0073-shops-hedges-and-worn-edges.md)

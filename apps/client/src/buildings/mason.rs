@@ -24,6 +24,11 @@ pub const SECOND: u8 = 16;
 const LIP: f32 = 0.015;
 /// Marks a screen that is a whole wall, in the place of a skin.
 pub const WHOLE: u8 = 1;
+/// No edge of a building is as sharp as a knife. Light turns round an upright one
+/// over this many metres, and the upper edge of a belt or a block is cut as deep.
+const WORN: [f32; 2] = [0.06, 0.035];
+/// Corners up to which a building can afford edges on its belts.
+const EDGED: usize = 9_000;
 
 /// A material: its texture, how many metres one repeat covers, and its colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -142,6 +147,8 @@ pub struct Mason {
     marks: Vec<Mark>,
     /// Plain blocks that stand for the building from far away.
     far: Vec<Block>,
+    /// Leaves every edge as sharp as a knife, which takes fewer corners.
+    sharp: bool,
 }
 
 /// A stretch of an outline without a sharp corner.
@@ -197,6 +204,13 @@ fn fitted(length: f32, part: f32) -> f32 {
 }
 
 impl Mason {
+    pub fn sharp() -> Self {
+        Self {
+            sharp: true,
+            ..Self::default()
+        }
+    }
+
     fn vertex(&mut self, position: Vec3, normal: Vec3, uv: [f32; 2], c: Cover) -> u32 {
         let [x, y, z] = normal.map(|v| (v.clamp(-1.0, 1.0) * 127.0).round() as i8);
         let [r, g, b] = c.shade;
@@ -279,32 +293,125 @@ impl Mason {
         c: Cover,
         uv: impl Fn(&Run, f32, [f32; 2]) -> [f32; 2],
     ) {
+        let n = o.len();
+        let side = |a: usize, b: usize| normalize(cross(sub(low[b], low[a]), sub(high[a], low[a])));
         for run in runs(o) {
             let mut last: Option<(u32, u32)> = None;
             let count = run.corners.len();
-            for (k, &i) in run.corners.iter().enumerate() {
-                let side = |k: usize| {
-                    let (a, b) = (run.corners[k], run.corners[k + 1]);
-                    normalize(cross(sub(low[b], low[a]), sub(high[a], low[a])))
-                };
-                let normal = match k {
-                    0 => side(0),
-                    _ if k + 1 == count => side(k - 1),
-                    _ => normalize(crate::camera::add(side(k - 1), side(k))),
-                };
-                let up = high[i][1] - low[i][1];
-                let slope = crate::camera::dot(sub(high[i], low[i]), sub(high[i], low[i])).sqrt();
-                let [foot, head] = [[0.0; 2], [up, slope]].map(|up| uv(&run, run.along[k], up));
+            let mut put = |m: &mut Self, [foot, head]: [Vec3; 2], normal: Vec3, along: f32| {
+                let up = head[1] - foot[1];
+                let slope = crate::camera::dot(sub(head, foot), sub(head, foot)).sqrt();
+                let [from, to] = [[0.0; 2], [up, slope]].map(|up| uv(&run, along, up));
                 let now = (
-                    self.vertex(low[i], normal, foot, c),
-                    self.vertex(high[i], normal, head, c),
+                    m.vertex(foot, normal, from, c),
+                    m.vertex(head, normal, to, c),
                 );
                 if let Some((a, d)) = last {
-                    self.indices.extend([a, now.0, now.1, a, now.1, d]);
+                    m.indices.extend([a, now.0, now.1, a, now.1, d]);
                 }
                 last = Some(now);
+            };
+            // The first and the last side of the run, with the one beyond its end.
+            let ends = [
+                (run.corners[0], run.corners[1], false),
+                (run.corners[count - 1], run.corners[count - 2], true),
+            ];
+            let ends = ends.map(|(at, next, is_last)| {
+                let own = if is_last {
+                    side(next, at)
+                } else {
+                    side(at, next)
+                };
+                let other = if is_last {
+                    side(at, (at + 1) % n)
+                } else {
+                    side((at + n - 1) % n, at)
+                };
+                let (a, b) = if is_last { (own, other) } else { (other, own) };
+                let long = outline::length(o[at], o[next]);
+                let rounds = !self.sharp
+                    && c.class != models::SCREEN
+                    && a[0] * b[2] - a[2] * b[0] < -0.2
+                    && long > 6.0 * WORN[0]
+                    && high[at][1] - low[at][1] > 0.3;
+                // Where the wall is flat again, and how light falls on the corner.
+                let inner = rounds.then(|| {
+                    let t = WORN[0] / long;
+                    let to = |r: &[Vec3]| [0, 1, 2].map(|i| r[at][i] + (r[next][i] - r[at][i]) * t);
+                    [to(low), to(high)]
+                });
+                let corner = if rounds {
+                    normalize(crate::camera::add(own, other))
+                } else {
+                    own
+                };
+                (own, corner, inner)
+            });
+            for (k, &i) in run.corners.iter().enumerate() {
+                let here = [low[i], high[i]];
+                match k {
+                    0 => {
+                        let (own, corner, inner) = ends[0];
+                        put(self, here, corner, 0.0);
+                        if let Some(inner) = inner {
+                            put(self, inner, own, WORN[0]);
+                        }
+                    }
+                    _ if k + 1 == count => {
+                        let (own, corner, inner) = ends[1];
+                        if let Some(inner) = inner {
+                            put(self, inner, own, run.along[k] - WORN[0]);
+                        }
+                        put(self, here, corner, run.along[k]);
+                    }
+                    _ => {
+                        let [a, b, d] = [k - 1, k, k + 1].map(|k| run.corners[k]);
+                        let normal = normalize(crate::camera::add(side(a, b), side(b, d)));
+                        put(self, here, normal, run.along[k]);
+                    }
+                }
             }
         }
+    }
+
+    /// A low wall whose upper edge is worn: it leans in to the last ring, which lies
+    /// `lip` below its height. Light turns over it from the wall to what lies on top.
+    fn edged(&mut self, o: &[Point], [y0, y1]: [f32; 2], lip: f32, c: Cover) {
+        let o = &outline::distinct(o);
+        let top = outline::grown(o, -WORN[1]);
+        for run in runs(o) {
+            let count = run.corners.len();
+            let out = |k: usize| outline::outward(o, run.corners[k]);
+            let first = self.vertices.len() as u32;
+            for (k, &i) in run.corners.iter().enumerate() {
+                let [x, z] = match k {
+                    0 => out(0),
+                    _ if k + 1 == count => out(k - 1),
+                    _ => [0, 1].map(|a| out(k - 1)[a] + out(k)[a]),
+                };
+                let u = run.along[k] / c.unit();
+                let rings = [
+                    (o[i], y0, 0.0),
+                    (o[i], y1 - WORN[1], 0.0),
+                    (top[i], y1 - lip, 1.0),
+                ];
+                for ([px, pz], y, up) in rings {
+                    let normal = normalize([x, up, z]);
+                    self.vertex([px, y, pz], normal, [u, (y - y0) / c.unit()], c);
+                }
+            }
+            for k in 0..count as u32 - 1 {
+                for ring in 0..2 {
+                    let a = first + 3 * k + ring;
+                    self.indices.extend([a, a + 3, a + 4, a, a + 4, a + 1]);
+                }
+            }
+        }
+    }
+
+    /// Whether a part this high gets a worn edge.
+    fn wears(&self, high: f32, c: Cover) -> bool {
+        !self.sharp && high > 3.0 * WORN[1] && c.class != FACADE && self.corners() < EDGED
     }
 
     /// A wall that is one large screen: lamps on the frames of its glass, all
@@ -482,8 +589,13 @@ impl Mason {
 
     /// A floor from a wall out to an edge that may follow a line of its own.
     pub fn slab(&mut self, o: &[Point], edge: &[Point], [y0, y1]: [f32; 2], c: Cover) {
-        self.wall(edge, y0, y1, c);
-        self.ledge(o, edge, y1 - LIP, true, c);
+        if self.wears(y1 - y0, c) {
+            self.edged(edge, [y0, y1], LIP, c);
+            self.ledge(o, &outline::grown(edge, -WORN[1]), y1 - LIP, true, c);
+        } else {
+            self.wall(edge, y0, y1, c);
+            self.ledge(o, edge, y1 - LIP, true, c);
+        }
         self.ledge(o, edge, y0 + LIP, false, c.open(c.open / 2));
     }
 
@@ -534,8 +646,13 @@ impl Mason {
         let [x, y, z] = middle;
         let o = outline::turned(&outline::rect(2.0 * half[0], 2.0 * half[2]), turn);
         let o = outline::moved(&o, x, z);
-        self.wall(&o, y - half[1], y + half[1], c);
-        self.sheet(&o, y + half[1], true, c);
+        if self.wears(2.0 * half[1], c) && half[0].min(half[2]) > 3.0 * WORN[1] {
+            self.edged(&o, [y - half[1], y + half[1]], 0.0, c);
+            self.sheet(&outline::grown(&o, -WORN[1]), y + half[1], true, c);
+        } else {
+            self.wall(&o, y - half[1], y + half[1], c);
+            self.sheet(&o, y + half[1], true, c);
+        }
         if below {
             self.sheet(&o, y - half[1], false, c.open(c.open / 2));
         }
@@ -1070,38 +1187,56 @@ impl Mason {
         }
     }
 
-    /// A clipped hedge or a bed of plants on a level.
+    /// A pool in a floor, behind a rim of pale stone and lined with small tiles.
+    pub fn pool(&mut self, o: &[Point], y: f32) {
+        let rim = Cover::GRANITE.colour(0xCFCABF);
+        let edge = outline::grown(o, 0.38);
+        self.edged(&edge, [y - 0.02, y + 0.13], 0.0, rim);
+        self.ledge(o, &outline::grown(&edge, -WORN[1]), y + 0.13, true, rim);
+        let back: Outline = o.iter().rev().copied().collect();
+        let water = Cover::GLAZED.colour(0x4FA3AE);
+        self.wall(&back, y + 0.02, y + 0.13, water.open(200));
+        self.sheet(o, y + 0.06, true, water);
+    }
+
+    /// A clipped hedge or a bed of shrubs on a level.
     pub fn hedge(&mut self, middle: Vec3, half: Vec3, turn: f32, tone: u32) {
-        let c = Cover::LEAVES.colour([0x48663A, 0x3D5A36, 0x557043][tone as usize % 3]);
+        /// How much longer the models of beds are than they are deep.
+        const LONG: f32 = 2.35;
         let [x, y, z] = middle;
-        self.block([x, y + half[1], z], half, turn, false, c);
-        // From near, the plants themselves hide it.
         let [long, high, deep] = half;
-        let kind =
-            [Plant::Hedge, Plant::Azalea, Plant::Bush, Plant::Hydrangea][tone as usize / 3 % 4];
-        let count = (long / deep).round().clamp(1.0, 6.0) as u32;
-        let along = |k: u32| [long * ((2 * k + 1) as f32 / count as f32 - 1.0), 0.0];
-        let spots: Vec<Point> = (0..count).map(along).collect();
+        let plant = [Plant::Hedgerow, Plant::Border][tone as usize / 3 % 2];
+        // It stands for the plants from afar, and from near they hide it. Between
+        // loose shrubs only a mound has room.
+        let c = Cover::LEAVES.colour([0x33472A, 0x2F4427, 0x3A4E2E][tone as usize % 3]);
+        let tall = high * if plant == Plant::Border { 0.34 } else { 0.70 };
+        let body = [long * 0.80, tall, deep * 0.66];
+        self.block([x, y + tall, z], body, turn, false, c);
+        let rows = (deep * LONG / long).round().max(1.0);
+        let count = (long * rows / (deep * LONG)).round().clamp(1.0, 6.0);
+        let share = |k: f32, of: f32| (2.0 * k + 1.0) / of - 1.0;
+        let spots: Vec<Point> = (0..(rows * count) as u32)
+            .map(|k| k as f32)
+            .map(|k| {
+                [
+                    long * share(k % count, count),
+                    deep * share((k / count).floor(), rows),
+                ]
+            })
+            .collect();
         let spots = outline::moved(&outline::turned(&spots, turn), x, z);
         for (k, [x, z]) in spots.into_iter().enumerate() {
             self.marks.push(Mark {
                 item: Item::Plant(Grown {
-                    plant: kind,
-                    height: high * if kind == Plant::Hedge { 2.3 } else { 2.7 },
-                    radius: if kind == Plant::Hedge {
-                        deep * 1.75
-                    } else {
-                        deep * 1.3
-                    },
+                    plant,
+                    height: high * if plant == Plant::Border { 2.6 } else { 2.2 },
+                    radius: long / count * 1.05,
                     petal: None,
                     leaf: None,
                 }),
-                at: [x, y, z],
-                turn: if kind == Plant::Hedge {
-                    turn
-                } else {
-                    k as f32 * 2.1
-                },
+                at: [x, y - 0.03, z],
+                // Neighbours never show the same side.
+                turn: turn + std::f32::consts::PI * (k % 2) as f32,
                 piece: 0,
             });
         }
@@ -1217,6 +1352,46 @@ impl Mason {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worn_edges_keep_the_outline() {
+        let square = outline::rect(6.0, 4.0);
+        let meshes = [Mason::default(), Mason::sharp()].map(|mut m| {
+            m.wall(&square, 0.0, 3.0, Cover::SMOOTH);
+            m.slab(
+                &square,
+                &outline::grown(&square, 0.4),
+                [3.0, 3.3],
+                Cover::SMOOTH,
+            );
+            m
+        });
+        let [worn, sharp] = &meshes;
+        assert!(worn.corners() > sharp.corners());
+        let reach = |m: &Mason, a: usize| {
+            let along = m.vertices.iter().map(|v| v.position[a].abs());
+            along.fold(0.0_f32, f32::max)
+        };
+        for a in 0..3 {
+            assert!((reach(worn, a) - reach(sharp, a)).abs() < LIP + 1e-4);
+        }
+    }
+
+    #[test]
+    fn a_bed_of_any_size_is_filled_with_plants_that_fit_it() {
+        for (half, tone) in [
+            ([1.7, 0.5, 0.68], 0),
+            ([0.9, 0.3, 0.3], 4),
+            ([4.0, 0.6, 1.4], 5),
+        ] {
+            let mut m = Mason::default();
+            m.hedge([0.0; 3], half, 0.0, tone);
+            assert!(!m.marks.is_empty());
+            for mark in &m.marks {
+                assert!(mark.at[0].abs() < half[0] && mark.at[2].abs() < half[2]);
+            }
+        }
+    }
     use crate::material_maps::MATERIALS;
 
     #[test]

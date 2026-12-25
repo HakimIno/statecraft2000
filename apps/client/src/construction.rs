@@ -958,6 +958,7 @@ mod tests {
             detail,
             trees: Trees::Few,
             grass: false,
+            beside: false,
         };
         draw(
             &mut out,

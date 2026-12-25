@@ -1,7 +1,10 @@
 //! The window, the graphics card and what draws on it.
 use crate::{
+    palette::Palette,
     render::{self, Quality, Renderer},
+    review::Review,
     ui::{self, Painter, Ui},
+    workshop,
 };
 use std::{error::Error, sync::Arc};
 use winit::{
@@ -65,6 +68,16 @@ impl Gfx {
             painter,
             sent: None,
         })
+    }
+
+    /// Show the scene of the review, once it is ready.
+    pub fn deliver(&mut self, review: &mut Review, palette: &Palette) {
+        let card = (&self.device, &self.queue);
+        if workshop::deliver(review, &mut self.renderer, card, palette, &mut self.sent)
+            && let Some(picture) = review.picture()
+        {
+            self.renderer.portray(card.0, card.1, picture);
+        }
     }
 
     pub fn resize(&mut self, size: PhysicalSize<u32>) {

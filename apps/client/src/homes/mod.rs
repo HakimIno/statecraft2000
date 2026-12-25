@@ -429,6 +429,7 @@ pub fn compose(b: HomeBlueprint) -> Shape {
         mesh,
         marks,
         grounds,
+        glass: Shape::WINDOWS,
     }
 }
 

@@ -158,7 +158,6 @@ const PALE: Cover = Cover::CAST.colour(0xB8B4AB);
 const GRAVEL: Cover = Cover::GRAVEL.colour(0x96958F);
 const DECK: Cover = Cover::PAVING.colour(0xA6A196);
 const TURF: Cover = Cover::GRASS.colour(0x526A3D);
-const POOL: Cover = Cover::SMOOTH.colour(0x215460);
 
 struct Work<'a> {
     m: Mason,
@@ -174,8 +173,21 @@ struct Work<'a> {
     seed: u32,
 }
 
+/// How many corners the mesh of a building may have.
+const CORNERS: usize = 16_000;
+
 /// The mesh of a building and where its trees stand.
 pub fn build(b: &Blueprint) -> (ModelMesh, Vec<Mark>) {
+    let worn = drawn(b, Mason::default());
+    // The few largest give up their worn edges before anything else.
+    if worn.corners() < CORNERS {
+        worn.finish()
+    } else {
+        drawn(b, Mason::sharp()).finish()
+    }
+}
+
+fn drawn(b: &Blueprint, m: Mason) -> Mason {
     let [w, d] = b.size.map(f32::from);
     let wall = b.stuff.cover();
     let trim = match b.stuff {
@@ -183,7 +195,7 @@ pub fn build(b: &Blueprint) -> (ModelMesh, Vec<Mark>) {
         _ => Cover::CAST.accent(),
     };
     let mut work = Work {
-        m: Mason::default(),
+        m,
         b,
         w,
         d,
@@ -224,7 +236,7 @@ pub fn build(b: &Blueprint) -> (ModelMesh, Vec<Mark>) {
         Form::Duo => work.duo(),
         Form::Cascade => work.cascade(),
     }
-    work.m.finish()
+    work.m
 }
 
 impl Work<'_> {
@@ -1248,7 +1260,7 @@ impl Work<'_> {
         self.m.belt(&small, 1.1, top + 3.9, top + 4.2, PALE);
         if self.w > 24.0 && self.pick(22, 2) == 0 {
             let pool = outline::moved(&outline::rect(self.w * 0.3, 2.2), 0.0, d * 0.5 - 2.6);
-            self.m.sheet(&pool, top + 0.12, true, POOL);
+            self.m.pool(&pool, top + 0.05);
         }
         self.machines(&outline::grown(&small, -1.0), top + 4.0);
     }
@@ -1335,7 +1347,7 @@ mod tests {
             forms.insert(b.form);
             let Shape { mesh, .. } = Shape::new(&b);
             let corners = &mesh.vertices;
-            assert!(corners.len() < 16_000, "{b:?} has {}", corners.len());
+            assert!(corners.len() < CORNERS, "{b:?} has {}", corners.len());
             // Culling looks no higher above the ground.
             let high = mesh.rise + mesh.half[1];
             assert!(high < CULL_MARGIN, "{b:?} is {high} m high");

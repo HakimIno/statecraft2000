@@ -181,6 +181,8 @@ const SCREEN: u32 = 18u;
 const LANTERN: u32 = 19u;
 // The squares of a zone, each with a firm edge.
 const LOT: u32 = 20u;
+// The slab under a building.
+const FORECOURT: u32 = 21u;
 const ROAD: u32 = 64u;
 const DECK: u32 = 65u;
 
@@ -215,10 +217,6 @@ fn solid_position(v: VertexIn) -> Placed {
     }
     return Placed(q, n);
 }
-
-// Video walls shine by themselves, bright enough for a sunny day, and dimmed at
-// night.
-fn screenlight() -> f32 { return 1.75*g.lamps.w; }
 
 // Light that runs along a line of lamps, `run` metres from its start. Each
 // building has a colour of its own.
@@ -441,22 +439,6 @@ fn show_at(uv: vec2<f32>, size: vec2<f32>, show: u32, step_u: vec2<f32>, step_v:
     }
 }
 
-// Light in a room after dark, by a number of its own from 0 to 1. Homes are
-// warmer than offices.
-fn room_light(pick: f32, work: bool) -> vec3<f32> {
-    if g.lamps.x <= 0. { return vec3(0.); }
-    let on = smoothstep(0., 0.03, select(g.lamps.y, g.lamps.z, work) - fract(pick*37.7 + 0.13));
-    let cool = fract(pick*91.3)*select(0.45, 1.15, work);
-    let c = mix(WARM, COOL, clamp(cool - select(0.2, 0.1, work), 0., 1.));
-    return c*on*(0.55 + 0.9*fract(pick*13.9))*g.lamps.x;
-}
-
-// The same for many rooms in one pixel.
-fn rooms_light(work: bool) -> vec3<f32> {
-    let share = select(g.lamps.y, g.lamps.z, work);
-    return mix(WARM, COOL, select(0.06, 0.45, work))*share*g.lamps.x;
-}
-
 @vertex
 fn vs_caster(v: VertexIn) -> @builtin(position) vec4<f32> {
     return sun_clip(v.center + turned(solid_position(v).pos, angle(v.kind)));
@@ -477,6 +459,7 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     look_around(i.clip);
     if missing(i.color) { return i.color; }
     let n = i.normal;
+    if i.kind == FORECOURT { return forecourt(i); }
     let shell = i.kind==5u || i.kind==6u;
     let y = i.local.y + i.size.y;
     var occlusion = mix(1., clamp(0.60 + y*0.13,0.60,1.),select(i.contact,1.,shell));
@@ -547,6 +530,33 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     }
     c = snowed(c, n.y, i.world.xz, 1.);
     return vec4(air(c * light(n,i.world) * occlusion + shine,i.world), i.color.a);
+}
+
+// The ground that belongs to a building: large slabs of stone behind a pale kerb,
+// with a drain along it. Its shops and doors open onto it.
+fn forecourt(i: VertexOut) -> vec4<f32> {
+    step_x = dpdx(i.world);
+    step_y = dpdy(i.world);
+    let scale = scale_at(i.world);
+    let blur = max(scale, 0.01);
+    var n = i.normal;
+    var c = vec3(0.47,0.462,0.44)*(0.88 + 0.2*noise(i.world.xz*1.7));
+    if n.y > 0.5 {
+        let edge = min(i.size.x - abs(i.local.x), i.size.z - abs(i.local.z));
+        let nation = nation_at(i.world.xz);
+        // Laid along the building, and not as the street before it.
+        let way = turned(vec3(1.,0.,0.), i.turn).xz;
+        let stone = paved(i.local.xz, way, PAVING, 3.2);
+        var tones = array<vec3<f32>, 4>(
+            vec3(0.36,0.345,0.325), vec3(0.33,0.325,0.32), vec3(0.37,0.365,0.355), vec3(0.40,0.375,0.335));
+        let inner = tones[nation]*stone.colour*(0.88 + 0.2*noise(i.world.xz*0.31));
+        let rim = 1. - smoothstep(0.34 - blur*0.5, 0.34 + blur*0.5, edge);
+        let drain = band(edge - 0.52, 0.05, blur)*(1. - smoothstep(0.06, 0.2, scale));
+        c = mix(inner*(1. - 0.62*drain), c, rim);
+        n = normalize(n + vec3(stone.lean.x, 0., stone.lean.y)*0.5*(1. - rim)*(1. - smoothstep(0.03, 0.12, scale)));
+    }
+    c = snowed(c, n.y, i.world.xz, 0.8)*(1. - 0.30*g.fall.x);
+    return vec4(air(soaked(c*light(n, i.world), i.world, n, scale), i.world), 1.);
 }
 
 // Models share an array of mipmapped materials. Each vertex carries its own
@@ -723,7 +733,8 @@ fn coated(v: ModelIn, stands: Placed, seed: f32, above: f32) -> ModelOut {
     } else if v.finish.y >= 1u && v.finish.y <= 3u {
         tint = vec4(painted(v.color[v.finish.y - 1u]), 1.);
     } else if v.finish.y == 5u || v.finish.y == LAMP {
-        tint.a = v.color.w;
+        // Above the number of the clip comes the share of glass.
+        tint.a = v.color.w % 256.;
     } else if v.finish.y == FACADE {
         // The wall or the second colour. The tone of the glass takes the place
         // of a roof's.
@@ -735,6 +746,118 @@ fn coated(v: ModelIn, stands: Placed, seed: f32, above: f32) -> ModelOut {
     let height = above + v.position.y + v.half_size.y - buried;
     return ModelOut(g.view_proj * vec4(world, 1.), stands.normal, tint, world,
                     vec4(shade, v.shade.a), seed, height, v.uv, v.finish, pane);
+}
+
+// Goods on shelves `at` metres across and up: rows of packets, a few of a kind side
+// by side. `neat` shelves hold white boxes with a coloured band.
+fn goods(at: vec2<f32>, pick: f32, neat: f32, blur: f32) -> vec3<f32> {
+    let tones = array<vec3<f32>, 10>(
+        vec3(0.46,0.060,0.045), vec3(0.62,0.41,0.09), vec3(0.62,0.58,0.50), vec3(0.10,0.23,0.09), vec3(0.24,0.12,0.06),
+        vec3(0.55,0.20,0.05), vec3(0.07,0.13,0.27), vec3(0.58,0.53,0.42), vec3(0.34,0.36,0.12), vec3(0.36,0.075,0.10));
+    let row = floor(at.y/0.42);
+    let up = fract(at.y/0.42);
+    let wide = 0.10 + 0.13*hash(vec2(row, pick*31.));
+    let one = floor(at.x/wide);
+    // The same thing stands there four times.
+    let some = hash(vec2(floor(one*0.25), row*7.3 + pick*17.));
+    let tall = 0.50 + 0.34*fract(some*7.9);
+    let tone = tones[u32(some*9.99)];
+    let label = step(0.35*tall, up)*step(up, 0.62*tall);
+    let packet = mix(mix(tone, vec3(0.62,0.59,0.53), 0.55*label), mix(vec3(0.66,0.65,0.62), tone, 0.75*label), neat)
+        *(0.86 + 0.22*hash(vec2(one, row)));
+    let gap = 1. - 0.5*step(0.90, fract(at.x/wide));
+    var c = select(vec3(0.085,0.078,0.070)*(1. - 0.5*up), packet*gap, up < tall);
+    // The board that they stand on.
+    c = select(c, vec3(0.42,0.39,0.34), up > 0.93);
+    // Small things blur into a tone before they flicker.
+    return mix(c, mix(vec3(0.27,0.21,0.15), vec3(0.42,0.41,0.39), neat), smoothstep(0.05, 0.24, blur));
+}
+
+// The shop behind a pane, as `room` is the one of a flat: goods along the walls and
+// on stands, clothes on rails, or a café with a counter and lamps over it. `at` is
+// the place on the glass in metres, `blur` the size of a pixel there.
+fn shop_room(pick: f32, size: vec2<f32>, at: vec2<f32>, n: vec3<f32>, view: vec3<f32>, blur: f32) -> vec3<f32> {
+    let kind = floor(fract(pick*13.7)*4.);
+    let neat = select(0.25, 0.85, kind == 3.);
+    let right = normalize(cross(vec3(0.,1.,0.), n));
+    let ray = vec3(-dot(view,right), -view.y, max(dot(view,n),0.04));
+    let depth = 4.6 + 2.*fract(pick*7.1);
+    let low = vec3(-0.12, -0.25, 0.);
+    let high = vec3(size.x + 0.12, size.y - 0.25, depth);
+    let ahead = ray > vec3(0.);
+    let safe = select(min(ray, vec3(-1e-4)), max(ray, vec3(1e-4)), ahead);
+    let reach = (select(low, high, ahead) - vec3(at,0.))/safe;
+    let t = min(min(reach.x,reach.y),reach.z);
+    let hit = vec3(at,0.) + ray*t;
+    let cafe = kind == 2.;
+    let wood = vec3(0.30,0.19,0.105);
+    var c = vec3(0.);
+    var lit = 1.;
+    if t == reach.y {
+        if ray.y > 0. {
+            // Rows of lights in the ceiling.
+            let strip = band(abs(fract(hit.z/1.5) - 0.5) - 0.02, 0.07, 0.02 + blur*0.5);
+            c = select(vec3(0.62,0.61,0.58), vec3(0.16,0.13,0.10), cafe) + vec3(2.4,2.2,1.9)*strip*select(1., 0.35, cafe);
+        } else {
+            let tile = min(abs(fract(hit.x/0.6) - 0.5), abs(fract(hit.z/0.6) - 0.5));
+            c = select(vec3(0.44,0.42,0.39)*(1. - 0.25*step(0.48, 0.5 - tile + 0.47)), wood*1.1, cafe);
+            // It is polished: the lights stand in it.
+            c += vec3(0.16)*band(abs(fract(hit.z/1.5) - 0.5) - 0.02, 0.16, 0.12);
+        }
+    } else {
+        let across = select(hit.x + pick*9., hit.z + pick*5., t == reach.x);
+        if cafe {
+            // Boards on the wall, a shelf of cups and what the menu says.
+            c = wood*(0.75 + 0.3*step(0.07, fract(across/0.28)));
+            let menu = step(1.55, hit.y)*step(hit.y, 2.35)*step(fract(across/2.6), 0.62);
+            let line = step(0.55, fract(hit.y/0.13))*step(0.25, hash(vec2(floor(across/0.09), floor(hit.y/0.13))));
+            c = mix(c, vec3(0.045) + 0.5*line*(1. - smoothstep(0.02, 0.09, blur)), menu);
+        } else {
+            c = goods(vec2(across, hit.y + 0.25), pick, neat, blur);
+            c = select(c, vec3(0.56,0.55,0.52), hit.y > 2.05);
+        }
+        lit = select(1., 0.8, t == reach.x);
+    }
+    // What stands in the room: a low stand at the window, and a higher one behind.
+    for (var k = 1; k >= 0; k -= 1) {
+        let z = select(1.0, 2.7, k == 1);
+        if z >= hit.z { continue; }
+        let p = at + ray.xy*(z/ray.z);
+        let y = p.y + 0.25;
+        let unit = select(1.55, 2.3, k == 1);
+        let u = p.x + pick*4.3 + f32(k)*0.9;
+        let place = floor(u/unit);
+        let x = (fract(u/unit) - 0.5)*unit;
+        let own = hash(vec2(place, pick*23. + f32(k)));
+        if y < 0. || p.x < low.x || p.x > high.x { continue; }
+        if cafe {
+            // The counter, and small tables before it.
+            if k == 1 && y < 1.08 { c = select(wood*1.35, vec3(0.62,0.60,0.56), y > 1.02); lit = 0.9; }
+            if k == 0 && (band(y - 0.74, 0.02, blur) > 0.5 && abs(x) < 0.36 || abs(x) < 0.025 && y < 0.74) { c = vec3(0.10,0.075,0.055); }
+            // Lamps that hang over the counter.
+            if k == 1 && length(vec2(x, (y - 2.0)*0.9)) < 0.15 { c = vec3(3.0,2.2,1.25); lit = 1.; }
+        } else if kind == 1. {
+            // Clothes on a rail, and figures that wear some at the window.
+            if k == 1 && abs(x) < 0.85 && y > 0.55 && y < 1.5 {
+                let coat = floor(x/0.07);
+                let tone = hash(vec2(coat, place + pick*3.));
+                c = mix(vec3(0.10,0.11,0.14), vec3(0.62,0.54,0.46), tone*tone)*(0.75 + 0.5*fract(x/0.07));
+            }
+            if k == 0 && own > 0.35 {
+                let trunk = abs(x)/mix(0.13, 0.20, smoothstep(0.75, 1.45, y));
+                let body = trunk < 1. && y > 0.12 && y < 1.5;
+                if body || length(vec2(x, y - 1.66)) < 0.10 {
+                    let dress = mix(vec3(0.55,0.16,0.14), vec3(0.14,0.20,0.34), step(0.5, fract(own*5.)));
+                    c = select(vec3(0.70,0.66,0.60), mix(dress, vec3(0.62,0.58,0.50), step(0.75, fract(own*9.))), body && y > 0.62)*(1.05 - 0.4*trunk*trunk*f32(body));
+                }
+            }
+        } else if own > 0.3 && abs(x) < 0.42*unit && y < select(0.85, 1.5, k == 1) {
+            c = goods(vec2(u, y), fract(pick + own), neat, blur);
+            lit = 0.85;
+        }
+    }
+    let corner = smoothstep(0., 0.4, min(hit.x - low.x, high.x - hit.x))*smoothstep(0., 0.5, hit.y - low.y);
+    return c*lit*(0.62 + 0.38*corner)*(0.72 + 0.28*exp(-hit.z*0.25));
 }
 
 // The room behind a pane, found by following the view ray into a 3D parallax
@@ -884,8 +1007,9 @@ fn glazing(i: ModelOut, n: vec3<f32>, vis: f32) -> vec3<f32> {
     // Physically grounded architectural glass Fresnel: transparent straight-on,
     // crisp sky/cloud reflection at grazing angles.
     let fresnel = 0.055 + 0.88*pow(1. - nv, 4.4);
-    let up = normalize(vec3(ray.x, abs(ray.y)*0.82 + 0.04, ray.z));
-    let env = mirrored(up, i.height, 0.025, i.seed)*coat*mix(0.42, 1., open_sky);
+    let known = BOUNCES && bounced_share() > 0.;
+    let up = select(normalize(vec3(ray.x, abs(ray.y)*0.82 + 0.04, ray.z)), raised(ray), known);
+    let env = mirrored(i.world, n, up, i.height, 0.025, i.seed)*coat*mix(0.42, 1., open_sky);
     let glare = g.tone.rgb*g.sun.w*vis*3.4*pow(max(dot(ray,g.sun.xyz),0.),480.);
     let refl_weight = mix(fresnel + 0.055, fresnel + 0.18, far);
     return (inside + shine)*(1. - refl_weight*0.85)*mix(vec3(1.), coat, 0.28) + env*refl_weight + glare;
@@ -941,10 +1065,17 @@ fn within(p: vec2<f32>, low: vec2<f32>, high: vec2<f32>, w: vec2<f32>, step: vec
     return between(p.x, low.x, high.x, w.x, step.x)*between(p.y, low.y, high.y, w.y, step.y);
 }
 
-// What stands across the street in the glass of a tower: a dark, uneven line of
-// roofs with light windows, and the sky above. The view looks down on the city,
-// where a true mirror would show little but the street, so the ray is lifted.
-fn city_glass(ray: vec3<f32>, height: f32, seed: f32) -> vec3<f32> {
+// What stands across the street in the glass of a tower. Where nothing is known of
+// the town: a dark, uneven line of roofs with light windows, and the sky above. The
+// view looks down on the city, where a true mirror would show little but the street,
+// so the ray is lifted.
+fn city_glass(world: vec3<f32>, n: vec3<f32>, ray: vec3<f32>, height: f32, seed: f32) -> vec3<f32> {
+    if BOUNCES && bounced_share() > 0. {
+        let way = raised(ray);
+        let puffs = clouds(way);
+        let heaven = mix(clear_sky(way), puffs.rgb*0.95, puffs.w*0.8);
+        return town_mirror(world, n, way, heaven, scale_at(world));
+    }
     let turn = atan2(ray.x, ray.z);
     let up = ray.y*0.5 + 0.46 + height*0.0045;
     let tall = 0.22 + 0.30*noise(vec2(turn*3.1, seed*17.)) + 0.12*step(0.62, noise(vec2(turn*7.3, seed*5.)));
@@ -1002,7 +1133,7 @@ fn media_wall(i: ModelOut, n: vec3<f32>, step_u: vec2<f32>, step_v: vec2<f32>) -
         *(1. - 0.6*between(i.uv.x - 3.*floor(i.uv.x/3.), 0., 0.07, w.x, 3.));
     let on = mix(0.86, tubes*1.12, near)*joints;
     let view = eye_direction(i.world);
-    let around = city_glass(reflect(-view, n), i.height, i.seed)*mix(0.45, 1., open_sky);
+    let around = city_glass(i.world, n, reflect(-view, n), i.height, i.seed)*mix(0.45, 1., open_sky);
     let edge = pow(1. - clamp(dot(n, view), 0., 1.), 5.);
     return light*on + around*(0.10 + 0.22*(1. - on) + 0.4*edge);
 }
@@ -1060,7 +1191,15 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     let pane = floor(inner/part);
     let spot = inner - pane*part;
     let rim = vec2(s.bar*0.5);
-    let bare = within(spot, rim, part - rim, w, part);
+    var bare = within(spot, rim, part - rim, w, part);
+    // One pane of a shop is its door, with a stronger frame, a light above it and a
+    // bar to pull.
+    if which == SHOPS && pane.x == floor(hash(cell*2.7 + i.seed*13.)*2.99) {
+        let stile = within(spot, vec2(0.10, 0.12), vec2(part.x - 0.10, 2.22), w, part);
+        let lamp = within(spot, vec2(0.10, 2.34), part - 0.08, w, part);
+        let pull = within(spot, vec2(0.17, 0.85), vec2(0.20, 1.45), w, part);
+        bare = min(bare, max(stile, lamp)*(1. - pull));
+    }
 
     let id = cell*vec2(s.panes, s.rows) + pane;
     let far = smoothstep(0.10, 0.45, max(w.x, w.y));
@@ -1078,7 +1217,10 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     let base_refl = select(0.07, 0.20, s.glassy > 0.5);
     let fresnel = base_refl + (0.92 - base_refl)*edge;
     let coat = i.pane*(0.80 + 0.44*tone);
-    let around = city_glass(ray, i.height, i.seed)*mix(0.45, 1., open_sky);
+    // Most of a wall is no glass. What nobody sees is not worked out.
+    let visible = opening*clear*bare > 0.004;
+    var around = vec3(0.);
+    if visible { around = city_glass(i.world, n, ray, i.height, i.seed)*mix(0.45, 1., open_sky); }
 
     // Some floors of an office are lit from end to end.
     let work = which != HOMES && which != DOORS;
@@ -1088,7 +1230,8 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
                  smoothstep(0.35, 1.1, max(w.x/step.x, w.y/step.y)))*f32(which != SIGNS);
     var shine = on*0.44;
     var inside = vec3(0.020,0.026,0.030)*daylight();
-    if far < 1. && which != SIGNS {
+    let sells = which == SHOPS;
+    if visible && far < 1. && which != SIGNS && !sells {
         let size = vec2(high.x - low.x, high.y - low.y);
         let deep = room(pick, size, inner, n, view);
         inside = mix(deep*(0.38 + 0.36*lit)*daylight(), inside*(0.72 + 0.56*tone), max(far, s.glassy*0.60));
@@ -1102,7 +1245,18 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     let shop = s.glow*vec3(1.05,0.80,0.52)*(0.45 + 0.75*hash(cell + 17.3 + i.seed*3.));
     // What stands in it shows against the light.
     let goods = 0.25 + 2.6*dot(inside, vec3(0.4))/max(daylight().g, 0.05);
-    inside += shop*mix(0.42, 1., g.lamps.x)*mix(1., min(goods, 1.35)*smoothstep(0.02, 0.24, g.lamps.z), g.lamps.x);
+    let glow = shop*mix(0.42, 1., g.lamps.x)*mix(1., min(goods, 1.35)*smoothstep(0.02, 0.24, g.lamps.z), g.lamps.x);
+    if visible && far < 1. && sells {
+        // Lit by its own lamps by day as well, and by what light falls in.
+        let lamps = mix(vec3(1.05,0.98,0.88), vec3(1.10,0.86,0.60), hash(cell*5.3 + i.seed*3.));
+        let open_ = mix(1., smoothstep(0.02, 0.24, g.lamps.z), g.lamps.x);
+        let deep = shop_room(fract(pick*0.61 + i.seed), high - low, inner, n, view, max(w.x, w.y));
+        let bright = daylight()*(0.20 + 0.55*lit) + lamps*mix(0.26, 0.44, g.lamps.x)*open_;
+        inside = mix(deep*bright, inside + glow, far);
+        shine *= far;
+    } else {
+        inside += glow;
+    }
 
     let glare = g.tone.rgb*g.sun.w*lit*1.8*pow(max(dot(ray,g.sun.xyz),0.),500.);
     var out: Wall;
@@ -1463,7 +1617,7 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     let f0 = mix(dielec_f0, 0.55, metalness);
     let spec_tint = mix(vec3(1.), clamp(c*1.25, vec3(0.28), vec3(1.0)), metalness);
     let diff_c = c*(1. - metalness*0.52);
-    let mirror = mix(mirrored(reflect(-view, surf_n), i.height, rough, i.seed), ambient(surf_n), rough);
+    let mirror = mix(mirrored(i.world, geometric, reflect(-view, surf_n), i.height, rough, i.seed), ambient(surf_n), rough);
     let shine = (g.tone.rgb*g.sun.w*vis*min(glint(surf_n, view, rough, f0), 6.)
         + mirror*sheen(f0, rough, facing)*open_sky*hollow)*spec_tint;
     let lit = diff_c*(ambient(surf_n)*hollow + sunshine(surf_n, vis)*mix(1., hollow, 0.48));
@@ -1523,7 +1677,12 @@ fn vs_vehicle(v: VehicleIn) -> VehicleOut {
 }
 
 // What a polished surface mirrors: tar below, a soft line of houses, then sky.
-fn street_mirror(ray: vec3<f32>) -> vec3<f32> {
+fn street_mirror(world: vec3<f32>, n: vec3<f32>, ray: vec3<f32>) -> vec3<f32> {
+    let scale = scale_at(world);
+    if BOUNCES && bounced_share() > 0. && scale < 0.25 {
+        let puffs = clouds(ray);
+        return town_mirror(world, n, ray, mix(clear_sky(ray), puffs.rgb*0.95, puffs.w*0.8), scale) + lamplit*0.35;
+    }
     let houses = mix(vec3(0.13,0.13,0.125), vec3(0.30,0.29,0.27), smoothstep(-0.12, 0.05, ray.y));
     let heaven = mix(vec3(0.66,0.75,0.83), vec3(0.24,0.42,0.66), clamp(ray.y*1.2, 0., 1.));
     return mix(houses, heaven, smoothstep(0.10, 0.34, ray.y))*daylight() + lamplit*0.35;
@@ -1539,7 +1698,7 @@ fn fs_vehicle(i: VehicleOut, @builtin(front_facing) front: bool) -> @location(0)
     let ray = reflect(-view, n);
     let edge = pow(1. - clamp(dot(n, view), 0., 1.), 5.);
     let sun = max(dot(ray, normalize(g.sun.xyz)), 0.);
-    let mirror = street_mirror(ray)*(0.45 + 0.55*i.open)*(0.75 + 0.25*vis);
+    let mirror = street_mirror(i.world, n, ray)*(0.45 + 0.55*i.open)*(0.75 + 0.25*vis);
     let glare = g.tone.rgb*g.sun.w*0.47*vis;
     open_sky *= i.open;
     let paint = snowed(i.color, n.y, i.world.xz, select(0.55, 0., i.surface == 5u));
@@ -1745,7 +1904,8 @@ fn foliage(c0: vec3<f32>, n: vec3<f32>, world: vec3<f32>, open_: f32, leafy: f32
     let sun = g.tone.rgb*g.sun.w*vis;
     let through = max(0., 0.35 - 0.65*face)*(0.35 + 0.9*pow(max(dot(-view, g.sun.xyz), 0.), 3.));
     let shine = max(dot(n, normalize(g.sun.xyz + view)), 0.);
-    return c*(ambient(n) + sun*(max(face*0.74 + 0.16, 0.)*mix(0.42, 1.06, open)*vec3(0.99,1.,0.78) + through*vec3(0.86,1.06,0.30)))
+    // In the shade they are bright as well, since the sky shines through them.
+    return c*(ambient(n)*mix(vec3(1.), vec3(1.42,1.52,1.10), leafy) + sun*(max(face*0.74 + 0.16, 0.)*mix(0.42, 1.06, open)*vec3(0.99,1.,0.78) + through*vec3(0.86,1.06,0.30)))
         + sun*0.022*pow(shine, 18.)*open;
 }
 
@@ -1962,7 +2122,9 @@ const WATER: u32 = 3u;
 // the cells that it touches. Use the same world grid on either side of a chunk
 // seam. Extra vertices collapse onto the far edge.
 @vertex
-fn vs_ground(v: VertexIn) -> VertexOut {
+fn vs_ground(v: VertexIn) -> VertexOut { return laid_down(v); }
+
+fn laid_down(v: VertexIn) -> VertexOut {
     let by = angle(v.kind);
     if (v.kind & 0xffffu) == DECK {
         let at = min(v.position.xz, vec2(1.))*2. - 1.;

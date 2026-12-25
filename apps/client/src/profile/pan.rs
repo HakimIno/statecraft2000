@@ -9,6 +9,7 @@ use crate::{
     render::{self, Quality, Renderer},
     review::Review,
     scene::ViewParams,
+    workshop,
 };
 use game_core::grid::Cell;
 use simulation::Simulation;
@@ -96,29 +97,31 @@ pub fn run((width, height): (u32, u32)) -> Result<(), Box<dyn Error>> {
     let start = Instant::now();
     let mut review = Review::new(vec![snapshot], ViewParams::from_camera(&camera), None);
     let mut renderer = Renderer::new(&device, &queue, render::CAPTURE_FORMAT, quality);
-    renderer.upload(&device, &queue, review.scene(), &palette);
+    let (mut sent, card) = (None, (&device, &queue));
+    workshop::deliver(&mut review, &mut renderer, card, &palette, &mut sent);
     let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
     println!("first view after {:.0} ms", ms(start));
     review.look_ahead();
+    review.open_workshop(&palette);
     println!(
-        "{:<20} {:>6} | {:>22} | {:>22} | {:>22} | {:>20} | halts over {HALT} ms",
+        "{:<20} {:>6} | {:>22} | {:>22} | {:>22} | {:>20} | halts over {HALT} ms | lacking a chunk",
         "ms p50 p95 max", "frames", "scene", "sending", "encoding", "frame"
     );
-    let mut sent = review.revision();
     let mut clock = 0.0;
     for leg in LEGS {
         let mut all: [Vec<f64>; 4] = Default::default();
+        // Frames that lack a chunk of the view, which is still being made.
+        let mut lacking = 0;
         for i in 0..leg.frames {
             let first = Instant::now();
             (leg.drive)(&mut camera, i);
             camera.animate(STEP);
             review.set_view(ViewParams::from_camera(&camera));
+            review.receive();
             all[0].push(ms(first));
+            lacking += usize::from(review.missing() > 0);
             let start = Instant::now();
-            if sent != review.revision() {
-                sent = review.revision();
-                renderer.upload(&device, &queue, review.scene(), &palette);
-            }
+            workshop::deliver(&mut review, &mut renderer, card, &palette, &mut sent);
             all[1].push(ms(start));
             let start = Instant::now();
             clock += STEP;
@@ -137,7 +140,7 @@ pub fn run((width, height): (u32, u32)) -> Result<(), Box<dyn Error>> {
             format!("{a:>6.2} {b:>7.2} {c:>7.2}")
         });
         println!(
-            "{:<20} {:>6} | {scene} | {sending} | {encoding} | {frame} | {halts}",
+            "{:<20} {:>6} | {scene} | {sending} | {encoding} | {frame} | {halts:>18} | {lacking}",
             leg.name, leg.frames
         );
     }

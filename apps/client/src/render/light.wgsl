@@ -9,6 +9,9 @@
 // The light of lamps from above, a layer for each of `g.pools`. See `lamps.wgsl`.
 @group(1) @binding(4) var lamp_map: texture_2d_array<f32>;
 @group(1) @binding(5) var lamp_filter: sampler;
+// Light in the air of the town. See `Bounced`.
+@group(1) @binding(7) var air_light: texture_3d<f32>;
+@group(1) @binding(8) var air_filter: sampler;
 
 fn hash(p: vec2<f32>) -> f32 {
     var q = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
@@ -105,6 +108,7 @@ var<private> lamplit: vec3<f32> = vec3(0.);
 // How much of the sun reaches a point. Finds the light of lamps there as well.
 fn visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
     lamplit = lamplight(world, n);
+    find_bounced(world, n);
     if g.sun.w < 0.004 { return 0.; }
     // A low sun grazes walls for long, where shadows are coarse. They fade out
     // before the wall turns away.
@@ -139,22 +143,100 @@ fn look_around(clip: vec4<f32>) {
     open_sky = textureLoad(openness, vec2<i32>(clip.xy), 0).r;
 }
 
-// Light from everywhere but the sun: cool sky from above, warm bounce from
-// sunlit ground and paving. Multi-bounce GTAO deepens architectural crevices
-// while keeping shadowed eaves and walls softly illuminated.
+// Light in the air, on two grids that follow the view, a fine one and a wide one.
+// `BOUNCES` is set by the renderer: where it is false, compilers leave all of this out.
+// `bounce.wgsl` fills them from what rays meet in the town: the sky above a street,
+// a sunny front across it, a video wall at night. Each place holds the mean light and
+// how it leans along each axis, all times one where the place lies in the open and
+// times nothing within a building, so that walls let no light through.
+const AIR_SIDE: f32 = 96.;
+const AIR_LAYERS: f32 = 20.;
+// Metres from place to place, across and up. Matches `render/relief.rs`.
+const AIR_STEPS = array<vec2<f32>, 2>(vec2(8., 5.), vec2(32., 9.));
+
+struct Bounced {
+    mean: vec4<f32>,
+    lean: mat3x3<f32>,
+};
+var<private> bounced: Bounced = Bounced(vec4(0.), mat3x3<f32>());
+// How far the grids reach the place, whether or not they know of it.
+var<private> gridded: f32 = 0.;
+
+fn air_at(p: vec3<f32>, level: u32, k: f32) -> vec4<f32> {
+    let step = AIR_STEPS[level];
+    let layer = clamp(p.y/step.y - g.air[level].y, 0.5, AIR_LAYERS - 0.5);
+    let block = (f32(level)*4. + k)*AIR_LAYERS;
+    return textureSampleLevel(air_light, air_filter,
+        vec3(p.xz/(step.x*AIR_SIDE), (block + layer)/(AIR_LAYERS*8.)), 0.);
+}
+
+// How much a grid says about a place: less toward its edges.
+fn air_share(p: vec3<f32>, level: u32) -> f32 {
+    let step = AIR_STEPS[level];
+    let low = g.air[level];
+    if low.w <= 0. { return 0.; }
+    let gap = abs(p.xz/step.x - low.xz - 0.5*AIR_SIDE)/(0.5*AIR_SIDE);
+    return low.w*(1. - smoothstep(0.80, 0.95, max(gap.x, gap.y)))*smoothstep(-0.5, 0.5, p.y/step.y - low.y);
+}
+
+// Set by `visibility`, for `ambient` and mirrors after it.
+fn find_bounced(world: vec3<f32>, n: vec3<f32>) {
+    if !BOUNCES { return; }
+    bounced = Bounced(vec4(0.), mat3x3<f32>());
+    var rest = 1.;
+    for (var level = 0u; level < 2u; level++) {
+        // Off the wall, toward the places that see what it sees.
+        let p = world + n*AIR_STEPS[level].x*0.55;
+        let share = rest*air_share(p, level);
+        if share <= 0.002 { continue; }
+        bounced.mean += share*air_at(p, level, 0.);
+        bounced.lean += share*mat3x3<f32>(air_at(p, level, 1.).rgb, air_at(p, level, 2.).rgb, air_at(p, level, 3.).rgb);
+        rest -= share;
+        if rest <= 0.002 { break; }
+    }
+    gridded = 1. - rest;
+}
+
+const SHADE_WHITE: vec3<f32> = vec3(1.20, 1.13, 1.02);
+
+fn bounced_share() -> f32 {
+    if !BOUNCES { return 0.; }
+    return smoothstep(0.03, 0.30, bounced.mean.a);
+}
+
+// What of it falls on a surface that faces `n`, or comes from there where `sharp` is one.
+fn from_air(n: vec3<f32>, sharp: f32) -> vec3<f32> {
+    // A camera sets its white by the shade as well as by the sun, so the blue of the
+    // sky counts less than it would.
+    let one = SHADE_WHITE/max(bounced.mean.a, 1e-3);
+    let mean = bounced.mean.rgb*one;
+    return max(mean + (bounced.lean*n)*one*mix(2./3., 1., sharp), mean*0.12);
+}
+
+// The sky above and the ground below, where nothing else is known.
+fn hemisphere(n: vec3<f32>) -> vec3<f32> {
+    let sunny = 1. + 0.20*dot(n.xz, normalize(g.sun.xz + vec2(1e-4, 0.)));
+    return 0.74*mix(g.ground.rgb, g.sky.rgb, n.y*0.5 + 0.5)*sunny;
+}
+
+// Light from everywhere but the sun. Outside the grids: cool sky from above, warm
+// bounce from sunlit ground and paving. Multi-bounce GTAO deepens architectural
+// crevices while keeping shadowed eaves and walls softly illuminated.
 fn ambient(n: vec3<f32>) -> vec3<f32> {
     let sun_dir = normalize(g.sun.xz + vec2(1e-4, 0.));
-    let sunny = 1. + 0.20*dot(n.xz, sun_dir);
-    // Shade stays deep enough to tell the shape of a street from the air.
-    let hemi = 0.74*mix(g.ground.rgb, g.sky.rgb, n.y*0.5 + 0.5)*sunny;
+    let known = bounced_share();
     // Warm sunlit ground bounce catches soffits, eaves and shadowed facades.
     let bounce_dir = max(-n.y, 0.)*0.42 + (1. - abs(n.y))*0.14*(0.55 - 0.45*dot(n.xz, sun_dir));
-    let ground_bounce = g.tone.rgb*vec3(0.95, 0.86, 0.72)*g.sun.w*0.26*bounce_dir;
-    // Deepened architectural crevice occlusion with warm multi-bounce tint.
-    let ao = pow(clamp(open_sky, 0., 1.), 1.24);
-    let bounced = mix(vec3(1.14, 1.04, 0.90), vec3(1.), ao);
+    var around = hemisphere(n) + g.tone.rgb*vec3(0.95, 0.86, 0.72)*g.sun.w*0.26*bounce_dir;
+    // Where the grids reach but found no open place, walls stand close on all sides.
+    if BOUNCES { around *= 1. - 0.6*gridded*(1. - known); }
+    if BOUNCES && known > 0. { around = mix(around, from_air(n, 0.), known); }
+    // Deepened architectural crevice occlusion with warm multi-bounce tint. The grids
+    // know of whole streets already, so less of it is left to do.
+    let ao = pow(clamp(open_sky, 0., 1.), mix(1.24, 1.0, known));
+    let tinted = mix(vec3(1.14, 1.04, 0.90), vec3(1.), ao);
     let cavity = 0.09*(1. - ao) + ao;
-    return (hemi + ground_bounce)*bounced*cavity + lamplit*(0.35 + 0.65*open_sky);
+    return around*tinted*cavity + lamplit*(0.35 + 0.65*open_sky);
 }
 
 // The light of the sky against that of a clear noon. It dims and tints what the
@@ -164,6 +246,26 @@ fn daylight() -> vec3<f32> { return g.sky.rgb/vec3(0.52, 0.62, 0.78); }
 // Lamps in the sun's colour of a clear day, for windows and headlights.
 const WARM: vec3<f32> = vec3(1.0, 0.72, 0.40);
 const COOL: vec3<f32> = vec3(0.86, 0.95, 1.0);
+
+// Light in a room after dark, by a number of its own from 0 to 1. Homes are
+// warmer than offices.
+fn room_light(pick: f32, work: bool) -> vec3<f32> {
+    if g.lamps.x <= 0. { return vec3(0.); }
+    let on = smoothstep(0., 0.03, select(g.lamps.y, g.lamps.z, work) - fract(pick*37.7 + 0.13));
+    let cool = fract(pick*91.3)*select(0.45, 1.15, work);
+    let c = mix(WARM, COOL, clamp(cool - select(0.2, 0.1, work), 0., 1.));
+    return c*on*(0.55 + 0.9*fract(pick*13.9))*g.lamps.x;
+}
+
+// The same for many rooms in one pixel.
+fn rooms_light(work: bool) -> vec3<f32> {
+    let share = select(g.lamps.y, g.lamps.z, work);
+    return mix(WARM, COOL, select(0.06, 0.45, work))*share*g.lamps.x;
+}
+
+// Video walls shine by themselves, bright enough for a sunny day, and dimmed at
+// night.
+fn screenlight() -> f32 { return 1.75*g.lamps.w; }
 
 fn sunshine(n: vec3<f32>, vis: f32) -> vec3<f32> {
     return g.tone.rgb*max(dot(n, g.sun.xyz), 0.)*g.sun.w*vis;
@@ -255,9 +357,19 @@ fn sky(dir: vec3<f32>) -> vec3<f32> {
         + pow(near, 2600.)*vec3(22.,20.8,19.)*round*open + moon*(1. - 0.85*puffs.w)*step(0., dir.y);
 }
 
-// What stands around a surface as a mirror would show it: sky over a soft line
-// of roofs, and the other side of the street below. `rough` blurs it.
-fn mirrored(ray: vec3<f32>, height: f32, rough: f32, seed: f32) -> vec3<f32> {
+// What stands around a surface as a mirror would show it. `rough` blurs it. Where
+// nothing is known of the town: sky over a soft line of roofs, and the other side
+// of the street below.
+fn mirrored(world: vec3<f32>, n: vec3<f32>, ray: vec3<f32>, height: f32, rough: f32, seed: f32) -> vec3<f32> {
+    let known = bounced_share();
+    if BOUNCES && known > 0. {
+        let soft = from_air(ray, 1.);
+        let blur = smoothstep(0.10, 0.24, rough);
+        if blur >= 1. { return soft; }
+        let puffs = clouds(ray);
+        let heaven = mix(clear_sky(ray), puffs.rgb*0.95, puffs.w*0.8);
+        return mix(town_mirror(world, n, ray, heaven, scale_at(world)), soft, blur);
+    }
     let turn = atan2(ray.x, ray.z);
     // Higher up more of the roofs lie below the eye of the surface.
     let up = ray.y + 0.012*height;
@@ -336,6 +448,13 @@ fn puddle(p: vec2<f32>) -> f32 {
     return smoothstep(0.66 - 0.16*g.fall.x, 0.74 - 0.13*g.fall.x, hollow);
 }
 
+// One at `at`, and falling to nothing on both sides. `pow` would not do: it has no
+// result below zero, and what is lost there glows over the whole picture.
+fn hump(x: f32, at: f32, wide: f32) -> f32 {
+    let d = (x - at)/wide;
+    return exp(-d*d);
+}
+
 // Rings where drops fall into standing water: how far they tilt it.
 fn rings(p: vec2<f32>, scale: f32) -> vec2<f32> {
     let near = g.fall.z*(1. - smoothstep(0.015, 0.05, scale));
@@ -381,30 +500,15 @@ fn soaked(c: vec3<f32>, world: vec3<f32>, n: vec3<f32>, scale: f32) -> vec3<f32>
     let film = wet*mix(0.25, 1., stands);
     let fresnel = 0.045 + 0.90*pow(1. - facing, 4.);
     let puffs = clouds(ray);
-    let heaven = mix(clear_sky(ray), puffs.rgb, puffs.w*0.8);
+    var heaven = mix(clear_sky(ray), puffs.rgb, puffs.w*0.8);
+    // Standing water shows the houses beside it, and a damp street a blur of them.
+    let known = bounced_share();
+    if BOUNCES && known > 0. && scale < 0.6 {
+        let near = known*(1. - smoothstep(0.3, 0.6, scale));
+        let soft = from_air(ray, 1.);
+        let sharp = town_mirror(world, up, ray, heaven, scale);
+        heaven = mix(heaven, mix(soft, sharp, 0.35 + 0.65*stands), near);
+    }
     var out = c + heaven*fresnel*film*open_sky*mix(0.55, 1., stands);
     return out + lamp_streaks(p, ray, scale)*film*(0.02 + 1.1*fresnel)*mix(0.25, 1., stands);
-}
-
-struct SkyOut {
-    @builtin(position) clip: vec4<f32>,
-    @location(0) ndc: vec2<f32>,
-};
-
-// Drawn at infinite depth.
-@vertex
-fn vs_sky(@builtin(vertex_index) i: u32) -> SkyOut {
-    let p = covering(i);
-    return SkyOut(vec4(p, 0., 1.), p);
-}
-
-@fragment
-fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
-    let dir = normalize(g.forward.xyz + g.right.xyz*(i.ndc.x - g.right.w) + g.up.xyz*i.ndc.y);
-    var c = sky(dir);
-    if dir.y < 0. && g.eye.y > 0. {
-        let p = g.eye.xyz - dir*(g.eye.y/dir.y);
-        c = air(sea(Water(p, OFFSHORE, 0., vec2(0.)), 1.), p);
-    }
-    return vec4(c, 1.);
 }

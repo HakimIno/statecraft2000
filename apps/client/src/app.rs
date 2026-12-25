@@ -315,6 +315,7 @@ impl ApplicationHandler for App {
                 self.camera.resize(size.width, size.height);
                 self.gfx = Some(gfx);
                 self.review.look_ahead();
+                self.review.open_workshop(&self.palette);
                 let mode = if self.menu.is_some() {
                     "Start screen picks a nation | in play Space pauses, Esc opens the game menu, \
                      1 2 3 set 1× 2× 4× | F follows the site"

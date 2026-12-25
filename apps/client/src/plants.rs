@@ -66,6 +66,10 @@ designs! {
     Bougainvillea "bougainvillea",
     /// A clipped piece to set in a row.
     Hedge "hedge",
+    /// A clipped bed, more than twice as long as it is deep.
+    Hedgerow "hedgerow",
+    /// Shrubs and flowers that lean into each other, in a bed of the same shape.
+    Border "border",
     Tulips "tulips",
     Lavender "lavender",
     Daisies "daisies",

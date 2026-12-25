@@ -331,6 +331,10 @@ const WOODS_METRES_PER_PIXEL: f32 = 0.9;
 const TREE_METRES_PER_PIXEL: f32 = 2.5;
 /// Structures can rise above the ground of their chunk and still be visible.
 pub const CULL_MARGIN: f32 = 135.0;
+/// Metres around the focus within which chunks count though they are out of view.
+const BESIDE: f32 = 170.0;
+/// The same only while half the height of the view is less than this.
+const BESIDE_HALF_HEIGHT: f32 = 160.0;
 const OUTLINE_PIXELS: f32 = 3.0;
 /// Outline widths step by this ratio so zooming rebuilds the scene rarely.
 const OUTLINE_STEP: f32 = 1.25;
@@ -343,6 +347,8 @@ pub struct ChunkView {
     pub trees: Trees,
     /// Whether wild grass is large enough to see.
     pub grass: bool,
+    /// Out of view, and there only for mirrors and shadows.
+    pub beside: bool,
 }
 
 /// How many trees to draw in a chunk.
@@ -357,8 +363,9 @@ pub enum Trees {
 /// Presentation inputs derived from the camera. Rebuild when they change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViewParams {
-    /// Chunks in the view and within haze range, in row-major order. Detail
-    /// follows the scale at each chunk's nearest point to the eye.
+    /// Chunks in the view and within haze range, in row-major order, and those
+    /// just outside it that glass in the view may mirror and whose shadows reach
+    /// it. Detail follows the scale at each chunk's nearest point to the eye.
     pub chunks: Vec<ChunkView>,
     /// The finest detail in view.
     pub detail: Detail,
@@ -374,6 +381,19 @@ impl ViewParams {
         let steepest = camera.steepest_sine();
         let size = (CHUNK_SIDE * CELL_METRES) as f32;
         let per_side = CHUNKS_PER_SIDE as usize;
+        // From high above nobody sees what a window mirrors.
+        let near = if camera.half_height() < BESIDE_HALF_HEIGHT {
+            BESIDE
+        } else {
+            0.0
+        };
+        let focus = camera.focus();
+        let beside = |min: Vec3, max: Vec3| {
+            near > 0.0
+                && [0, 2]
+                    .iter()
+                    .all(|&a| focus[a] > min[a] - near && focus[a] < max[a] + near)
+        };
         let chunks: Vec<_> = (0..per_side * per_side)
             .filter_map(|index| {
                 let (low, high) = terrain::chunk_range(index);
@@ -383,7 +403,8 @@ impl ViewParams {
                     (index / per_side) as f32 * size,
                 ];
                 let max = [min[0] + size, high + CULL_MARGIN, min[2] + size];
-                if !frustum.intersects(min, max) {
+                let in_view = frustum.intersects(min, max);
+                if !in_view && !beside(min, max) {
                     return None;
                 }
                 let ground = [max[0], high, max[2]];
@@ -397,6 +418,16 @@ impl ViewParams {
                 // chunk is seen closer than its drop along the steepest ray.
                 let seen = distance.max((eye[1] - high) / steepest);
                 let scale = seen * angle;
+                if !in_view {
+                    // Plain blocks do for a mirror and a shadow.
+                    return Some(ChunkView {
+                        index,
+                        detail: Detail::Far,
+                        trees: Trees::None,
+                        grass: false,
+                        beside: true,
+                    });
+                }
                 Some(ChunkView {
                     index,
                     detail: if scale <= NEAR_METRES_PER_PIXEL {
@@ -410,6 +441,7 @@ impl ViewParams {
                         _ => Trees::None,
                     },
                     grass: scale <= GRASS_METRES_PER_PIXEL,
+                    beside: false,
                 })
             })
             .collect();
@@ -1297,7 +1329,7 @@ pub fn gather(
 ) -> bool {
     let world = snapshot.world_view();
     land.atlas.get_or_insert_with(|| Atlas::new(snapshot));
-    let paved = land.roads.refresh(snapshot);
+    let paved = !land.roads.are_of(snapshot) && Arc::make_mut(&mut land.roads).refresh(snapshot);
     land.sites.receive();
     let mut changed = land.ships.refresh(snapshot, &land.roads, paved);
     changed |= land.yards.refresh(snapshot, &land.roads, paved);
@@ -1313,7 +1345,11 @@ pub fn gather(
             None => Default::default(),
         };
         let inputs = Inputs {
-            view,
+            // It looks the same from the side.
+            view: ChunkView {
+                beside: false,
+                ..view
+            },
             sites,
             models: catalog.is_some(),
             // The value map replaces zone tints; roads stay.
@@ -2485,6 +2521,28 @@ mod tests {
         assert_eq!(far.chunks.len(), 625);
         assert!(far.chunks.iter().all(|c| c.trees == Trees::None));
         assert!(far.outline > 16.0, "selection stays visible from afar");
+    }
+
+    #[test]
+    fn glass_and_shadows_get_what_stands_just_out_of_view() {
+        // The corner of four chunks lies 100 m behind what the camera looks at.
+        let camera = |half: f32| Camera::new(terrain::point(4380.0, 4380.0), half, 1600, 900);
+        let near = ViewParams::from_camera(&camera(20.0));
+        for index in [156, 157, 181, 182] {
+            let own = near.chunks.iter().find(|c| c.index == index);
+            assert!(own.is_some(), "chunk {index} is 170 m away or less");
+        }
+        let beside: Vec<_> = near.chunks.iter().filter(|c| c.beside).collect();
+        assert!(!beside.is_empty(), "{:?}", near.chunks);
+        for c in beside {
+            let plain = (Detail::Far, Trees::None, false);
+            assert_eq!((c.detail, c.trees, c.grass), plain, "{c:?}");
+        }
+        let order: Vec<_> = near.chunks.iter().map(|c| c.index).collect();
+        assert!(order.is_sorted(), "the same order as on the map");
+        // From high above there is no telling what a window shows.
+        let far = ViewParams::from_camera(&camera(400.0));
+        assert!(far.chunks.iter().all(|c| !c.beside));
     }
 
     #[test]

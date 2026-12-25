@@ -118,13 +118,6 @@ fn lace(p: vec2<f32>, thick: f32, scale: f32) -> f32 {
     return smoothstep(1. - thick, 1.22 - thick, net + 0.10)*min(thick*3., 1.);
 }
 
-// One at `at`, and falling to nothing on both sides. `pow` would not do: it has no
-// result below zero, and what is lost there glows over the whole picture.
-fn hump(x: f32, at: f32, wide: f32) -> f32 {
-    let d = (x - at)/wide;
-    return exp(-d*d);
-}
-
 // Counts the lines of surf that have come by, `off` metres from the shore.
 fn breaking(p: vec2<f32>, off: f32) -> f32 {
     return off/29. + wave_clock()*0.150 + 1.9*noise(p*0.0105) + 0.35*noise(p*0.047);
@@ -351,4 +344,28 @@ fn sea(w: Water, vis: f32) -> vec3<f32> {
     c += g.tone.rgb*g.sun.w*vis*spark*min(glint(n, view, 0.31, 0.02)*24., 5.)*(1. - inland*0.6);
 
     return mix(c, vec3(0.84,0.88,0.88)*lit, clamp(foam, 0., 0.94));
+}
+
+// The sky, and the sea that goes on outside the map.
+struct SkyOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+};
+
+// Drawn at infinite depth.
+@vertex
+fn vs_sky(@builtin(vertex_index) i: u32) -> SkyOut {
+    let p = covering(i);
+    return SkyOut(vec4(p, 0., 1.), p);
+}
+
+@fragment
+fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
+    let dir = normalize(g.forward.xyz + g.right.xyz*(i.ndc.x - g.right.w) + g.up.xyz*i.ndc.y);
+    var c = sky(dir);
+    if dir.y < 0. && g.eye.y > 0. {
+        let p = g.eye.xyz - dir*(g.eye.y/dir.y);
+        c = air(sea(Water(p, OFFSHORE, 0., vec2(0.)), 1.), p);
+    }
+    return vec4(c, 1.);
 }

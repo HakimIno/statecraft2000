@@ -53,14 +53,7 @@ impl App {
         let rebuilt = self.review.set_view(ViewParams::from_camera(&self.camera)) || tinted;
         let Some(gfx) = &mut self.gfx else { return };
         if scene || rebuilt {
-            if gfx.sent != Some(self.review.revision()) {
-                gfx.sent = Some(self.review.revision());
-                if let Some(picture) = self.review.picture() {
-                    gfx.renderer.portray(&gfx.device, &gfx.queue, picture);
-                }
-                gfx.renderer
-                    .upload(&gfx.device, &gfx.queue, self.review.scene(), &self.palette);
-            }
+            gfx.deliver(&mut self.review, &self.palette);
             let text = self.review.describe().unwrap_or_else(|| {
                 format!(
                     "Tick {} | no selection",
@@ -105,9 +98,12 @@ impl App {
             cursor,
             menu,
             sky,
+            palette,
             ..
         } = self;
         let Some(gfx) = gfx else { return Vec::new() };
+        review.receive();
+        gfx.deliver(review, palette);
         let frame = match gfx.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -180,7 +176,9 @@ impl App {
         if shifted {
             camera.set_left_inset(cover);
         }
-        if moving || shifted {
+        // A scene that is on its way wants a frame of its own.
+        let late = review.is_busy() || gfx.sent != Some(review.revision());
+        if moving || shifted || late {
             gfx.window.request_redraw();
         }
         actions

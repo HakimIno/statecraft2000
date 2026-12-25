@@ -16,6 +16,7 @@ use crate::{
     scene::{Detail, ViewParams},
     sky::{Place, Sky, Weather},
     ui::{self, Painter, Ui},
+    workshop,
 };
 use game_core::{commands::Command, grid::Cell};
 use simulation::Simulation;
@@ -212,28 +213,30 @@ pub fn run(
         // The longest page is part of the cost.
         let mut panel = ui::Panel::on(Some(ui::Page::Records));
         let map_overlay = ui::MapOverlay::default();
-        renderer.upload(&device, &queue, review.scene(), &palette);
+        let mut sent = None;
+        let card = (&device, &queue);
+        workshop::deliver(&mut review, &mut renderer, card, &palette, &mut sent);
+        review.open_workshop(&palette);
         let (mut sim, mut scene, mut draw, mut frame) = (vec![], vec![], vec![], vec![]);
         // Making the scene again after a step that changed it, and sending it.
         let (mut remade, mut upload) = (vec![], vec![]);
         let mut passes = std::collections::BTreeMap::<&str, Vec<f64>>::new();
         let (mut draws, mut max_items) = (0, 0);
-        let mut sent = review.revision();
         for i in 0..FRAMES {
             let t0 = Instant::now();
             let stepped = live.frame(FRAME_STEP)?;
             let t1 = Instant::now();
+            // As in play: a step starts a scene, and a later frame shows it.
             if let Some((snapshot, _)) = stepped {
                 review.replace_current(snapshot);
-                let built = Instant::now();
-                if sent != review.revision() {
-                    sent = review.revision();
-                    renderer.upload(&device, &queue, review.scene(), &palette);
-                    if i >= WARM_UP {
-                        remade.push((built - t1).as_secs_f64() * 1000.0);
-                        upload.push(built.elapsed().as_secs_f64() * 1000.0);
-                    }
-                }
+            }
+            review.receive();
+            let built = Instant::now();
+            if workshop::deliver(&mut review, &mut renderer, card, &palette, &mut sent)
+                && i >= WARM_UP
+            {
+                remade.push((built - t1).as_secs_f64() * 1000.0);
+                upload.push(built.elapsed().as_secs_f64() * 1000.0);
             }
             let t2 = Instant::now();
             // Traffic, wind and video walls move, as in play.

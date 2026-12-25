@@ -61,7 +61,8 @@ struct Bounds {
 /// The solid instances of a scene in the order of their batches.
 #[derive(Default)]
 pub struct Solids {
-    boxes: Vec<GpuBox>,
+    /// All instances. What lies after the solid ones has no bounds.
+    pub(super) boxes: Vec<GpuBox>,
     bounds: Vec<Bounds>,
     groups: Vec<(Kind, Range<usize>)>,
     /// What every `BLOCK` instances of a group fill together, group by group.
@@ -69,7 +70,7 @@ pub struct Solids {
 }
 
 impl Solids {
-    pub fn new(boxes: &[GpuBox], batches: &Batches) -> Self {
+    pub fn new(boxes: Vec<GpuBox>, batches: &Batches) -> Self {
         let models = batches
             .model_ranges()
             .map(|(mesh, r)| (Kind::Model(mesh), r));
@@ -93,7 +94,7 @@ impl Solids {
             .collect();
         Self {
             blocks,
-            boxes: boxes[..batches.land() as usize].to_vec(),
+            boxes,
             bounds,
             groups,
         }
@@ -243,8 +244,8 @@ impl Shown {
         toward: Vec3,
     ) {
         self.boxes.clear();
-        for (i, draws) in self.views.iter_mut().enumerate() {
-            draws.clear();
+        for i in 0..VIEWS {
+            self.views[i].clear();
             let view = match i {
                 0 => View::Eye {
                     frustum: camera.frustum(),
@@ -258,55 +259,85 @@ impl Shown {
                     toward,
                 },
             };
-            let mut found: [Vec<u32>; LEVELS] = Default::default();
-            let mut blocks = solids.blocks.iter();
-            for (kind, range) in &solids.groups {
-                let shown = range.clone().step_by(BLOCK).zip(&mut blocks);
-                if i > 0 && *kind == Kind::Meadow {
-                    // It casts no shadow, but its blocks have to be passed over.
-                    shown.for_each(drop);
+            self.show(solids, i, &view, |kind| {
+                // Grass casts no shadow.
+                i == 0 || kind != Kind::Meadow
+            });
+        }
+    }
+
+    /// Find what stands in some squares of land, seen from straight above. Plants
+    /// are left out.
+    pub fn find_above(&mut self, solids: &Solids, squares: &[Cascade]) {
+        self.boxes.clear();
+        for (i, &square) in squares.iter().enumerate() {
+            self.views[i].clear();
+            let view = View::Sun {
+                square,
+                finer: None,
+                toward: [0.0, 1.0, 0.0],
+            };
+            self.show(solids, i, &view, |kind| {
+                matches!(kind, Kind::Model(_) | Kind::Cube)
+            });
+        }
+    }
+
+    /// Add what one view shows of the kinds that it asks for.
+    fn show(&mut self, solids: &Solids, i: usize, view: &View<'_>, wanted: impl Fn(Kind) -> bool) {
+        let from_eye = match view {
+            View::Eye { pixel_angle, .. } => Some(*pixel_angle),
+            View::Sun { .. } => None,
+        };
+        let mut found: [Vec<u32>; LEVELS] = Default::default();
+        let mut blocks = solids.blocks.iter();
+        for (kind, range) in &solids.groups {
+            let shown = range.clone().step_by(BLOCK).zip(&mut blocks);
+            if !wanted(*kind) {
+                // Its blocks have to be passed over.
+                shown.for_each(drop);
+                continue;
+            }
+            let shown = shown.filter(|(_, block)| view.scale(block).is_some());
+            for at in shown.flat_map(|(at, _)| at..(at + BLOCK).min(range.end)) {
+                let b = &solids.bounds[at];
+                let Some(scale) = view.scale(b) else { continue };
+                let size = b.half[0].max(b.half[1]).max(b.half[2]);
+                // The shadow of a flower pot is lost sooner than the pot.
+                let least = match kind {
+                    Kind::Plant(..) if from_eye.is_none() => SMALLEST * SHADOW_PLANT,
+                    _ => SMALLEST,
+                };
+                let sunk = *kind == Kind::Meadow && scale > self.no_grass;
+                let speck = sunk || 2.0 * size < scale * least;
+                let veil = matches!(kind, Kind::Plant(p) if p.is_tree())
+                    && from_eye.is_some_and(|angle| scale < CLEARING * angle);
+                if !speck && !veil {
+                    let own = &solids.boxes[at];
+                    let level = match kind {
+                        Kind::Plant(..) if from_eye.is_none() => {
+                            level(*kind, scale * SHADOW_PLANT, own)
+                        }
+                        Kind::Plant(..) if self.plain_plants => level(*kind, scale, own).max(1),
+                        // Half of the blades still close to a field.
+                        Kind::Meadow if self.plain_plants => level(*kind, scale, own).max(2),
+                        _ => level(*kind, scale, own),
+                    };
+                    found[level].push(at as u32);
+                }
+            }
+            for (level, own) in found.iter_mut().enumerate() {
+                if own.is_empty() {
                     continue;
                 }
-                let shown = shown.filter(|(_, block)| view.scale(block).is_some());
-                for at in shown.flat_map(|(at, _)| at..(at + BLOCK).min(range.end)) {
-                    let b = &solids.bounds[at];
-                    let Some(scale) = view.scale(b) else { continue };
-                    let size = b.half[0].max(b.half[1]).max(b.half[2]);
-                    // The shadow of a flower pot is lost sooner than the pot.
-                    let least = match kind {
-                        Kind::Plant(..) if i > 0 => SMALLEST * SHADOW_PLANT,
-                        _ => SMALLEST,
-                    };
-                    let sunk = *kind == Kind::Meadow && scale > self.no_grass;
-                    let speck = sunk || 2.0 * size < scale * least;
-                    let veil = i == 0
-                        && matches!(kind, Kind::Plant(p) if p.is_tree())
-                        && scale < CLEARING * camera.pixel_angle();
-                    if !speck && !veil {
-                        let own = &solids.boxes[at];
-                        let level = match kind {
-                            Kind::Plant(..) if i > 0 => level(*kind, scale * SHADOW_PLANT, own),
-                            Kind::Plant(..) if self.plain_plants => level(*kind, scale, own).max(1),
-                            // Half of the blades still close to a field.
-                            Kind::Meadow if self.plain_plants => level(*kind, scale, own).max(2),
-                            _ => level(*kind, scale, own),
-                        };
-                        found[level].push(at as u32);
-                    }
-                }
-                for (level, own) in found.iter_mut().enumerate() {
-                    if own.is_empty() {
-                        continue;
-                    }
-                    let start = self.boxes.len() as u32;
-                    self.boxes
-                        .extend(own.drain(..).map(|at| solids.boxes[at as usize]));
-                    draws.push(Draw {
-                        kind: *kind,
-                        level,
-                        range: start..self.boxes.len() as u32,
-                    });
-                }
+                let start = self.boxes.len() as u32;
+                self.boxes
+                    .extend(own.drain(..).map(|at| solids.boxes[at as usize]));
+                self.views[i].push(Draw {
+                    kind: *kind,
+                    level,
+                    range: start..self.boxes.len() as u32,
+                });
             }
         }
     }
@@ -350,7 +381,7 @@ mod tests {
             solid: end,
             ..Default::default()
         };
-        Solids::new(&boxes, &batches)
+        Solids::new(boxes, &batches)
     }
 
     #[test]
@@ -382,6 +413,27 @@ mod tests {
         assert!((1..VIEWS).any(|v| held(v, toward_sun) == 1));
         // The coarser squares do not repeat what the finest one holds.
         assert_eq!((1..VIEWS).map(|v| held(v, focus)).sum::<usize>(), 1);
+    }
+
+    #[test]
+    fn the_town_from_above_holds_what_the_eye_does_not_see() {
+        let focus = terrain::point(1300.0, 1500.0);
+        let camera = Camera::new(focus, 30.0, 1600, 900);
+        let behind = [0, 1, 2].map(|a| 2.0 * camera.eye()[a] - focus[a] + [90., 0., 90.][a]);
+        let far = [focus[0] + 900.0, focus[1], focus[2]];
+        let all = solids(vec![cube(focus, 4.0), cube(behind, 4.0), cube(far, 4.0)]);
+        let square = |radius: f32| Cascade {
+            middle: [focus[0], focus[2]],
+            radius,
+            texel: radius / 640.0,
+        };
+        let mut shown = Shown::default();
+        shown.find_above(&all, &[square(480.0), square(1920.0)]);
+        let held = |view: usize| {
+            let own = shown.views[view].iter();
+            own.map(|d| d.range.len()).sum::<usize>()
+        };
+        assert_eq!((held(0), held(1)), (2, 3));
     }
 
     #[test]

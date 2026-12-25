@@ -325,6 +325,7 @@ pub struct Local {
 
 /// Roads that lead to each other, such as those of one town, and what follows
 /// from them. Nothing beyond the group has a part in it.
+#[derive(Clone)]
 struct Group {
     roads: Vec<Road>,
     surface: Vec<(Cell, Vec<Shape>)>,
@@ -398,6 +399,7 @@ impl Group {
 }
 
 /// Every road on the map. Found again when the roads change.
+#[derive(Clone)]
 pub struct Roads {
     net: RoadNet,
     plots: Plots,
@@ -431,17 +433,10 @@ impl Roads {
 
     /// Whether roads or lots have changed since the last call.
     pub fn refresh(&mut self, snapshot: &Snapshot) -> bool {
-        let land = snapshot.land_use();
-        let same = |i: usize, held: &Option<Arc<LandChunk>>| match (held, land.chunk(i)) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        let zones = self.zones.len() == CHUNK_COUNT;
-        let zones = zones && self.zones.iter().enumerate().all(|(i, h)| same(i, h));
-        if zones && self.net.is_same(land.net()) {
+        if self.are_of(snapshot) {
             return false;
         }
+        let land = snapshot.land_use();
         self.zones = (0..CHUNK_COUNT).map(|i| land.chunk(i).cloned()).collect();
         self.net = land.net().clone();
         self.plots = land.plots().clone();
@@ -450,6 +445,19 @@ impl Roads {
         self.build(roads);
         let pairs = before.iter().zip(&self.locals);
         pairs.into_iter().any(|(a, b)| !Arc::ptr_eq(a, b))
+    }
+
+    /// Whether these are the roads, lots and zones of a snapshot already.
+    pub fn are_of(&self, snapshot: &Snapshot) -> bool {
+        let land = snapshot.land_use();
+        let same = |i: usize, held: &Option<Arc<LandChunk>>| match (held, land.chunk(i)) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        let zones = self.zones.len() == CHUNK_COUNT;
+        let zones = zones && self.zones.iter().enumerate().all(|(i, h)| same(i, h));
+        zones && self.net.is_same(land.net())
     }
 
     /// What every stream meets that meets anything.

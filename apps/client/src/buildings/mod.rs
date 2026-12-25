@@ -21,7 +21,7 @@ use crate::{
         ground::{Grounds, Piece},
     },
     land::{self, Around},
-    models::{Country, Mark, ModelMesh},
+    models::{Block, Country, Mark, ModelMesh, Part},
     roads::{Local, Plot, Roads},
     scene,
 };
@@ -77,12 +77,28 @@ pub struct Shape {
     pub marks: Vec<Mark>,
     /// The yard of a house. Nothing for anything else.
     pub grounds: Grounds,
+    /// How much of its fronts is glass, in percent. [`Shape::SCREEN`] stands for
+    /// fronts that are one large screen.
+    pub glass: u8,
 }
 
 impl Shape {
+    pub const SCREEN: u8 = 101;
+    /// Of a house, or anything else with windows in plain walls.
+    pub const WINDOWS: u8 = 24;
+
     pub fn new(b: &Blueprint) -> Self {
         let (mesh, marks) = form::build(b);
+        let front = |b: &Block| (b.half[0] + b.half[2]) * b.half[1];
+        let screens = mesh.far.iter().filter(|b| b.part == Part::Screen);
+        let screens: f32 = screens.map(front).sum();
+        let all: f32 = mesh.far.iter().map(front).sum();
         Self {
+            glass: if screens > all * 0.5 {
+                Self::SCREEN
+            } else {
+                b.skin.glass()
+            },
             mesh,
             marks,
             grounds: Grounds::default(),

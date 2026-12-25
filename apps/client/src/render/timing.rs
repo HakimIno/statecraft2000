@@ -1,7 +1,7 @@
 //! How long the graphics card spends on each pass, for the client profile.
 use std::cell::RefCell;
 
-const MOST: usize = 28;
+const MOST: usize = 32;
 
 /// Empty where the card cannot tell. Stamps then cost nothing.
 pub struct Timing {
@@ -41,16 +41,31 @@ impl Timing {
 
     /// The writes that time one pass. Passes of one name add up.
     pub fn stamp(&self, name: &'static str) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        let (query_set, i) = self.next(name)?;
+        Some(wgpu::RenderPassTimestampWrites {
+            query_set,
+            beginning_of_pass_write_index: Some(i),
+            end_of_pass_write_index: Some(i + 1),
+        })
+    }
+
+    /// The same for a pass that draws nothing.
+    pub fn stamp_work(&self, name: &'static str) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
+        let (query_set, i) = self.next(name)?;
+        Some(wgpu::ComputePassTimestampWrites {
+            query_set,
+            beginning_of_pass_write_index: Some(i),
+            end_of_pass_write_index: Some(i + 1),
+        })
+    }
+
+    fn next(&self, name: &'static str) -> Option<(&wgpu::QuerySet, u32)> {
         let (set, ..) = self.set.as_ref()?;
         let mut names = self.names.borrow_mut();
-        let i = names.len() as u32;
+        let i = 2 * names.len() as u32;
         (names.len() < MOST).then(|| {
             names.push(name);
-            wgpu::RenderPassTimestampWrites {
-                query_set: set,
-                beginning_of_pass_write_index: Some(2 * i),
-                end_of_pass_write_index: Some(2 * i + 1),
-            }
+            (set, i)
         })
     }
 
