@@ -115,7 +115,7 @@ class Hull:
         extra = {round(run[0] + run[4] * e, 3) for run in self.runs for e in (-1, -0.45, 0, 0.45, 1)}
         extra = [x for x in sorted(extra) if self.x0 + 0.05 < x < self.x1 - 0.4]
         xs = sorted([x for x in xs if all(abs(x - e) > 0.09 for e in extra)] + [a for a, b in zip(extra, extra[1:] + [1e9]) if b - a > 0.03])
-        count, rows = len(xs) - 1, []
+        rows = []
         for x in xs:
             water, _, high = self.at(x)
             up = max(0.0, (x - (self.x1 - self.forefoot)) / self.forefoot) ** 2 * 0.75
@@ -126,6 +126,13 @@ class Hull:
             row += [(self.half(x, z), z) for z in (low + (high - low) * (k + 1) / last for k in range(last))]
             rows.append([(self.lean(x, z), y, z) for y, z in row])
         levels = len(rows[0])
+        # How far along the plates each corner lies. Around the stem they turn away from x.
+        far = [[p[0] for p in row] for row in rows]
+        turns = [self.stem(a, b) for a, b in zip(rows[-2], rows[-1])]
+        for row in zip(*turns):
+            far.append([f + math.dist(a[:2], b[:2]) for f, a, b in zip(far[-1], rows[-1], row)])
+            rows.append(list(row))
+        count = len(rows) - 1
         for s in (-1, 1):
             points = [(x, s * y, z) for row in rows for x, y, z in row]
             faces, finishes, uv = [], [], []
@@ -135,14 +142,14 @@ class Hull:
                     quad = quad if s < 0 else quad[::-1]
                     faces.append([a * levels + b for a, b in quad])
                     finishes.append(kinds[k])
-                    uv.append([(rows[a][b][0] / scale + 0.37 * s, rows[a][b][2] / scale) for a, b in quad])
+                    uv.append([(far[a][b] / scale + 0.37 * s, rows[a][b][2] / scale) for a, b in quad])
             start = len(m.points)
             m.points.extend(Vector(p) for p in points)
             m.faces += [([start + v for v in f], kind, True, at, None, False) for f, kind, at in zip(faces, finishes, uv)]
-        for row, way in ((rows[0], -1), (rows[-1], 1)):
-            for k in range(1, levels - 1):
-                quad = [(p[0], q * p[1], p[2]) for p, q in ((row[k], -1), (row[k], 1), (row[k + 1], 1), (row[k + 1], -1))]
-                toward(m, quad, kinds[k], (way, 0, 0))
+        row = rows[0]
+        for k in range(1, levels - 1):
+            quad = [(p[0], q * p[1], p[2]) for p, q in ((row[k], -1), (row[k], 1), (row[k + 1], 1), (row[k + 1], -1))]
+            toward(m, quad, kinds[k], (-1, 0, 0))
         # The deck sheds water to its sides.
         across = 6
         points, faces = [], []
@@ -155,28 +162,64 @@ class Hull:
                 faces.append((a, a + across + 1, a + across + 2, a + 1))
         m.mesh(points, faces, deck, True, [[(points[k][0] / scale, points[k][1] / scale) for k in f] for f in faces])
 
+    def stem(self, a, b, steps=4):
+        """From `b`, the last corner of a side, round to the middle of the ship. It leaves
+        the side the way that it runs from `a` to `b`, so the bow has no edge there."""
+        turn = min(math.radians(88), max(math.radians(25), math.atan2(b[0] - a[0], max(1e-6, a[1] - b[1]))))
+        r = b[1] / math.sin(turn)
+        angles = [turn * (1 - (k + 1) / steps) for k in range(steps)]
+        return [(b[0] + r * (math.cos(t) - math.cos(turn)), r * math.sin(t), b[2]) for t in angles]
+
     def path(self, x0, x1, inset=0.0, count=12):
         """Points along the edge of the deck: x, half width and height."""
         xs = [x0 + (x1 - x0) * k / count for k in range(count + 1)]
         return [(self.lean(x, self.deck(x)), max(0.05, self.at(x)[1] - inset), self.deck(x)) for x in xs]
 
-    def bulwark(self, m, x0, x1, high, finish, cap, count=12, open_=()):
-        """A steel wall around a deck, with a rail on it, stays inside, and ports at its
-        foot (`open_`) through which a sea runs off again."""
-        outer, inner = ([(x, y, z, 0.85 * min(0.5, self.rise(x, z - 0.15))) for x, y, z in self.path(x0, x1, by, count)] for by in (0.0, 0.06))
-        scale = METRES["plating"]
+    def bulwark(self, m, x0, high, finish, cap, count=12, open_=()):
+        """A steel wall around a deck from `x0` to the stem and round it, with a rail on
+        it, stays inside, and ports at its foot (`open_`) through which a sea runs off again."""
+        scale, stem = METRES["plating"], 4
+        # The side bends most near the bow, so more plates stand there. Every second joint has
+        # a stay. The foot stands a little out, or the edge of the deck shows between two joints.
+        count *= 2
+        xs = [x0 + (self.x1 - x0) * (1 - (1 - k / count) ** 1.35) for k in range(count + 1)]
+
+        def edge(inset, up):
+            """Half of the wall at one height, from aft to the middle of the bow."""
+            points = []
+            for x in xs:
+                _, wide, z = self.at(x)
+                out, ahead = 0.85 * min(0.5, self.rise(x, z - 0.15)), self.lean(x, z) - self.lean(x, z - 1)
+                points.append((self.lean(x, z) + ahead * up, max(0.05, wide - inset) + out * up, z + up))
+            return points + self.stem(points[-2], points[-1], stem)
+
+        foot, top, back, inner = edge(-0.015, 0.0), edge(0.0, high), edge(0.06, 0.0), edge(0.06, high)
+        far = [foot[0][0]]
+        for p, q in zip(foot, foot[1:]):
+            far.append(far[-1] + (q[0] - p[0] if len(far) <= count else math.dist(p, q)))
+        over = lambda p, s: (p[0], s * p[1], p[2])
+        rail = [(p[0], p[1] - 0.03, p[2]) for p in top[:-1]] + [(top[-1][0] - 0.03, 0.0, top[-1][2])]
+        m.tube([over(p, -1) for p in rail[:-1]] + [over(p, 1) for p in rail[::-1]], 0.065, cap, 6)
+        # A plate across the corner of the bow holds both sides together.
+        for z, way in ((0.93, 1), (0.89, -1)):
+            tie = [over(p, s) for s, part in ((-1, inner[-stem - 2:]), (1, inner[-stem - 2:-1][::-1])) for p in part]
+            toward(m, [(x - 0.01, y, h - high * (1 - z)) for x, y, h in tie], finish, (0, 0, way))
         for s in (-1, 1):
-            for (a, p), (b, q) in zip(zip(outer, inner), zip(outer[1:], inner[1:])):
-                up = lambda c, by: (c[0], s * (c[1] + c[3] * by), c[2] + by)
-                uv = [(c[0] / scale + 0.37 * s, (c[2] + by) / scale) for c, by in ((a, 0), (b, 0), (b, high), (a, high))]
-                outside = [up(a, 0), up(b, 0), up(b, high), up(a, high)]
-                m.face(outside if s < 0 else outside[::-1], finish, uv=uv if s < 0 else uv[::-1])
-                toward(m, [up(p, 0), up(q, 0), up(q, high), up(p, high)], finish, (0, -s, 0))
-            m.tube([(x, s * (y - 0.03 + e * high), z + high) for x, y, z, e in outer], 0.065, cap, 6)
-            for x, y, z, e in inner[1:-1]:
-                y_ = y + e * high * 0.9
-                toward(m, [(x, s * y, z), (x, s * (y - 0.34), z), (x, s * (y_ - 0.06), z + high * 0.9), (x, s * y_, z + high * 0.9)], finish, (1, 0, 0))
-                toward(m, [(x - 0.02, s * y, z), (x - 0.02, s * (y - 0.34), z), (x - 0.02, s * (y_ - 0.06), z + high * 0.9), (x - 0.02, s * y_, z + high * 0.9)], finish, (-1, 0, 0))
+            start = len(m.points)
+            m.points.extend(Vector(over(p, s)) for pair in zip(foot, top) for p in pair)
+            for i in range(len(foot) - 1):
+                quad, at = [2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1], [(far[i], foot[i]), (far[i + 1], foot[i + 1]), (far[i + 1], top[i + 1]), (far[i], top[i])]
+                uv = [(f / scale + 0.37 * s, p[2] / scale) for f, p in at]
+                m.faces.append(([start + k for k in (quad if s < 0 else quad[::-1])], finish, True, uv if s < 0 else uv[::-1], None, False))
+                toward(m, [over(p, s) for p in (back[i], back[i + 1], inner[i + 1], inner[i])], finish, (-0.5 if i >= count else 0, -s, 0))
+            for p, q in list(zip(back, inner))[2:count:2]:
+                if p[1] < 0.6:
+                    continue
+                at = lambda t: tuple(a + (b - a) * t for a, b in zip(p, q))
+                high_ = at(0.9)
+                stay = [p, (p[0], p[1] - 0.34, p[2]), (high_[0], high_[1] - 0.06, high_[2]), high_]
+                toward(m, [over(c, s) for c in stay], finish, (1, 0, 0))
+                toward(m, [(c[0] - 0.02, s * c[1], c[2]) for c in stay], finish, (-1, 0, 0))
             for x in open_:
                 z = self.deck(x)
                 f = Slope(self.frame(x, s, z), 1.0, z, (0, s * 0.85 * min(0.5, self.rise(x, z - 0.15)), 0))
@@ -250,7 +293,7 @@ class Hull:
             broad = noise.noise(p * 0.22) + 0.5 * noise.noise(p * 0.9)
             c = Vector(colour) * (1 + 0.055 * broad)
             s = 1 if p.y > 0 else -1
-            if p.z < 1.6 and abs(p.y) > 0.02:
+            if p.z < 1.6 and (abs(p.y) > 0.02 or p.x > self.x1 - 1):
                 wet = smooth(0.75, 0.10, p.z + 0.35 * noise.noise(Vector((p.x * 0.6, s, 0))))
                 salt = smooth(1.6, 0.9, p.z) * (1 - wet) * smooth(-0.1, 0.5, noise.noise(Vector((p.x * 0.9, s * 7, p.z * 0.4))))
                 c = times(c, (0.40, 0.42, 0.30), 0.85 * wet)

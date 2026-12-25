@@ -21,14 +21,14 @@ def ferry(m):
     wings, and two slim funnels, so that the cars have the middle of the ship."""
     m.sparing = True
     h = Hull(
-        [(-27.0, 4.5, 5.15, 4.9), (-23, 5.05, 5.4, 4.9), (-12, 5.25, 5.45, 4.9), (4, 5.2, 5.45, 4.9), (12, 4.2, 5.3, 5.0), (18, 2.75, 4.6, 5.35), (22.5, 1.3, 3.4, 5.85), (25.6, 0.36, 1.65, 6.4), (27.0, 0.04, 0.22, 6.75)],
+        [(-27.0, 4.5, 5.15, 4.9), (-23, 5.05, 5.4, 4.9), (-12, 5.25, 5.45, 4.9), (4, 5.2, 5.45, 4.9), (12, 4.2, 5.3, 5.0), (18, 2.75, 4.6, 5.35), (22.5, 1.3, 3.4, 5.85), (25.6, 0.36, 1.85, 6.4), (26.8, 0.04, 0.62, 6.75)],
         2.3, flare=1.75, forefoot=5.0, rake=0.9,
     )
     stripe = Finish("plating", 0xD8D5CB)
     h.plates = [(0.38, BOTTOM), (0.62, BOOT), (2.45, LINER), (2.62, stripe), (2.80, LINER), (None, WHITE_PLATE)], DECK_GREEN, 84
     h.bar_along(m, -26.6, 14.5, 2.62, 0.10, DARK_IRON, 26)
     h.bar_along(m, -26.6, 12.0, 1.15, 0.13, RUBBER, 26)
-    h.bulwark(m, 12.6, 26.6, 1.05, WHITE_PLATE, WHITE_IRON, 12, open_=(15.0, 17.6, 20.0))
+    h.bulwark(m, 12.6, 1.05, WHITE_PLATE, WHITE_IRON, 12, open_=(15.0, 17.6, 20.0))
     h.anchor(m, 21.4, 4.05, 0.85)
     h.name(m, 17.9, 4.35, 0.52, 4, Finish("smooth", 0x2C4A66))
     h.depths(m, 24.0)
@@ -213,14 +213,14 @@ def freighter(m):
     its funnel and a boat on a slide."""
     m.sparing = True
     h = Hull(
-        [(-33.0, 4.4, 5.6, 4.9), (-29.5, 5.7, 6.3, 4.65), (-20.5, 6.3, 6.45, 4.4), (2, 6.3, 6.45, 4.4), (10, 5.3, 6.35, 4.75), (17.4, 3.1, 5.25, 5.7), (21.9, 1.4, 3.7, 6.6), (24.7, 0.42, 1.8, 7.25), (26.1, 0.04, 0.24, 7.6)],
+        [(-33.0, 4.4, 5.6, 4.9), (-29.5, 5.7, 6.3, 4.65), (-20.5, 6.3, 6.45, 4.4), (2, 6.3, 6.45, 4.4), (10, 5.3, 6.35, 4.75), (17.4, 3.1, 5.25, 5.7), (21.9, 1.4, 3.7, 6.6), (24.7, 0.42, 2.05, 7.25), (25.9, 0.04, 0.72, 7.6)],
         3.2, flare=1.9, forefoot=4.5, rake=1.05,
     )
     white = Finish("plating", 0xD5D2C8)
     h.plates = [(0.95, BOTTOM), (1.05, white), (None, LINER)], DECK_RED, 90
     h.bulb(m, 24.4, 4.6, 0.98, -1.0)
     h.bar_along(m, -32.4, 13.0, 3.55, 0.09, DARK_IRON, 26)
-    h.bulwark(m, 12.4, 25.8, 1.10, LINER, WHITE_IRON, 13, open_=(14.2, 16.6, 19.0))
+    h.bulwark(m, 12.4, 1.10, LINER, WHITE_IRON, 13, open_=(14.2, 16.6, 19.0))
     h.anchor(m, 20.5, 4.75, 1.05)
     h.name(m, 16.9, 4.75, 0.66, 5, WHITE_IRON)
     h.name(m, -3.4, 1.72, 1.25, 6, WHITE_IRON)
@@ -404,10 +404,10 @@ def harbour_boat(m):
     """A boat that fishes for squid at night: a bow that rises high against the waves, a
     low deck to haul nets over, two rows of lamps, and floats with flags."""
     m.sparing = True
-    h = Hull([(-6.2, 1.45, 1.82, 1.12), (-4.4, 1.78, 2.0, 0.98), (-1.0, 1.9, 2.08, 1.02), (1.6, 1.68, 2.06, 1.28), (3.6, 1.12, 1.82, 1.78), (5.1, 0.48, 1.20, 2.38), (6.2, 0.04, 0.20, 2.95)], 0.8, flare=1.9, forefoot=2.6, rake=0.55, tuck=0.35)
+    h = Hull([(-6.2, 1.45, 1.82, 1.12), (-4.4, 1.78, 2.0, 0.98), (-1.0, 1.9, 2.08, 1.02), (1.6, 1.68, 2.06, 1.28), (3.6, 1.12, 1.82, 1.78), (5.1, 0.48, 1.22, 2.38), (6.1, 0.04, 0.34, 2.95)], 0.8, flare=1.9, forefoot=2.6, rake=0.55, tuck=0.35)
     hull = Finish("plating", 0xDEDBD0)
     h.plates = [(0.16, BOTTOM), (0.24, BOOT), (0.62, LINER), (None, hull)], Finish("driftwood", 0x9C8769), 46, 0.05
-    h.bulwark(m, -6.1, 6.0, 0.48, hull, SEAT, 18)
+    h.bulwark(m, -6.1, 0.48, hull, SEAT, 18)
     h.bar_along(m, -6.0, 5.0, 0.86, 0.055, SEAT, 18, 5)
     h.name(m, 3.55, 1.28, 0.32, 4, Finish("smooth", 0x2C4A66))
     h.name(m, -4.9, 0.98, 0.20, 5, Finish("smooth", 0x2C4A66))

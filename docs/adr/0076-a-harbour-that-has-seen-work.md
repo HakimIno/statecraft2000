@@ -27,8 +27,9 @@ Every game begins at the harbour, and it looked like a toy. The owner named four
 4. **Ships are built as ships are.** A `Hull` in [shipyard.py](../../tools/buildings/shipyard.py) is a row of cross-sections with flare,
    sheer and a raked bow, and everything on its side leans with it. Around it are parts that all three share: windows with rims,
    doors, rails, stairs, windlasses, bitts, vents, rafts, lifeboats, masts, radars and funnels.
-   [ships.py](../../tools/buildings/ships.py) puts them together: a ferry with decks to walk around and a ramp at the stern, a feeder
-   with lashing frames and a tall house aft, and a boat that fishes for squid under rows of lamps.
+   The skin, the wall around the deck and its rail run round the stem as one. [ships.py](../../tools/buildings/ships.py) puts them
+   together: a ferry with decks to walk around and a ramp at the stern, a feeder with lashing frames and a tall house aft, and a
+   boat that fishes for squid under rows of lamps.
 5. **Sizes, berths and slots stay.** What [ships.rs](../../apps/client/src/ships.rs) knows of each ship still holds, so routes, wakes and
    the crane did not change. The colours of the shipping lines are duller.
 6. **Round parts may share corners** (`Model.sparing`). A ferry with 57,000 triangles fits into the 65,535 corners a mesh may have.
@@ -59,6 +60,6 @@ program is 38 MB larger, most of it textures and models of the harbour.
 
 - There are 238 building models and 56 materials.
 - `Hull.aged` draws the skin of a ship, so it comes last in a design, when all that drips is known.
-- The ferry and the freighter are within 2% of the limit for one mesh. More detail needs a second mesh or a simpler part elsewhere.
+- The ferry and the freighter are within 2% of the limit for one mesh, the ferry within 1%. More detail needs a second mesh or a simpler part elsewhere.
 - A fifth harbour on one map would stand straight in the grass. `QUAYS` in [render.rs](../../apps/client/src/render.rs) and in
   `globals.wgsl` would have to grow with it.

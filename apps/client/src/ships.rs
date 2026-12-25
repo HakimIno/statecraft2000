@@ -1130,6 +1130,27 @@ pub mod tests {
         (0..(ROUND / step) as u32).map(move |k| k as f32 * step)
     }
 
+    /// The wall around the deck once stopped short of the bow, on every ship.
+    #[test]
+    fn the_wall_of_a_ship_runs_round_its_bow() {
+        let catalog = crate::models::Catalog::load().unwrap();
+        for model in [Model::Ferry, Model::Freighter, Model::HarbourBoat] {
+            let mesh = &catalog.design(model).meshes[0];
+            let corners = || mesh.vertices.iter().map(|v| v.position);
+            let tip = corners().map(|p| p[0]).fold(f32::MIN, f32::max);
+            let ahead = corners().filter(|p| p[0] > tip - 1.0);
+            let rail = ahead.map(|p| p[1]).fold(f32::MIN, f32::max);
+            for aside in [-0.1, 0.0, 0.1] {
+                let ray = camera::Ray {
+                    origin: [tip + 1.0, rail - 0.25, aside],
+                    dir: [-1.0, 0.0, 0.0],
+                };
+                let wall = mesh.hit(&ray);
+                assert!(wall.is_some_and(|d| d < 1.5), "{model:?}: {wall:?}");
+            }
+        }
+    }
+
     #[test]
     fn every_harbour_has_ships_that_come_and_go() {
         for (harbour, lines) in TOWNS.iter() {
