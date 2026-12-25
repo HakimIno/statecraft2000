@@ -1,10 +1,10 @@
 """Singapore: tropical bungalows, painted shophouses, public flats, sky gardens."""
 from details import *
 
-TERRACOTTA = Finish("tiles", 0xB9603C)
-TIMBER = Finish("smooth", 0x2B2F30)
-LIME = Finish("plaster", 0xF2EEE2)
-CHICK = Finish("wood", 0xC2A878)
+TERRACOTTA = Finish("tiles", 0x94543C)
+TIMBER = Finish("wood", 0x2D3132)
+LIME = Finish("plaster", 0xD2CEC4)
+CHICK = Finish("wood", 0xB09970)
 
 
 def shutters(m, f, u, v, w, h, paint, arch=0.0):
@@ -163,7 +163,7 @@ def singapore_shop(m):
     w, d, y, one, two = 11.8, 9.2, 1.7, 3.8, 7.0
     body = rect(-0.3, y, w, d)
     front, right, back, left = edges(body)
-    cream, leaf = Finish("plaster.wall", 0xFFFFFF), Finish("smooth", 0x2F6B4F)
+    cream, leaf = Finish("plaster.wall", 0xFFFFFF), Finish("wood", 0x345546)
     m.yard(0, 0, 14.8, 14.8, Finish("paving", 0xB9A894), 0.1)
     m.core(-0.3, y + 1.4, w - 3.4, d - 4.2, 0, one, 1.2)
     m.core(-0.3, y, w - 0.9, d - 0.9, one, two)
@@ -173,9 +173,9 @@ def singapore_shop(m):
             u = -f.half + 2 * f.half * n / count
             u = max(-f.half + 0.22, min(f.half - 0.22, u))
             m.bar(f, u - 0.22, u + 0.22, 0, one - 0.5, -0.44, 0, cream, back=True)
-            m.bar(f, u - 0.26, u + 0.26, 0, 1.1, 0, 0.05, Finish("ceramic", 0x4F8F83))
+            m.bar(f, u - 0.26, u + 0.26, 0, 1.1, 0, 0.05, Finish("ceramic", 0x467067))
         if i >= 2:
-            m.wall(f, -f.half, f.half, 0, one - 0.5, Finish("ceramic", 0xE5DDCB))
+            m.wall(f, -f.half, f.half, 0, one - 0.5, Finish("ceramic", 0xCFC9B9))
         with m.facade(f, one - 0.5, two, cream) as g:
             for u in spread(count, f.half):
                 g.hole(u, one + 0.75, 1.5, 1.7)
@@ -217,8 +217,8 @@ def singapore_hall(m):
     """Offices wrapped in gardens, with trees on open sky terraces."""
     m.cladding = "panel"
     y, base, floor, floors = 0.8, 5.0, 3.6, 7
-    white, mesh = Finish("smooth", 0xEFEDE6), Finish("smooth", 0xC4613A)
-    m.box(0, 0, 0, 15.8, 15.6, 0.06, Finish("grass", 0x6C9A40))
+    white, mesh = Finish("cast", 0xCFCBC2), Finish("metal", 0x99533B)
+    m.box(0, 0, 0, 15.8, 15.6, 0.06, Finish("grass", 0x5C7540))
     m.yard(0, 0.2, 15.2, 13.6, Finish("paving", 0xC2BAAC), 0.1)
     plan = lambda out=0.0: rounded(0, y, 12.6 + 2 * out, 11.2 + 2 * out, 2.5 + out, 6)
     lobby = rounded(0, y, 10.4, 8.6, 1.6, 4)
@@ -230,7 +230,7 @@ def singapore_hall(m):
             m.cylinder(x, b, 0, base, 0.34, white, 14)
     v = base
     garden = {2, 5}
-    vines = [Finish("leaves", c) for c in (0x5C7F33, 0x76A03F, 0x4A6E36)]
+    vines = [Finish("leaves", c) for c in (0x4D6832, 0x5E7B3A, 0x3F5C32)]
     for k in range(floors):
         open_ = k in garden
         tall = floor * (1.25 if open_ else 1)
@@ -239,7 +239,7 @@ def singapore_hall(m):
             m.core(0, y, 6.0, 5.0, v, v + tall, 0.8)
             for f in edges(rounded(0, y, 7.6, 6.6, 1.2, 3)):
                 m.glazing(f, -f.half, f.half, v + 0.15, v + tall - 0.3, 0, max(1, round(f.half * 2 / 1.4)), 1, INOX, 0.06, 0.06)
-            m.face([(a, b, v + 0.16) for a, b in plan(0.6)], Finish("grass", 0x76A03F))
+            m.face([(a, b, v + 0.16) for a, b in plan(0.6)], Finish("grass", 0x5E7B3A))
             for a, b in ((-4.9, y - 4.2), (4.9, y - 4.2), (-4.9, y + 4.0), (4.9, y + 4.0)):
                 m.cylinder(a, b, v, v + tall, 0.26, white, 10)
             for n, (a, b) in enumerate(((-3.2, y - 4.8), (0.4, y - 4.9), (3.4, y - 4.7), (5.4, y - 1.4), (5.4, y + 1.8), (-5.4, y - 1.0), (-5.4, y + 2.0))):

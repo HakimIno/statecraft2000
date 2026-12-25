@@ -100,9 +100,10 @@ METRES = {
     # Glazed squares and sawn slabs on the walls of houses.
     "facing": 1.6,
     "ashlar": 3.2,
-    # Horizontal timber/composite slats and anodized architectural metal trims.
+    # Horizontal timber/composite slats, anodized metal trim and louvered AC grilles.
     "slat": 2.0,
     "metal": 2.4,
+    "grille": 0.6,
 }
 
 Y, X = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
@@ -947,12 +948,41 @@ def blades(seed, count, long, base):
 
 def grass():
     px = SIDE / 512.0
-    value, height, warm = blades(171, int(26000 * px * px * 0.75), 13 * px, 0.30)
-    patch, broad = spectrum(172, 2, 16), spectrum(173, 1, 5)
-    clover = step(0.72, 0.9, spectrum(174, 6, 30, 0.6))
-    value = value * (0.76 + 0.32 * patch + 0.14 * broad) * (1 - 0.18 * clover)
-    dry = np.dstack([1 + 0.30 * warm + 0.18 * (patch - 0.5), np.ones_like(warm), 1 - 0.28 * warm - 0.22 * (patch - 0.5)])
-    return grey(value) * dry, height, 0.90, 1.0
+    value, height, warm = blades(171, int(34000 * px * px * 0.85), 11 * px, 0.34)
+    tuft, fine = spectrum(175, 18, 95, 0.7), spectrum(176, 65, 220, 0.45)
+    patch, broad = spectrum(172, 2, 14), spectrum(173, 1, 5)
+    clover = step(0.70, 0.90, spectrum(174, 8, 36, 0.65))
+    soil_peek = step(0.76, 0.94, 1 - tuft) * (1 - 0.55 * patch)
+    value = value * (0.72 + 0.34 * patch + 0.14 * broad + 0.18 * (fine - 0.5))
+    value = value * (1 - 0.20 * clover) * (1 - 0.32 * soil_peek)
+    dry = np.dstack(
+        [
+            1 + 0.30 * warm + 0.16 * (patch - 0.5) + 0.22 * soil_peek,
+            1 - 0.04 * soil_peek,
+            1 - 0.28 * warm - 0.20 * (patch - 0.5) - 0.16 * soil_peek,
+        ]
+    )
+    h = height * 1.65 + 0.014 * tuft + 0.005 * fine - 0.012 * soil_peek
+    return grey(value) * dry, h, 0.93 - 0.08 * patch + 0.05 * soil_peek, 1.0
+
+
+def grille():
+    """Louvered HVAC / AC condenser grille: 24 angled slats per 0.6 m with vertical ribs."""
+    u = (X / SIDE * 2) % 1
+    v = (Y / SIDE * 24) % 1
+    # Deep dark recessed airflow gap between tilted metal louver fins.
+    fin = step(0.16, 0.26, v) * (1 - step(0.76, 0.88, v))
+    top_catch = step(0.18, 0.28, v) * (1 - step(0.42, 0.56, v))
+    rib = (1 - step(0.05, 0.09, np.minimum(u, 1 - u))) * 0.92
+    frame = np.maximum(fin, rib)
+    fine = spectrum(341, 45, 200, 0.35)
+    dust = spectrum(342, 4, 28, 0.9)
+    louver_v = 0.24 + 0.64 * fin + 0.22 * top_catch + 0.14 * rib * (1 - fin)
+    louver_v = louver_v * (0.90 + 0.16 * (dust - 0.5)) + 0.04 * (fine - 0.5) * frame
+    colour = hue(np.clip(louver_v, 0.10, 1.05), 0.03 * (dust - 0.5))
+    height = 0.014 * (fin * (1.0 - 0.45 * v) + 0.95 * rib * (1 - fin)) + 0.0005 * fine
+    rough = 0.36 + 0.22 * (1 - frame) + 0.14 * dust
+    return colour, height, rough, 1.0
 
 
 def asphalt():

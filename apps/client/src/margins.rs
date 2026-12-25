@@ -1,7 +1,6 @@
 //! What stands close around large buildings and on the paved ground between them:
-//! hedges along the walls, trees in gratings, rows of bicycles, places to buy a drink
-//! and cars that found a gap. Presentation only: all of it goes when something is
-//! built there.
+//! hedges along the walls, trees in gratings, rows of bicycles and places to buy
+//! a drink. Presentation only: all of it goes when something is built there.
 use crate::{
     buildings::Placed,
     flora::{self, Grown, Site},
@@ -11,7 +10,6 @@ use crate::{
     scene::{Detail, Drawing, Inputs, Trees},
     street, terrain,
     town::Town,
-    traffic,
     woods::{Lot, waves},
 };
 use game_core::grid::{CELL_METRES, CELLS_PER_CHUNK, CHUNK_SIDE, Cell};
@@ -174,14 +172,6 @@ fn around(
             let own = flora::hash([at(0.0, 0.0)[0], (k * 8) as f32, at(0.0, 0.0)[1]]);
             let pick = own >> 5 & 63;
             let street = k == 0;
-            if near && !street && pick < 15 && ground.take(at(0.0, 2.3), 2.35) {
-                // Parked along the wall, whichever way it came.
-                let flip = if own >> 12 & 1 == 0 { 0.5 } else { -0.5 };
-                let turn = turn + flip * std::f32::consts::PI;
-                let car = traffic::parked(country, own, level(at(0.0, 2.1)), turn);
-                out.parked.push(car);
-                continue;
-            }
             let what = match (street, homes, pick) {
                 (true, false, 15..24) | (true, true, 15..20) => Some(Street::Kiosk),
                 (true, _, 24..36) | (false, _, 15..21) => Some(Street::Rack),

@@ -89,19 +89,20 @@ const FACING: u32 = 42u;
 const ASHLAR: u32 = 43u;
 const SLAT: u32 = 44u;
 const METAL: u32 = 45u;
+const GRILLE: u32 = 46u;
 
 // Maps a `MATERIALS` index to its texture array slot (bit 7 = 1024 px array).
 // Verified by unit test against `material_maps::SLOTS`.
-const MATERIAL_SLOT = array<u32, 46>(
+const MATERIAL_SLOT = array<u32, 47>(
     0u, 128u, 129u, 130u, 131u, 132u, 133u, 134u, 135u, 136u,
     137u, 138u, 1u, 2u, 139u, 140u, 141u, 142u, 3u, 4u,
     143u, 144u, 145u, 5u, 6u, 7u, 8u, 146u, 147u, 148u,
     149u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u,
-    150u, 151u, 152u, 153u, 154u, 155u
+    150u, 151u, 152u, 153u, 154u, 155u, 18u
 );
 
 fn sample_albedo(uv: vec2<f32>, layer: u32, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
-    let slot = MATERIAL_SLOT[min(layer, 45u)];
+    let slot = MATERIAL_SLOT[min(layer, 46u)];
     if (slot & 128u) != 0u {
         return textureSampleGrad(albedo_ao_hi, material_filter, uv, slot & 127u, gx, gy);
     }
@@ -109,7 +110,7 @@ fn sample_albedo(uv: vec2<f32>, layer: u32, gx: vec2<f32>, gy: vec2<f32>) -> vec
 }
 
 fn sample_surface(uv: vec2<f32>, layer: u32, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
-    let slot = MATERIAL_SLOT[min(layer, 45u)];
+    let slot = MATERIAL_SLOT[min(layer, 46u)];
     if (slot & 128u) != 0u {
         return textureSampleGrad(normal_rm_hi, material_filter, uv, slot & 127u, gx, gy);
     }
@@ -145,15 +146,27 @@ fn paved(at: vec2<f32>, way: vec2<f32>, layer: u32, metres: f32) -> Course {
     return Course(t.rgb*2.*t.a, way*b.x - across*b.y);
 }
 
-// Grass without a visible repeat: two sizes at two angles, in patches.
-fn turf_at(p: vec2<f32>) -> vec3<f32> {
+// Grass without a visible repeat: two sizes at two angles, with micro-normal relief.
+fn turf_course(p: vec2<f32>) -> Course {
     let turn = mat2x2<f32>(0.788, 0.616, -0.616, 0.788);
     let q = turn*p;
-    let part = smoothstep(0.35, 0.65, noise(q*0.23));
-    let a = sample_albedo(p/5., GRASS, step_x.xz*0.15, step_y.xz*0.15);
-    let b = sample_albedo(q/7.3 + 0.37, GRASS, turn*step_x.xz*0.103, turn*step_y.xz*0.103);
+    let part = smoothstep(0.32, 0.68, noise(q*0.21));
+    let gx_a = step_x.xz*(0.75/3.0);
+    let gy_a = step_y.xz*(0.75/3.0);
+    let gx_b = turn*step_x.xz*(0.75/4.6);
+    let gy_b = turn*step_y.xz*(0.75/4.6);
+    let a = sample_albedo(p/3.0, GRASS, gx_a, gy_a);
+    let b = sample_albedo(q/4.6 + 0.37, GRASS, gx_b, gy_b);
+    let sa = sample_surface(p/3.0, GRASS, gx_a, gy_a).rg*2. - 1.;
+    let sb = sample_surface(q/4.6 + 0.37, GRASS, gx_b, gy_b).rg*2. - 1.;
+    let sb_world = vec2(0.788*sb.x - 0.616*sb.y, 0.616*sb.x + 0.788*sb.y);
     let t = mix(a, b, part);
-    return t.rgb*2.*t.a;
+    let lean = mix(vec2(sa.x, -sa.y), vec2(sb_world.x, -sb_world.y), part);
+    return Course(t.rgb*2.*t.a, lean);
+}
+
+fn turf_at(p: vec2<f32>) -> vec3<f32> {
+    return turf_course(p).colour;
 }
 
 // Boxes that climb along their length, and the roads on a cell and on a piece of
@@ -1397,29 +1410,27 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
         let own = aged(i, c, geometric);
         c = own.rgb;
         open *= own.a;
-    } else {
-        if abs(geometric.y) < 0.7 && scale < 0.48 {
-            let near = 1. - smoothstep(0.24, 0.48, scale);
-            let way = normalize(vec2(geometric.z, -geometric.x) + vec2(1e-5, 0.));
-            let wall_u = dot(lies, way) + i.seed*61.;
-            let macro_var = 0.90 + 0.18*noise(vec2(wall_u*0.18, i.world.y*0.14 + i.seed*40.));
-            let streak = 0.93 + 0.11*noise(vec2(wall_u*1.75 + i.seed*19., i.world.y*0.08));
-            c *= mix(1., macro_var*streak, near);
-            if i.height < 1.8 {
-                let splash = 1. - smoothstep(0., 1.8, i.height + 0.50*noise(vec2(wall_u*1.9, i.seed)));
-                c *= 1. - 0.28*near*(1. - abs(geometric.y))*splash;
-            }
+    } else if abs(geometric.y) < 0.7 && scale < 0.48 {
+        let near = 1. - smoothstep(0.24, 0.48, scale);
+        let way = normalize(vec2(geometric.z, -geometric.x) + vec2(1e-5, 0.));
+        let wall_u = dot(lies, way) + i.seed*61.;
+        let macro_var = 0.90 + 0.18*noise(vec2(wall_u*0.18, i.world.y*0.14 + i.seed*40.));
+        let streak = 0.93 + 0.11*noise(vec2(wall_u*1.75 + i.seed*19., i.world.y*0.08));
+        c *= mix(1., macro_var*streak, near);
+        if i.height < 1.8 {
+            let splash = 1. - smoothstep(0., 1.8, i.height + 0.50*noise(vec2(wall_u*1.9, i.seed)));
+            c *= 1. - 0.28*near*(1. - abs(geometric.y))*splash;
         }
-        // Flat roof edge grime & moisture pooling around parapets and rooftop HVAC pads.
-        if geometric.y > 0.7 && (layer == FELT || layer == GRAVEL || layer == PAVING || layer == CAST) && scale < 0.68 {
-            let roof_near = 1. - smoothstep(0.28, 0.68, scale);
-            let pool = 0.60*noise(lies*0.13 + i.seed*19.) + 0.40*noise(lies*0.47 + 7.3);
-            let damp = smoothstep(0.40, 0.84, pool);
-            let edge_grime = clamp((1. - open_sky)*1.55 + (1. - i.shade.a)*0.90, 0., 1.);
-            let stain = clamp(0.30*damp + 0.38*edge_grime, 0., 0.62)*roof_near;
-            c *= mix(vec3(1.), vec3(0.65, 0.64, 0.61), stain);
-            rough = clamp(rough - 0.16*damp*roof_near, 0.14, 1.);
-        }
+    }
+    // Flat roof edge grime & moisture pooling around parapets and rooftop HVAC pads.
+    if geometric.y > 0.7 && (layer == FELT || layer == GRAVEL || layer == PAVING || layer == CAST) && scale < 0.68 {
+        let roof_near = 1. - smoothstep(0.28, 0.68, scale);
+        let pool = 0.60*noise(lies*0.13 + i.seed*19.) + 0.40*noise(lies*0.47 + 7.3);
+        let damp = smoothstep(0.40, 0.84, pool);
+        let edge_grime = clamp((1. - open_sky)*1.55 + (1. - i.shade.a)*0.90, 0., 1.);
+        let stain = clamp(0.30*damp + 0.38*edge_grime, 0., 0.62)*roof_near;
+        c *= mix(vec3(1.), vec3(0.65, 0.64, 0.61), stain);
+        rough = clamp(rough - 0.16*damp*roof_near, 0.14, 1.);
     }
     let view = eye_direction(i.world);
     // What the model itself shades counts against the sky, not against the sun.
@@ -1442,8 +1453,8 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     c = snowed(c, geometric.y, lies, 1.);
     c *= 1. - 0.30*g.fall.x*max(geometric.y, 0.15);
     let facing = max(dot(surf_n, view), 0.);
-    // Architectural metallic workflow for brushed aluminum, zinc seams, rainscreen panels & steel.
-    let is_metal = layer == SEAM || layer == CORRUGATED || layer == PANEL || layer == RIBBED || layer == METAL;
+    // Architectural metallic workflow for brushed aluminum, zinc seams, rainscreen panels, grilles & steel.
+    let is_metal = layer == SEAM || layer == CORRUGATED || layer == PANEL || layer == RIBBED || layer == METAL || layer == GRILLE;
     let metalness = select(0., select(0.42, 0.58, layer == SEAM || layer == CORRUGATED), is_metal)*detail.a*(1. - front_glass);
     let dielec_f0 = select(0.04, 0.075, layer == 6u || layer == 15u || layer == SHINGLE || layer == FACING || layer == 29u);
     let f0 = mix(dielec_f0, 0.55, metalness);
@@ -1529,24 +1540,30 @@ fn fs_vehicle(i: VehicleOut, @builtin(front_facing) front: bool) -> @location(0)
     let glare = g.tone.rgb*g.sun.w*0.47*vis;
     open_sky *= i.open;
     let paint = snowed(i.color, n.y, i.world.xz, select(0.55, 0., i.surface == 5u));
-    var c = paint*diffuse(n, vis)*mix(0.7, 1., i.open);
+    // Subtle lower-body road-dust grounding and photographic automotive paint restraint.
+    let dust = smoothstep(0.82, 0.35, i.open)*0.22;
+    let luma = dot(paint, vec3(0.2126, 0.7152, 0.0722));
+    let toned = mix(vec3(luma), paint, 0.80);
+    let body = mix(toned, toned*vec3(0.76, 0.74, 0.70), dust);
+    var c = body*diffuse(n, vis)*mix(0.58, 1., i.open);
     switch i.surface {
         case 0u, 1u: {
-            // Clear lacquer over the paint, with a broad sheen from its flakes.
-            c += mirror*(0.045 + 0.60*edge) + glare*(1.1*pow(sun, 260.) + (0.03 + 0.16*i.color)*pow(sun, 16.));
+            // Clear lacquer over metallic/automotive paint, damped near lower dusty sills.
+            let coat = 1. - dust*1.6;
+            c += mirror*(0.038 + 0.46*edge)*coat + glare*(0.85*pow(sun, 220.) + (0.025 + 0.12*body)*pow(sun, 18.))*coat;
         }
         case 3u: {
-            c = i.color*0.5 + mirror*(0.11 + 0.75*edge) + glare*1.4*pow(sun, 320.);
+            c = i.color*0.42 + mirror*(0.11 + 0.68*edge) + glare*1.2*pow(sun, 280.);
         }
         case 4u: {
-            c = c*0.35 + i.color*mirror*0.95 + glare*pow(sun, 60.)*0.8;
+            c = c*0.35 + i.color*mirror*0.88 + glare*pow(sun, 60.)*0.75;
         }
         case 5u: {
             // Headlights and tail lights, with the glare that eyes and films add.
-            c = c*0.85 + i.color*(0.16 + 7.*g.lamps.x) + mirror*(0.05 + 0.4*edge) + glare*0.6*pow(sun, 120.);
+            c = c*0.85 + i.color*(0.14 + 7.*g.lamps.x) + mirror*(0.05 + 0.38*edge) + glare*0.55*pow(sun, 120.);
         }
         default: {
-            c += mirror*edge*0.08;
+            c += mirror*edge*0.06;
         }
     }
     return vec4(air(c, i.world), LIVELY);
@@ -1649,7 +1666,7 @@ fn vs_canopy(v: ModelIn) -> LeafShadow {
 
 @fragment
 fn fs_canopy(i: LeafShadow) {
-    let mask = textureSample(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 45u)] & 127u).a;
+    let mask = textureSample(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 46u)] & 127u).a;
     if i.finish.y == LEAF && mask < 0.4 + 0.35*i.bare { discard; }
 }
 
@@ -1657,7 +1674,7 @@ fn fs_canopy(i: LeafShadow) {
 // melt together in the coarse mips, so those count a little more.
 @fragment
 fn fs_cut_plant(i: PlantOut) -> @builtin(sample_mask) u32 {
-    let mask = textureSampleBias(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 45u)] & 127u, -0.5).a;
+    let mask = textureSampleBias(normal_rm, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 46u)] & 127u, -0.5).a;
     if i.finish.y != LEAF { return 15u; }
     let texels = length(fwidth(i.uv))*512.;
     // One seen from its edge would be a bright line.
@@ -1676,7 +1693,7 @@ fn fs_cut_plant(i: PlantOut) -> @builtin(sample_mask) u32 {
 @fragment
 fn fs_plant(i: PlantOut) -> @location(0) vec4<f32> {
     look_around(i.clip);
-    let picture = textureSampleBias(albedo_ao, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 45u)] & 127u, -0.5).rgb;
+    let picture = textureSampleBias(albedo_ao, material_filter, i.uv, MATERIAL_SLOT[min(i.finish.x, 46u)] & 127u, -0.5).rgb;
     if all(i.leaf == vec3(0.8, 0., 0.8)) { return vec4(i.leaf, 1.); }
     let n = normalize(i.normal);
     let vis = visibility(i.world, n);
@@ -1697,7 +1714,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4<f32> {
     }
     let warm = i.shade.b - 0.5;
     let leaf = i.leaf*(1. + warm*vec3(0.42, 0.05, -0.25));
-    var c = 4.*i.shade.r*(picture.r*leaf + picture.g*i.petal + picture.b*STALK);
+    var c = 4.*i.shade.r*(picture.r*leaf + picture.g*i.petal*0.48 + picture.b*STALK);
     // Snow settles on the top of a crown, and rain darkens it.
     c = mix(c, vec3(0.76,0.80,0.87), 0.85*g.fall.y*smoothstep(0.05, 0.75, n.y + 0.5*(picture.r - 0.5))*smoothstep(0.35, 0.8, i.shade.a));
     c *= 1. - 0.18*g.fall.x;
@@ -1963,18 +1980,25 @@ fn court(p: vec2<f32>) -> vec3<f32> {
     return snowed(c, 1., p, 0.8)*(1. - 0.36*g.fall.x);
 }
 
-// Turf that is mown: patches of it are dry, and soil shows in deep shade.
-fn lawn(p: vec2<f32>) -> vec3<f32> {
-    let broad = noise(p*0.075);
-    let patch_ = noise(p*0.24 + 5.7);
-    let blade = 0.90 + 0.20*noise(p*1.85);
-    var c = mix(vec3(0.080,0.128,0.046), vec3(0.122,0.162,0.060), broad*0.65 + patch_*0.35);
-    c *= turf_at(p)*blade;
-    c = mix(vec3(0.115,0.095,0.068), c, smoothstep(0.12, 0.58, open_sky));
+// Turf that is mown: layered micro-blades, organic wear patches, soil in deep shade, and micro-normal relief.
+fn lawn_course(p: vec2<f32>) -> Course {
+    let broad = noise(p*0.068);
+    let patch_ = noise(p*0.23 + 5.7);
+    let wear = smoothstep(0.58, 0.90, noise(p*0.14 + 11.3));
+    let blade = 0.86 + 0.28*noise(p*2.15);
+    let turf = turf_course(p);
+    var c = mix(vec3(0.072,0.118,0.044), vec3(0.114,0.150,0.058), broad*0.62 + patch_*0.38);
+    c = mix(c, vec3(0.118,0.120,0.062), 0.28*wear);
+    c *= turf.colour*blade;
+    c = mix(vec3(0.105,0.088,0.064), c, smoothstep(0.10, 0.62, open_sky));
     // What is mown turns to pale straw in winter, and stays greener in the lee.
-    let straw = vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.95,1.62,0.92);
-    c = mix(c, straw, (0.42 + 0.30*broad)*g.season.z);
-    return snowed(c, 1., p, 1.)*(1. - 0.26*g.fall.x);
+    let straw = vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.88,1.56,0.92);
+    c = mix(c, straw, (0.40 + 0.28*broad)*g.season.z);
+    return Course(snowed(c, 1., p, 1.)*(1. - 0.26*g.fall.x), turf.lean*(1. - 0.7*g.fall.y));
+}
+
+fn lawn(p: vec2<f32>) -> vec3<f32> {
+    return lawn_course(p).colour;
 }
 
 // The colours that the player asks the map for, and the borders, over the lit
@@ -2652,9 +2676,16 @@ fn road(i: VertexOut) -> vec4<f32> {
 // The ground of a lot: paving or lawn.
 fn lot(i: VertexOut) -> vec4<f32> {
     let pos = i.world.xz;
+    let base_n = normalize(i.normal);
     var c: vec3<f32>;
-    if i.kind == 14u { c = lawn(pos); } else { c = court(pos); }
-    let n = normalize(i.normal);
+    var n = base_n;
+    if i.kind == 14u {
+        let turf = lawn_course(pos);
+        c = turf.colour;
+        n = normalize(base_n + vec3(turf.lean.x, 0., turf.lean.y)*0.65);
+    } else {
+        c = court(pos);
+    }
     c *= light(n,i.world);
     if i.kind != 14u { c = soaked(c, i.world, n, scale_at(i.world)); }
     return vec4(air(c,i.world), 1.);

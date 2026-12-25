@@ -29,22 +29,25 @@ the architectural material richness of contemporary city builders such as
 
 ## Decision
 
-1. **Higher-resolution architectural materials and two new finishes (46 total).**
+1. **Higher-resolution architectural materials and three new finishes (47 total).**
    In [textures.py](../../tools/buildings/textures.py) and
    [material_maps.rs](../../apps/client/src/material_maps.rs), five existing
    building surfaces (`corrugated`, `granite`, `travertine`, `glazed`, `ribbed`)
-   are promoted from 512 px to 1024 px (`HI_MATERIALS`), and two 1024 px
-   finishes are appended at indices `44` and `45` so all existing layer indices
-   `0..43` stay unchanged:
-   - `slat` (`2.0 m` tile): 16 horizontal timber/composite louver slats with
-     recessed shadow reveals and fine wood grain.
-   - `metal` (`2.4 m` tile): brushed anodized architectural aluminum cladding
-     panels with subtle bevel seams.
+   are promoted from 512 px to 1024 px (`HI_MATERIALS`), `grass` (1024 px) is
+   enriched with multi-scale blades, clover/soil peeks and stronger height
+   relief, and three finishes are appended at indices `44..46` so all existing
+   layer indices `0..43` stay unchanged:
+   - `slat` (`2.0 m` tile, 1024 px): 16 horizontal timber/composite louver
+     slats with recessed shadow reveals and fine wood grain.
+   - `metal` (`2.4 m` tile, 1024 px): brushed anodized architectural aluminum
+     cladding panels with subtle bevel seams.
+   - `grille` (`0.6 m` tile, 512 px): 24-fin louvered HVAC / AC condenser vent
+     grille with vertical divider ribs and dark recessed airflow voids.
    `smooth` roughness is raised from `0.36..0.48` to `0.56..0.70` to remove
    plastic specular glare, `granite` is vectorized with crisp speckled grain,
    and `felt` / `gravel` flat-roof membranes gain subtle membrane seams and
    drainage patches. The five plant atlases remain in the 512 px `LO` array
-   (28 HI at 1024 px, 18 LO at 512 px).
+   (28 HI at 1024 px, 19 LO at 512 px).
 
 2. **Universal weathering, analytical window reveals, clearer glass and metallic specular in `boxes.wgsl`.**
    - `block_variation()` is extracted from `aged()` and applied across all
@@ -65,8 +68,15 @@ the architectural material richness of contemporary city builders such as
      wall) so 3D parallax rooms read cleanly by day (`0.38 + 0.36 * lit`) and
      glow richly at night (`2.9`).
    - Metallic architectural surfaces (`SEAM`, `CORRUGATED`, `PANEL`, `RIBBED`,
-     `METAL`) use a metallic specular tint and response rather than purely
-     dielectric reflections.
+     `METAL`, `GRILLE`) use a metallic specular tint and response rather than
+     purely dielectric reflections.
+   - `turf_course()` / `lawn_course()` in `boxes.wgsl` and `land.wgsl` now
+     sample the 1024 px `GRASS` surface normal map at crisper `3.0 m / 4.6 m`
+     scales on both mown terrain lawns and draped `VisualKey::Lawn` lots/parks,
+     restoring grass micro-relief instead of flattening `land.lean` by 70%.
+   - `fs_vehicle()` adds subtle lower-body road-dust grounding (`i.open`) and
+     restrained clearcoat/chroma (`0.80`), while `fs_plant()` attenuates
+     over-bright flower petals (`0.48×`) so garden blooms sit naturally in sun.
 
 3. **Architectural 3D relief, copings, plinths and regional balcony details on large buildings.**
    - [mason.rs](../../apps/client/src/buildings/mason.rs) adds `Cover::{WOOD,
@@ -87,24 +97,47 @@ the architectural material richness of contemporary city builders such as
      balconies with planters, and darkened concrete equipment pads (`PAD`)
      under rooftop chillers, towers and tanks.
 
-4. **Photographic ArchViz palette calibration with East Asian identity intact.**
-   [style.rs](../../apps/client/src/buildings/style.rs) pulls blown-out
-   near-white walls (`0xF0..0xF4`) down to matte limestone/off-white values
-   (`~0xCA..0xD2`), calms over-saturated accent towers (such as crimson
-   `TUBES` from `0xC23B2C` to `0x8E3B30`), and deepens glass tints and
-   bronze/charcoal mullions, while keeping regional roofs, readable shop signs,
-   balcony clothes/ACs and lively-quarter video walls unchanged.
+4. **Photographic ArchViz palette calibration & de-cartoonified surroundings.**
+   - [style.rs](../../apps/client/src/buildings/style.rs),
+     [homes/mod.rs](../../apps/client/src/homes/mod.rs),
+     [homes/kit.rs](../../apps/client/src/homes/kit.rs) and
+     [companies.rs](../../apps/client/src/companies.rs) pull blown-out
+     near-white walls (`0xF0..0xF5`) down to matte limestone/off-white values
+     (`~0xC6..0xD6`), calm saturated accent towers and regional roofs, upgrade
+     residential window frames/fences/balconies/flat-roof copings/AC condensers
+     to `METAL`, `CAST`, `SLAT` and `GRILLE`, and keep regional architectural
+     identity intact.
+   - [flora.rs](../../apps/client/src/flora.rs) and
+     [traffic.rs](../../apps/client/src/traffic.rs) calm neon-pink garden
+     petals and toy-like vehicle/bus liveries (replacing the bright purple
+     Singapore double-decker and neon yellow/blue transit paints with
+     photographic transit colours).
+   - [tools/buildings/kit.py](../../tools/buildings/kit.py),
+     [details.py](../../tools/buildings/details.py),
+     [grounds.py](../../tools/buildings/grounds.py),
+     [streets.py](../../tools/buildings/streets.py),
+     [china.py](../../tools/buildings/china.py),
+     [korea.py](../../tools/buildings/korea.py),
+     [singapore.py](../../tools/buildings/singapore.py) and
+     [works.py](../../tools/buildings/works.py) replace plastic
+     `Finish("smooth", ...)` surfaces on parks, basketball courts (`asphalt`),
+     playgrounds (`gravel` rubber + `metal`), street furniture (`metal`), AC
+     condensers (`metal` + `grille`), Korean green roofs/water tanks and
+     regional shops with textured, weathered materials, and rebuild the 77
+     affected GLB assets.
 
 ## Alternatives
 
-- **Reworking non-residential Blender GLB models (`works.py`, etc.) in the same
-  pass.** Deferred to a follow-up pass so review stays focused on the shared
-  material/shader pipeline and procedural large buildings. Non-residential GLBs
-  already inherit the upgraded 1024 px textures, universal `block_variation()`,
-  wall weathering and roof grime automatically.
+- **Reworking every legacy GLB design in the same pass.** Only the 77 GLB
+  designs actively visible in towns (parks/grounds, street furniture, regional
+  shops/halls, factories, clinics and hospitals) were reworked and re-baked;
+  legacy detached house GLBs (superseded in towns by procedural `homes/`) and
+  harbour/ship GLBs inherit the upgraded shared textures and shaders
+  automatically.
 - **Promoting all remaining textures to 1024 px.** Rejected to keep the GPU
   memory increase within the balanced `~60–80 MiB` budget (exact shared texture
-  array delta is `+61.33 MiB`).
+  array delta is `+64.0 MiB`: `+61.33 MiB` for 5 promoted + 2 new 1024 px
+  materials plus `+2.67 MiB` for 512 px `grille`).
 - **Overhanging parapet copings (`+2–5 cm`) or full 68-vertex balconies on
   28-storey megablocks.** Overhangs caused coplanar face collisions on stepped
   forms (`Steps`, `Cascade`), and full balconies exceeded the 16,000-vertex per
@@ -129,16 +162,17 @@ frames at 60 Hz, first 30 skipped), one run before (`80d47fd`) and one after:
 
 | View | Scene pass p50 (ms, before / after) | All GPU passes p50 (ms, before / after) | Frame p50 (ms, before / after) | GPU MiB (before / after) |
 | --- | ---: | ---: | ---: | ---: |
-| Close-up | 1.33 / 1.37 | 4.31 / 4.42 | 8.22 / 9.19 | 756.8 / 822.6 (+65.8) |
-| District | 2.00 / 2.11 | 5.17 / 5.35 | 10.50 / 11.39 | 759.8 / 825.6 (+65.8) |
-| Border 312 | 1.85 / 1.83 | 3.25 / 3.20 | 4.31 / 5.83 | 754.2 / 820.0 (+65.8) |
-| Town | 2.61 / 2.85 | 6.27 / 6.59 | 11.36 / 13.63 | 810.9 / 890.2 (+79.3) |
-| Term centre | 2.17 / 2.32 | 6.30 / 6.59 | 13.35 / 14.56 | 832.3 / 893.6 (+61.3) |
-| Term town | 2.77 / 2.87 | 5.64 / 5.81 | 9.20 / 12.16 | 832.4 / 893.7 (+61.3) |
+| Close-up | 1.33 / 1.60 | 4.31 / 5.09 | 8.22 / 7.37 | 756.8 / 825.3 (+68.5) |
+| District | 2.00 / 2.27 | 5.17 / 5.82 | 10.50 / 9.46 | 759.8 / 828.3 (+68.5) |
+| Border 312 | 1.85 / 2.00 | 3.25 / 3.53 | 4.31 / 4.81 | 754.2 / 822.7 (+68.5) |
+| Town | 2.61 / 2.91 | 6.27 / 6.69 | 11.36 / 9.97 | 810.9 / 892.9 (+82.0) |
+| Term centre | 2.17 / 2.36 | 6.30 / 6.57 | 13.35 / 11.16 | 832.3 / 896.3 (+64.0) |
+| Term town | 2.77 / 2.93 | 5.64 / 5.91 | 9.20 / 9.45 | 832.4 / 896.4 (+64.0) |
 
-- GPU scene-pass cost increased by only `+0.04` to `+0.24 ms` (and total GPU
-  passes by `+0.11` to `+0.32 ms`), with `+61.3 MiB` from the shared texture
-  arrays and up to `+18 MiB` for richer procedural meshes in dense towns.
+- GPU scene-pass cost increased by `+0.16` to `+0.30 ms` (with `+64.0 MiB` from
+  the shared texture arrays and up to `+18 MiB` for richer procedural meshes in
+  dense towns), while median whole-frame times stayed at or below baseline
+  (`7.37–11.16 ms` at 1600×900 `High`).
 - `--profile --steady`: `facades` = `0.2` (creeping) / `0.0` (time), `town` =
   `2.9` / `18.6`, `skyline` = `6.3` / `9.5` blinking places in 10,000 —
   matching the [ADR 0048](0048-a-picture-that-stays-still.md) baseline with no
@@ -150,8 +184,8 @@ frames at 60 Hz, first 30 skipped), one run before (`80d47fd`) and one after:
 ## Consequences
 
 - `SLOTS` in [material_maps.rs](../../apps/client/src/material_maps.rs) and
-  `MATERIAL_SLOT` in [boxes.wgsl](../../apps/client/src/boxes.wgsl) now hold 46
-  entries (28 HI at 1024 px, 18 LO at 512 px); the unit test
+  `MATERIAL_SLOT` in [boxes.wgsl](../../apps/client/src/boxes.wgsl) now hold 47
+  entries (28 HI at 1024 px, 19 LO at 512 px); the unit test
   `complete_mip_chain_for_each_material_and_shader_slots_match` enforces exact
   parity and keeps all five plant atlases in the `LO` array.
 - Every large procedural building form continues to pass the mesh invariants

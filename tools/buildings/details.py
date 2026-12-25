@@ -1,19 +1,20 @@
 """Parts that the four countries' designs share: swept roofs and street life."""
 from kit import *
 
-STONE = Finish("smooth", 0xE9E6DC)
-INOX = Finish("smooth", 0xC9D0D3)
-RED = Finish("smooth", 0xA93226)
-GOLD = Finish("smooth", 0xD6A236)
-BLACK = Finish("smooth", 0x23272A)
-TIN = Finish("corrugated", 0xAEB4B4)
-SHUTTER = Finish("corrugated", 0xC3C7C5)
-GREY_TILE = Finish("tiles", 0x5D6468)
-OLD = Finish("concrete", 0xC9C4B6)
-PINE = Finish("leaves", 0x3E5F33)
-# Washing: mostly white and washed out, with a bright shirt here and there.
-CLOTHES = [Finish("smooth", c) for c in (0xF1EEE6, 0xE9ECEE, 0xD8DEE4, 0xF1EEE6, 0xA9BBD0, 0x5D7390, 0xC9B9A6, 0xE3C4C0, 0x8E9A8C, 0xB4483E, 0x2F4A6B)]
-TONES = [Finish("smooth", c) for c in (0xD93A2F, 0xF2B62C, 0x2F6FB5, 0x2F9A5E, 0xE8752B, 0xE46A9A, 0xF1EEE6, 0x6C4BA0)]
+STONE = Finish("cast", 0xCEC9BE)
+INOX = Finish("metal", 0xA2A9AC)
+RED = Finish("wood", 0x7E322A)
+GOLD = Finish("metal", 0xA8843C)
+BLACK = Finish("metal", 0x25292D)
+TIN = Finish("corrugated", 0x9CA2A2)
+SHUTTER = Finish("corrugated", 0xAEB2B0)
+GREY_TILE = Finish("tiles", 0x555C60)
+OLD = Finish("concrete", 0xB4B0A4)
+PINE = Finish("leaves", 0x3E5834)
+# Washing: natural muted cottons and linens.
+CLOTHES = [Finish("smooth", c) for c in (0xD6D3CB, 0xCFD2D4, 0xC2C8CE, 0xD6D3CB, 0x95A4B4, 0x54667B, 0xB5A796, 0xC9B0AC, 0x7F8A7D, 0x96453D, 0x344B66)]
+# Calmed urban accents (signs, awnings, canopies, stalls) without neon toy glare.
+TONES = [Finish("painted", c) for c in (0x993B32, 0xB8933C, 0x355C8A, 0x346E4E, 0xAA6234, 0xA65C74, 0xD2CFC7, 0x5A4878)]
 
 
 def swept_roof(m, x, y, w, d, z, rise, roof=GREY_TILE, trim=RED, over=1.0, lift=0.45, end=0.45, along="x", ridge=None, gable=STONE, horn=0.0):
@@ -146,9 +147,9 @@ def blade(m, f, u, v, h, tone, out=1.05, ink=None, wide=0.16):
 
 
 def unit(m, f, u, v, n=0.0):
-    """An air conditioner's outdoor unit."""
-    m.bar(f, u - 0.42, u + 0.42, v, v + 0.6, n + 0.03, n + 0.4, WHITE, back=True)
-    m.bar(f, u - 0.32, u + 0.14, v + 0.08, v + 0.52, n + 0.4, n + 0.42, STEEL)
+    """An air conditioner's outdoor unit with brushed metal casing and louvered grille."""
+    m.bar(f, u - 0.42, u + 0.42, v, v + 0.6, n + 0.03, n + 0.4, Finish("metal", 0xB8B6AF), back=True)
+    m.bar(f, u - 0.34, u + 0.14, v + 0.07, v + 0.53, n + 0.4, n + 0.42, Finish("grille", 0x6E7276))
 
 
 def grille(m, f, u, v, w, h, finish=INOX, n=0.1, out=0.0):

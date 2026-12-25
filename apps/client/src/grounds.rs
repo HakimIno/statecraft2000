@@ -1,6 +1,8 @@
-//! What a town does with its empty lots: gardens, squares, markets, courts, car
-//! parks and plots that wait for a builder. Presentation only. The lots stay
-//! free, and a filling goes as soon as one is built on, zoned or selected.
+//! What a town does with its empty lots. Automatic court, playground, garden and
+//! car-park filling is currently disabled pending custom replacement models;
+//! zoned vacant lots beside streets may still show a building plot.
+//! Presentation only. The lots stay free, and any filling goes as soon as one
+//! is built on, zoned or selected.
 use crate::{
     buildings::site::Ground,
     companies::Look,
@@ -22,78 +24,6 @@ use simulation::{Snapshot, Structure, StructureState};
 /// The most metres that a filled lot may rise from side to side. Steeper ones
 /// keep their trees, since level ground would stand on a wall there.
 const STEEPEST: f32 = 1.6;
-/// Lots along each side of an area that repeats one order of kinds.
-const AREA: u32 = 7;
-
-/// How many homes and places of work stand near a lot.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Around {
-    homes: u32,
-    work: u32,
-    /// Those of either that stand tall.
-    tall: u32,
-}
-
-/// What fills an empty lot that nobody zoned. `None` leaves it to the trees.
-///
-/// Kinds follow each other in a fixed order, so lots side by side differ. Each
-/// area starts at another place in the order.
-fn choose(country: Country, street: bool, around: Around, [x, z]: [u32; 2]) -> Option<Model> {
-    use Model::*;
-    let china = country == Country::China;
-    let busy = around.work >= around.homes;
-    let order: &[Option<Model>] = match (street, china, busy) {
-        (true, true, true) => &[
-            Some(CarPark),
-            Some(ChinaMarket),
-            Some(ChinaSquare),
-            None,
-            Some(ChinaGarden),
-            Some(BallCourt),
-            Some(BuildingPlot),
-        ],
-        (true, true, false) => &[
-            Some(ChinaGarden),
-            Some(Playground),
-            Some(ChinaMarket),
-            Some(BallCourt),
-            None,
-            Some(ChinaSquare),
-            Some(CarPark),
-        ],
-        (true, false, _) => &[
-            Some(CarPark),
-            Some(Playground),
-            None,
-            Some(BallCourt),
-            Some(CourtGarden),
-        ],
-        // Behind the houses.
-        (false, ..) if 2 * around.tall < around.homes + around.work => {
-            &[Some(CourtGarden), None, None, None, Some(Playground), None]
-        }
-        // Between towers.
-        (false, true, _) => &[
-            Some(CourtGarden),
-            Some(ChinaSquare),
-            None,
-            Some(Playground),
-            Some(ChinaGarden),
-            Some(BallCourt),
-            None,
-        ],
-        (false, false, _) => &[
-            Some(CourtGarden),
-            None,
-            Some(Playground),
-            Some(BallCourt),
-            None,
-        ],
-    };
-    let area = (x / AREA).wrapping_mul(0x9e37_79b9) ^ (z / AREA).wrapping_mul(0x85eb_ca6b);
-    let turn = (area ^ area >> 15) % 64;
-    order[(x + 3 * z + turn) as usize % order.len()]
-}
 
 /// What a structure is to the lots around it: whether people live there, and
 /// whether it stands tall.
@@ -105,7 +35,9 @@ pub fn part_in_town(s: &Structure) -> (bool, bool) {
     }
 }
 
-/// Fill the empty lots of a chunk, and tell how each of its lots is used.
+/// Mark town lots of a chunk and place building-plot hoardings on vacant zoned
+/// street lots (automatic courts, playgrounds, gardens and car parks are
+/// disabled).
 pub fn fill(
     snapshot: &Snapshot,
     catalog: Option<&Catalog>,
@@ -116,18 +48,11 @@ pub fn fill(
 ) -> [Lot; CELLS_PER_CHUNK] {
     let view = from.view();
     let mut lots = [Lot::Open; CELLS_PER_CHUNK];
-    let mut around = [Around::default(); CELLS_PER_CHUNK];
     for s in from.standing() {
-        let (homes, tall) = part_in_town(s);
         let (x, z) = place(s.cell.chunk_address().1);
-        for (near_x, near_z) in square(x, z, 2) {
+        for (near_x, near_z) in square(x, z, 1) {
             let at = (near_z * CHUNK_SIDE + near_x) as usize;
-            around[at].homes += u32::from(homes);
-            around[at].work += u32::from(!homes);
-            around[at].tall += u32::from(tall);
-            if near_x.abs_diff(x) <= 1 && near_z.abs_diff(z) <= 1 {
-                lots[at] = Lot::Town;
-            }
+            lots[at] = Lot::Town;
         }
     }
     for s in from.standing() {
@@ -155,7 +80,7 @@ pub fn fill(
         let street = roads.plot(cell).is_some();
         let country = Country::of(land.owner);
         let model = match plan.at(cell) {
-            CellUse::Unzoned => choose(country, street, around[i], [x, z]),
+            CellUse::Unzoned => None,
             plan if plan.is_public() => None,
             // A zoned lot by a street waits for a builder. Most stay bare, so
             // the zone still shows.
@@ -294,47 +219,6 @@ mod tests {
     use simulation::Simulation;
     use std::collections::BTreeMap;
 
-    const LOW: Around = Around {
-        homes: 5,
-        work: 1,
-        tall: 0,
-    };
-    const TOWERS: Around = Around {
-        homes: 1,
-        work: 5,
-        tall: 6,
-    };
-
-    #[test]
-    fn neighbours_differ_and_countries_keep_their_own() {
-        for country in Country::ALL {
-            for (street, around) in [(true, LOW), (true, TOWERS), (false, LOW), (false, TOWERS)] {
-                let at = |x, z| choose(country, street, around, [x, z]);
-                let mut seen = Vec::new();
-                for z in 0..60 {
-                    for x in 0..60 {
-                        let own = at(x, z);
-                        seen.push(own);
-                        for (nx, nz) in [(x + 1, z), (x, z + 1)] {
-                            if (nx / AREA, nz / AREA) == (x / AREA, z / AREA) {
-                                assert!(own.is_none() || own != at(nx, nz), "{own:?} {x} {z}");
-                            }
-                        }
-                    }
-                }
-                // Some lots stay green.
-                assert!(seen.contains(&None));
-                let chinese = seen.iter().flatten().any(|m| {
-                    matches!(
-                        m,
-                        Model::ChinaGarden | Model::ChinaSquare | Model::ChinaMarket
-                    )
-                });
-                assert!(country == Country::China || !chinese);
-            }
-        }
-    }
-
     /// The filled lots of a scene, and where each lies.
     fn filled(scene: &Scene, roads: &Roads) -> BTreeMap<(u32, u32), (Plot, Model)> {
         let ground = |i: &Instance| match i.key {
@@ -355,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn only_empty_lots_are_filled_and_a_selected_one_shows_bare_ground() {
+    fn empty_lots_do_not_auto_spawn_courts_playgrounds_gardens_or_car_parks() {
         let snapshot = Simulation::from_toml(simulation::TERM_SCENARIO, None)
             .unwrap()
             .snapshot();
@@ -365,71 +249,37 @@ mod tests {
         let camera = Camera::new(focus, 90.0, 1600, 900);
         let params = ViewParams::from_camera(&camera);
         let mut land = LandCache::default();
-        let mut draw = |selected| {
-            let catalog = CATALOG.as_ref();
-            let scene = scene::build_with(&snapshot, &mut land, &params, selected, catalog);
-            let lots = filled(&scene, &land.roads);
-            for car in &scene.parked {
-                let [x, _, z] = car.position;
-                assert!(
-                    land.roads.free(x, z, 0.9),
-                    "parked car on a road at {x} {z}"
-                );
-            }
-            let built: Vec<Plot> = scene
-                .pickables
-                .iter()
-                .map(|p| scene::plot(&land.roads, p.cell))
-                .collect();
-            let pieces = land.pieces.values().flat_map(|p| p.made_from.sites());
-            let sites: Vec<Plot> = pieces.map(|s| s.ground.plot()).collect();
-            (scene, lots, built, sites)
-        };
-        let (town, lots, built_plots, sites) = draw(None);
-        let kinds: std::collections::BTreeSet<_> = lots.values().map(|(_, m)| m).collect();
-        assert!(
-            lots.len() > 60 && kinds.len() >= 8,
-            "{} {kinds:?}",
-            lots.len()
-        );
+        let catalog = CATALOG.as_ref();
+        let scene = scene::build_with(&snapshot, &mut land, &params, None, catalog);
+        let lots = filled(&scene, &land.roads);
         for (&(x, z), (_, model)) in &lots {
             let cell = Cell::new(x, z).unwrap();
             let plan = snapshot.land_use().at(cell);
             assert!(!plan.is_paved());
-            let free = plan == CellUse::Unzoned;
-            assert!(
-                free || *model == Model::BuildingPlot,
-                "{model:?} at {cell:?}"
+            assert_eq!(
+                *model,
+                Model::BuildingPlot,
+                "unexpected auto-spawned ground {model:?} at {cell:?}"
             );
-            assert!(town.pickables.iter().all(|p| p.cell != cell), "{cell:?}");
+            assert_ne!(plan, CellUse::Unzoned);
+            assert!(scene.pickables.iter().all(|p| p.cell != cell), "{cell:?}");
         }
-        // Cars and people stand on the car parks or built lots that hold them, and
-        // cars also along the ground of large buildings.
-        assert!(town.parked.len() > 20);
-        for car in &town.parked {
-            let at = [car.position[0], car.position[2]];
-            let mut parks = lots.values().filter(|(_, m)| *m == Model::CarPark);
+        // Parked cars remain strictly on built lots, never on auto-spawned car parks or roads.
+        let built: Vec<Plot> = scene
+            .pickables
+            .iter()
+            .map(|p| scene::plot(&land.roads, p.cell))
+            .collect();
+        for car in &scene.parked {
+            let [x, _, z] = car.position;
             assert!(
-                parks.any(|(p, _)| p.covers(at, 0.0))
-                    || built_plots.iter().any(|p| p.covers(at, 0.5))
-                    || sites
-                        .iter()
-                        .any(|p| p.covers(at, 3.6) && !p.covers(at, 0.5)),
-                "parked car outside lot at {at:?}"
+                land.roads.free(x, z, 0.9),
+                "parked car on a road at {x} {z}"
+            );
+            assert!(
+                built.iter().any(|p| p.covers([x, z], 0.5)),
+                "parked car outside a built lot at ({x}, {z})"
             );
         }
-        let people = town.instances.iter();
-        let mut people = people.filter(|i| matches!(i.key, VisualKey::Person { .. }));
-        assert!(people.all(|i| {
-            let at = [i.center[0], i.center[2]];
-            lots.values().any(|(p, _)| p.covers(at, 0.0))
-                || built_plots.iter().any(|p| p.covers(at, 0.5))
-        }));
-        // Selecting one clears it and leaves the others alone.
-        let (&(x, z), _) = lots.iter().next().unwrap();
-        let (_, bare, ..) = draw(Cell::new(x, z));
-        assert!(!bare.contains_key(&(x, z)));
-        assert_eq!(bare.len(), lots.len() - 1);
-        assert_eq!(draw(None).1, lots);
     }
 }

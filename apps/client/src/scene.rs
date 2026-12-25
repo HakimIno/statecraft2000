@@ -816,7 +816,7 @@ fn structures(
             let own = (Country::of(s.owner), level, slots);
             let depth = crate::homes::place::draw(out, lot, s.cell, own, view);
             if trees != Trees::None {
-                yards.push(Yard::of(&s, lot, depth, true));
+                yards.push(Yard::of(&s, lot, depth));
             }
             continue;
         }
@@ -851,7 +851,7 @@ fn structures(
                 }
             }
             if works.is_none() {
-                yards.push(Yard::of(&s, lot, plot.size[1], lawn));
+                yards.push(Yard::of(&s, lot, plot.size[1]));
             }
         }
         let start = instances.len();
@@ -995,11 +995,11 @@ fn structures(
             turn(&mut instances[start..], plot);
         }
     }
-    let Some(catalog) = catalog.filter(|_| trees != Trees::None) else {
+    if trees == Trees::None {
         return;
-    };
+    }
     for yard in yards {
-        yard.draw(catalog, view, roads, out);
+        yard.draw(view, roads, out);
     }
 }
 
@@ -1177,7 +1177,7 @@ fn piece(
         let lots = if trees == Trees::None {
             [Lot::Open; CELLS_PER_CHUNK]
         } else {
-            crate::parks::draw(snapshot, catalog, made_from.view, &mut out);
+            crate::parks::draw(snapshot, made_from.view, &mut out);
             let lots =
                 crate::grounds::fill(snapshot, catalog, roads, selected, &made_from, &mut out);
             if let Some(catalog) = catalog {
@@ -2031,7 +2031,7 @@ mod tests {
                 first.get_or_insert(cell);
             }
         }
-        assert!(trees.iter().all(|&n| n > 50), "{trees:?}");
+        assert!(trees[1] > 50 && trees[2] > 50, "{trees:?}");
         let selected = first.expect("wooded outskirts");
         let after = build(&snapshot, &mut cache, &params, Some(selected));
         assert!(

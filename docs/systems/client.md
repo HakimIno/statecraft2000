@@ -732,11 +732,11 @@ The [catalog](../../apps/client/src/models.rs) reads our 81
 [models](../../assets/README.md#buildings) once at startup
 ([ADR 0031](../adr/0031-own-building-models.md),
 [ADR 0063](../adr/0063-crisp-textures-and-varied-houses.md),
-[ADR 0068](../adr/0068-archviz-buildings-and-materials.md)). They share 46
+[ADR 0068](../adr/0068-archviz-buildings-and-materials.md)). They share 47
 textures with the roads, lawns and trees: 28 core architectural, cladding, roof,
-masonry, timber, slat, metal and yard materials at 1024 × 1024 px and 18
-secondary materials and plant atlases at 512 × 512 px, embedded as compressed
-PNGs and decoded in parallel at startup. Taller buildings are piled up from a ground floor, versions of a
+masonry, timber, slat, metal, grass and yard materials at 1024 × 1024 px and 19
+secondary materials (including `grille` for HVAC vents) and plant atlases at
+512 × 512 px, embedded as compressed PNGs and decoded in parallel at startup. Taller buildings are piled up from a ground floor, versions of a
 typical floor and a roof
 ([ADR 0033](../adr/0033-stacked-buildings-and-companies.md)). Finished buildings
 can also carry `car`, `car small`, `tree`, `person` and `approach` marks:
@@ -884,9 +884,16 @@ cargo run --release -p client -- --scenario content/scenarios/term_2000.toml --h
 
 ### Open ground
 
-[Grounds](../../apps/client/src/grounds.rs) fills the empty lots next to buildings
-([ADR 0035](../adr/0035-open-ground-on-empty-lots.md)). Presentation only: the lots
-stay free, and a filling goes when its lot is built on, zoned or selected.
+[Grounds](../../apps/client/src/grounds.rs) marks town lots around buildings
+and shows building plots on zoned vacant street lots
+([ADR 0035](../adr/0035-open-ground-on-empty-lots.md)). Presentation only: the
+lots stay free, and a filling goes when its lot is built on, zoned or selected.
+Automatic placement of courts, playgrounds, garden/lawn grounds, car parks and
+margin-parked cars in [grounds](../../apps/client/src/grounds.rs),
+[parks](../../apps/client/src/parks.rs), [yard](../../apps/client/src/yard.rs)
+and [margins](../../apps/client/src/margins.rs) is currently disabled pending
+custom replacement models; green areas draw lawns and trees, and empty unzoned
+lots keep natural trees.
 
 | Where | China | Elsewhere |
 | --- | --- | --- |

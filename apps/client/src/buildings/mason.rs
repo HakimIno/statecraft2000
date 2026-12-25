@@ -72,6 +72,7 @@ impl Cover {
     pub const ASHLAR: Self = Self::of(43, 3.2);
     pub const SLAT: Self = Self::of(44, 2.0);
     pub const METAL: Self = Self::of(45, 2.4);
+    pub const GRILLE: Self = Self::of(46, 0.6);
 
     pub const fn colour(self, rgb: u32) -> Self {
         let shade = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
@@ -896,7 +897,7 @@ impl Mason {
         );
         let mut grille = place(-0.13, d + 0.012);
         grille[1] += 0.08;
-        self.face(grille, out, [0.46, 0.44], Cover::METAL.colour(0x3B4044));
+        self.face(grille, out, [0.46, 0.44], Cover::GRILLE.colour(0x74787C));
     }
 
     /// A board with writing on both of its sides that stands out of a wall. `foot`
@@ -1244,6 +1245,7 @@ mod tests {
             (Cover::ASHLAR, "ashlar"),
             (Cover::SLAT, "slat"),
             (Cover::METAL, "metal"),
+            (Cover::GRILLE, "grille"),
         ] {
             assert_eq!(MATERIALS[usize::from(cover.layer)], name);
             // The shader reads the size of a repeat from one byte.

@@ -1,10 +1,10 @@
 """China: a courtyard house, lane houses, work-unit flats and towers."""
 from details import *
 
-GREY_BRICK = Finish("brick", 0x8C8F8C)
-LACQUER = Finish("wood", 0x9A2F22)
-GREEN_GLAZE = Finish("tiles", 0x3E7D5C)
-YELLOW_GLAZE = Finish("tiles", 0xCF9833)
+GREY_BRICK = Finish("brick", 0x868986)
+LACQUER = Finish("wood", 0x7A2F26)
+GREEN_GLAZE = Finish("tiles", 0x395B4A)
+YELLOW_GLAZE = Finish("tiles", 0xAD863A)
 
 
 def studded_gate(m, f, u, v, w, h):
@@ -146,7 +146,7 @@ def china_row(m):
 def china_shop(m):
     """An old-street teahouse: two eaves, red columns, lanterns and banners."""
     w, d, y, one, two = 12.4, 9.0, 1.4, 3.7, 7.0
-    trim = Finish("smooth", 0x2F6B5B)
+    trim = Finish("wood", 0x34544C)
     m.yard(0, 0, 14.6, 14.6, Finish("paving", 0xA9A69C), 0.12)
     m.box(0, y, 0, w + 0.8, d + 0.8, 0.35, GREY_STONE)
     m.core(0, y, w - 0.9, d - 0.9, 0.3, one)
@@ -163,11 +163,11 @@ def china_shop(m):
         if i in (0, 1, 3):
             for u in spread(5 if i == 0 else 4, f.half, -0.8 if i == 0 else 0):
                 p = f.at(u, 0, 0.55)
-                m.cylinder(p.x, p.y, 0.3, one + 0.1, 0.14, Finish("smooth", 0x9A2F22), 10)
+                m.cylinder(p.x, p.y, 0.3, one + 0.1, 0.14, LACQUER, 10)
     skirt_roof(m, offset(low, -0.9), one, 2.1, 1.05, GREY_TILE, trim, 0.4)
     for i, f in enumerate(edges(up)):
         with m.facade(f, one + 0.9, two, LACQUER) as g:
-            g.row(spread(5 if i % 2 == 0 else 3, f.half, 0.3), one + 1.35, Window(1.6, 1.45, cols=5, rows=4, frame=Finish("smooth", 0x7A2B22), sill=None, bar=0.05))
+            g.row(spread(5 if i % 2 == 0 else 3, f.half, 0.3), one + 1.35, Window(1.6, 1.45, cols=5, rows=4, frame=Finish("wood", 0x6A2A22), sill=None, bar=0.05))
         m.bar(f, -f.half, f.half, two - 0.35, two, 0, 0.12, trim)
         m.bar(f, -f.half, f.half, two - 0.24, two - 0.14, 0.12, 0.14, GOLD)
     swept_roof(m, 0, y, w - 1.8, d - 1.8, two, 3.0, GREY_TILE, trim, 1.25, 0.75, 0.4, gable=LACQUER, horn=1.0)
@@ -204,7 +204,7 @@ def china_hall(m):
     m.yard(0, 0, 15.8, 15.4, Finish("paving", 0xBBB4A6), 0.1)
     m.box(0, y, 0, w + 1.0, d + 1.0, 0.5, GREY_STONE)
     m.core(0, y, w - 0.9, d - 0.9, 0.5, top)
-    crimson = Finish("smooth", 0x9A2F22)
+    crimson = Finish("wood", 0x7A2F26)
     for i, f in enumerate(edges(body)):
         bays = spread(7 if i % 2 == 0 else 5, f.half, 0.25)
         gap = (bays[1] - bays[0]) / 2
@@ -219,17 +219,17 @@ def china_hall(m):
             with m.facade(f, v, v + floor, Finish("stone", 0xD8CDB6)) as g:
                 g.row(bays, v + 0.85, Window(1.35, 1.95, cols=2, rows=2, frame=BRONZE, sill=None))
             for u in bays:
-                m.bar(f, u - 0.67, u + 0.67, v + 0.35, v + 0.78, 0, 0.05, Finish("smooth", 0x2F6B5B))
+                m.bar(f, u - 0.67, u + 0.67, v + 0.35, v + 0.78, 0, 0.05, Finish("wood", 0x34544C))
         for u in [bays[0] - gap] + [u + gap for u in bays]:
             m.bar(f, u - 0.16, u + 0.16, base + 0.3, top - 0.7, 0, 0.2, STONE)
             p = f.at(u, 0, 0.45)
             if i == 0:
                 m.cylinder(p.x, p.y, 0.5, base - 0.2, 0.22, crimson, 12)
         # Painted beams under the eaves.
-        m.bar(f, -f.half, f.half, top - 0.7, top, 0, 0.3, Finish("smooth", 0x2F6B8B))
+        m.bar(f, -f.half, f.half, top - 0.7, top, 0, 0.3, Finish("wood", 0x32556B))
         for u in spread(16 if i % 2 == 0 else 12, f.half):
-            m.bar(f, u - 0.22, u + 0.22, top - 0.55, top - 0.15, 0.3, 0.36, GOLD if round(u * 7) % 2 else Finish("smooth", 0x2F8B6B))
-    trim = Finish("smooth", 0x2F6B5B)
+            m.bar(f, u - 0.22, u + 0.22, top - 0.55, top - 0.15, 0.3, 0.36, GOLD if round(u * 7) % 2 else Finish("wood", 0x346453))
+    trim = Finish("wood", 0x34544C)
     skirt_roof(m, body, base - 0.25, 0.9, 0.65, GREEN_GLAZE, trim, 0.3)
     skirt_roof(m, offset(body, -0.6), top, 1.45, 1.2, GREEN_GLAZE, trim, 0.5)
     m.face([(a, b, top + 1.18) for a, b in offset(body, -0.55)], GREEN_GLAZE)

@@ -1,18 +1,18 @@
 """South Korea: a hanok, red-brick villas, numbered towers, sign-clad blocks."""
 from details import *
 
-GIWA = Finish("tiles", 0x454C52)
-PINEWOOD = Finish("wood", 0x7B4E30)
-PAPER = Finish("plaster", 0xF0EBDD)
-DAZZLE = Finish("smooth", 0x2F6A5C)
-GREEN_ROOF = Finish("felt", 0x3F8F63)
-VILLA_BRICK = Finish("brick", 0x9C5440)
-GRANITE = Finish("stone", 0xC3BEB4)
+GIWA = Finish("tiles", 0x434A50)
+PINEWOOD = Finish("wood", 0x734B30)
+PAPER = Finish("plaster", 0xD2CEC2)
+DAZZLE = Finish("metal", 0x33554C)
+GREEN_ROOF = Finish("felt", 0x3D6250)
+VILLA_BRICK = Finish("brick", 0x8A503E)
+GRANITE = Finish("stone", 0xB8B3AA)
 
 
 def green_roof(m, footprint, z, wall, high=0.95):
-    """The green waterproof paint seen on every Korean flat roof."""
-    m.flat_roof(footprint, z, wall, high, STONE, GREEN_ROOF, 0.18)
+    """The green waterproof paint seen on every Korean flat roof, with dark metal coping."""
+    m.flat_roof(footprint, z, wall, high, DARK, GREEN_ROOF, 0.18)
 
 
 def korea_house(m):
@@ -174,7 +174,7 @@ def korea_shop(m):
     front, right, back, left = edges(body)
     with m.facade(front, 0, one, Finish("ceramic", 0xD9D2C2)) as g:
         g.shopfront(-2.9, 0.1, 5.0, 2.5, STONE, 5, door=2)
-        g.shopfront(2.9, 0.1, 4.8, 2.5, Finish("smooth", 0x2F6FB5), 4, door=3)
+        g.shopfront(2.9, 0.1, 4.8, 2.5, Finish("metal", 0x35587E), 4, door=3)
     sign(m, front, -2.9, 2.7, 5.5, 1.15, TONES[0], TONES[1], 0.35)
     sign(m, front, 2.9, 2.7, 5.4, 1.15, TONES[2], STONE, 0.35)
     for i, f in enumerate(edges(body)):
@@ -197,7 +197,7 @@ def korea_shop(m):
     green_roof(m, body, two, VILLA_BRICK)
     z = two + 0.15
     m.penthouse(2.6, y + 2.0, z, 3.4, 3.4, 2.4, VILLA_BRICK)
-    m.lathe(-3.6, y + 2.4, [(0.75, z + 0.5), (0.9, z + 1.7), (0.3, z + 1.95), (0, z + 2.0)], TONES[1], 14)
+    m.lathe(-3.6, y + 2.4, [(0.75, z + 0.5), (0.9, z + 1.7), (0.3, z + 1.95), (0, z + 2.0)], Finish("metal", 0xAA9458), 14)
     m.box(-3.6, y + 2.4, z, 1.8, 1.8, 0.5, GRANITE)
     laundry(m, front, -4.6, -0.4, z + 1.8, -2.0)
     for u in (-4.6, -0.4):
@@ -219,11 +219,11 @@ def korea_hall(m):
     top = floors * floor + 0.5
     body = rect(0, y, w, d)
     front, right, back, left = edges(body)
-    clad, frame = Finish("smooth", 0xC9CDCB), Finish("smooth", 0x59666C)
+    clad, frame = Finish("panel", 0xB8BCBA), Finish("metal", 0x4B555B)
     m.yard(0, 0, 15.8, 15.2, Finish("paving", 0xB0ABA0), 0.1)
     m.core(0, y, w - 0.9, d - 0.9, 0, top)
     with m.facade(front, 0, floor + 0.5, GRANITE) as g:
-        for u, tone in ((-4.9, STONE), (-0.9, BLACK), (5.2, Finish("smooth", 0x2F9A5E))):
+        for u, tone in ((-4.9, STONE), (-0.9, BLACK), (5.2, Finish("metal", 0x32694B))):
             g.shopfront(u, 0.12, 3.5, 2.6, tone, 3, door=1)
         g.door(2.3, 0.12, 1.7, 2.5, INOX, leaves=2, glazed=True)
     for f in (right, back, left):

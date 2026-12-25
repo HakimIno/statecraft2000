@@ -134,7 +134,7 @@ The land has [layers, cliffs, rocks, wild grass and contour lines](adr/0064-land
 drawn map has cliffs at the sea and in the mountains. Saves are at ruleset 12. Awaiting review.
 Cities have [calmer light, paved ground between towers, street furniture and signs by country, and balconies, canopies and
 air conditioners](adr/0066-the-look-of-a-city.md) on their large buildings, and
-[ArchViz 1024 px materials, analytical window reveals, universal weathering and 3D parapet/balcony/plinth relief](adr/0068-archviz-buildings-and-materials.md). Awaiting review.
+[ArchViz 1024 px materials, analytical window reveals, universal weathering, 3D parapet/balcony/plinth relief, textured lawns, calmed vehicles/foliage and de-cartoonified parks, homes and shops](adr/0068-archviz-buildings-and-materials.md). Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

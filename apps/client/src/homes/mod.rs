@@ -98,62 +98,62 @@ pub fn paint_of(b: HomeBlueprint, cell: Cell) -> Paint {
     let pick = |slice: &[u32], salt: u32| slice[hash_cell(x, z, salt) as usize % slice.len()];
     let (walls, roofs): (&[u32], &[u32]) = match (country, level) {
         (Country::China, 1) => (
-            &[0xE9E2D2, 0xDFD7C6, 0xD8CFC0, 0xECE6DA],
-            &[0x535A60, 0x484F54, 0x62605C],
+            &[0xCFC7B8, 0xC6BEB0, 0xBFB6A8, 0xD2CCC0],
+            &[0x4C5258, 0x43494E, 0x585652],
         ),
         (Country::China, 2) => (
-            &[0xF2ECE0, 0xE9E1D2, 0xDFD5C5, 0xE5DFD4, 0xDCD5C8],
-            &[0x4A5258, 0x5C6368, 0x6D4A3D, 0x434B52],
+            &[0xD5CFC2, 0xCEC6B8, 0xC6BCB0, 0xCBC5BA, 0xC2BCB0],
+            &[0x454C52, 0x545A5F, 0x62453A, 0x3E464C],
         ),
         (Country::China, _) => (
-            &[0xF4EFE4, 0xEAE0CC, 0xDFD4C0, 0xE8E4DC, 0xD8CFC0],
-            &[0x40484F, 0x525960, 0x6A483A, 0x4B535A],
+            &[0xD7D1C5, 0xCFC5B4, 0xC6BCAA, 0xCECAC2, 0xC0B8AA],
+            &[0x3C444A, 0x4C5258, 0x604338, 0x464E54],
         ),
         (Country::Japan, 1) => (
-            &[0xE6DFCF, 0xD9D0BE, 0xCFC9BE, 0xEAE5D8, 0xC9C6B8],
-            &[0x555E65, 0x64554A, 0x4C5852, 0x5E6264],
+            &[0xCDC6B7, 0xC2B9A8, 0xB9B3A8, 0xD0CBC0, 0xB4B1A4],
+            &[0x4E565C, 0x5C4E44, 0x46524C, 0x55595B],
         ),
         (Country::Japan, 2) => (
-            &[0xEBE7DE, 0xE0D9CC, 0xD3CABB, 0xCBD0D2, 0xDCD2C3, 0xC8CDC2],
-            &[0x465058, 0x5B6369, 0x6C4A3B, 0x3D4956, 0x4E5B4E],
+            &[0xD1CDC4, 0xC8C1B5, 0xBCB4A6, 0xB6BBBD, 0xC4BBA9, 0xB3B8AE],
+            &[0x424B52, 0x535B60, 0x614438, 0x3A4550, 0x475347],
         ),
         (Country::Japan, _) => (
-            &[0xF2F0EA, 0xE5DFD2, 0x52575D, 0xDCD8CE, 0xC6CBD0, 0xEAE3D4],
-            &[0x3E4750, 0x4D555C, 0x634438, 0x46524B],
+            &[0xD5D2CA, 0xCCC6BA, 0x4E5359, 0xC4C0B6, 0xB2B7BC, 0xD0C9BA],
+            &[0x3B434B, 0x485056, 0x5A3F35, 0x424D46],
         ),
         (Country::Korea, 1) => (
-            &[0xDDD4C4, 0xCDC3B2, 0xE4DDD0, 0xC2B9AA],
-            &[0x50565B, 0x5C6C5F, 0x6E584B],
+            &[0xC7BFA9, 0xB9B0A0, 0xCEC7BA, 0xAFA799],
+            &[0x4A5054, 0x526056, 0x625045],
         ),
         (Country::Korea, 2) => (
-            &[0xDEDBD3, 0xD4D0C6, 0xC8C5BC, 0xD6CFC2, 0xBAB7AF],
-            &[0x464E54, 0x58685B, 0x6E594D, 0x3D464E, 0x6D483C],
+            &[0xC9C6BE, 0xC0BCB2, 0xB5B2AA, 0xC2BBA9, 0xA8A59E],
+            &[0x42494F, 0x505E53, 0x625046, 0x3A424A, 0x614339],
         ),
         (Country::Korea, _) => (
-            &[0xE2E0D9, 0xD6D3CB, 0xC9C6BE, 0xDAD5CA, 0xCDC7BC],
-            &[0x3F464D, 0x4E565B, 0x58665B, 0x624E42],
+            &[0xCCCAC3, 0xC2BFB7, 0xB6B3AC, 0xC5C0B6, 0xB9B4A9],
+            &[0x3B4248, 0x485054, 0x505D53, 0x5A483D],
         ),
         (Country::Singapore, 1) => (
-            &[0xEAE5D9, 0xDED6C4, 0xCFDCD6, 0xE4D4C8, 0xD8DED2],
-            &[0x9A5F4A, 0x8A5140, 0x666A68, 0x7D4B3B],
+            &[0xD0CBC0, 0xC6BEB0, 0xBAC6C0, 0xCCC0B6, 0xC1C7BC],
+            &[0x865645, 0x7A4B3C, 0x5E6260, 0x704538],
         ),
         (Country::Singapore, 2) => (
-            &[0xEFEDE6, 0xE7E0D0, 0xCEDAD5, 0xE6D6CB, 0xD2D9DF, 0xE9E4D9],
-            &[0x9A5F4A, 0x8D5443, 0x52595E, 0x7D4B3B, 0xA67458],
+            &[0xD4D1CA, 0xCEC7B8, 0xB9C4BF, 0xCDC0B6, 0xBDC4C9, 0xD0CBC0],
+            &[0x865645, 0x7D4E3F, 0x4C5358, 0x704538, 0x8F654E],
         ),
         (Country::Singapore, _) => (
-            &[0xF5F1E8, 0xECE5D8, 0xE2DACB, 0xD8E0DB, 0xEFEAE0],
-            &[0x4A5156, 0x8E5644, 0x5C5046, 0x3E474E],
+            &[0xD8D4CB, 0xD1CABD, 0xC9C1B4, 0xC1C9C4, 0xD4CFC5],
+            &[0x464D52, 0x7E4F40, 0x564B42, 0x3B434A],
         ),
     };
     const ACCENTS: &[u32] = &[
-        0x2F6A6A, 0x7B3029, 0x2E4C74, 0x3E6440, 0x9C6B38, 0x40494F, 0x8E4E33,
+        0x345C5C, 0x6E332C, 0x314A6B, 0x3C5A3E, 0x886239, 0x3E464B, 0x7D4A34,
     ];
     let of = mats_for(country, level, variant).wall_main.layer;
     let walls = if of == Mat::BRICK.layer {
         BRICKS[country as usize]
     } else if of == Mat::FACING.layer {
-        &[0xE6E5DF, 0xDDDCD4, 0xE4DFD2, 0xD3D6D4]
+        &[0xD0CFC8, 0xC7C6BE, 0xCEC9BC, 0xBFC2C0]
     } else {
         walls
     };
@@ -189,9 +189,9 @@ struct StyleMats {
 }
 
 fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
-    let dark = Mat::SMOOTH.rgb(0x2F3438);
-    let white_trim = Mat::SMOOTH.rgb(0xD9D5CA);
-    let stone_trim = Mat::STONE.rgb(0xA8A196);
+    let dark = Mat::METAL.rgb(0x2F3438);
+    let white_trim = Mat::CAST.rgb(0xC6C2B8);
+    let stone_trim = Mat::STONE.rgb(0xA0998E);
     match country {
         Country::China => {
             let grey_brick = Mat::BRICK.rgb(0x7C7A75);
@@ -243,7 +243,7 @@ fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
                     Mat::CONCRETE.rgb(0xA5A298)
                 },
                 fence_slat: if level == 2 && variant == 2 {
-                    Some(dark_wood)
+                    Some(Mat::SLAT.rgb(0x634430))
                 } else {
                     None
                 },
@@ -300,7 +300,7 @@ fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
                 pier: blocks,
                 fence_base: blocks,
                 fence_cap: Mat::CONCRETE.rgb(0x9C9990),
-                fence_slat: (variant >= 2).then_some(Mat::SMOOTH.rgb(0x4A443E)),
+                fence_slat: (variant >= 2).then_some(Mat::SLAT.rgb(0x524840)),
                 shutter: None,
                 quoins: false,
                 curved_heritage: variant == 0 && level == 3,
@@ -342,7 +342,7 @@ fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
                 } else {
                     stone_trim
                 },
-                eave: Mat::SMOOTH.rgb(0x4B4F52),
+                eave: Mat::METAL.rgb(0x3E4347),
                 frame: if variant == 1 && level == 2 {
                     white_trim
                 } else {
@@ -352,23 +352,23 @@ fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
                 wing,
                 pier: if level == 1 { wall_main } else { ashlar },
                 fence_base: if level == 1 { wall_main } else { ashlar },
-                fence_cap: Mat::GRANITE.rgb(0xABA79E),
-                fence_slat: (level == 2 && variant == 2).then_some(pine),
+                fence_cap: Mat::GRANITE.rgb(0xA09C94),
+                fence_slat: (level == 2 && variant == 2).then_some(Mat::SLAT.rgb(0x745842)),
                 shutter: None,
                 quoins: false,
                 curved_heritage: variant == 0 && level == 3,
             }
         }
         Country::Singapore => {
-            let teak = Mat::WOOD.rgb(0x7A563C);
-            let green_shut = Mat::WOOD.rgb(0x2F5E48);
+            let teak = Mat::WOOD.rgb(0x74533B);
+            let green_shut = Mat::WOOD.rgb(0x365546);
             let wall_main = if level == 3 && variant != 0 {
                 Mat::PAINTED.wall()
             } else {
                 Mat::PLASTER.wall()
             };
             let wall_lower = if level == 3 && variant == 2 {
-                Mat::STONE.rgb(0xA49C8E)
+                Mat::STONE.rgb(0x9C9486)
             } else {
                 wall_main
             };
@@ -382,7 +382,7 @@ fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
                 wall_main,
                 wall_lower,
                 roof,
-                plinth: Mat::STONE.rgb(0x9C9486),
+                plinth: Mat::STONE.rgb(0x948D80),
                 trim: white_trim,
                 eave: if variant == 0 { white_trim } else { dark },
                 frame: if variant == 0 { teak } else { dark },
@@ -391,7 +391,7 @@ fn mats_for(country: Country, level: u8, variant: u8) -> StyleMats {
                 pier: Mat::PLASTER.wall(),
                 fence_base: Mat::PLASTER.wall(),
                 fence_cap: white_trim,
-                fence_slat: (level >= 2).then_some(Mat::SMOOTH.rgb(0x565A5C)),
+                fence_slat: (level >= 2).then_some(Mat::METAL.rgb(0x464B4E)),
                 shutter: if variant == 0 || level == 1 {
                     Some(green_shut)
                 } else {
@@ -799,8 +799,8 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
                         wing_top,
                         0.45,
                         wing_main,
-                        Mat::GRAVEL.rgb(0xA6A29A),
-                        m.frame,
+                        Mat::GRAVEL.rgb(0x88847C),
+                        Mat::METAL.rgb(0x3A3F44),
                         None,
                     );
                 } else {
@@ -953,8 +953,8 @@ fn compose_detached(k: &mut HomeKit, b: HomeBlueprint, m: &StyleMats, lot_w: f32
             total_top,
             0.75,
             m.wall_main,
-            Mat::GRAVEL.rgb(0xABA69D),
-            m.frame,
+            Mat::GRAVEL.rgb(0x8A867E),
+            Mat::METAL.rgb(0x3A3F44),
             Some(m.wood),
         );
     } else if roof == Top::Shed {

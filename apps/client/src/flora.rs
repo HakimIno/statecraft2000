@@ -85,15 +85,21 @@ pub fn shrub(country: Country, site: Site, own: u32) -> Plant {
     use Plant::*;
     let kinds: &[Plant] = match (country, site) {
         (Country::Singapore, Site::Forest) => &[Fern, Strelitzia, Bush, Fern],
-        (Country::Singapore, _) => &[Strelitzia, Fern, Bush, Azalea],
-        (Country::Japan, Site::Forest) => &[Fern, Bush, Fern, Azalea],
-        (_, Site::Forest) => &[Bush, Fern, Bush, Azalea],
-        (Country::China, Site::Town) => &[Bush, Azalea, Hydrangea, Boxwood, Daisies],
-        (Country::Japan, Site::Town) => &[Azalea, Hydrangea, Boxwood, SilverGrass, Fern],
-        (Country::Korea, Site::Town) => &[Azalea, Boxwood, Daisies, SilverGrass, Bush],
-        (Country::China, _) => &[Bush, SilverGrass, Bush, Bush, Azalea, Fern],
-        (Country::Japan, _) => &[SilverGrass, Azalea, Bush, Fern, SilverGrass, Bush],
-        (Country::Korea, _) => &[SilverGrass, Bush, Bush, Azalea],
+        (Country::Singapore, _) => &[Strelitzia, Fern, Bush, Bush, Fern, Azalea],
+        (Country::Japan, Site::Forest) => &[Fern, Bush, Fern, Boxwood],
+        (_, Site::Forest) => &[Bush, Fern, Bush, Fern],
+        (Country::China, Site::Town) => &[
+            Bush, Boxwood, Fern, Hydrangea, Boxwood, Bush, Daisies, Azalea,
+        ],
+        (Country::Japan, Site::Town) => {
+            &[Boxwood, Fern, SilverGrass, Hydrangea, Boxwood, Bush, Azalea]
+        }
+        (Country::Korea, Site::Town) => {
+            &[Boxwood, SilverGrass, Bush, Boxwood, Fern, Daisies, Azalea]
+        }
+        (Country::China, _) => &[Bush, SilverGrass, Bush, Fern, Bush, Boxwood, Azalea],
+        (Country::Japan, _) => &[SilverGrass, Bush, Fern, SilverGrass, Bush, Boxwood, Azalea],
+        (Country::Korea, _) => &[SilverGrass, Bush, Bush, Fern, Boxwood, Azalea],
     };
     kinds[own as usize / 7 % kinds.len()]
 }
@@ -223,17 +229,17 @@ pub fn leaf(plant: Plant, own: u32) -> u32 {
 pub fn petal(plant: Plant, own: u32) -> u32 {
     use Plant::*;
     let colours: &[u32] = match plant {
-        Cherry => &[0xF3BDCF, 0xF7D3DF, 0xEFA9C2],
-        Magnolia => &[0xF2E6EA, 0xDB9ABF, 0xF2E6EA],
-        Azalea => &[0xD8466F, 0xE56F9A, 0xF1EEE6, 0xB04AA0],
-        Hydrangea | HydrangeaPot => &[0x6F86D6, 0x9A7CCB, 0xDD86A8, 0xE4E9F4],
-        Bougainvillea => &[0xD0307E, 0xC2408F, 0xE0663A],
-        SilverGrass => &[0xE6DCC8, 0xDCC8B8],
-        Tulips => &[0xD8352F, 0xF2C43C, 0xE8677F, 0xF1EEE6],
-        Lavender => &[0x8A6BC9, 0x7657B8],
-        Daisies => &[0xF4F1EA, 0xF2B62C, 0xF4F1EA],
-        GeraniumPot => &[0xD8352F, 0xE5557F, 0xF0EDE6, 0xE8862C],
-        _ => &[0xF1EEE6],
+        Cherry => &[0xDCC0C8, 0xE2CFD6, 0xD2B0BC],
+        Magnolia => &[0xDFD8D9, 0xC6A2B4, 0xDFD8D9],
+        Azalea => &[0xA45C6C, 0xBC8492, 0xD6D2C9, 0x886280],
+        Hydrangea | HydrangeaPot => &[0x6C7FA8, 0x8676A4, 0xB48094, 0xCFD4DC],
+        Bougainvillea => &[0x964564, 0x8D4E6E, 0xA86048],
+        SilverGrass => &[0xD4CCBA, 0xC8BAAC],
+        Tulips => &[0x9E463E, 0xBC9E4C, 0xB26E78, 0xD8D4CA],
+        Lavender => &[0x78669E, 0x6A5892],
+        Daisies => &[0xDCD8CE, 0xC49C46, 0xDCD8CE],
+        GeraniumPot => &[0x9E443C, 0xAD5E72, 0xD8D4CC, 0xB47442],
+        _ => &[0xD8D4CC],
     };
     colours[(own >> 21) as usize % colours.len()]
 }

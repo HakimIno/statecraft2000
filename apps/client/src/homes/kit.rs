@@ -74,6 +74,7 @@ impl Mat {
     pub const CORRUGATED: Self = Self::of(9, 1.8);
     pub const GRAVEL: Self = Self::of(10, 2.4);
     pub const CERAMIC: Self = Self::of(15, 1.6);
+    pub const CAST: Self = Self::of(16, 3.0);
     pub const PAINTED: Self = Self::of(20, 3.0);
     pub const GRANITE: Self = Self::of(27, 3.2);
     pub const TRAVERTINE: Self = Self::of(28, 3.2);
@@ -82,6 +83,12 @@ impl Mat {
     pub const FACING: Self = Self::of(42, 1.6);
     /// Sawn slabs of 80 by 40 cm.
     pub const ASHLAR: Self = Self::of(43, 3.2);
+    /// Horizontal architectural timber/composite slats.
+    pub const SLAT: Self = Self::of(44, 2.0);
+    /// Brushed anodized architectural metal trim and frames.
+    pub const METAL: Self = Self::of(45, 2.4);
+    /// Louvered HVAC / AC condenser grille.
+    pub const GRILLE: Self = Self::of(46, 0.6);
 
     pub const fn rgb(self, hex: u32) -> Self {
         Self {
@@ -1005,7 +1012,7 @@ impl HomeKit {
                     iv0 + 1.06,
                     glass_n,
                     glass_n + 0.06,
-                    Mat::SMOOTH.rgb(0xC8CDD0),
+                    Mat::METAL.rgb(0x9EA4A8),
                 );
                 if split < iv1 - 0.1 {
                     let room = self.next_room();
@@ -1957,7 +1964,7 @@ impl HomeKit {
             );
         }
         if glass_panel {
-            // Tinted frosted balustrade panel
+            // Smoked architectural balustrade glass panel
             self.bar(
                 f,
                 u0 + 0.04,
@@ -1966,7 +1973,7 @@ impl HomeKit {
                 v + rh - 0.06,
                 depth - 0.04,
                 depth - 0.01,
-                Mat::SMOOTH.rgb(0x6E8A94),
+                Mat::METAL.rgb(0x3B4B52),
             );
             self.bar(
                 f,
@@ -1976,7 +1983,7 @@ impl HomeKit {
                 v + rh - 0.06,
                 0.04,
                 depth - 0.04,
-                Mat::SMOOTH.rgb(0x6E8A94),
+                Mat::METAL.rgb(0x3B4B52),
             );
             self.bar(
                 f,
@@ -1986,7 +1993,7 @@ impl HomeKit {
                 v + rh - 0.06,
                 0.04,
                 depth - 0.04,
-                Mat::SMOOTH.rgb(0x6E8A94),
+                Mat::METAL.rgb(0x3B4B52),
             );
         } else {
             let bars = ((w / 0.18).round() as u32).clamp(6, 26);
@@ -2114,25 +2121,25 @@ impl HomeKit {
                 0.08,
                 h * 0.60,
                 h * 0.78,
-                Mat::SMOOTH.rgb(0xB8BDC2),
+                Mat::METAL.rgb(0x888E94),
                 Some(cap),
             );
         }
     }
 
-    /// Turquoise luxury lap pool or serene garden koi pond.
+    /// Deep architectural lap pool or serene garden koi pond.
     pub fn basin(&mut self, w: f32, d: f32, rim: Mat, pool: bool) {
         let (cx, cz) = (0.0, 0.0);
         self.box_part(cx, cz, w + 0.44, d + 0.44, -DEEP, 0.18, rim, Some(rim));
         let water = if pool {
-            Mat::SMOOTH.rgb(0x3CA8BC)
+            Mat::SMOOTH.rgb(0x245C68)
         } else {
-            Mat::SMOOTH.rgb(0x34645C)
+            Mat::SMOOTH.rgb(0x264842)
         };
         self.box_part(cx, cz, w, d, 0.0, 0.20, water, Some(water));
     }
 
-    /// AC outdoor condenser unit against a side/back wall.
+    /// AC outdoor condenser unit against a side/back wall with louvered metal grille.
     pub fn ac_unit(&mut self, f: &WallFrame, u: f32, v: f32) {
         self.bar(
             f,
@@ -2142,17 +2149,17 @@ impl HomeKit {
             v + 0.54,
             0.06,
             0.36,
-            Mat::SMOOTH.rgb(0xDCDAD4),
+            Mat::METAL.rgb(0xB8B6AF),
         );
         self.bar(
             f,
-            u - 0.28,
-            u + 0.08,
-            v + 0.08,
-            v + 0.46,
+            u - 0.29,
+            u + 0.09,
+            v + 0.07,
+            v + 0.47,
             0.36,
             0.38,
-            Mat::SMOOTH.rgb(0x404448),
+            Mat::GRILLE.rgb(0x6A6E72),
         );
     }
 
