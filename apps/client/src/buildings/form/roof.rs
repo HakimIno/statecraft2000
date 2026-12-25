@@ -55,7 +55,7 @@ impl Thing {
 
 const STEEL: Cover = Cover::METAL.colour(0x989EA2);
 const ZINC: Cover = Cover::SEAM.colour(0x888F93);
-const PAD: Cover = Cover::CAST.colour(0x6C7072).open(165);
+const PAD: Cover = Cover::SLAB.colour(0x6E7172).open(165);
 
 impl Work<'_> {
     /// What a flat roof is laid with.
@@ -70,6 +70,7 @@ impl Work<'_> {
         let tone = tones[self.pick(35, tones.len() as u32) as usize];
         match self.pick(36, 4) {
             0 => GRAVEL,
+            1 => Cover::SLAB.colour(tone),
             _ => Cover::FELT.colour(tone),
         }
     }

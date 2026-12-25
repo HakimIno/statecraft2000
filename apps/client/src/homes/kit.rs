@@ -72,7 +72,6 @@ impl Mat {
     pub const SLATE: Self = Self::of(7, 2.4);
     pub const SEAM: Self = Self::of(8, 2.0);
     pub const CORRUGATED: Self = Self::of(9, 1.8);
-    pub const GRAVEL: Self = Self::of(10, 2.4);
     pub const CERAMIC: Self = Self::of(15, 1.6);
     pub const CAST: Self = Self::of(16, 3.0);
     pub const PAINTED: Self = Self::of(20, 3.0);
@@ -89,6 +88,8 @@ impl Mat {
     pub const METAL: Self = Self::of(45, 2.4);
     /// Louvered HVAC / AC condenser grille.
     pub const GRILLE: Self = Self::of(46, 0.6);
+    /// Poured broom-finished exterior concrete floor, plinth and driveway slab.
+    pub const SLAB: Self = Self::of(49, 3.2);
 
     pub const fn rgb(self, hex: u32) -> Self {
         Self {
@@ -398,6 +399,58 @@ impl HomeKit {
     /// these heights: front, right, back and left, zero for none.
     pub fn under_roof(&mut self, eaves: [f32; 4]) {
         self.eaves = eaves;
+    }
+
+    /// A quad on a vertical facade, softening the vertex normal over a 5.5 cm
+    /// bevel at outer building corners so walls catch light like real masonry
+    /// instead of razor-sharp 90° edges.
+    fn wall_quad(&mut self, f: &WallFrame, u0: f32, u1: f32, v0: f32, v1: f32, m: Mat) {
+        if u1 <= u0 + 1e-3 || v1 <= v0 + 1e-3 {
+            return;
+        }
+        const BEVEL: f32 = 0.055;
+        let left_edge = (u0 + f.half_w).abs() < 1e-3;
+        let right_edge = (f.half_w - u1).abs() < 1e-3;
+        let mut a = u0;
+        let mut b = u1;
+        let emit_strip = |kit: &mut Self, ua: f32, ub: f32, na: Vec3, nb: Vec3| {
+            let pts = [
+                f.at(ua, v0, 0.0),
+                f.at(ub, v0, 0.0),
+                f.at(ub, v1, 0.0),
+                f.at(ua, v1, 0.0),
+            ];
+            let uv = pts.map(|p| laid(p, f.u_dir, f.n_dir, m.metres));
+            let i0 = kit.push_vert(pts[0], na, uv[0], m);
+            let i1 = kit.push_vert(pts[1], nb, uv[1], m);
+            let i2 = kit.push_vert(pts[2], nb, uv[2], m);
+            let i3 = kit.push_vert(pts[3], na, uv[3], m);
+            kit.indices.extend_from_slice(&[i0, i1, i2, i0, i2, i3]);
+        };
+        if left_edge && b - a > BEVEL * 2.2 {
+            let nl = normalize([
+                f.n_dir[0] * 0.82 - f.u_dir[0] * 0.57,
+                0.0,
+                f.n_dir[2] * 0.82 - f.u_dir[2] * 0.57,
+            ]);
+            emit_strip(self, a, a + BEVEL, nl, f.n_dir);
+            a += BEVEL;
+        }
+        let has_right = right_edge && b - a > BEVEL * 2.2;
+        if has_right {
+            b -= BEVEL;
+        }
+        if b > a + 1e-4 {
+            emit_strip(self, a, b, f.n_dir, f.n_dir);
+        }
+        if has_right {
+            let nr = normalize([
+                f.n_dir[0] * 0.82 + f.u_dir[0] * 0.57,
+                0.0,
+                f.n_dir[2] * 0.82 + f.u_dir[2] * 0.57,
+            ]);
+            emit_strip(self, b, u1, f.n_dir, nr);
+        }
     }
 
     /// Counter-clockwise quad (`a -> b -> c -> d` as seen from outside).
@@ -728,15 +781,7 @@ impl HomeKit {
             let ov1 = (o.v0 + o.h).min(v1);
             // Solid pier to the left of this opening.
             if u0 > cursor + 1e-3 {
-                self.quad(
-                    [
-                        f.at(cursor, v0, 0.0),
-                        f.at(u0, v0, 0.0),
-                        f.at(u0, v1, 0.0),
-                        f.at(cursor, v1, 0.0),
-                    ],
-                    wall,
-                );
+                self.wall_quad(f, cursor, u0, v0, v1, wall);
             }
             // Wall below opening. Water runs off at both ends of the sill.
             if ov0 > v0 + 1e-3 {
@@ -762,30 +807,14 @@ impl HomeKit {
             }
             // Wall above opening.
             if v1 > ov1 + 1e-3 {
-                self.quad(
-                    [
-                        f.at(u0, ov1, 0.0),
-                        f.at(u1, ov1, 0.0),
-                        f.at(u1, v1, 0.0),
-                        f.at(u0, v1, 0.0),
-                    ],
-                    wall,
-                );
+                self.wall_quad(f, u0, u1, ov1, v1, wall);
             }
             self.carve_opening(f, o, u0, u1, ov0, ov1, wall);
             cursor = u1;
         }
         // Remaining solid pier to the right edge of the wall.
         if f.half_w > cursor + 1e-3 {
-            self.quad(
-                [
-                    f.at(cursor, v0, 0.0),
-                    f.at(f.half_w, v0, 0.0),
-                    f.at(f.half_w, v1, 0.0),
-                    f.at(cursor, v1, 0.0),
-                ],
-                wall,
-            );
+            self.wall_quad(f, cursor, f.half_w, v0, v1, wall);
         }
     }
 
@@ -1166,14 +1195,19 @@ impl HomeKit {
                 self.quad(a, trim);
                 self.quad(b, trim);
             }
-            // Gable end wall triangles
+            // Gable end wall triangles (weathering below roof verges).
+            let gable_mat = if peak <= 12.5 && gable.class <= models::ACCENT {
+                gable.under(Ledge::Eave, peak)
+            } else {
+                gable
+            };
             self.tri(
                 [[wx1, eaves, wz1], [wx1, eaves, wz0], [wx1, peak, cz]],
-                gable,
+                gable_mat,
             );
             self.tri(
                 [[wx0, eaves, wz0], [wx0, eaves, wz1], [wx0, peak, cz]],
-                gable,
+                gable_mat,
             );
             // 3D ridge cap beam along X
             self.box_part(
@@ -1263,13 +1297,18 @@ impl HomeKit {
                 self.quad(b, trim);
             }
             // Front & back gable wall triangles
+            let gable_mat = if peak <= 12.5 && gable.class <= models::ACCENT {
+                gable.under(Ledge::Eave, peak)
+            } else {
+                gable
+            };
             self.tri(
                 [[wx0, eaves, wz1], [wx1, eaves, wz1], [cx, peak, wz1]],
-                gable,
+                gable_mat,
             );
             self.tri(
                 [[wx1, eaves, wz0], [wx0, eaves, wz0], [cx, peak, wz0]],
-                gable,
+                gable_mat,
             );
             // 3D ridge cap beam along Z
             self.box_part(
@@ -1701,11 +1740,16 @@ impl HomeKit {
             parapet,
             Some(deck),
         );
-        // Raised perimeter parapet wall + dark coping cap
+        // Raised perimeter parapet wall + dark coping cap (with rain-cap streaks).
         let ph = 0.42;
         let pt = 0.22;
         let y0 = top + slab_h;
         let y1 = y0 + ph;
+        let parapet_side = if y1 <= 12.5 && parapet.class <= models::ACCENT {
+            parapet.under(Ledge::Cap, y1)
+        } else {
+            parapet
+        };
         self.box_part(
             cx,
             cz + od * 0.5 - pt * 0.5,
@@ -1713,7 +1757,7 @@ impl HomeKit {
             pt,
             y0,
             y1,
-            parapet,
+            parapet_side,
             Some(coping),
         );
         self.box_part(
@@ -1723,7 +1767,7 @@ impl HomeKit {
             pt,
             y0,
             y1,
-            parapet,
+            parapet_side,
             Some(coping),
         );
         self.box_part(
@@ -1733,7 +1777,7 @@ impl HomeKit {
             od - pt * 2.0,
             y0,
             y1,
-            parapet,
+            parapet_side,
             Some(coping),
         );
         self.box_part(
@@ -1743,7 +1787,7 @@ impl HomeKit {
             od - pt * 2.0,
             y0,
             y1,
-            parapet,
+            parapet_side,
             Some(coping),
         );
         if let Some(wood) = pergola {

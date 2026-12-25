@@ -52,6 +52,7 @@ HI_MATERIALS = frozenset(
         "ashlar",
         "slat",
         "metal",
+        "slab",
     }
 )
 
@@ -104,6 +105,8 @@ METRES = {
     "slat": 2.0,
     "metal": 2.4,
     "grille": 0.6,
+    # Poured broom-finished exterior concrete floor, driveway and courtyard slabs.
+    "slab": 3.2,
 }
 
 Y, X = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
@@ -218,11 +221,13 @@ def drips(seed, high=90, long=14):
 
 
 def cracks(seed, count, wide=1.3):
-    """Hairlines along the edges of large cells, broken up."""
+    """Hairlines along the edges of large cells, broken up cleanly without loops."""
     px = SIDE / 512.0
     near, second, _ = cells(count, seed)
-    wander = 7 * px * (spectrum(seed + 1, 5, 80, 0.8) - 0.5)
-    return (1 - step(0.2 * px, wide * px, np.abs(second - near + wander))) * step(0.58, 0.78, spectrum(seed + 2, 1, 6))
+    # Smooth low-frequency wobble bends the Voronoi ridge without doubling back.
+    wander = 3.0 * px * (spectrum(seed + 1, 2, 18, 1.1) - 0.5)
+    ridge = np.maximum(second - near + wander, 0.0)
+    return (1 - step(0.15 * px, wide * px, ridge)) * step(0.56, 0.78, spectrum(seed + 2, 1, 6))
 
 
 # Each recipe returns linear colour, height in metres, roughness and tint mask.
@@ -237,22 +242,43 @@ def smooth():
 
 
 def plaster():
-    """Fine architectural trowelled lime/stucco render at 1024 px: crisp fine
-    sand-float grain, organic trowel arcs, gentle mineral depth and subtle
-    hairline weathering."""
-    sand = spectrum(10, 140, 480, 0.15)
-    fine = spectrum(11, 45, 220, 0.35)
-    # Soft diagonal trowel sweeps rather than polygonal patches.
-    sweep_a = spectrum(12, 4, 34, 1.0, (1.0, 2.2))
-    sweep_b = spectrum(15, 6, 48, 0.95, (2.1, 1.0))
-    sweep = 0.62 * sweep_a + 0.38 * sweep_b
-    broad = spectrum(14, 1, 6, 1.1)
+    """Hand-trowelled exterior cement render / sand-float stucco at 1024 px:
+    tactile mineral sand grit, organic trowel arcs, subtle curing clouds,
+    delicate hairline shrinkage crazing and rainwater seepage."""
+    sand = spectrum(10, 130, 480, 0.15)
+    fine = spectrum(11, 40, 210, 0.35)
+    # Organic overlapping trowel sweeps and subtle cement floating ridges.
+    sweep_a = spectrum(12, 4, 34, 0.95, (1.0, 2.3))
+    sweep_b = spectrum(15, 6, 48, 0.90, (2.2, 1.0))
+    sweep = 0.60 * sweep_a + 0.40 * sweep_b
+    broad = spectrum(14, 1, 7, 1.05)
+    patch = spectrum(17, 2, 16, 1.0)
     run = drips(13, high=110, long=16)
-    v = 0.94 + 0.05 * (broad - 0.5) + 0.10 * (sweep - 0.5) + 0.07 * (fine - 0.5) + 0.05 * (sand - 0.5)
-    v = v * (1 - 0.06 * run)
-    height = 0.0014 * sand + 0.0024 * fine + 0.0065 * sweep
-    warm = 0.025 * (broad - 0.5) + 0.02 * (sweep - 0.5) + 0.02 * run
-    rough = 0.84 + 0.08 * sand + 0.04 * (1 - sweep)
+    craze = cracks(16, 9, wide=0.75)
+    # Subtle micro-pitting where coarse sand grains popped during floating.
+    near, _, idx = grid_cells(48, 48, 18, jitter=0.92)
+    pick = np.random.default_rng(19).random(48 * 48)[idx]
+    px = SIDE / 512.0
+    pit = (1 - step(0.45 * px, 1.35 * px, near)) * (pick > 0.86)
+    v = (
+        0.92
+        + 0.11 * (broad - 0.5)
+        + 0.09 * (patch - 0.5)
+        + 0.16 * (sweep - 0.5)
+        + 0.12 * (fine - 0.5)
+        + 0.09 * (sand - 0.5)
+    )
+    v = v * (1 - 0.13 * run) * (1 - 0.15 * craze) * (1 - 0.16 * pit)
+    height = (
+        0.0026 * sand
+        + 0.0044 * fine
+        + 0.0115 * sweep
+        + 0.0020 * patch
+        - 0.0024 * craze
+        - 0.0018 * pit
+    )
+    warm = 0.045 * (broad - 0.5) + 0.03 * (sweep - 0.5) + 0.035 * run - 0.02 * (patch - 0.5)
+    rough = 0.80 + 0.10 * sand + 0.06 * (1 - sweep) + 0.04 * run + 0.05 * craze
     return hue(v, warm), height, rough, 1.0
 
 
@@ -573,20 +599,25 @@ def gravel():
 
 
 def paving():
-    """Crisp landscaped garden & driveway stone pavers (40 x 30 cm) at 1024 px:
-    chamfered edges, natural honed speckle, sand-filled joints with strong AO."""
+    """Weathered garden, forecourt & walkway stone pavers (40 x 30 cm) at 1024 px:
+    chamfered edges with subtle wear, natural honed speckle, dusty sand-filled
+    joints, faint cracks and spatially varied roughness."""
     px = SIDE / 512.0
     edge, (tone, warm, slip, tilt), _, _ = bond(6, 8, 111, offset=0.5)
     sy = (Y + np.floor(slip * SIDE)).astype(int) % SIDE
     grain = spectrum(112, 70, 480, 0.25)[sy, X.astype(int)]
     patch = spectrum(113, 1, 9)
-    joint = step(1.0 * px, 2.4 * px, edge)
-    bevel = step(2.0 * px, 5.2 * px, edge)
-    v = (0.82 + 0.22 * (tone - 0.5) + 0.10 * (grain - 0.5) + 0.10 * (patch - 0.5))
-    v = v * (0.40 + 0.50 * joint + 0.10 * bevel)
-    height = 0.0055 * joint + 0.0024 * bevel + 0.0009 * grain + 0.0012 * (tilt - 0.5)
-    rough = 0.78 + 0.10 * grain + 0.14 * (1 - joint)
-    return hue(v, 0.055 * (warm - 0.5)), height, rough, 1.0
+    wear = spectrum(114, 2, 18, 1.0)
+    wobble = 0.55 * px * (spectrum(115, 16, 140, 0.6) - 0.5)
+    craze = cracks(116, 10, wide=0.85)
+    joint = step(1.0 * px, 2.5 * px, edge + wobble)
+    bevel = step(2.0 * px, 5.2 * px, edge + wobble * 0.6)
+    grime = (1 - step(2.5 * px, 10.0 * px, edge)) * (0.35 + 0.65 * wear)
+    v = 0.80 + 0.24 * (tone - 0.5) + 0.12 * (grain - 0.5) + 0.16 * (patch - 0.5) + 0.08 * (wear - 0.5)
+    v = v * (0.34 + 0.54 * joint + 0.12 * bevel) * (1 - 0.12 * grime) * (1 - 0.22 * craze)
+    height = 0.0062 * joint + 0.0026 * bevel + 0.0012 * grain + 0.0014 * (tilt - 0.5) - 0.0028 * craze
+    rough = 0.72 + 0.12 * grain + 0.18 * (1 - joint) - 0.10 * wear + 0.06 * grime
+    return hue(v, 0.065 * (warm - 0.5) + 0.03 * grime), height, rough, 1.0
 
 
 def leaves():
@@ -855,21 +886,23 @@ def cast():
 
 
 def painted():
-    """Crisp modern residential architectural render/siding panels at 1024 px:
-    sharp chamfered expansion-joint kerf grooves, fine acrylic stipple texture
-    and clean tonal breathing."""
+    """Weathered exterior painted render / stucco panels at 1024 px: subtle
+    expansion-joint kerf grooves, tactile acrylic-stucco stipple, repaint
+    patch clouds, faint crazing and natural vertical rain streaks."""
     px = SIDE / 512.0
-    fine = spectrum(201, 100, 480, 0.2)
-    roller = spectrum(202, 14, 110, 0.75)
-    broad = spectrum(203, 1, 6, 1.0)
+    fine = spectrum(201, 95, 480, 0.2)
+    roller = spectrum(202, 12, 110, 0.72)
+    broad = spectrum(203, 1, 7, 1.0)
     edge, (tone, warm, _, _), _, down = bond(1, 2, 204, offset=0)
-    groove = 1 - step(1.4 * px, 3.4 * px, edge)
-    lip = (1 - step(3.2 * px, 6.4 * px, edge)) * (1 - groove)
-    run = drips(205, 110, 18) * (1 - 0.78 * step(0.0, 0.75, down)) + 0.22 * drips(208, high=90, long=16)
-    v = 0.91 + 0.06 * (broad - 0.5) + 0.06 * (roller - 0.5) + 0.06 * (fine - 0.5) + 0.09 * (tone - 0.5)
-    v = v * (1 - 0.58 * groove) * (1 + 0.04 * lip) * (1 - 0.16 * run)
-    height = 0.0015 * fine + 0.0020 * roller - 0.009 * groove + 0.0008 * lip
-    return hue(v, 0.025 * (warm - 0.5) + 0.025 * run), height, 0.68 + 0.10 * fine, 1.0
+    groove = 1 - step(1.2 * px, 3.0 * px, edge)
+    lip = (1 - step(2.8 * px, 5.8 * px, edge)) * (1 - groove)
+    run = drips(205, 110, 18) * (1 - 0.72 * step(0.0, 0.78, down)) + 0.30 * drips(208, high=90, long=16)
+    craze = cracks(209, 8, wide=0.7)
+    v = 0.90 + 0.10 * (broad - 0.5) + 0.09 * (roller - 0.5) + 0.08 * (fine - 0.5) + 0.11 * (tone - 0.5)
+    v = v * (1 - 0.44 * groove) * (1 + 0.04 * lip) * (1 - 0.22 * run) * (1 - 0.12 * craze)
+    height = 0.0022 * fine + 0.0032 * roller - 0.008 * groove + 0.0010 * lip - 0.0018 * craze
+    rough = 0.66 + 0.12 * fine + 0.08 * run + 0.06 * (1 - broad)
+    return hue(v, 0.035 * (warm - 0.5) + 0.035 * run), height, rough, 1.0
 
 
 def panel():
@@ -1079,19 +1112,26 @@ def plaza():
 
 
 def flags():
-    """Sawn granite of 60 by 30 cm, grey with a few warm stones among them."""
+    """Weathered sawn granite of 60 by 30 cm, grey with warm stones, dusty
+    joints, faint wear patches and natural roughness variation."""
     edge, (tone, warm, pick, _), _, _ = bond(4, 8, 301)
     fine, speck = spectrum(302, 60, 250, 0.1), spectrum(303, 24, 120, 0.3)
-    patch = spectrum(304, 1, 7)
-    joint = step(0.5, 1.9, edge)
+    patch, wear = spectrum(304, 1, 7), spectrum(305, 2, 16, 1.0)
+    wobble = 0.45 * (spectrum(306, 14, 120, 0.6) - 0.5)
+    craze = cracks(307, 8, wide=0.8)
+    joint = step(0.5, 2.0, edge + wobble)
+    grime = (1 - step(2.0, 9.0, edge)) * (0.35 + 0.65 * wear)
     pink = step(0.72, 0.78, pick)
-    v = (0.80 + 0.20 * tone + 0.26 * (fine - 0.5) + 0.12 * (speck - 0.5) + 0.12 * (patch - 0.5))
-    v = v * (1 - 0.13 * pink) * (0.40 + 0.60 * joint)
-    return hue(v, 0.05 * (warm - 0.5) + 0.17 * pink), 0.005 * joint + 0.0006 * fine, 0.80, 1.0
+    v = 0.78 + 0.22 * tone + 0.28 * (fine - 0.5) + 0.14 * (speck - 0.5) + 0.18 * (patch - 0.5)
+    v = v * (1 - 0.13 * pink) * (0.34 + 0.66 * joint) * (1 - 0.14 * grime) * (1 - 0.20 * craze)
+    height = 0.0058 * joint + 0.0009 * fine - 0.0022 * craze
+    rough = 0.68 + 0.12 * fine + 0.20 * (1 - joint) - 0.10 * wear + 0.06 * grime
+    return hue(v, 0.055 * (warm - 0.5) + 0.17 * pink + 0.03 * grime), height, rough, 1.0
 
 
 def herringbone():
-    """Concrete blocks of 20 by 10 cm that lie in turns along and across."""
+    """Weathered concrete blocks of 20 by 10 cm laid in herringbone, with dusty
+    joints, slight edge wear and natural roughness variation."""
     count = 16
     w = SIDE / count
     i, j = np.floor(X / w).astype(int), np.floor(Y / w).astype(int)
@@ -1104,36 +1144,120 @@ def herringbone():
     edge = np.minimum(np.minimum(long, 2 * w - 1 - long), np.minimum(wide, w - 1 - wide))
     tone, warm = np.random.default_rng(311).random((2, count, count))[:, j0, i0]
     fine, patch = spectrum(312, 50, 240, 0.2), spectrum(313, 1, 7)
-    joint = step(0.2, 1.7, edge)
-    rounded = step(0.0, 4.5, edge)
-    v = (0.72 + 0.36 * tone + 0.20 * (fine - 0.5) + 0.12 * (patch - 0.5)) * (0.42 + 0.58 * joint)
-    return hue(v, 0.10 + 0.22 * (warm - 0.5)), 0.004 * rounded + 0.0006 * fine, 0.88, 1.0
+    wear = spectrum(314, 2, 16, 1.0)
+    wobble = 0.40 * (spectrum(315, 18, 120, 0.6) - 0.5)
+    joint = step(0.25, 1.8, edge + wobble)
+    rounded = step(0.0, 4.5, edge + wobble * 0.5)
+    grime = (1 - step(1.8, 6.5, edge)) * (0.35 + 0.65 * wear)
+    val = (0.70 + 0.36 * tone + 0.22 * (fine - 0.5) + 0.18 * (patch - 0.5)) * (0.36 + 0.64 * joint) * (1 - 0.14 * grime)
+    rough = 0.78 + 0.10 * fine + 0.14 * (1 - joint) - 0.08 * wear + 0.05 * grime
+    return hue(val, 0.09 + 0.22 * (warm - 0.5) + 0.03 * grime), 0.0046 * rounded + 0.0009 * fine, rough, 1.0
 
 
 def setts():
-    """Blocks of 20 by 10 cm in rows, in three greys that are thrown together."""
+    """Weathered concrete blocks of 20 by 10 cm in rows, in three greys with
+    trodden surface wear, dusty crevices and varied roughness."""
     edge, (tone, warm, pick, _), _, _ = bond(8, 16, 321)
     fine, patch = spectrum(322, 50, 240, 0.2), spectrum(323, 1, 7)
-    joint = step(0.2, 1.7, edge)
-    shade = np.select([pick < 0.30, pick < 0.72], [0.56, 0.86], 1.10)
-    v = (shade + 0.08 * (tone - 0.5) + 0.18 * (fine - 0.5) + 0.10 * (patch - 0.5)) * (0.42 + 0.58 * joint)
-    return hue(v, 0.03 * (warm - 0.5)), 0.004 * step(0.0, 4.5, edge) + 0.0006 * fine, 0.88, 1.0
+    wear = spectrum(324, 2, 16, 1.0)
+    wobble = 0.40 * (spectrum(325, 18, 120, 0.6) - 0.5)
+    joint = step(0.25, 1.8, edge + wobble)
+    grime = (1 - step(1.8, 6.5, edge)) * (0.35 + 0.65 * wear)
+    shade = np.select([pick < 0.30, pick < 0.72], [0.58, 0.86], 1.08)
+    v = (shade + 0.10 * (tone - 0.5) + 0.20 * (fine - 0.5) + 0.18 * (patch - 0.5)) * (0.36 + 0.64 * joint) * (1 - 0.14 * grime)
+    rough = 0.78 + 0.10 * fine + 0.14 * (1 - joint) - 0.09 * wear + 0.05 * grime
+    return hue(v, 0.035 * (warm - 0.5) + 0.025 * grime), 0.0046 * step(0.0, 4.5, edge) + 0.0009 * fine, rough, 1.0
 
 
 def washed():
-    """Pebbles in washed concrete, between smooth bands every 1.2 m."""
+    """Weathered exposed-aggregate pebble concrete between smooth cement bands
+    every 1.2 m, with tropical moisture staining and varied roughness."""
     edge, (tone, _, _, _), _, _ = bond(2, 2, 331, offset=0)
     near, second, index = grid_cells(72, 72, 332, jitter=0.88)
     own, warm = np.random.default_rng(333).random((2, 72 * 72))[:, index]
     stone_ = step(0.5, 2.6, second - near)
     band = 1 - step(15, 17, edge)
-    joint = step(0.6, 1.8, edge)
+    joint = step(0.6, 1.9, edge)
     patch, fine = spectrum(334, 1, 8), spectrum(335, 40, 230, 0.2)
-    rough = 0.56 + 0.62 * own * stone_
-    v = rough * (1 - band) + (0.94 + 0.08 * (fine - 0.5)) * band
-    v = v * (0.94 + 0.08 * tone + 0.14 * (patch - 0.5)) * (0.42 + 0.58 * joint)
-    tint = (0.05 + 0.30 * (warm - 0.45)) * (1 - band)
-    return hue(v, tint), 0.004 * joint + 0.0022 * stone_ * (1 - band), 0.86, 1.0
+    stain = step(0.52, 0.92, spectrum(336, 2, 18, 1.05))
+    craze = cracks(337, 7, wide=0.8) * band
+    grime = (1 - step(1.9, 10.0, edge)) * (0.4 + 0.6 * stain)
+    rough_peb = 0.56 + 0.62 * own * stone_
+    v = rough_peb * (1 - band) + (0.92 + 0.10 * (fine - 0.5)) * band
+    v = v * (0.92 + 0.10 * tone + 0.20 * (patch - 0.5)) * (0.36 + 0.64 * joint) * (1 - 0.14 * stain) * (1 - 0.14 * grime) * (1 - 0.22 * craze)
+    tint = (0.05 + 0.28 * (warm - 0.45)) * (1 - band) + 0.03 * grime
+    height = 0.0048 * joint + 0.0028 * stone_ * (1 - band) + 0.0007 * fine - 0.0022 * craze
+    rough = 0.84 - 0.10 * band - 0.10 * stain + 0.08 * fine + 0.10 * (1 - joint)
+    return hue(v, tint), height, rough, 1.0
+
+
+def slab():
+    """Poured broom-finished exterior concrete floor, driveway & courtyard slab
+    (1.6 m control-joint bays) at 1024 px: trowelled cement mottling, brushed
+    aggregate grain, saw-cut expansion joints, hairline shrinkage cracks, tiny
+    air pits and realistic worn/rough sheen contrast."""
+    px = SIDE / 512.0
+    edge, (tone, warm, slip, tilt), _, _ = bond(2, 2, 391, offset=0)
+    sy = (Y + np.floor(slip * SIDE)).astype(int) % SIDE
+    sx = (X + np.floor(tilt * SIDE)).astype(int) % SIDE
+    # Portland cement curing clouds, fine sand grit and subtle broom-brush strokes.
+    cloud = spectrum(392, 1, 7, 1.05)
+    mottle = spectrum(393, 3, 24, 0.95)[sy, sx]
+    fine = spectrum(394, 95, 490, 0.20)[sy, sx]
+    broom = spectrum(395, 45, 420, 0.45, (14.0, 1.0))[sy, sx]
+    # Exposed micro-aggregate mineral specks peeking through worn paste.
+    near_g, second_g, idx_g = grid_cells(128, 128, 396, jitter=0.90)
+    agg_v, agg_pick = np.random.default_rng(397).random((2, 128 * 128))[:, idx_g]
+    pebble = step(0.4 * px, 1.6 * px, second_g - near_g) * (agg_pick > 0.72)
+    # Sparse air pinholes / tiny spalled pits.
+    near_p, _, idx_p = grid_cells(42, 42, 398, jitter=0.92)
+    pit_pick = np.random.default_rng(399).random(42 * 42)[idx_p]
+    pit = (1 - step(0.45 * px, 1.45 * px, near_p)) * (pit_pick > 0.84)
+    # Saw-cut control joints with organic micro-chipping along edges.
+    wobble = 0.65 * px * (spectrum(400, 14, 140, 0.65) - 0.5)
+    joint = step(1.1 * px, 2.7 * px, edge + wobble)
+    bevel = step(2.2 * px, 6.0 * px, edge + wobble * 0.5)
+    joint_dust = (1 - step(2.4 * px, 13.0 * px, edge)) * (0.40 + 0.60 * mottle)
+    # Organic hairline shrinkage cracks and subtle darker damp/oil patches.
+    craze = cracks(401, 7, wide=0.95)
+    damp = step(0.56, 0.92, spectrum(402, 2, 16, 1.05))
+    v = (
+        0.86
+        + 0.14 * (tone - 0.5)
+        + 0.16 * (cloud - 0.5)
+        + 0.14 * (mottle - 0.5)
+        + 0.11 * (fine - 0.5)
+        + 0.08 * (broom - 0.5)
+        + 0.08 * pebble * (agg_v - 0.45)
+    )
+    v = (
+        v
+        * (0.34 + 0.56 * joint + 0.10 * bevel)
+        * (1 - 0.14 * joint_dust)
+        * (1 - 0.28 * craze)
+        * (1 - 0.12 * damp)
+        * (1 - 0.22 * pit)
+    )
+    height = (
+        0.0068 * joint
+        + 0.0020 * bevel
+        + 0.0016 * broom
+        + 0.0014 * fine
+        + 0.0011 * pebble
+        + 0.0012 * (tilt - 0.5)
+        - 0.0034 * craze
+        - 0.0024 * pit
+    )
+    rough = (
+        0.80
+        + 0.10 * fine
+        + 0.05 * broom
+        + 0.14 * (1 - joint)
+        - 0.12 * damp
+        + 0.05 * joint_dust
+    )
+    warmth = 0.035 * (warm - 0.5) + 0.025 * (cloud - 0.5) + 0.03 * joint_dust
+    return hue(v, warmth), height, rough, 1.0
 
 
 def bake(name):

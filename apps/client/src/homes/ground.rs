@@ -240,6 +240,14 @@ impl HomeKit {
         self.grounds.strips.push(Strip { x, width, from, to });
     }
 
+    /// A poured-concrete front apron or hardscaped courtyard strip. Recorded in
+    /// `grounds.strips` so garden trees and shrubs stay strictly in soil/lawn areas.
+    pub fn apron(&mut self, x: f32, from: f32, to: Option<f32>, width: f32) {
+        if width > 0.3 {
+            self.strip(x, from, to, width);
+        }
+    }
+
     /// A path from the door out to the street, paved or of single stones as far as
     /// the gate.
     pub fn walkway(&mut self, x: f32, from: f32, gate: f32, width: f32, stones: bool) {

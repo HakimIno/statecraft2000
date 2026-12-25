@@ -217,7 +217,9 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
     let inside = within*70.;
     let paved_ = smoothstep(-0.5, 0.5, inside/max(scale, 0.03))*smoothstep(0.70, 0.78, n.y);
     if paved_ > 0.999 && inside > 0.4 {
-        return soaked(court(p)*light(n, world), world, n, scale);
+        let tile = court_course(p, scale);
+        let up = normalize(n + vec3(tile.lean.x, 0., tile.lean.y)*0.75);
+        return soaked(tile.colour*light(up, world), world, up, scale);
     }
     let slope = length(n.xz);
     let above = i.local.x;
@@ -360,8 +362,9 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
     c *= 1. - mix(0.26, 0.08, smoothstep(0.02, 0.05, scale))*long;
     if paved_ > 0. {
         let rim = 1. - smoothstep(0.22, 0.22 + max(scale, 0.02), inside);
-        c = mix(c, mix(court(p), vec3(0.43,0.425,0.40), rim), paved_);
-        land.lean *= 1. - paved_;
+        let tile = court_course(p, scale);
+        c = mix(c, mix(tile.colour, vec3(0.41, 0.405, 0.382), rim), paved_);
+        land.lean = mix(land.lean, vec3(tile.lean.x, 0., tile.lean.y)*0.75*(1. - rim), paved_);
         land.open = mix(land.open, 1., paved_);
     }
 

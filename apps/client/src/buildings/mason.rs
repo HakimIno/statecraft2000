@@ -78,6 +78,7 @@ impl Cover {
     pub const SLAT: Self = Self::of(44, 2.0);
     pub const METAL: Self = Self::of(45, 2.4);
     pub const GRILLE: Self = Self::of(46, 0.6);
+    pub const SLAB: Self = Self::of(49, 3.2);
 
     pub const fn colour(self, rgb: u32) -> Self {
         let shade = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
@@ -1421,6 +1422,7 @@ mod tests {
             (Cover::SLAT, "slat"),
             (Cover::METAL, "metal"),
             (Cover::GRILLE, "grille"),
+            (Cover::SLAB, "slab"),
         ] {
             assert_eq!(MATERIALS[usize::from(cover.layer)], name);
             // The shader reads the size of a repeat from one byte.

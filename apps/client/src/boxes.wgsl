@@ -69,6 +69,8 @@ fn turned(p: vec3<f32>, by: f32) -> vec3<f32> {
 }
 
 // Layers of the shared materials, in the order of `material_maps.rs`.
+const TILES: u32 = 6u;
+const SLATE: u32 = 7u;
 const SEAM: u32 = 8u;
 const CORRUGATED: u32 = 9u;
 const GRAVEL: u32 = 10u;
@@ -92,16 +94,18 @@ const METAL: u32 = 45u;
 const GRILLE: u32 = 46u;
 // Boughs in winter, for the cards of a crown.
 const TWIGS: u32 = 47u;
-const LAST_MATERIAL: u32 = 48u;
+// Poured broom-finished exterior concrete floor, driveway and courtyard slab.
+const SLAB: u32 = 49u;
+const LAST_MATERIAL: u32 = 49u;
 
 // Maps a `MATERIALS` index to its texture array slot (bit 7 = 1024 px array).
 // Verified by unit test against `material_maps::SLOTS`.
-const MATERIAL_SLOT = array<u32, 49>(
+const MATERIAL_SLOT = array<u32, 50>(
     0u, 128u, 129u, 130u, 131u, 132u, 133u, 134u, 135u, 136u,
     137u, 138u, 1u, 2u, 139u, 140u, 141u, 142u, 3u, 4u,
     143u, 144u, 145u, 5u, 6u, 7u, 8u, 146u, 147u, 148u,
     149u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u,
-    150u, 151u, 152u, 153u, 154u, 155u, 18u, 19u, 20u
+    150u, 151u, 152u, 153u, 154u, 155u, 18u, 19u, 20u, 156u
 );
 
 fn sample_albedo(uv: vec2<f32>, layer: u32, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
@@ -183,6 +187,8 @@ const LANTERN: u32 = 19u;
 const LOT: u32 = 20u;
 // The slab under a building.
 const FORECOURT: u32 = 21u;
+// Poured-concrete boxes (outdoor house steps, parapets).
+const CONCRETE_BOX: u32 = 22u;
 const ROAD: u32 = 64u;
 const DECK: u32 = 65u;
 
@@ -457,9 +463,13 @@ fn vs_main(v: VertexIn) -> VertexOut {
 @fragment
 fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     look_around(i.clip);
+    step_x = dpdx(i.world);
+    step_y = dpdy(i.world);
     if missing(i.color) { return i.color; }
     let n = i.normal;
     if i.kind == FORECOURT { return forecourt(i); }
+    let concrete_ramp = i.kind == SLOPING && i.color.r > 0.30 && i.color.r > i.color.b + 0.02;
+    if i.kind == CONCRETE_BOX || concrete_ramp { return concrete_solid(i); }
     let shell = i.kind==5u || i.kind==6u;
     let y = i.local.y + i.size.y;
     var occlusion = mix(1., clamp(0.60 + y*0.13,0.60,1.),select(i.contact,1.,shell));
@@ -532,28 +542,88 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     return vec4(air(c * light(n,i.world) * occlusion + shine,i.world), i.color.a);
 }
 
-// The ground that belongs to a building: large slabs of stone behind a pale kerb,
-// with a drain along it. Its shops and doors open onto it.
+// Poured broom-finished exterior concrete slab with world-space weathering:
+// cement curing clouds, damp/dusty grime pockets, subtle hairline cracks and
+// full 1024 px surface normal relief.
+fn slab_course(at: vec2<f32>, way: vec2<f32>, pos: vec2<f32>, scale: f32) -> Course {
+    let raw = paved(at, way, SLAB, 3.2);
+    let blotch = 0.84 + 0.22*noise(pos*0.14) + 0.14*noise(pos*0.44 + 4.1);
+    let grime = smoothstep(0.44, 0.88, noise(pos*0.21 + 11.3)*0.62 + noise(pos*0.72 + 2.7)*0.38);
+    let fine = 1. - smoothstep(0.08, 0.34, scale);
+    let vein = abs(noise(pos*0.48 + 3.1) - 0.5) + 0.07*abs(noise(pos*2.3) - 0.5);
+    let crack = (1. - smoothstep(0.004, 0.013, vein))*smoothstep(0.56, 0.78, noise(pos*0.11 + 19.));
+    var c = vec3(0.405, 0.398, 0.382)*raw.colour*blotch;
+    c *= mix(vec3(1.), vec3(0.75, 0.74, 0.67), 0.46*grime);
+    c *= 1. - 0.36*crack*fine;
+    let bump = 1. - smoothstep(0.05, 0.26, scale);
+    return Course(c, raw.lean*0.75*bump);
+}
+
+// Weathered poured concrete on box primitives: outdoor house steps, garage ramps
+// and concrete bridge structures.
+fn concrete_solid(i: VertexOut) -> vec4<f32> {
+    let scale = scale_at(i.world);
+    let base_n = normalize(i.normal);
+    var c: vec3<f32>;
+    var n = base_n;
+    if abs(base_n.y) > 0.5 {
+        let way = turned(vec3(1., 0., 0.), i.turn).xz;
+        let slab = slab_course(i.local.xz, way, i.world.xz, scale);
+        c = slab.colour*mix(vec3(0.95), i.color.rgb*1.45, 0.42);
+        n = normalize(base_n + vec3(slab.lean.x, 0., slab.lean.y)*0.70);
+    } else {
+        let side_u = dot(i.world.xz, normalize(vec2(base_n.z, -base_n.x) + vec2(1e-5, 0.)));
+        let uv = vec2(side_u, -i.world.y)/3.2;
+        let gx = vec2(length(step_x.xz), abs(step_x.y))/3.2*0.75;
+        let gy = vec2(length(step_y.xz), abs(step_y.y))/3.2*0.75;
+        let t = sample_albedo(uv, SLAB, gx, gy);
+        let blotch = 0.84 + 0.24*noise(vec2(side_u*0.42, i.world.y*0.65));
+        c = vec3(0.37, 0.362, 0.346)*(t.rgb*2.*t.a)*blotch*mix(vec3(0.95), i.color.rgb*1.40, 0.38);
+    }
+    let y = i.local.y + i.size.y;
+    let base_damp = 1. - 0.26*(1. - smoothstep(0., 0.35, y));
+    c *= base_damp;
+    c = snowed(c, n.y, i.world.xz, 0.85)*(1. - 0.28*g.fall.x);
+    let lit = c*light(n, i.world);
+    return vec4(air(select(lit, soaked(lit, i.world, n, scale), n.y > 0.5), i.world), 1.);
+}
+
+// The ground that belongs to a building: weathered poured concrete or large stone
+// slabs behind a worn kerb, with a drain, entrance wear and rain sheen.
 fn forecourt(i: VertexOut) -> vec4<f32> {
-    step_x = dpdx(i.world);
-    step_y = dpdy(i.world);
     let scale = scale_at(i.world);
     let blur = max(scale, 0.01);
     var n = i.normal;
-    var c = vec3(0.47,0.462,0.44)*(0.88 + 0.2*noise(i.world.xz*1.7));
+    let curb_noise = 0.84 + 0.24*noise(i.world.xz*1.7);
+    var c = vec3(0.42, 0.412, 0.392)*curb_noise;
     if n.y > 0.5 {
         let edge = min(i.size.x - abs(i.local.x), i.size.z - abs(i.local.z));
         let nation = nation_at(i.world.xz);
-        // Laid along the building, and not as the street before it.
-        let way = turned(vec3(1.,0.,0.), i.turn).xz;
-        let stone = paved(i.local.xz, way, PAVING, 3.2);
-        var tones = array<vec3<f32>, 4>(
-            vec3(0.36,0.345,0.325), vec3(0.33,0.325,0.32), vec3(0.37,0.365,0.355), vec3(0.40,0.375,0.335));
-        let inner = tones[nation]*stone.colour*(0.88 + 0.2*noise(i.world.xz*0.31));
+        let way = turned(vec3(1., 0., 0.), i.turn).xz;
+        let own = hash(floor((i.world.xz - i.local.xz)*0.0625));
+        var inner: vec3<f32>;
+        var lean: vec2<f32>;
+        if own < 0.45 {
+            // Weathered poured concrete forecourt.
+            let slab = slab_course(i.local.xz, way, i.world.xz, scale);
+            inner = slab.colour*mix(0.92, 1.06, fract(own*13.7));
+            lean = slab.lean;
+        } else {
+            // Weathered architectural stone pavers.
+            let stone = paved(i.local.xz, way, PAVING, 3.2);
+            var tones = array<vec3<f32>, 4>(
+                vec3(0.35, 0.335, 0.315), vec3(0.32, 0.315, 0.31), vec3(0.36, 0.355, 0.345), vec3(0.39, 0.365, 0.325));
+            let grime = smoothstep(0.45, 0.86, noise(i.world.xz*0.24 + 5.1));
+            inner = tones[nation]*stone.colour*(0.84 + 0.24*noise(i.world.xz*0.31))*mix(vec3(1.), vec3(0.76, 0.75, 0.70), 0.36*grime);
+            lean = stone.lean;
+        }
+        // Dirt and damp accumulate along the kerb and drainage channel.
+        let kerb_grime = (1. - smoothstep(0.34, 1.15, edge))*(0.45 + 0.55*noise(i.world.xz*1.1));
+        inner *= 1. - 0.22*kerb_grime;
         let rim = 1. - smoothstep(0.34 - blur*0.5, 0.34 + blur*0.5, edge);
         let drain = band(edge - 0.52, 0.05, blur)*(1. - smoothstep(0.06, 0.2, scale));
         c = mix(inner*(1. - 0.62*drain), c, rim);
-        n = normalize(n + vec3(stone.lean.x, 0., stone.lean.y)*0.5*(1. - rim)*(1. - smoothstep(0.03, 0.12, scale)));
+        n = normalize(n + vec3(lean.x, 0., lean.y)*0.65*(1. - rim)*(1. - smoothstep(0.04, 0.22, scale)));
     }
     c = snowed(c, n.y, i.world.xz, 0.8)*(1. - 0.30*g.fall.x);
     return vec4(air(soaked(c*light(n, i.world), i.world, n, scale), i.world), 1.);
@@ -1423,6 +1493,7 @@ fn blocks(layer: u32) -> vec4<f32> {
         case 43u: { return vec4(4., 8., 0.5, 0.17); }
         case 44u: { return vec4(2., 16., 0.5, 0.24); }
         case 45u: { return vec4(2., 4., 0., 0.10); }
+        case 49u: { return vec4(2., 2., 0., 0.15); }
         default: { return vec4(0.); }
     }
 }
@@ -1441,43 +1512,101 @@ fn block_variation(layer: u32, uv: vec2<f32>, seed: f32, spread: f32, coat: f32)
     return vec3(1.) + b.w*clear*(hash(block) - 0.5 + warm);
 }
 
-// The wall of a house after some years: runs of dirt below what the rain drips
-// from, and damp at its foot. Also gives how much of the sky the ledge above leaves.
-fn aged(i: ModelOut, bare: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+struct Aged {
+    colour: vec3<f32>,
+    sky: f32,
+    rough_add: f32,
+};
+
+// Weathered patina on pitched and flat roofs (sun-fading, dust, lichen/moss on
+// shaded/cool slopes, and rust oxidation on metal roofs).
+fn aged_roof(world: vec3<f32>, n: vec3<f32>, bare: vec3<f32>, layer: u32, seed: f32, far: f32) -> Aged {
+    if far > 1.35 { return Aged(bare, 1., 0.); }
+    let macro_near = 1. - smoothstep(0.45, 1.35, far);
+    let fine_near = 1. - smoothstep(0.18, 0.52, far);
+    let age_h = fract(seed*7.31);
+    let age = mix(0.45, 1.55, age_h*0.6 + age_h*age_h*0.4);
+    let p = world.xz;
+    let broad = noise(p*0.26 + seed*19.);
+    let med = noise(p*0.85 + 7.3);
+    let fine = noise(p*2.6 + seed*5.);
     var c = bare;
+    // Patchy sun-bleaching & atmospheric dust settling across tiles/sheets.
+    let luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    let dust = smoothstep(0.32, 0.85, broad*0.65 + med*0.35)*macro_near*age;
+    c = mix(c, mix(c, vec3(luma)*vec3(0.95, 0.93, 0.88), 0.35)*0.88, clamp(0.28*dust, 0., 0.40));
+    // Moss, dark mildew and crevice grime on cooler/shaded roof faces and valleys.
+    let cool_slope = smoothstep(0.30, -0.45, n.z)*0.55 + 0.45;
+    let crevice = clamp((1. - open_sky)*1.4, 0., 1.);
+    let moss_mask = smoothstep(0.44, 0.84, broad*0.55 + med*0.30 + fine*0.15*fine_near)*cool_slope + 0.45*crevice;
+    let moss = clamp(moss_mask*0.34*age*macro_near, 0., 0.52);
+    c *= mix(vec3(1.), vec3(0.56, 0.58, 0.46), moss);
+    var rough_add = 0.06*dust - 0.06*moss;
+    if layer == SEAM || layer == CORRUGATED {
+        // Subtle oxidation/rust patina along weathered metal roofs.
+        let rust = smoothstep(0.58, 0.90, med*0.65 + fine*0.35)*macro_near*clamp(age - 0.5, 0., 1.1);
+        c = mix(c, vec3(0.26, 0.14, 0.08), 0.36*rust);
+        rough_add += 0.22*rust;
+    }
+    return Aged(c, 1., rough_add);
+}
+
+// The wall or roof of a house after years of weather: distinct age per house,
+// plaster blotching, repaint patches, runs of rain-dirt below eaves/sills/caps
+// and rising damp/algae climbing cleanly above the plinth.
+fn aged(i: ModelOut, bare: vec3<f32>, n: vec3<f32>, layer: u32) -> Aged {
     let far = scale_at(i.world);
-    if abs(n.y) > 0.5 || far > 0.45 { return vec4(c, 1.); }
-    let near = 1. - smoothstep(0.20, 0.45, far);
+    if n.y > 0.35 {
+        return aged_roof(i.world, n, bare, layer, i.seed, far);
+    }
+    if abs(n.y) > 0.5 || far > 1.35 { return Aged(bare, 1., 0.); }
+    let macro_near = 1. - smoothstep(0.45, 1.35, far);
+    let fine_near = 1. - smoothstep(0.16, 0.46, far);
+    let age_h = fract(i.seed*7.31);
+    let age = mix(0.45, 1.55, age_h*0.6 + age_h*age_h*0.4);
+    var c = bare;
     // Metres along the wall, whichever way it faces.
-    let way = normalize(vec2(n.z, -n.x));
+    let way = normalize(vec2(n.z, -n.x) + vec2(1e-5, 0.));
     let at = dot(i.world.xz, way) + i.seed*61.;
     let y = i.world.y;
-    // Render dries in clouds, and is mended here and there.
-    let cloud = 0.6*noise(vec2(at*0.45, y*0.55)) + 0.4*noise(vec2(at*1.7 + 9., y*1.9));
-    c *= 1. + near*0.13*(cloud - 0.5);
-    let thin = noise(vec2(at*8.5, y*0.30));
-    let wide = noise(vec2(at*1.5 + 17., y*0.22));
+    // Older plaster & paint softly chalks and fades in sunlight.
+    let luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(c, vec3(luma)*vec3(0.97, 0.95, 0.90), clamp(age - 0.60, 0., 0.95)*0.18*macro_near);
+    // Render dries in broad mineral clouds and gets patched over the years.
+    let cloud = 0.55*noise(vec2(at*0.38, y*0.48)) + 0.45*noise(vec2(at*1.45 + 9., y*1.65));
+    let mend = smoothstep(0.68, 0.86, noise(vec2(at*0.24 + 31., y*0.30 + i.seed*13.)));
+    c *= 1. + macro_near*0.24*(cloud - 0.5)*(0.72 + 0.30*age);
+    c *= mix(vec3(1.), vec3(0.90, 0.89, 0.85), mend*0.32*macro_near*clamp(age - 0.45, 0., 1.));
+    let thin = noise(vec2(at*7.2, y*0.28));
+    let wide = noise(vec2(at*1.35 + 17., y*0.20));
     let below = max(f32(i.finish.w)*0.05 - i.height, 0.);
     var dirt = 0.;
     var sky = 1.;
     if i.finish.z == EAVE {
-        sky = mix(0.58, 1., smoothstep(0., 1.5, below));
-        dirt = 0.12*exp(-1.8*below) + 0.42*smoothstep(0.52, 0.88, thin)*exp(-below/(0.35 + 1.7*wide));
+        sky = mix(0.50, 1., smoothstep(0., 1.75, below));
+        dirt = 0.22*exp(-1.45*below)
+            + (0.34*macro_near + 0.40*fine_near)*smoothstep(0.46, 0.86, mix(wide, thin, 0.55))*exp(-below/(0.45 + 2.1*wide));
     } else if i.finish.z == SILL {
         // Water runs off at both ends of a sill. The model says where they are.
         let ends = 1. - i.shade.a;
-        dirt = ends*(0.30 + 0.75*smoothstep(0.30, 0.75, thin))*exp(-below/(0.35 + 1.1*wide));
-        sky = mix(0.72, 1., smoothstep(0., 0.35, below));
+        dirt = ends*(0.36*macro_near + 0.78*fine_near*smoothstep(0.28, 0.74, thin))*exp(-below/(0.42 + 1.35*wide));
+        sky = mix(0.68, 1., smoothstep(0., 0.40, below));
     } else if i.finish.z == CAP {
-        dirt = (0.30 + 0.80*smoothstep(0.30, 0.72, 0.5*thin + 0.5*wide))*exp(-below/(0.10 + 0.75*wide));
+        dirt = (0.38*macro_near + 0.82*fine_near*smoothstep(0.28, 0.72, 0.5*thin + 0.5*wide))*exp(-below/(0.16 + 0.95*wide));
+    } else {
+        // Ambient vertical rainwash even on unsheltered masonry faces.
+        dirt = 0.24*smoothstep(0.42, 0.84, wide*0.65 + thin*0.35*fine_near);
     }
-    // Splashes and damp climb to other heights from place to place.
-    let climb = 0.10 + 0.55*noise(vec2(at*0.8, 3.7))*noise(vec2(at*3.1, 8.1));
-    let damp = exp(-max(i.height, 0.)/climb);
-    let years = near*(0.55 + 0.55*fract(i.seed*7.31));
-    c *= mix(vec3(1.), vec3(0.47, 0.45, 0.40), clamp(dirt*years, 0., 0.8));
-    c *= mix(vec3(1.), vec3(0.52, 0.52, 0.42), clamp(0.75*damp*years, 0., 0.8));
-    return vec4(c, mix(1., sky, near));
+    // Splashes, rising damp and humid moss climb cleanly above the foundation plinth.
+    let climb = (0.34 + 0.95*noise(vec2(at*0.72, 3.7))*(0.35 + 0.65*noise(vec2(at*2.5, 8.1))))*(0.75 + 0.35*age);
+    let damp = exp(-max(i.height - 0.18, 0.)/climb);
+    let crevice_damp = clamp((1. - open_sky)*1.2, 0., 1.)*exp(-max(i.height, 0.)/1.6);
+    let stain = clamp(dirt*age*macro_near, 0., 0.76);
+    let wet_base = clamp((0.68*damp + 0.32*crevice_damp)*age*macro_near, 0., 0.78);
+    c *= mix(vec3(1.), vec3(0.46, 0.44, 0.39), stain);
+    c *= mix(vec3(1.), vec3(0.46, 0.47, 0.38), wet_base);
+    let rough_add = 0.06*stain - 0.05*wet_base;
+    return Aged(c, mix(1., sky, macro_near), rough_add);
 }
 
 @fragment
@@ -1561,32 +1690,45 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     // Universal per-block tonal variation for houses, large towers and GLB models.
     c *= block_variation(layer, uv, i.seed, max(length(du), length(dv)), detail.a);
     var rough = clamp(detail.b, 0.14, 1.);
-    // Weather: broad patches wider than a texture, tangent-aware vertical rainwash,
-    // ground-contact darkening, and flat-roof parapet/equipment staining.
+    // Weather: per-building age, broad patches wider than a texture, tangent-aware
+    // vertical rainwash, ground-contact splash, pitched roof patina, and flat-roof grime.
     if house {
-        let own = aged(i, c, geometric);
-        c = own.rgb;
-        open *= own.a;
-    } else if abs(geometric.y) < 0.7 && scale < 0.48 {
-        let near = 1. - smoothstep(0.24, 0.48, scale);
+        let own = aged(i, c, geometric, layer);
+        c = own.colour;
+        open *= own.sky;
+        rough = clamp(rough + own.rough_add, 0.14, 1.);
+    } else if abs(geometric.y) < 0.7 && scale < 1.20 {
+        let macro_near = 1. - smoothstep(0.42, 1.20, scale);
+        let fine_near = 1. - smoothstep(0.18, 0.50, scale);
+        let age_h = fract(i.seed*7.31);
+        let age = mix(0.48, 1.48, age_h*0.65 + age_h*age_h*0.35);
         let way = normalize(vec2(geometric.z, -geometric.x) + vec2(1e-5, 0.));
         let wall_u = dot(lies, way) + i.seed*61.;
-        let macro_var = 0.90 + 0.18*noise(vec2(wall_u*0.18, i.world.y*0.14 + i.seed*40.));
-        let streak = 0.93 + 0.11*noise(vec2(wall_u*1.75 + i.seed*19., i.world.y*0.08));
-        c *= mix(1., macro_var*streak, near);
-        if i.height < 1.8 {
-            let splash = 1. - smoothstep(0., 1.8, i.height + 0.50*noise(vec2(wall_u*1.9, i.seed)));
-            c *= 1. - 0.28*near*(1. - abs(geometric.y))*splash;
+        let macro_var = 0.85 + 0.28*noise(vec2(wall_u*0.16, i.world.y*0.13 + i.seed*40.));
+        let streak = 0.88 + 0.20*noise(vec2(wall_u*1.55 + i.seed*19., i.world.y*0.07));
+        let grime_streaks = mix(1., streak, fine_near);
+        c *= mix(vec3(1.), vec3(macro_var*grime_streaks), macro_near*clamp(0.65 + 0.35*age, 0.5, 1.25));
+        // Subtle crevice/ledge drip darkening where baked AO drops below overhangs.
+        let ledge_drip = smoothstep(0.92, 0.55, i.shade.a)*noise(vec2(wall_u*2.4, i.world.y*0.15))*macro_near;
+        c *= mix(vec3(1.), vec3(0.62, 0.60, 0.55), clamp(0.42*ledge_drip*age, 0., 0.50));
+        if i.height < 2.4 {
+            let splash = 1. - smoothstep(0., 2.4, i.height + 0.65*noise(vec2(wall_u*1.7, i.seed)));
+            let base_dirt = clamp(0.36*age*macro_near*(1. - abs(geometric.y))*splash, 0., 0.55);
+            c *= mix(vec3(1.), vec3(0.55, 0.54, 0.47), base_dirt);
         }
+    } else if !house && geometric.y > 0.35 && (layer == TILES || layer == SLATE || layer == SHINGLE || layer == SEAM || layer == CORRUGATED) && scale < 1.35 {
+        let own = aged_roof(i.world, geometric, c, layer, i.seed, scale);
+        c = own.colour;
+        rough = clamp(rough + own.rough_add, 0.14, 1.);
     }
     // Flat roof edge grime & moisture pooling around parapets and rooftop HVAC pads.
-    if geometric.y > 0.7 && (layer == FELT || layer == GRAVEL || layer == PAVING || layer == CAST) && scale < 0.68 {
-        let roof_near = 1. - smoothstep(0.28, 0.68, scale);
+    if geometric.y > 0.7 && (layer == FELT || layer == GRAVEL || layer == PAVING || layer == CAST || layer == SLAB) && scale < 0.85 {
+        let roof_near = 1. - smoothstep(0.32, 0.85, scale);
         let pool = 0.60*noise(lies*0.13 + i.seed*19.) + 0.40*noise(lies*0.47 + 7.3);
-        let damp = smoothstep(0.40, 0.84, pool);
-        let edge_grime = clamp((1. - open_sky)*1.55 + (1. - i.shade.a)*0.90, 0., 1.);
-        let stain = clamp(0.30*damp + 0.38*edge_grime, 0., 0.62)*roof_near;
-        c *= mix(vec3(1.), vec3(0.65, 0.64, 0.61), stain);
+        let damp = smoothstep(0.38, 0.82, pool);
+        let edge_grime = clamp((1. - open_sky)*1.65 + (1. - i.shade.a)*0.95, 0., 1.);
+        let stain = clamp(0.34*damp + 0.42*edge_grime, 0., 0.68)*roof_near;
+        c *= mix(vec3(1.), vec3(0.60, 0.59, 0.55), stain);
         rough = clamp(rough - 0.16*damp*roof_near, 0.14, 1.);
     }
     let view = eye_direction(i.world);
@@ -2210,14 +2352,24 @@ fn nation_at(p: vec2<f32>) -> u32 {
     return min(facts[k.y*1000u + k.x] >> 28u, 3u);
 }
 
-// The paved ground of a lot and between towers, as the sidewalks of its country.
-// Some fields were laid later than others, and trodden places are darker.
-fn court(p: vec2<f32>) -> vec3<f32> {
+// The paved ground between towers: a weathered mix of the country's stone/block
+// paving and poured-concrete aprons/repairs, with full surface normal relief,
+// trodden wear, subtle cracks and damp patches.
+fn court_course(p: vec2<f32>, scale: f32) -> Course {
     let nation = nation_at(p);
     let metres = select(1.6, 2.4, nation == CHINA || nation == SINGAPORE);
-    var c = sidewalk(nation)*0.86*laid(p, FLAGS + nation, metres);
-    c *= 0.86 + 0.16*noise(p*0.35) + 0.12*noise(p*0.061 + 7.);
-    return snowed(c, 1., p, 0.8)*(1. - 0.36*g.fall.x);
+    let tile = paved(p, vec2(1., 0.), FLAGS + nation, metres);
+    let slab = slab_course(p, vec2(1., 0.), p, scale);
+    // Natural urban patchwork: poured concrete sections alongside country stone pavers.
+    let zone = smoothstep(0.46, 0.68, noise(p*0.042 + 13.7) + 0.16*(noise(p*0.14) - 0.5));
+    let grime = smoothstep(0.45, 0.86, noise(p*0.20 + 6.3)*0.6 + noise(p*0.65 + 1.9)*0.4);
+    var stone = sidewalk(nation)*0.84*tile.colour*(0.84 + 0.18*noise(p*0.35) + 0.14*noise(p*0.061 + 7.));
+    stone *= mix(vec3(1.), vec3(0.77, 0.76, 0.70), 0.38*grime);
+    var c = mix(stone, slab.colour, zone);
+    c = snowed(c, 1., p, 0.8)*(1. - 0.36*g.fall.x);
+    let bump = 1. - smoothstep(0.05, 0.28, scale);
+    let lean = mix(tile.lean*0.65*bump, slab.lean, zone);
+    return Course(c, lean);
 }
 
 // Turf that is mown: layered micro-blades, organic wear patches, soil in deep shade, and micro-normal relief.
@@ -2719,10 +2871,17 @@ fn walkway(k: Track, past: f32, pos: vec2<f32>, scale: f32, near: f32) -> Course
     if scale < 0.5 {
         let metres = select(1.6, 2.4, k.nation == CHINA || k.nation == SINGAPORE);
         let laid_ = paved(vec2(along, past), k.way, FLAGS + k.nation, metres);
-        c *= laid_.colour;
-        lean = laid_.lean*near;
+        // Occasional poured-concrete utility repair patches along worn sidewalks.
+        let patch_cell = floor(vec2(along/4.8, past/1.6));
+        let repaired = step(0.78, hash(patch_cell + vec2(3.1, 7.7)))*step(0.30, past)*step(k.edge, -0.20);
+        let concrete = slab_course(vec2(along, past), k.way, pos, scale);
+        c = mix(c*laid_.colour, concrete.colour*1.04, repaired*0.85);
+        lean = mix(laid_.lean, concrete.lean, repaired*0.85)*near;
     }
-    c *= 0.90 + 0.18*noise(pos*0.45);
+    // Trodden center darkening and dust/moss along the inner wall edge.
+    let trodden = 1. - 0.12*exp(-pow((past - 0.95)/0.65, 2.));
+    let wall_grime = 1. - 0.22*(1. - smoothstep(0.05, 0.55, -k.edge))*(0.5 + 0.5*noise(pos*1.4));
+    c *= (0.86 + 0.22*noise(pos*0.45))*trodden*wall_grime;
     let walked = setting(k.beside) == 0u || setting(k.beside) >= PLAN;
     // A line of ribs that a stick can follow, and studs before a crossing.
     let zebra = has_zebra(k);
@@ -2913,22 +3072,59 @@ fn road(i: VertexOut) -> vec4<f32> {
     return vec4(air(c,i.world), alpha);
 }
 
-// The ground of a lot: paving or lawn.
+// The ground of a lot: mown lawn, residential poured concrete (driveways, paths,
+// courtyards), or weathered urban town paving — all with normal relief.
 fn lot(i: VertexOut) -> vec4<f32> {
     let pos = i.world.xz;
+    let scale = scale_at(i.world);
     let base_n = normalize(i.normal);
     var c: vec3<f32>;
     var n = base_n;
+    var rough = 0.84;
     if i.kind == 14u {
         let turf = lawn_course(pos);
         c = turf.colour;
         n = normalize(base_n + vec3(turf.lean.x, 0., turf.lean.y)*0.65);
     } else {
-        c = court(pos);
+        let town = town_at(pos);
+        // Residential drives, walkways and front courtyards are poured concrete slabs;
+        // dense downtown plazas blend concrete and weathered country paving.
+        let home_concrete = min(i.size.x, i.size.z) < 4.5 || town.x < 0.42;
+        if home_concrete {
+            let way = turned(vec3(1., 0., 0.), i.turn).xz;
+            let slab = slab_course(i.local.xz, way, pos, scale);
+            c = slab.colour;
+            // Soil, damp and moss darken the outer perimeter where concrete meets grass/walls.
+            let edge = min(i.size.x - abs(i.local.x), i.size.z - abs(i.local.z));
+            let rim_dirt = (1. - smoothstep(0.04, 0.42, edge))*(0.45 + 0.55*noise(pos*1.6));
+            c *= mix(vec3(1.), vec3(0.68, 0.70, 0.58), 0.45*rim_dirt);
+            // Driveways acquire faint parallel tyre-track wear & oil darkening.
+            let is_drive = i.size.x >= 1.10 && i.size.x <= 2.90 && i.size.z >= 2.20;
+            if is_drive {
+                let tracks = 1. - smoothstep(0.14, 0.42, abs(abs(i.local.x) - 0.72));
+                let oil = exp(-pow(i.local.x/0.35, 2.))*smoothstep(0.50, 0.85, noise(pos*0.85 + 3.7));
+                c *= 1. - 0.14*tracks - 0.18*oil;
+                rough -= 0.10*tracks + 0.14*oil;
+            }
+            c = snowed(c, 1., pos, 0.85)*(1. - 0.34*g.fall.x);
+            n = normalize(base_n + vec3(slab.lean.x, 0., slab.lean.y)*0.85);
+        } else {
+            let tile = court_course(pos, scale);
+            c = tile.colour;
+            n = normalize(base_n + vec3(tile.lean.x, 0., tile.lean.y)*0.70);
+        }
     }
-    c *= light(n,i.world);
-    if i.kind != 14u { c = soaked(c, i.world, n, scale_at(i.world)); }
-    return vec4(air(c,i.world), 1.);
+    let vis = visibility(i.world, n);
+    var lit = c*(ambient(n) + sunshine(n, vis));
+    if i.kind != 14u {
+        let view = eye_direction(i.world);
+        let facing = max(dot(n, view), 0.);
+        let r = clamp(rough - 0.08*noise(pos*0.45), 0.55, 0.96);
+        lit += g.tone.rgb*g.sun.w*vis*min(glint(n, view, r, 0.035), 2.)
+            + ambient(n)*sheen(0.035, r, facing)*open_sky*0.35;
+        lit = soaked(lit, i.world, n, scale);
+    }
+    return vec4(air(lit, i.world), 1.);
 }
 
 // Metres from a point of flat ground to the nearer one of its two sides, and to its

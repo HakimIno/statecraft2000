@@ -62,6 +62,8 @@ const SCREEN: u32 = 18;
 const LANTERN: u32 = 19;
 /// The slab under a building, which is paved as far as it shows.
 const FORECOURT: u32 = 21;
+/// Poured-concrete box primitives (outdoor house steps, parapets).
+const CONCRETE_BOX: u32 = 22;
 /// The squares of a zone, each with a firm edge.
 const LOT: u32 = 20;
 /// The road lies this far above the ground.
@@ -268,6 +270,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Water => 3,
             VisualKey::Paving => 7,
             VisualKey::Lamp => LANTERN,
+            VisualKey::Limestone => CONCRETE_BOX,
             VisualKey::Foundation => FORECOURT,
             VisualKey::Lawn => 14,
             VisualKey::ContactShadow => 13,
