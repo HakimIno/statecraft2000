@@ -1,7 +1,8 @@
 # 0062 • Streets with lights, signs and kerbs
 
 **Implemented, awaiting review.** Builds on [0032](0032-traffic-of-own-vehicles.md),
-[0037](0037-roads-that-run-smoothly.md) and [0050](0050-free-roads.md).
+[0037](0037-roads-that-run-smoothly.md) and [0050](0050-free-roads.md). Since [0079](0079-ground-that-somebody-poured.md) only some
+streets have the blocks of their country.
 
 Roads were a flat sheet of paint and their lamps were made of a few boxes, alike in all countries. The project owner
 asked for roads and lamps that look good and have detail, "not like clay", and then for traffic lights and signs.

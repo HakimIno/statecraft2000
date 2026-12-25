@@ -331,10 +331,15 @@ Every country has [lamps, traffic lights, signs, boards, bus stops, benches and 
 
 | | China | Japan | South Korea | Singapore |
 | --- | --- | --- | --- | --- |
-| Paving | Granite flags | Herringbone blocks | Blocks in three greys | Washed pebbles in bands |
+| Blocks, on some streets | Granite flags | Herringbone blocks | Blocks in three greys | Washed pebbles in bands |
 | Between the two ways | Yellow | White | Yellow | White |
 | Along the kerb | White line on wide roads | White line, broad gutter | Yellow line | Two yellow lines |
 | Ribs for the blind | Yellow | Yellow | Yellow | Grey, only at crossings |
+
+**What people walk on** ([ADR 0079](../adr/0079-ground-that-somebody-poured.md)). Most sidewalks are plain concrete or tar, and only some
+have the blocks of the country. [Paving](../../apps/client/src/paving.rs) picks it for each street, lot, drive and path from its place, with
+an age and a tone, and `finished` in `boxes.wgsl` draws it. Streets of a kind that run the same way within 200 m are alike. Joints run
+only across and never make a grid. Ribs lie along main streets with blocks, and studs before every crossing.
 
 The sidewalk looks 14 cm high, though the ground below it is flat: `road` in `boxes.wgsl` shifts its edge by the way that height would look
 from the eye. The kerb goes down where people cross. Tar has drains, covers, closed trenches and
@@ -369,7 +374,7 @@ each side ([ADR 0066](../adr/0066-the-look-of-a-city.md)). Presentation only.
 
 | Around a place | The ground |
 | --- | --- |
-| Towers: homes of more than 7 households, work of more than 20 jobs | Paved as the sidewalks of the country, up to a line of pale stones |
+| Towers: homes of more than 7 households, work of more than 20 jobs | Plain concrete of many years with closed trenches (`court_course`), up to a line of stones |
 | Houses | Mown lawn, pale straw in winter. Its picture lies there once more, larger the farther one looks (`grass_from_afar`) |
 | Neither | Wild, as [natural land](#natural-land) says |
 
@@ -782,8 +787,8 @@ typical floor and a roof
 can also carry `car`, `car small`, `tree`, `person` and `approach` marks:
 [scene.rs](../../apps/client/src/scene.rs) populates cars at `Detail::Near` with
 real vehicle models from [traffic.rs](../../apps/client/src/traffic.rs), and
-drapes `approach` marks via `city::approach` as paved driveway and walkway
-aprons connecting lawn lots straight to the sidewalk.
+drapes `approach` marks via `city::approach` as plain concrete ways
+connecting lawn lots straight to the sidewalk.
 
 [Companies](../../apps/client/src/companies.rs) decide what stands on a lot. Each
 has its own designs, heights and colours, and builds up a neighbourhood of 4 by 4
@@ -822,6 +827,8 @@ short description and kept in `buildings::Library` beside large buildings
 - **Weather:** a wall says what it stands under (`Ledge` in the kit), and `aged` in
   [boxes.wgsl](../../apps/client/src/boxes.wgsl) lets dirt run down from there. `blocks` there lists how many bricks
   or slabs a picture holds, and has to follow `textures.py`.
+- **Drives and paths:** no house has a pattern before its door. A path is concrete, and a drive is concrete, tar or gravel, as
+  [paving](#streets) picks it. Joints run only across, and grass creeps over the sides.
 - **Holds always:** a paved way leads from each door to the street, no car stands on it, and nothing
   but the house is raised above the ground.
 - **Checks:** tests in `homes/mod.rs` make all 336 combinations. Tests in `homes/place.rs` put homes of
@@ -875,7 +882,7 @@ cargo run --release -p client -- --forms --capture forms
 
 - **Before the walls:** [canvas and flat canopies over shops, upright boards, closed balconies, bedding over rails, timber-slat and framed metal balconies with planters, ground plinths, floor ledges, roof coping caps, equipment pads and air
   conditioners](../../apps/client/src/buildings/form.rs), each by the habits of the country ([ADR 0068](../adr/0068-archviz-buildings-and-materials.md)).
-- **Edges:** belts, blocks and upright corners are worn, not sharp, and the building stands on a paved forecourt with a kerb and
+- **Edges:** belts, blocks and upright corners are worn, not sharp, and the building stands on a forecourt, mostly of plain concrete, with a kerb and
   a drain ([ADR 0073](../adr/0073-shops-hedges-and-worn-edges.md)). Beds are rows of the plants `hedgerow` and `border`. A building
   that would pass 16,000 corners with worn edges is built with sharp ones.
 - **Shops:** the shader draws goods, clothes, a café or a pharmacy behind the glass (`shop_room` in

@@ -1,6 +1,6 @@
 //! Placeholder material table. A missing entry falls back to a visible colour
 //! and never removes or reshapes geometry.
-use crate::scene::VisualKey;
+use crate::{paving::Paving, scene::VisualKey};
 use game_core::{commands::Zone, grid::Density};
 use simulation::{RESOURCES, Wealth};
 use std::collections::HashMap;
@@ -134,7 +134,7 @@ impl Palette {
         }
         // The shader paints water. The entry only marks it present.
         map.insert(VisualKey::Water, srgb(0x2c5a72, 1.0));
-        map.insert(VisualKey::Paving, srgb(0xc7c5bb, 1.0));
+        map.insert(VisualKey::Paving(Paving::default()), srgb(0xc7c5bb, 1.0));
         map.insert(VisualKey::Lawn, srgb(0x6f8f4e, 1.0));
         map.insert(VisualKey::Limestone, srgb(0xe4e2dc, 1.0));
         map.insert(VisualKey::Lamp, srgb(0xe4e2dc, 1.0));

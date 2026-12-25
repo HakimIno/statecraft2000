@@ -108,7 +108,7 @@ fn fs_land_uplift(i: LiftedLand) -> Uplift {
     var tone = ripened(MEADOW_MEAN, 0.35 + 0.3*(noise(i.at*0.007) - 0.5) + 0.3*g.season.z);
     tone = mix(tone, vec3(0.040, 0.052, 0.020), smoothstep(0.40, 0.62, fact.woods));
     tone = mix(tone, vec3(0.092, 0.132, 0.050), smoothstep(0.34, 0.62, town.y));
-    tone = mix(tone, sidewalk(nation_at(i.at))*0.80, smoothstep(0.47, 0.53, town.x));
+    tone = mix(tone, tone_of(Finish(POURED, 0.6, 0.5, 0u), 0u), smoothstep(0.47, 0.53, town.x));
     tone = snowed(tone, 1., i.at, 1.);
     let dry = level.x - level.y;
     tone = mix(vec3(0.012, 0.050, 0.066), tone, smoothstep(-0.2, 0.3, dry));
@@ -127,6 +127,6 @@ fn fs_road_uplift(i: VertexOut) -> Uplift {
     if missing(i.color) { discard; }
     let k = track(i.world.xz, u32(i.color.x + 0.5), u32(i.color.y + 0.5), i.kind == DECK);
     if k.edge > 0. { discard; }
-    let c = snowed(select(vec3(0.40, 0.395, 0.375), vec3(0.082, 0.083, 0.086), k.tar < 0.), 1., i.world.xz, 0.6);
+    let c = snowed(select(tone_of(finish_of(k.laid), k.nation), vec3(0.082, 0.083, 0.086), k.tar < 0.), 1., i.world.xz, 0.6);
     return lifted(i.world.y, vec4(c, 0.), c);
 }

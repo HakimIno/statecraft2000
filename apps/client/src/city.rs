@@ -2,6 +2,7 @@
 use crate::{
     flora,
     models::{Catalog, Country},
+    paving::Paving,
     roads::{Furniture, Hop, Plot, Roads},
     scene::{Drawing, Inputs, Instance, Layer, VisualKey as K, Walker, cell_at},
     street, terrain, traffic, woods,
@@ -102,7 +103,7 @@ pub fn lot(out: &mut Vec<Instance>, plot: Plot, lawn: bool) {
     let (key, y) = if lawn {
         (K::Lawn, 0.012)
     } else {
-        (K::Paving, 0.02)
+        (K::Paving(Paving::lot(plot.at)), 0.02)
     };
     let d = plot.size[1] / 2.0;
     let whole = plot.part([0.0, 1.0], [-d, d + 7.0]);
@@ -113,18 +114,26 @@ pub fn lot(out: &mut Vec<Instance>, plot: Plot, lawn: bool) {
 /// street before it. Drawn over the lawn and under the road surface so it meets
 /// any road width cleanly at the sidewalk edge.
 pub fn approach(out: &mut Vec<Instance>, plot: Plot, x: f32, from_z: f32, width: f32) {
-    paved(out, plot, x, [Some(from_z), None], width);
+    let own = Paving::path(plot.at);
+    paved(out, plot, x, [Some(from_z), None], width, own);
 }
 
 /// Paving on the ground of a lot from one distance to another. Without an end it
 /// goes on under the edge of the street.
-pub fn paved(out: &mut Vec<Instance>, plot: Plot, x: f32, ends: [Option<f32>; 2], width: f32) {
+pub fn paved(
+    out: &mut Vec<Instance>,
+    plot: Plot,
+    x: f32,
+    ends: [Option<f32>; 2],
+    width: f32,
+    own: Paving,
+) {
     let half = width * 0.5;
     let street = plot.size[1] * 0.5 + 7.0;
     let [from, to] = ends.map(|z| z.unwrap_or(street));
     if to > from {
         let strip = plot.between([x - half, from], [x + half, to]);
-        crate::scene::drape(out, &strip, [0.0, 0.02], K::Paving);
+        crate::scene::drape(out, &strip, [0.0, 0.02], K::Paving(own));
     }
 }
 

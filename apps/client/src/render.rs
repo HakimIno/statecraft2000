@@ -23,7 +23,7 @@ use crate::{
     plants::{PLANTS, Plant},
     portraits::{self, Picture},
     roads::Shape,
-    scene::{Face, Layer, Scene, VisualKey},
+    scene::{Face, Flat, Layer, Scene, VisualKey},
     shadows::{self, CASCADES, Cascade, Shadows},
     sky::Look,
     terrain,
@@ -254,6 +254,14 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                 },
             ) => [colour as f32, 0.0, 0.0, 1.0],
             (_, VisualKey::Distant { colour, .. }) => srgb(colour, 1.0),
+            (
+                _,
+                VisualKey::Paving(own)
+                | VisualKey::Wedge {
+                    ground: Flat::Paving(own),
+                    ..
+                },
+            ) => [f32::from(own.code()), 0.0, 0.0, 1.0],
             (_, VisualKey::Plant { plant, leaf, petal }) => {
                 let autumn = f32::from(plant.autumn());
                 [leaf as f32, petal as f32, autumn, 1.0]
@@ -268,7 +276,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                 buildable: false, ..
             } => 2,
             VisualKey::Water => 3,
-            VisualKey::Paving => 7,
+            VisualKey::Paving(_) => 7,
             VisualKey::Lamp => LANTERN,
             VisualKey::Limestone => CONCRETE_BOX,
             VisualKey::Foundation => FORECOURT,
@@ -295,7 +303,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         VisualKey::Land { .. } | VisualKey::Water | VisualKey::Selection => 2,
         VisualKey::Lawn => 4,
         VisualKey::Meadow { .. } => 1,
-        VisualKey::Paving => 6,
+        VisualKey::Paving(_) => 6,
         VisualKey::ContactShadow | VisualKey::Lot { .. } => 9,
         VisualKey::Preview | VisualKey::Marquee => 9,
         VisualKey::TownSite { .. } | VisualKey::Razed => 9,

@@ -5,11 +5,11 @@ use super::{
     bridges::{self, End, LIFTED, Leg, Reach},
     distance,
     lights::{self, Approach},
-    net::{Arm as Way, Net, Strand},
+    net::{Arm as Way, Net, Road, Strand},
     posts::Posts,
     streams,
 };
-use crate::terrain;
+use crate::{paving::Paving, terrain};
 use bytemuck::{Pod, Zeroable};
 use game_core::{
     grid::{CELL_METRES, CELLS_PER_SIDE, Cell},
@@ -64,8 +64,9 @@ pub struct Shape {
     pub more: [f32; 4],
     /// The kind of shape, the class of road, whether there is room for a
     /// crossing, and a number: one where traffic keeps to the left, two more
-    /// where the leg goes against the way of the road, and four times the place
-    /// of its [country](crate::models::Country).
+    /// where the leg goes against the way of the road, four times the place of
+    /// its [country](crate::models::Country), and sixteen times how its
+    /// sidewalks are [paved](Paving::code).
     pub look: [f32; 4],
     /// Half of the tar where a leg begins and where it ends, and the width of
     /// what lies beside it at both.
@@ -269,19 +270,15 @@ pub fn paint(net: &Net) -> Painted {
                 (ub, ua)
             };
             let rank = |c: Class| (c.is_plan(), c.kind.carries_cars(), c.border());
-            let class = if rank(a.class) > rank(b.class) {
-                a.class
-            } else {
-                b.class
-            };
+            let own = if rank(a.class) > rank(b.class) { a } else { b };
             let class = Class {
                 bridge: node.level > LIFTED,
-                ..class
+                ..own.class
             };
             let shape = Shape {
                 ends: [c[0], c[1], ua[0], ua[1]],
                 more: [ub[0], ub[1], radius, a.class.tar().min(b.class.tar())],
-                look: [CORNER, class.number(), 0.0, nation(net, node.arms[0])],
+                look: [CORNER, class.number(), 0.0, nation(net, own.way)],
                 bed: [0.0, 0.0, class.border(), class.border()],
             };
             if class.bridge {
@@ -327,6 +324,7 @@ pub fn paint(net: &Net) -> Painted {
             }
         };
         let beds = beds(net, strand);
+        let (heart, way) = heading(strand);
         // How an end of the strand hangs, if it does.
         let end = |k: usize| {
             let node = &net.nodes[strand.ends[k] as usize];
@@ -385,7 +383,7 @@ pub fn paint(net: &Net) -> Painted {
                     LEG,
                     class.number(),
                     f32::from(u8::from(room && class.has_crossings())),
-                    own.nation() + 2.0 * f32::from(u8::from(leg[1].back)),
+                    looks(own, heart, way) + 2.0 * f32::from(u8::from(leg[1].back)),
                 ],
                 bed: [bed.tar[0], bed.tar[1], bed.border[0], bed.border[1]],
             };
@@ -433,9 +431,24 @@ pub fn paint(net: &Net) -> Painted {
     out
 }
 
-/// What the shader knows of the country that a road lies in.
+/// The middle of a strand, and the way from its start to its end.
+fn heading(strand: &Strand) -> (V2, V2) {
+    let line = &strand.line;
+    let (a, b) = (line[0].at, line[line.len() - 1].at);
+    let middle = super::net::place(line, strand.length() * 0.5);
+    (middle, [b[0] - a[0], b[1] - a[1]])
+}
+
+/// What the shader knows of the country that a road lies in and of its sidewalks.
+fn looks(road: &Road, middle: V2, way: V2) -> f32 {
+    let paving = Paving::street(road.class.kind, road.country, middle, way);
+    road.nation() + 16.0 * f32::from(paving.code())
+}
+
+/// The same for the road that leaves a node by an arm.
 fn nation(net: &Net, arm: Way) -> f32 {
-    net.road_of(arm).0.nation()
+    let (middle, way) = heading(&net.strands[arm.strand as usize]);
+    looks(net.road_of(arm).0, middle, way)
 }
 
 /// The ring of a roundabout, or a part of it.

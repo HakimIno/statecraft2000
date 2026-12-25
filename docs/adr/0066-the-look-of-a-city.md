@@ -5,6 +5,7 @@
 [0047](0047-hours-weather-and-seasons.md), [0061](0061-every-country-builds-in-its-own-way.md) and
 [0062](0062-streets-with-lights-and-kerbs.md). Presentation only: no rule, command or save
 changes. No new package and no dependency edge changes.
+Since [0079](0079-ground-that-somebody-poured.md) plain concrete lies between towers.
 
 The owner asked why the city in Citystate Metropolis looks so good, and how ours could look as
 good and still belong to East Asia. Side by side, ours was brighter (mean 0.50 against 0.35),

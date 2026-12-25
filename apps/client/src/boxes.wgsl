@@ -567,21 +567,172 @@ fn fs_main(i: VertexOut) -> @location(0) vec4<f32> {
     return vec4(air(c * light(n,i.world) * occlusion + shine,i.world), i.color.a);
 }
 
-// Poured broom-finished exterior concrete slab with world-space weathering:
-// cement curing clouds, damp/dusty grime pockets, subtle hairline cracks and
-// full 1024 px surface normal relief.
+// What ground is paved with. `paving.rs` picks it for each street and yard.
+const POURED: u32 = 0u;
+const TAR: u32 = 1u;
+const BLOCKS: u32 = 2u;
+const LOOSE: u32 = 3u;
+// How it is used.
+const STRIP: u32 = 1u;
+const DRIVE: u32 = 2u;
+const TRACKS: u32 = 3u;
+
+struct Finish {
+    what: u32,
+    age: f32, // from 0, which is new, to 1
+    own: f32, // below 1, and another for the next one
+    wear: u32,
+};
+
+// Matches `Paving::code`.
+fn finish_of(code: u32) -> Finish {
+    return Finish(code & 3u, f32((code >> 2u) & 3u)/3., f32((code >> 4u) & 15u)/16., (code >> 8u) & 3u);
+}
+
+// Its colour from afar.
+fn tone_of(f: Finish, nation: u32) -> vec3<f32> {
+    var fresh = vec3(0.283,0.280,0.269);
+    var old = vec3(0.199,0.196,0.186);
+    if f.what == TAR { fresh = vec3(0.106,0.107,0.110); old = vec3(0.170,0.168,0.163); }
+    if f.what == LOOSE { fresh = vec3(0.262,0.251,0.228); old = vec3(0.205,0.195,0.172); }
+    if f.what == BLOCKS { fresh = sidewalk(nation); old = fresh*0.78; }
+    // One load of cement or tar is warmer than the next.
+    let load = mix(vec3(0.98,0.997,1.025), vec3(1.025,1.0,0.965), fract(f.own*7.));
+    return mix(fresh, old, f.age)*load*(0.94 + 0.12*f.own);
+}
+
+// How far a groove, `half` as wide to both sides, darkens a point `d` metres from its
+// middle. One thinner than a pixel grows faint, or it would flicker.
+fn groove(d: f32, half: f32, blur: f32) -> f32 {
+    return band(d, max(half, 0.5*blur), blur)*min(1., 2.*half/blur);
+}
+
+// Where something dripped and dried: a soft round mark on a few places.
+fn dripped(pos: vec2<f32>) -> f32 {
+    let q = pos*0.7;
+    let pick = hash(floor(q) + 71.3);
+    if pick > 0.16 { return 0.; }
+    let aside = 0.6*vec2(fract(pick*57.), fract(pick*131.)) + 0.2;
+    let size = 0.04 + 0.10*fract(pick*17.);
+    let r = length(fract(q) - aside)/size + 0.7*(noise(pos*11.) - 0.5);
+    return 1. - smoothstep(0.35, 1.15, r);
+}
+
+// A thin crack here and there, one long line that wanders.
+fn cracked(pos: vec2<f32>, scale: f32) -> f32 {
+    let there = smoothstep(0.60, 0.74, noise(pos*0.085 + 19.));
+    if there <= 0. { return 0.; }
+    let q = pos*0.31 + 0.13*vec2(noise(pos*1.7), noise(pos*1.7 + 40.)) + 0.03*noise(pos*7.);
+    // The line lies where the noise is a half, about so many metres away.
+    return there*groove(abs(noise(q) - 0.5)*2.6, 0.003, max(scale, 0.006));
+}
+
+// Rain, soles and soil darken what is paved, in soft patches of every size.
+fn soiled(pos: vec2<f32>, f: Finish) -> vec3<f32> {
+    let patches = 0.42*noise(pos*0.17 + 29.*f.own) + 0.36*noise(pos*0.61 + 2.7) + 0.22*noise(pos*2.3 + 5.1);
+    let low = mix(0.56, 0.34, f.age);
+    let much = smoothstep(low, low + 0.36, patches)*mix(0.45, 1., f.age);
+    return mix(vec3(1.), vec3(0.76,0.753,0.715), much);
+}
+
+// Plain concrete of middling age.
 fn slab_course(at: vec2<f32>, way: vec2<f32>, pos: vec2<f32>, scale: f32) -> Course {
+    return poured_course(Finish(POURED, 0.4, 0.5, 0u), at, way, pos, scale);
+}
+
+// Ground that somebody poured in one go some time ago: plain, but nowhere the same.
+fn poured_course(f: Finish, at: vec2<f32>, way: vec2<f32>, pos: vec2<f32>, scale: f32) -> Course {
     let raw = paved(at, way, SLAB, 3.2);
-    let blotch = 0.84 + 0.22*noise(pos*0.14) + 0.14*noise(pos*0.44 + 4.1);
-    let grime = smoothstep(0.44, 0.88, noise(pos*0.21 + 11.3)*0.62 + noise(pos*0.72 + 2.7)*0.38);
-    let fine = 1. - smoothstep(0.08, 0.34, scale);
-    let vein = abs(noise(pos*0.48 + 3.1) - 0.5) + 0.07*abs(noise(pos*2.3) - 0.5);
-    let crack = (1. - smoothstep(0.004, 0.013, vein))*smoothstep(0.56, 0.78, noise(pos*0.11 + 19.));
-    var c = vec3(0.405, 0.398, 0.382)*raw.colour*blotch;
-    c *= mix(vec3(1.), vec3(0.75, 0.74, 0.67), 0.46*grime);
-    c *= 1. - 0.36*crack*fine;
+    // A second size at another angle, so that nothing is seen to come again.
+    let turn = mat2x2<f32>(0.829, 0.559, -0.559, 0.829);
+    let wide = sample_albedo(turn*pos/7.3 + 0.41, SLAB, turn*step_x.xz*0.103, turn*step_y.xz*0.103);
+    var c = tone_of(f, 0u)*mix(raw.colour, wide.rgb*2.*wide.a, 0.45)*soiled(pos, f);
+    let close = 1. - smoothstep(0.02, 0.10, scale);
+    if close > 0. {
+        c *= 1. - (0.13*dripped(pos) + 0.34*cracked(pos, scale)*smoothstep(0.5, 1., f.age))*close;
+    }
     let bump = 1. - smoothstep(0.05, 0.26, scale);
     return Course(c, raw.lean*0.75*bump);
+}
+
+// Tar that was laid for feet, or for the cars of one house. It turns grey with age.
+fn blacktop(f: Finish, pos: vec2<f32>, scale: f32) -> Course {
+    let turn = mat2x2<f32>(0.829, 0.559, -0.559, 0.829);
+    let wide = sample_albedo(turn*pos/2.3 + 0.41, ASPHALT, turn*step_x.xz*0.326, turn*step_y.xz*0.326);
+    var c = tone_of(f, 0u)*mix(laid(pos, ASPHALT, 3.7), wide.rgb*2.*wide.a, 0.5);
+    c *= 0.86 + 0.28*noise(pos*0.19 + 31.*f.own);
+    let close = 1. - smoothstep(0.02, 0.10, scale);
+    if close > 0. {
+        c *= 1. - 0.45*cracked(pos + 57., scale)*smoothstep(0.3, 0.9, f.age)*close;
+    }
+    return Course(c, vec2(0.));
+}
+
+// The blocks or slabs of a country after years of feet and rain. Their colours fade,
+// and sand fills the joints.
+fn block_course(f: Finish, nation: u32, at: vec2<f32>, way: vec2<f32>, pos: vec2<f32>) -> Course {
+    let metres = select(1.6, 2.4, nation == CHINA || nation == SINGAPORE);
+    let raw = paved(at, way, FLAGS + nation, metres);
+    let grey = vec3(dot(raw.colour, vec3(0.3, 0.5, 0.2)));
+    let faded = mix(mix(raw.colour, grey, 0.40 + 0.30*f.age), vec3(1.), 0.20 + 0.20*f.age);
+    let c = tone_of(f, nation)*faded*soiled(pos, f)*(0.90 + 0.20*noise(pos*0.23 + 31.*f.own));
+    return Course(c, raw.lean*0.8);
+}
+
+// Loose stones. The soil shows where they lie thin.
+fn loose(f: Finish, pos: vec2<f32>) -> Course {
+    let raw = paved(pos, vec2(1., 0.), GRAVEL, 2.4);
+    let thin = smoothstep(0.50, 0.78, 0.6*noise(pos*0.9 + 7.) + 0.4*noise(pos*3.1));
+    let c = mix(tone_of(f, 0u), vec3(0.150,0.124,0.088), 0.45*thin)*raw.colour;
+    return Course(c*(0.86 + 0.28*noise(pos*0.5)), raw.lean);
+}
+
+// Paved ground. `at` are metres along and across it, and `way` where along lies.
+fn finished(f: Finish, nation: u32, at: vec2<f32>, way: vec2<f32>, pos: vec2<f32>, scale: f32) -> Course {
+    if f.what == TAR { return blacktop(f, pos, scale); }
+    if f.what == BLOCKS { return block_course(f, nation, at, way, pos); }
+    if f.what == LOOSE { return loose(f, pos); }
+    return poured_course(f, at, way, pos, scale);
+}
+
+// Concrete is poured in lengths. Each sets a little paler or darker than the next, with
+// a thin line between them that holds dust. It is all the pattern that there is.
+fn lengths(along: f32, every: f32, own: f32, scale: f32) -> f32 {
+    let part = floor(along/every);
+    let d = (0.5 - abs(along/every - part - 0.5))*every;
+    let pick = hash(vec2(part + 0.5, 53.*own + 0.7));
+    // Now and then one broke and was poured again.
+    let tone = 0.95 + 0.08*pick + 0.11*step(0.91, pick);
+    let dust = 0.12*(1. - smoothstep(0., 0.10, d))*(1. - smoothstep(0.03, 0.12, scale));
+    return tone*(1. - dust)*(1. - 0.42*groove(d, 0.005, max(scale, 0.01)));
+}
+
+// Where somebody dug and closed the ground again, in a few of the fields of `every`
+// metres: how much of that a point is, and the seam around it.
+fn mended(at: vec2<f32>, every: vec2<f32>, own: f32, scale: f32) -> vec2<f32> {
+    let part = floor(at/every);
+    let pick = hash(part + vec2(53.*own + 3.1, 7.7));
+    if pick > 0.24 || scale > 0.2 { return vec2(0.); }
+    let half = min(vec2(0.35 + 4.*pick, 0.25 + 0.75*fract(pick*97.)), every*0.45);
+    let aside = vec2(fract(pick*41.), fract(pick*173.))*2. - 1.;
+    let off = abs(at - (part + 0.5)*every - aside*(every*0.5 - half)) - half;
+    let d = max(off.x, off.y);
+    let blur = max(scale, 0.01);
+    let there = 1. - smoothstep(-0.5*blur, 0.5*blur, d);
+    return vec2(there, groove(d, 0.008, blur))*(1. - smoothstep(0.08, 0.2, scale));
+}
+
+fn patched(c: vec3<f32>, f: Finish, fix: vec2<f32>, pos: vec2<f32>) -> vec3<f32> {
+    if fix.x + fix.y <= 0. { return c; }
+    var later = c*select(1.10, 0.80, f.what == TAR);
+    // Nobody keeps blocks to match.
+    if f.what == BLOCKS { later = vec3(0.252,0.248,0.236)*laid(pos, SLAB, 3.2); }
+    return mix(c, later, fix.x)*(1. - 0.32*fix.y);
+}
+
+// Stones along a road, which soot and rain have darkened.
+fn kerbstone(pos: vec2<f32>) -> vec3<f32> {
+    return vec3(0.263,0.260,0.249)*(0.80 + 0.26*noise(pos*vec2(2.3, 2.9)) + 0.14*noise(pos*0.37));
 }
 
 // Weathered poured concrete on box primitives: outdoor house steps, garage ramps
@@ -613,31 +764,28 @@ fn concrete_solid(i: VertexOut) -> vec4<f32> {
     return vec4(air(select(lit, soaked(lit, i.world, n, scale), n.y > 0.5), i.world), 1.);
 }
 
-// The ground that belongs to a building: weathered poured concrete or large stone
-// slabs behind a worn kerb, with a drain, entrance wear and rain sheen.
+// The ground that belongs to a building: mostly plain concrete, or large slabs of
+// stone, behind a worn kerb with a drain.
 fn forecourt(i: VertexOut) -> vec4<f32> {
     let scale = scale_at(i.world);
     let blur = max(scale, 0.01);
     var n = i.normal;
-    let curb_noise = 0.84 + 0.24*noise(i.world.xz*1.7);
-    var c = vec3(0.42, 0.412, 0.392)*curb_noise;
+    var c = kerbstone(i.world.xz);
     if n.y > 0.5 {
         let edge = min(i.size.x - abs(i.local.x), i.size.z - abs(i.local.z));
         let nation = nation_at(i.world.xz);
         let way = turned(vec3(1., 0., 0.), i.turn).xz;
-        let own = hash(floor((i.world.xz - i.local.xz)*0.0625));
+        let own = hash(floor((i.world.xz - turned(vec3(i.local.x, 0., i.local.z), i.turn).xz)*0.5 + 0.5));
         var inner: vec3<f32>;
         var lean: vec2<f32>;
-        if own < 0.45 {
-            // Weathered poured concrete forecourt.
+        if own < 0.8 {
             let slab = slab_course(i.local.xz, way, i.world.xz, scale);
             inner = slab.colour*mix(0.92, 1.06, fract(own*13.7));
             lean = slab.lean;
         } else {
-            // Weathered architectural stone pavers.
             let stone = paved(i.local.xz, way, PAVING, 3.2);
             var tones = array<vec3<f32>, 4>(
-                vec3(0.35, 0.335, 0.315), vec3(0.32, 0.315, 0.31), vec3(0.36, 0.355, 0.345), vec3(0.39, 0.365, 0.325));
+                vec3(0.285, 0.273, 0.257), vec3(0.262, 0.258, 0.253), vec3(0.294, 0.290, 0.281), vec3(0.313, 0.296, 0.267));
             let grime = smoothstep(0.45, 0.86, noise(i.world.xz*0.24 + 5.1));
             inner = tones[nation]*stone.colour*(0.84 + 0.24*noise(i.world.xz*0.31))*mix(vec3(1.), vec3(0.76, 0.75, 0.70), 0.36*grime);
             lean = stone.lean;
@@ -2377,24 +2525,14 @@ fn nation_at(p: vec2<f32>) -> u32 {
     return min(facts[k.y*1000u + k.x] >> 28u, 3u);
 }
 
-// The paved ground between towers: a weathered mix of the country's stone/block
-// paving and poured-concrete aprons/repairs, with full surface normal relief,
-// trodden wear, subtle cracks and damp patches.
+// The ground between towers, which is part of no lot: concrete that was poured in many
+// years and opened here and there.
 fn court_course(p: vec2<f32>, scale: f32) -> Course {
-    let nation = nation_at(p);
-    let metres = select(1.6, 2.4, nation == CHINA || nation == SINGAPORE);
-    let tile = paved(p, vec2(1., 0.), FLAGS + nation, metres);
-    let slab = slab_course(p, vec2(1., 0.), p, scale);
-    // Natural urban patchwork: poured concrete sections alongside country stone pavers.
-    let zone = smoothstep(0.46, 0.68, noise(p*0.042 + 13.7) + 0.16*(noise(p*0.14) - 0.5));
-    let grime = smoothstep(0.45, 0.86, noise(p*0.20 + 6.3)*0.6 + noise(p*0.65 + 1.9)*0.4);
-    var stone = sidewalk(nation)*0.84*tile.colour*(0.84 + 0.18*noise(p*0.35) + 0.14*noise(p*0.061 + 7.));
-    stone *= mix(vec3(1.), vec3(0.77, 0.76, 0.70), 0.38*grime);
-    var c = mix(stone, slab.colour, zone);
+    let f = Finish(POURED, 0.45 + 0.55*noise(p*0.011 + 13.7), 0.5, 0u);
+    let own = poured_course(f, p, vec2(1., 0.), p, scale);
+    var c = patched(own.colour, f, mended(p, vec2(13.), 0.5, scale), p);
     c = snowed(c, 1., p, 0.8)*(1. - 0.36*g.fall.x);
-    let bump = 1. - smoothstep(0.05, 0.28, scale);
-    let lean = mix(tile.lean*0.65*bump, slab.lean, zone);
-    return Course(c, lean);
+    return Course(c, own.lean);
 }
 
 // Turf that is mown: layered micro-blades, organic wear patches, soil in deep shade, and micro-normal relief.
@@ -2472,7 +2610,8 @@ struct Track {
     round: bool,   // in a turning place
     way: vec2<f32>,     // the way of the nearest line
     outward: vec2<f32>, // the way out over the nearest edge of the tar
-    nation: u32,   // whose sidewalks and lines it has
+    nation: u32,   // whose lines and blocks it has
+    laid: u32,     // what its sidewalks are made of, see `finish_of`
 };
 
 const LEG: f32 = 0.;
@@ -2540,10 +2679,11 @@ fn others(p: vec2<f32>, first: u32, count: u32, own: u32) -> bool {
 // The shapes of a cell on the ground, or of a piece of a bridge.
 fn track(p: vec2<f32>, first: u32, count: u32, deck: bool) -> Track {
     var k = Track(1e3, 1e3, 3.9, 0u, 0u, 1e3, 0., 1e3, 0., false, false, false, false,
-                  vec2(1., 0.), vec2(0., 1.), 0u);
+                  vec2(1., 0.), vec2(0., 1.), 0u, 0u);
     var closest = 1e3;
     var bridge = 1e3;
     var best = 1e3;
+    var ring = vec3(0.);
     for (var i = first; i < first + count; i++) {
         let s = shapes[i];
         if !deck && u32(s.look.y) >= BRIDGE {
@@ -2600,7 +2740,18 @@ fn track(p: vec2<f32>, first: u32, count: u32, deck: bool) -> Track {
         let kind = kind_of(class_);
         let rank = select(tar, max(tar, -1e-3), kind == PATH || kind == MARKET);
         if rank < best { best = rank; k.over = class_; }
-        if edge < k.edge { k.edge = edge; k.beside = class_; k.nation = (u32(s.look.w) >> 2u) & 3u; }
+        if edge < k.edge {
+            k.edge = edge;
+            k.beside = class_;
+            k.nation = (u32(s.look.w) >> 2u) & 3u;
+            k.laid = u32(s.look.w) >> 4u;
+            ring = select(vec3(0.), vec3(outward, s.bed.x + 1.5), s.look.x > CORNER);
+        }
+    }
+    // Around a place to turn, what lies along the edge goes round with it.
+    if ring.z > 0. && k.tar > -0.6 {
+        k.along = -atan2(ring.y, ring.x)*ring.z;
+        k.way = vec2(ring.y, -ring.x);
     }
     // The ground has no road where the bridge begins.
     if bridge + 1e-3 < closest { k.edge = 1e3; }
@@ -2808,19 +2959,18 @@ fn surface(k: Track, pos: vec2<f32>, scale: f32, near: f32) -> vec3<f32> {
     let rough = scale < 0.5;
     let blur = max(scale, 0.04);
     if kind == MARKET || kind == PATH {
-        // Stone slabs. A street for walking has bands of darker ones.
-        var stone = select(vec3(0.40,0.375,0.33), vec3(0.47,0.385,0.30), kind == MARKET);
-        if kind == MARKET {
-            let line = band(abs(k.aside) - 0.42*k.half, 0.16, blur);
-            let cross_ = band(abs(fract(k.along/6.) - 0.5)*6. - 2.9, 0.16, blur);
-            let dark = max(line, cross_*step(abs(k.aside), 0.42*k.half));
-            stone = mix(stone, vec3(0.23,0.205,0.19), 0.75*dark*(1. - smoothstep(0.3,1.2,scale)));
+        let f = finish_of(k.laid);
+        var ground = tone_of(f, k.nation);
+        if rough { ground = finished(f, k.nation, vec2(k.along, k.aside), k.way, pos, scale).colour; }
+        if kind == PATH {
+            if rough && f.what == POURED { ground *= lengths(k.along, 4.2 + 2.*f.own, f.own, scale); }
+            return ground;
         }
-        if rough {
-            let metres = select(1.6, 2.4, k.nation == CHINA || k.nation == SINGAPORE);
-            stone *= paved(vec2(k.along, k.aside), k.way, FLAGS + k.nation, metres).colour;
-        }
-        return stone*(0.92+0.15*noise(pos*0.4));
+        // A street for walking is a little warmer, with bands of darker stones.
+        let line = band(abs(k.aside) - 0.42*k.half, 0.16, blur);
+        let cross_ = band(abs(fract(k.along/6.) - 0.5)*6. - 2.9, 0.16, blur);
+        let dark = max(line, cross_*step(abs(k.aside), 0.42*k.half))*(1. - smoothstep(0.3, 1.2, scale));
+        return ground*vec3(1.07, 1.0, 0.90)*(1. - 0.30*dark);
     }
     // Wheels run on both sides of the middle of a lane.
     let wheels = abs(off_lane(k) - 0.8);
@@ -2879,68 +3029,85 @@ fn kerb_at(k: Track) -> f32 {
     return KERB*mix(0.10, 1., smoothstep(0., 0.7, past));
 }
 
-// The colours of the sidewalks on average.
+// The colours of the blocks of a country while they are new.
 fn sidewalk(nation: u32) -> vec3<f32> {
     let colours = array<vec3<f32>, 4>(
-        vec3(0.400,0.392,0.378), vec3(0.425,0.395,0.355), vec3(0.385,0.388,0.392), vec3(0.440,0.425,0.395));
+        vec3(0.296,0.290,0.277), vec3(0.304,0.282,0.257), vec3(0.283,0.285,0.286), vec3(0.313,0.302,0.279));
     return colours[nation];
 }
 
-// The sidewalk of a country `past` metres beyond the edge of the tar, and how it leans.
+// The sidewalk `past` metres beyond the edge of the tar, and how it leans.
 fn walkway(k: Track, past: f32, pos: vec2<f32>, scale: f32, near: f32) -> Course {
-    var c = sidewalk(k.nation);
+    let hangs = k.beside >= BRIDGE;
+    var f = finish_of(k.laid);
+    if hangs { f.what = POURED; }
+    var c = tone_of(f, k.nation);
     var lean = vec2(0.);
     let blur = max(scale, 0.012);
-    let along = k.along;
+    let at = vec2(k.along, past);
     if scale < 0.5 {
-        let metres = select(1.6, 2.4, k.nation == CHINA || k.nation == SINGAPORE);
-        let laid_ = paved(vec2(along, past), k.way, FLAGS + k.nation, metres);
-        // Occasional poured-concrete utility repair patches along worn sidewalks.
-        let patch_cell = floor(vec2(along/4.8, past/1.6));
-        let repaired = step(0.78, hash(patch_cell + vec2(3.1, 7.7)))*step(0.30, past)*step(k.edge, -0.20);
-        let concrete = slab_course(vec2(along, past), k.way, pos, scale);
-        c = mix(c*laid_.colour, concrete.colour*1.04, repaired*0.85);
-        lean = mix(laid_.lean, concrete.lean, repaired*0.85)*near;
+        let own = finished(f, k.nation, at, k.way, pos, scale);
+        c = own.colour;
+        lean = own.lean*near;
+        if !hangs {
+            // Some of it was poured in short lengths, and some all along the street.
+            let every = select(3.1 + 2.*f.own, 19., fract(f.own*5.) < 0.45);
+            if f.what == POURED { c *= lengths(k.along, every, f.own, scale); }
+            c = patched(c, f, mended(at, vec2(11., max(k.tar - k.edge, 0.5)), f.own, scale), pos);
+        }
     }
-    // Trodden center darkening and dust/moss along the inner wall edge.
-    let trodden = 1. - 0.12*exp(-pow((past - 0.95)/0.65, 2.));
-    let wall_grime = 1. - 0.22*(1. - smoothstep(0.05, 0.55, -k.edge))*(0.5 + 0.5*noise(pos*1.4));
-    c *= (0.86 + 0.22*noise(pos*0.45))*trodden*wall_grime;
+    // Feet darken the middle, and soil gathers at the back.
+    let back = -k.edge;
+    let trodden = 1. - 0.09*exp(-pow((past - 0.95)/0.65, 2.));
+    let grime = 1. - 0.24*(1. - smoothstep(0.04, 0.50, back))*(0.5 + 0.5*noise(pos*1.4));
+    c *= (0.91 + 0.18*noise(pos*0.45))*trodden*grime;
+    // Beside gardens weeds and soil come over the edge.
+    if f.what != BLOCKS && !hangs && near > 0. && back < 0.2 {
+        let over = back - 0.11*noise(pos*1.9) - 0.07*noise(pos*8.7) + 0.05;
+        let green = smoothstep(0.35, 0.65, noise(pos*1.3 + 5.));
+        let earth = mix(vec3(0.120,0.098,0.070), vec3(0.085,0.112,0.045), green);
+        let garden = 1. - smoothstep(0.30, 0.50, town_at(pos).x);
+        c = mix(c, earth, 0.85*near*garden*(1. - smoothstep(-blur, blur, over)));
+    }
     let walked = setting(k.beside) == 0u || setting(k.beside) >= PLAN;
-    // A line of ribs that a stick can follow, and studs before a crossing.
+    // A line of ribs that a stick can follow along the main streets, and studs before
+    // every crossing.
     let zebra = has_zebra(k);
     let gate = band(k.out - 2.3, 1.45, 0.05)*select(0., 1., zebra);
     let guide = select(0.74, 0.70, k.nation == JAPAN);
-    let guided = k.nation != SINGAPORE && walked && k.edge < -0.35 && kind_of(k.beside) != NARROW;
+    let guided = f.what == BLOCKS && k.nation != SINGAPORE && walked && k.edge < -0.35 && kind_of(k.beside) >= GREEN;
     var strip = select(0., 1., guided)*band(past - guide, 0.15, blur)*(1. - gate);
     strip *= smoothstep(-0.2, 0.2, k.out);
     let studs = gate*band(past - 0.52, 0.30, blur);
     let marked = max(strip, studs);
     if marked > 0. {
-        var tone = vec3(0.62,0.435,0.085);
-        if k.nation == SINGAPORE { tone = vec3(0.25,0.245,0.24); }
+        var tone = vec3(0.455,0.338,0.112);
+        if k.nation == SINGAPORE { tone = vec3(0.225,0.22,0.215); }
+        // Soles rub the colour off.
+        tone = mix(tone, vec3(0.285,0.262,0.205), 0.65*smoothstep(0.35, 0.75, noise(pos*0.8 + 3.)*0.6 + noise(pos*3.7)*0.4));
         let fine = 1. - smoothstep(0.008, 0.03, scale);
         // Four ribs along the way, or five rows of studs, on tiles of 30 cm.
         let rib = abs(fract((past - guide)/0.075) - 0.5)*2.;
-        let dot_ = length(fract(vec2(along, past)/0.06) - 0.5)*2.;
+        let dot_ = length(fract(vec2(k.along, past)/0.06) - 0.5)*2.;
         let raised = select(1. - smoothstep(0.35, 0.6, rib), 1. - smoothstep(0.45, 0.7, dot_), studs > strip);
-        let joint = band(abs(fract(along/0.3) - 0.5) - 0.5, 0.02, blur/0.3);
+        let joint = band(abs(fract(k.along/0.3) - 0.5) - 0.5, 0.02, blur/0.3);
         tone *= (1. + 0.22*fine*(raised - 0.4))*(1. - 0.35*joint*near)*(0.88 + 0.22*noise(pos*2.1));
         c = mix(c, tone, marked);
         lean *= 1. - marked;
     }
-    // Pale stones along the edge of the tar, and a narrow row at the back.
+    // Stones along the edge of the tar. Blocks need a row of them at the back as well.
     let edge = 1. - smoothstep(0.185 - blur*0.5, 0.185 + blur*0.5, past);
-    let stones = band(abs(fract(along) - 0.5) - 0.5, 0.008, blur)*near;
-    let pale = vec3(0.475,0.468,0.445)*(0.90 + 0.18*noise(pos*vec2(2.3, 2.9)));
-    c = mix(c, pale*(1. - 0.5*stones), edge);
-    c *= 1. - 0.42*near*band(past - 0.193, 0.007, blur);
+    let stones = band(abs(fract(k.along) - 0.5) - 0.5, 0.008, blur)*near;
+    let kerb = kerbstone(pos);
+    c = mix(c, kerb*(1. - 0.45*stones), edge);
+    c *= 1. - 0.36*near*band(past - 0.193, 0.007, blur);
     lean *= 1. - edge;
     // The edge of the stone is worn round and catches the light.
-    c *= 1. + 0.20*near*(1. - smoothstep(0.0, 0.03, past));
-    let back = 1. - smoothstep(0.09, 0.09 + blur, -k.edge);
-    c = mix(c, pale*0.86, back*near);
-    c *= 1. - 0.35*near*band(k.edge + 0.1, 0.007, blur);
+    c *= 1. + 0.14*near*(1. - smoothstep(0.0, 0.03, past));
+    if f.what == BLOCKS {
+        c = mix(c, kerb*0.9, near*(1. - smoothstep(0.09, 0.09 + blur, back)));
+        c *= 1. - 0.35*near*band(k.edge + 0.1, 0.007, blur);
+    }
     return Course(c, lean);
 }
 
@@ -2949,7 +3116,7 @@ fn gutter(c: vec3<f32>, k: Track, pos: vec2<f32>, scale: f32, near: f32) -> vec3
     let blur = max(scale, 0.012);
     let wide = select(0.30, 0.44, k.nation == JAPAN);
     let there = smoothstep(-wide - blur*0.5, -wide + blur*0.5, k.tar);
-    var stone = vec3(0.300,0.296,0.282)*(0.82 + 0.34*noise(pos*vec2(1.9, 2.3)));
+    var stone = vec3(0.237,0.235,0.225)*(0.82 + 0.34*noise(pos*vec2(1.9, 2.3)));
     stone *= 1. - 0.45*near*band(abs(fract(k.along/2.) - 0.5) - 0.5, 0.005, blur*0.5);
     // Leaves and sand gather against the kerb.
     stone *= 1. - 0.38*smoothstep(-0.16, 0., k.tar)*(0.5 + noise(pos*1.3));
@@ -3020,7 +3187,7 @@ fn road(i: VertexOut) -> vec4<f32> {
     tar *= mix(1., shaded, 1. - top);
 
     var lean = vec2(0.);
-    var border = vec3(0.445,0.436,0.410);
+    var border = vec3(0.268,0.264,0.252);
     if country {
         border = vec3(0.32,0.29,0.22);
         if rough { border *= laid(pos, GRAVEL, 2.4); }
@@ -3061,8 +3228,7 @@ fn road(i: VertexOut) -> vec4<f32> {
         tar *= 1. - 0.42*near*smoothstep(-0.16, 0., low)*clear*(1. - max(there, wall));
     }
     var c = mix(tar, border, select(smoothstep(-soft_, soft_, k.tar), top, kerbed));
-    let pale = vec3(0.475,0.468,0.445)*(0.90 + 0.18*noise(pos*2.3))
-        *(1. - 0.5*near*band(abs(fract(k.along) - 0.5) - 0.5, 0.008, blur));
+    let pale = kerbstone(pos)*(1. - 0.45*near*band(abs(fract(k.along) - 0.5) - 0.5, 0.008, blur));
     c = mix(c, pale, stone);
     if turf > 0. {
         let grass = turf_at(pos)*mix(vec3(0.125,0.195,0.062), vec3(0.175,0.235,0.085), noise(pos*0.2));
@@ -3096,8 +3262,7 @@ fn road(i: VertexOut) -> vec4<f32> {
     return vec4(air(c,i.world), alpha);
 }
 
-// The ground of a lot: mown lawn, residential poured concrete (driveways, paths,
-// courtyards), or weathered urban town paving — all with normal relief.
+// The ground of a lot: a mown lawn, or what somebody paved, whole or in strips.
 fn lot(i: VertexOut) -> vec4<f32> {
     let pos = i.world.xz;
     let scale = scale_at(i.world);
@@ -3110,33 +3275,47 @@ fn lot(i: VertexOut) -> vec4<f32> {
         c = turf.colour;
         n = normalize(base_n + vec3(turf.lean.x, 0., turf.lean.y)*0.65);
     } else {
-        let town = town_at(pos);
-        // Residential drives, walkways and front courtyards are poured concrete slabs;
-        // dense downtown plazas blend concrete and weathered country paving.
-        let home_concrete = min(i.size.x, i.size.z) < 4.5 || town.x < 0.42;
-        if home_concrete {
-            let way = turned(vec3(1., 0., 0.), i.turn).xz;
-            let slab = slab_course(i.local.xz, way, pos, scale);
-            c = slab.colour;
-            // Soil, damp and moss darken the outer perimeter where concrete meets grass/walls.
-            let edge = min(i.size.x - abs(i.local.x), i.size.z - abs(i.local.z));
-            let rim_dirt = (1. - smoothstep(0.04, 0.42, edge))*(0.45 + 0.55*noise(pos*1.6));
-            c *= mix(vec3(1.), vec3(0.68, 0.70, 0.58), 0.45*rim_dirt);
-            // Driveways acquire faint parallel tyre-track wear & oil darkening.
-            let is_drive = i.size.x >= 1.10 && i.size.x <= 2.90 && i.size.z >= 2.20;
-            if is_drive {
-                let tracks = 1. - smoothstep(0.14, 0.42, abs(abs(i.local.x) - 0.72));
-                let oil = exp(-pow(i.local.x/0.35, 2.))*smoothstep(0.50, 0.85, noise(pos*0.85 + 3.7));
-                c *= 1. - 0.14*tracks - 0.18*oil;
-                rough -= 0.10*tracks + 0.14*oil;
-            }
-            c = snowed(c, 1., pos, 0.85)*(1. - 0.34*g.fall.x);
-            n = normalize(base_n + vec3(slab.lean.x, 0., slab.lean.y)*0.85);
+        let f = finish_of(u32(i.color.x + 0.5));
+        let way = turned(vec3(1., 0., 0.), i.turn).xz;
+        let own = finished(f, nation_at(pos), i.local.xz, way, pos, scale);
+        c = own.colour;
+        if f.wear == 0u {
+            c = patched(c, f, mended(pos, vec2(9.), f.own, scale), pos);
         } else {
-            let tile = court_course(pos, scale);
-            c = tile.colour;
-            n = normalize(base_n + vec3(tile.lean.x, 0., tile.lean.y)*0.70);
+            let room = room_in(i);
+            let blur = max(scale, 0.01);
+            // Metres from the house.
+            let along = i.local.z + i.size.z;
+            if f.what == POURED && f.wear != TRACKS && fract(f.own*3.) > 0.35 {
+                c *= lengths(along, 2.7 + 1.6*f.own, f.own, scale);
+            }
+            if f.wear >= DRIVE {
+                // Tyres darken two tracks for each car, and it drips between them.
+                let aside = select(abs(i.local.x), abs(abs(i.local.x) - 0.5*i.size.x), i.size.x > 2.1);
+                let tyres = (1. - smoothstep(0.12, 0.40, abs(aside - 0.72)))*(0.55 + 0.45*noise(pos*0.8));
+                let oil = exp(-pow(aside/0.33, 2.))*smoothstep(0.52, 0.80, noise(pos*0.9 + 3.7));
+                if f.what == LOOSE {
+                    c = mix(c, vec3(0.150,0.124,0.088), 0.40*tyres);
+                } else {
+                    c *= 1. - 0.13*tyres - 0.20*oil;
+                    rough -= 0.10*tyres + 0.14*oil;
+                }
+            }
+            if f.wear == TRACKS {
+                c *= 1. - 0.36*groove(room.x, 0.005, blur);
+            } else {
+                // Soil darkens the sides, and grass creeps over them.
+                let edge = select(min(room.x, room.y), room.x, f.wear == DRIVE);
+                let damp = (1. - smoothstep(0.04, 0.42, edge))*(0.45 + 0.55*noise(pos*1.6));
+                c *= mix(vec3(1.), vec3(0.68,0.69,0.58), 0.50*damp);
+                let reach = select(1., 2.6, f.what == LOOSE);
+                let over = edge - reach*(0.09*noise(pos*2.1) + 0.06*noise(pos*9.3) - 0.035);
+                let grown = 1. - smoothstep(-blur, blur, over);
+                if grown > 0. { c = mix(c, lawn(pos)*0.9, grown); }
+            }
         }
+        c = snowed(c, 1., pos, 0.85)*(1. - 0.34*g.fall.x);
+        n = normalize(base_n + vec3(own.lean.x, 0., own.lean.y)*0.85);
     }
     let vis = visibility(i.world, n);
     var lit = c*(ambient(n) + sunshine(n, vis));

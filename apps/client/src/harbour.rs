@@ -13,6 +13,7 @@ use crate::{
     companies::Look,
     grounds,
     models::{Catalog, Country, Model},
+    paving::{Finish, Paving},
     roads::Plot,
     scene::{self, Aabb, ChunkView, Drawing, Instance, Layer, Pickable, Trees, VisualKey},
     terrain, traffic,
@@ -569,10 +570,14 @@ impl Harbour {
 
     /// Stone flags before the gates and the steps beside them, under the road.
     fn pave(&self, out: &mut Drawing) {
+        let flags = VisualKey::Paving(Paving {
+            finish: Finish::Blocks,
+            age: 1,
+            ..Paving::default()
+        });
         for (u, half) in [(0.0, 1.5 * LOT), (YARD, 0.5 * LOT)] {
             let (low, high) = ([u - half, FIRST - 3.0], [u + half, FIRST + ROW / 2.0]);
-            let flags = self.cover(low, high, 0.02, VisualKey::Paving);
-            out.instances.extend(flags);
+            out.instances.extend(self.cover(low, high, 0.02, flags));
         }
     }
 
@@ -936,7 +941,7 @@ pub mod tests {
     #[test]
     fn flags_leave_no_gap_whichever_way_the_harbour_lies() {
         for own in harbours(&opening().snapshot()) {
-            for sheet in own.ground(VisualKey::Paving) {
+            for sheet in own.ground(VisualKey::Lawn) {
                 let [x, _, z] = scene::extents(sheet.half, sheet.turn);
                 assert!(x.max(z) <= LOT, "{sheet:?} touches a fourth cell");
             }

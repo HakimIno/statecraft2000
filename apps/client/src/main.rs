@@ -39,6 +39,7 @@ mod palette;
 mod panel_data;
 mod parade;
 mod parks;
+mod paving;
 mod people;
 mod plants;
 mod png;

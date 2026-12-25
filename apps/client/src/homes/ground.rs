@@ -75,9 +75,19 @@ pub const ASIDE: f32 = 0.14;
 pub const BEHIND: f32 = 0.28;
 pub const AHEAD: f32 = 0.45;
 
+/// What a strip of paving is for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Way {
+    Drive,
+    Path,
+    /// The whole yard before the house.
+    Apron,
+}
+
 /// Paving that lies on the ground, between two distances from the middle of the lot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Strip {
+    pub way: Way,
     pub x: f32,
     pub width: f32,
     pub from: f32,
@@ -211,7 +221,7 @@ impl HomeKit {
 
     /// A drive from the house to the street, with a car on it.
     pub fn driveway(&mut self, x: f32, from: f32, width: f32, car: ([f32; 2], bool)) {
-        self.strip(x, from, None, width);
+        self.strip(Way::Drive, x, from, None, width);
         let ([x, z], compact) = car;
         self.car_mark(x, z, 0.0, compact, 0.0);
     }
@@ -236,15 +246,22 @@ impl HomeKit {
         self.stand(Kind::Pond { pool }, at);
     }
 
-    fn strip(&mut self, x: f32, from: f32, to: Option<f32>, width: f32) {
-        self.grounds.strips.push(Strip { x, width, from, to });
+    fn strip(&mut self, way: Way, x: f32, from: f32, to: Option<f32>, width: f32) {
+        let own = Strip {
+            way,
+            x,
+            width,
+            from,
+            to,
+        };
+        self.grounds.strips.push(own);
     }
 
     /// A poured-concrete front apron or hardscaped courtyard strip. Recorded in
     /// `grounds.strips` so garden trees and shrubs stay strictly in soil/lawn areas.
     pub fn apron(&mut self, x: f32, from: f32, to: Option<f32>, width: f32) {
         if width > 0.3 {
-            self.strip(x, from, to, width);
+            self.strip(Way::Apron, x, from, to, width);
         }
     }
 
@@ -252,15 +269,15 @@ impl HomeKit {
     /// the gate.
     pub fn walkway(&mut self, x: f32, from: f32, gate: f32, width: f32, stones: bool) {
         if !stones {
-            return self.strip(x, from, None, width);
+            return self.strip(Way::Path, x, from, None, width);
         }
         let count = ((gate - from) / 0.72).round().max(2.0);
         for k in 0..count as u32 {
             let z = from + (gate - from) * (k as f32 + 0.5) / count;
             let aside = if k % 2 == 0 { 0.06 } else { -0.06 };
-            self.strip(x + aside, z - 0.23, Some(z + 0.23), width * 0.78);
+            self.strip(Way::Path, x + aside, z - 0.23, Some(z + 0.23), width * 0.78);
         }
-        self.strip(x, gate - 0.2, None, width);
+        self.strip(Way::Path, x, gate - 0.2, None, width);
     }
 }
 

@@ -12,6 +12,7 @@ use crate::{
     harbour::{Harbour, Lorries, Rounds},
     land::{self, LandCache, Neighbourhood},
     models::{CATALOG, Catalog, Country, Item, Model, Part, Pose, Use},
+    paving::Paving,
     plants::Plant,
     queues::Stream,
     roads::{self, Hop, Local, Patch, Plot, Shape, Span},
@@ -47,7 +48,7 @@ pub enum VisualKey {
     Lamp,
     Balcony,
     /// The ground of a lot. It reaches under the verge of the road beside it.
-    Paving,
+    Paving(Paving),
     Lawn,
     Foundation,
     Frame,
@@ -146,7 +147,7 @@ pub enum VisualKey {
 /// The ground that may lie between sides that lean.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Flat {
-    Paving,
+    Paving(Paving),
     Lawn,
     Lot { zone: Zone, lit: bool },
     Preview,
@@ -176,7 +177,7 @@ impl VisualKey {
     /// metre from its front to its back.
     pub fn leaning(self, lean: [f32; 2]) -> Self {
         let ground = match self {
-            Self::Paving => Flat::Paving,
+            Self::Paving(own) => Flat::Paving(own),
             Self::Lawn => Flat::Lawn,
             Self::Lot { zone, lit } => Flat::Lot { zone, lit },
             Self::Preview => Flat::Preview,
@@ -192,7 +193,7 @@ impl VisualKey {
     pub fn upright(self) -> Self {
         match self {
             Self::Wedge { ground, .. } => match ground {
-                Flat::Paving => Self::Paving,
+                Flat::Paving(own) => Self::Paving(own),
                 Flat::Lawn => Self::Lawn,
                 Flat::Lot { zone, lit } => Self::Lot { zone, lit },
                 Flat::Preview => Self::Preview,
@@ -205,7 +206,8 @@ impl VisualKey {
     /// The key without what only the shader needs, such as its colours.
     pub fn material(self) -> Self {
         match self {
-            Self::Wedge { .. } => self.upright(),
+            Self::Wedge { .. } => self.upright().material(),
+            Self::Paving(_) => Self::Paving(Paving::default()),
             Self::Person { .. } => Self::Walker,
             Self::Building { .. } | Self::Made { .. } => Self::Building {
                 model: Model::ALL[0],
@@ -772,7 +774,7 @@ pub fn large(
         instances.push(boxed(
             [x - w - site.plaza, 0.0, z - d - site.plaza],
             [x + w + site.plaza, 0.024, z + d + 7.5_f32.max(site.plaza)],
-            VisualKey::Paving,
+            VisualKey::Paving(Paving::lot(plot.at)),
             Layer::Overlay,
         ));
         turn(&mut instances[start..], plot);
@@ -2764,7 +2766,7 @@ mod tests {
         let approaches = scene
             .instances
             .iter()
-            .filter(|i| i.key == VisualKey::Paving && i.half[0].min(i.half[2]) < 3.0)
+            .filter(|i| matches!(i.key, VisualKey::Paving(_)) && i.half[0].min(i.half[2]) < 3.0)
             .count();
         assert!(
             approaches > 0,

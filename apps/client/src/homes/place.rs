@@ -2,7 +2,7 @@
 //! its door and the slope below it ask for. All else lies on the ground as it is.
 use super::{
     HomeBlueprint,
-    ground::{Entry, Grounds, Piece},
+    ground::{Entry, Grounds, Piece, Way},
     kit::{DEEP, RISER, TREAD},
     paint_of,
 };
@@ -12,6 +12,7 @@ use crate::{
     camera::{Vec3, cross, normalize, sub},
     city, flora,
     models::{Country, Item, Mark, Part},
+    paving::{Paving, Wear},
     roads::Plot,
     scene::{
         ChunkView, Detail, Drawing, Face, Instance, Layer, Pickable, Trees, VisualKey, around,
@@ -145,8 +146,19 @@ pub fn draw(
     let instances = &mut out.instances;
     if view.trees != Trees::None {
         city::lot(instances, lot, true);
-        for s in &grounds.strips {
-            city::paved(instances, plot, s.x, [Some(s.from), s.to], s.width);
+        let (drive, path) = (Paving::drive(country, lot.at), Paving::path(lot.at));
+        let yard = grounds.strips.iter().any(|s| s.way == Way::Apron);
+        // The yard covers the path, and wheels run over both.
+        for way in [Way::Path, Way::Apron, Way::Drive] {
+            let own = match way {
+                Way::Path => path,
+                Way::Apron => drive.worn(Wear::Strip),
+                Way::Drive if yard => drive.worn(Wear::Tracks),
+                Way::Drive => drive.worn(Wear::Drive),
+            };
+            for s in grounds.strips.iter().filter(|s| s.way == way) {
+                city::paved(instances, plot, s.x, [Some(s.from), s.to], s.width, own);
+            }
         }
     }
 

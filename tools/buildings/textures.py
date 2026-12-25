@@ -105,7 +105,7 @@ METRES = {
     "slat": 2.0,
     "metal": 2.4,
     "grille": 0.6,
-    # Poured broom-finished exterior concrete floor, driveway and courtyard slabs.
+    # Plain concrete, poured in one piece outdoors.
     "slab": 3.2,
 }
 
@@ -1192,72 +1192,30 @@ def washed():
 
 
 def slab():
-    """Poured broom-finished exterior concrete floor, driveway & courtyard slab
-    (1.6 m control-joint bays) at 1024 px: trowelled cement mottling, brushed
-    aggregate grain, saw-cut expansion joints, hairline shrinkage cracks, tiny
-    air pits and realistic worn/rough sheen contrast."""
+    """Concrete poured in one piece outdoors: sand and small stones in cement, the
+    strokes of a broom and a few pits. It has no joints and no other pattern. Stains
+    and cracks would show as they come again, so the shader lays those over it."""
     px = SIDE / 512.0
-    edge, (tone, warm, slip, tilt), _, _ = bond(2, 2, 391, offset=0)
-    sy = (Y + np.floor(slip * SIDE)).astype(int) % SIDE
-    sx = (X + np.floor(tilt * SIDE)).astype(int) % SIDE
-    # Portland cement curing clouds, fine sand grit and subtle broom-brush strokes.
-    cloud = spectrum(392, 1, 7, 1.05)
-    mottle = spectrum(393, 3, 24, 0.95)[sy, sx]
-    fine = spectrum(394, 95, 490, 0.20)[sy, sx]
-    broom = spectrum(395, 45, 420, 0.45, (14.0, 1.0))[sy, sx]
-    # Exposed micro-aggregate mineral specks peeking through worn paste.
-    near_g, second_g, idx_g = grid_cells(128, 128, 396, jitter=0.90)
-    agg_v, agg_pick = np.random.default_rng(397).random((2, 128 * 128))[:, idx_g]
-    pebble = step(0.4 * px, 1.6 * px, second_g - near_g) * (agg_pick > 0.72)
-    # Sparse air pinholes / tiny spalled pits.
-    near_p, _, idx_p = grid_cells(42, 42, 398, jitter=0.92)
-    pit_pick = np.random.default_rng(399).random(42 * 42)[idx_p]
-    pit = (1 - step(0.45 * px, 1.45 * px, near_p)) * (pit_pick > 0.84)
-    # Saw-cut control joints with organic micro-chipping along edges.
-    wobble = 0.65 * px * (spectrum(400, 14, 140, 0.65) - 0.5)
-    joint = step(1.1 * px, 2.7 * px, edge + wobble)
-    bevel = step(2.2 * px, 6.0 * px, edge + wobble * 0.5)
-    joint_dust = (1 - step(2.4 * px, 13.0 * px, edge)) * (0.40 + 0.60 * mottle)
-    # Organic hairline shrinkage cracks and subtle darker damp/oil patches.
-    craze = cracks(401, 7, wide=0.95)
-    damp = step(0.56, 0.92, spectrum(402, 2, 16, 1.05))
+    mottle = spectrum(393, 7, 46, 0.85)
+    fine = spectrum(394, 95, 490, 0.20)
+    broom = spectrum(395, 45, 420, 0.45, (14.0, 1.0))
+    # Small stones look through where the skin of cement has worn off.
+    near, second, index = grid_cells(150, 150, 396, jitter=0.90)
+    shade, pick = np.random.default_rng(397).random((2, 150 * 150))[:, index]
+    pebble = step(0.3 * px, 1.3 * px, second - near) * (pick > 0.60)
+    # Bubbles of air that burst as it set.
+    near, _, index = grid_cells(42, 42, 398, jitter=0.92)
+    pit = (1 - step(0.45 * px, 1.45 * px, near)) * (np.random.default_rng(399).random(42 * 42)[index] > 0.86)
     v = (
         0.86
-        + 0.14 * (tone - 0.5)
-        + 0.16 * (cloud - 0.5)
-        + 0.14 * (mottle - 0.5)
-        + 0.11 * (fine - 0.5)
-        + 0.08 * (broom - 0.5)
-        + 0.08 * pebble * (agg_v - 0.45)
-    )
-    v = (
-        v
-        * (0.34 + 0.56 * joint + 0.10 * bevel)
-        * (1 - 0.14 * joint_dust)
-        * (1 - 0.28 * craze)
-        * (1 - 0.12 * damp)
-        * (1 - 0.22 * pit)
-    )
-    height = (
-        0.0068 * joint
-        + 0.0020 * bevel
-        + 0.0016 * broom
-        + 0.0014 * fine
-        + 0.0011 * pebble
-        + 0.0012 * (tilt - 0.5)
-        - 0.0034 * craze
-        - 0.0024 * pit
-    )
-    rough = (
-        0.80
-        + 0.10 * fine
-        + 0.05 * broom
-        + 0.14 * (1 - joint)
-        - 0.12 * damp
-        + 0.05 * joint_dust
-    )
-    warmth = 0.035 * (warm - 0.5) + 0.025 * (cloud - 0.5) + 0.03 * joint_dust
-    return hue(v, warmth), height, rough, 1.0
+        + 0.15 * (mottle - 0.5)
+        + 0.17 * (fine - 0.5)
+        + 0.07 * (broom - 0.5)
+        + 0.22 * pebble * (shade - 0.52)
+    ) * (1 - 0.32 * pit)
+    height = 0.0009 * broom + 0.0013 * fine + 0.0010 * pebble + 0.0006 * mottle - 0.0022 * pit
+    rough = 0.82 + 0.10 * fine + 0.04 * broom - 0.06 * mottle
+    return hue(v, 0.02 * (mottle - 0.5) + 0.05 * pebble * (pick - 0.8)), height, rough, 1.0
 
 
 def bake(name):

@@ -220,7 +220,7 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
     let p = world.xz;
     let scale = scale_at(world);
     let n = normalize(i.normal);
-    // Between towers the ground is paved, up to a line of pale stones.
+    // Between towers the ground is paved, up to a line of stones.
     let town = town_at(p);
     let within = town.x - 0.5 + 0.10*(noise(p*0.031) - 0.5);
     // Metres to that line, near enough.
@@ -373,7 +373,7 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
     if paved_ > 0. {
         let rim = 1. - smoothstep(0.22, 0.22 + max(scale, 0.02), inside);
         let tile = court_course(p, scale);
-        c = mix(c, mix(tile.colour, vec3(0.41, 0.405, 0.382), rim), paved_);
+        c = mix(c, mix(tile.colour, kerbstone(p), rim), paved_);
         land.lean = mix(land.lean, vec3(tile.lean.x, 0., tile.lean.y)*0.75*(1. - rim), paved_);
         land.open = mix(land.open, 1., paved_);
     }
