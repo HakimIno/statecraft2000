@@ -19,6 +19,8 @@ const SMALLEST: f32 = 0.8;
 const PLANT_PIXELS: [f32; 2] = [110.0, 34.0];
 /// The same down to which a plant with [pictures](super::afar) is a model at all.
 const CARD_PIXELS: f32 = 84.0;
+/// And a palm. Its trunk is so thin that two pictures of it do not meet.
+const PALM_PIXELS: f32 = 30.0;
 /// Draws a plant as a picture. The levels of its model come before.
 pub const CARD: usize = plants::LEVELS;
 /// Metres before the eye that are kept free of trees.
@@ -211,8 +213,13 @@ fn level(kind: Kind, scale: f32, b: &GpuBox) -> usize {
         Kind::Model(..) => PART_SIZES.partition_point(|&s| s <= scale * SMALLEST),
         Kind::Plant(plant) => {
             let pixels = 2.0 * b.half[1] / scale.max(1e-6);
+            let least = if plant.is_palm() {
+                PALM_PIXELS
+            } else {
+                CARD_PIXELS
+            };
             match afar::layer(plant) {
-                Some(_) if pixels < CARD_PIXELS => CARD,
+                Some(_) if pixels < least => CARD,
                 Some(_) => 0,
                 None => PLANT_PIXELS.partition_point(|&least| least > pixels),
             }
@@ -464,6 +471,7 @@ mod tests {
         assert_eq!(levels(Plant::Fern).len(), plants::LEVELS);
         // Trees are pictures as soon as nobody sees the difference.
         assert_eq!(levels(Plant::Pine), [0, CARD, CARD]);
+        assert_eq!(levels(Plant::Coconut), [0, 0, CARD]);
         assert!(PART_SIZES.is_sorted());
     }
 }

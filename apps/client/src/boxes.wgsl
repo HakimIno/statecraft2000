@@ -182,6 +182,31 @@ fn turf_course(p: vec2<f32>) -> Course {
     return Course(t.rgb*2.*t.a, lean);
 }
 
+// What a lawn shows from where its blades are finer than a pixel, about 1. Their mean
+// is one flat colour. So the same picture lies there once more, larger the farther one
+// looks, as the tufts and patches of a real lawn. While the view draws back one size
+// gives way to the next.
+fn grass_from_afar(p: vec2<f32>) -> vec3<f32> {
+    let far = max(log2(length(step_x.xz)/0.009), 1.);
+    let size = floor(far);
+    let next = smoothstep(0.25, 0.75, far - size);
+    if next <= 0. { return grass_of(p, size); }
+    if next >= 1. { return grass_of(p, size + 1.); }
+    return mix(grass_of(p, size), grass_of(p, size + 1.), next);
+}
+
+fn grass_of(p: vec2<f32>, size: f32) -> vec3<f32> {
+    let by = 2.4*size;
+    let turn = mat2x2<f32>(cos(by), sin(by), -sin(by), cos(by))*(exp2(-size)/3.0);
+    let at = turn*p + 0.19*size;
+    let gx = turn*step_x.xz*0.8;
+    let gy = turn*step_y.xz*0.8;
+    let t = sample_albedo(at, GRASS, gx, gy);
+    // Only the lines of it, or its spots would show how often it repeats.
+    let spots = sample_albedo(at, GRASS, gx*24., gy*24.);
+    return clamp(0.85*t.rgb*t.a/(spots.rgb*spots.a) + 0.15, vec3(0.4), vec3(1.8));
+}
+
 fn turf_at(p: vec2<f32>) -> vec3<f32> {
     return turf_course(p).colour;
 }
@@ -2766,11 +2791,10 @@ fn lawn_course(p: vec2<f32>) -> Course {
     let broad = noise(p*0.068);
     let patch_ = noise(p*0.23 + 5.7);
     let wear = smoothstep(0.58, 0.90, noise(p*0.14 + 11.3));
-    let blade = 0.86 + 0.28*noise(p*2.15);
     let turf = turf_course(p);
     var c = mix(vec3(0.072,0.118,0.044), vec3(0.114,0.150,0.058), broad*0.62 + patch_*0.38);
     c = mix(c, vec3(0.118,0.120,0.062), 0.28*wear);
-    c *= turf.colour*blade;
+    c *= turf.colour*grass_from_afar(p);
     c = mix(vec3(0.105,0.088,0.064), c, smoothstep(0.10, 0.62, open_sky));
     // What is mown turns to pale straw in winter, and stays greener in the lee.
     let straw = vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.88,1.56,0.92);

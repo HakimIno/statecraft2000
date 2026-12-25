@@ -1,7 +1,8 @@
 # 0048 • A picture that stays still
 
 **Implemented, awaiting review.** Changes the renderer of
-[0034](0034-frame-and-culling.md), which had rejected smoothing over several frames.
+[0034](0034-frame-and-culling.md), which had rejected smoothing over several frames. How much of the last frame a
+moving view keeps (decision 2) is now in [0075](0075-sharp-grass-trees-and-moving-views.md).
 The project owner saw buildings blink while playing.
 
 A measurement found three causes. Faces of a building lay in the same place, so

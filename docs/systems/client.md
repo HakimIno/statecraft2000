@@ -281,12 +281,14 @@ nothing of what follows.
 - **Always:** the skin lies only on cells that the rules call too steep, but for the rim of a wall. The coarse land under it
   sinks, except by the sea, where water would come in.
 - **Colour of wild grass:** `ripened` runs from lush through olive and gold to rust, by how dry a place is (`ripeness`): height above
-  water, slope, patches of several sizes and the season. `tufts` varies it within a step or two. Leaves lie under
+  water, slope, patches of several sizes and the season. `tufts` varies it within a step or two, with the edges of the picture of
+  the meadow at half its size ([ADR 0075](../adr/0075-sharp-grass-trees-and-moving-views.md)). Leaves lie under
   trees from where the first ones stand ([ADR 0069](../adr/0069-woods-and-meadows-that-look-alive.md)).
 - **Long grass** ([ADR 0070](../adr/0070-meadows-of-single-blades.md)): `woods.rs` lists squares of 8 m, each with a bit for every 2 m of it that is
   free of roads, lots and sites. The card draws one mesh of 7,168 blades for each. `meadow.wgsl` asks the maps of height, forest and town
   what the place of a blade is like, so blades have the colour of the ground, and get shorter toward mown lawn, sand, cliffs, paving
-  and trees through the same function (`long_grass`) that darkens the ground below them. Farther away there are fewer and wider blades.
+  and trees through the same function (`long_grass`) that darkens the ground below them. Farther away there are fewer and wider blades,
+  each a little wider than a pixel.
   They cast no shadows, are short while a tool is in hand, and are gone under snow and under a map layer in colours. At `Light` they end
   at 0.062 m per pixel. The outline of a chosen lot stands 0.42 m high in them.
 - **Contour lines** show with a tool in hand, while a town is founded and with the height layer.
@@ -368,7 +370,7 @@ each side ([ADR 0066](../adr/0066-the-look-of-a-city.md)). Presentation only.
 | Around a place | The ground |
 | --- | --- |
 | Towers: homes of more than 7 households, work of more than 20 jobs | Paved as the sidewalks of the country, up to a line of pale stones |
-| Houses | Mown lawn, pale straw in winter |
+| Houses | Mown lawn, pale straw in winter. Its picture lies there once more, larger the farther one looks (`grass_from_afar`) |
 | Neither | Wild, as [natural land](#natural-land) says |
 
 A chunk is worked out again when something is finished or torn down in it or next to it. The shader reads all cells
@@ -391,7 +393,7 @@ lots and each other.
 | Openness | How much sky each point sees among its neighbours, from one depth for each pixel | [occlusion.wgsl](../../apps/client/src/render/occlusion.wgsl) |
 | Lamplight | Pools of lamps, headlights and video walls seen from above, only while lamps burn | [lamps.rs](../../apps/client/src/render/lamps.rs) |
 | Scene | Light and colour in high range, then rain and snow | [boxes.wgsl](../../apps/client/src/boxes.wgsl), [light.wgsl](../../apps/client/src/render/light.wgsl), [water.wgsl](../../apps/client/src/render/water.wgsl), [fall.wgsl](../../apps/client/src/render/fall.wgsl) |
-| Steady | Edges resolved, then held still by the light of the last frame, and an exposure that follows slowly ([ADR 0048](../adr/0048-a-picture-that-stays-still.md)) | [steady.wgsl](../../apps/client/src/render/steady.wgsl) |
+| Steady | Edges resolved, then held still by the light of the last frame, less of it the faster the view moves, and an exposure that follows slowly ([ADR 0048](../adr/0048-a-picture-that-stays-still.md), [ADR 0075](../adr/0075-sharp-grass-trees-and-moving-views.md)) | [steady.wgsl](../../apps/client/src/render/steady.wgsl) |
 | Picture | Glow, film curve, sharpening | [post.wgsl](../../apps/client/src/render/post.wgsl) |
 
 Glass, wet ground, water and paint of cars mirror what a ray finds in the heights from above
@@ -461,13 +463,15 @@ summer, and the shader turns them in autumn as `Plant::autumn` says.
 
 A plant has three shapes. It keeps all its twigs down to 110 pixels of height at `High`, fewer down to
 34 pixels, and is plain below that. `Light` never shows all twigs. Shadows change four times
-as soon. Trees, the bush and the thicket change to pictures of themselves instead, below 84 pixels
+as soon. Trees, the bush and the thicket change to pictures of themselves instead, below 84 pixels, and palms below 30
 ([ADR 0069](../adr/0069-woods-and-meadows-that-look-alive.md)):
 
 - **What:** 8 sides and 4 heights of the detailed model, and the same again without leaves for trees that shed them. The graphics card
   takes them at the start, so they always match the models. They are 128 px at `High` and 64 px at `Light`.
 - **They hold** brightness, shares of leaf and petal, normal, depth and openness. Colour, season, snow and light come
   later, from the same functions as up close (`dressed`, `foliage`).
+- **One of them shows**, moved by how deep the plant is at each place. Two mix only in the middle fifth of the way between them, as
+  both at once are a blur ([ADR 0075](../adr/0075-sharp-grass-trees-and-moving-views.md)).
 - **Another plant** gets them through `portrayed` in [afar.rs](../../apps/client/src/render/afar.rs).
 
 In winter every other card of twigs goes, and the rest show bare ones from the sheet `twigs`. Crowns bend in the wind, and pots stand still.
@@ -1254,7 +1258,42 @@ and [new shops, beds and edges](../adr/0073-shops-hedges-and-worn-edges.md), on 
 | Skyline | 5.1 | 5.3 | 8.3 | 8.4 |
 | Country | 4.3 | 4.7 | 0.1 | 0.1 |
 
-The street blinked more than on 23 December before this change already. The cause was not looked for.
+The street blinked more than on 23 December before this change already. The cause was not looked for then. It is the leaves of one
+tree right before the camera.
+
+### Sharper grass, trees and moving views
+
+On 25 December 2026, `4248154` and the same with [ADR 0075](../adr/0075-sharp-grass-trees-and-moving-views.md), on an RTX 5060 Laptop at
+`High`. The decision has what each view gained. Blinking places in 10,000 at 1600 × 900, one run each, for a camera that creeps by a
+sixteenth, an eighth and a quarter of a pixel a frame. While only time goes on nothing changed.
+
+| View | 1/16, before | Now | 1/8, before | Now | 1/4, before | Now |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Street | 111.4 | 308.2 | 86.5 | 321.2 | 276.3 | 289.3 |
+| Block | 0.3 | 0.6 | 0.1 | 0.4 | 0.0 | 0.1 |
+| Facades | 7.7 | 7.7 | 1.7 | 1.6 | 0.0 | 0.0 |
+| Town | 2.6 | 2.7 | 0.9 | 1.2 | 0.2 | 0.6 |
+| Skyline | 5.0 | 6.3 | 1.6 | 4.3 | 0.6 | 2.5 |
+| Country | 2.9 | 2.9 | 0.2 | 0.4 | 0.0 | 0.3 |
+
+Time at 2560 × 1440, in turn and each view by itself, ms at p50. Two runs each, and one for the last four views:
+
+| View | All GPU passes, before | Now | Whole frame, before | Now |
+| --- | ---: | ---: | ---: | ---: |
+| Close-up | 12.4, 12.6 | 11.8, 12.0 | 17.2, 17.8 | 16.4, 16.6 |
+| District | 11.2, 11.3 | 10.8, 10.9 | 18.9, 19.4 | 19.3, 17.2 |
+| Border | 7.5, 7.5 | 7.4, 7.5 | 10.7, 10.2 | 11.1, 10.8 |
+| Whole map | 13.4, 13.6 | 13.4, 13.5 | 15.7, 15.8 | 15.7, 15.8 |
+| Town | 16.4, 16.4 | 16.2, 16.3 | 23.2, 23.3 | 23.0, 23.1 |
+| Term centre | 15.2, 15.3 | 15.0, 15.1 | 23.1, 23.1 | 22.6, 23.0 |
+| Coast | 7.1 | 7.1 | 9.3 | 9.3 |
+| Term town | 12.0 | 11.7 | 19.3 | 18.8 |
+| Harbour | 8.6 | 8.3 | 12.1 | 11.9 |
+| Meadow | 12.5 | 11.7 | 17.8 | 16.6 |
+
+It is as fast as before or a little faster, as fewer blades are drawn from afar. GPU memory is the same. The blinking above, and `Light`,
+were measured before palms stayed models for longer. `Light` at 1920 × 1080 on the same card took 7.7 and 7.5 ms for all GPU passes of
+the town before, and 7.3 and 7.2 after.
 
 ### A moving camera
 
