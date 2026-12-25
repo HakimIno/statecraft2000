@@ -222,12 +222,12 @@ fn the_tray_offers_every_unlocked_tool_and_can_be_put_away() {
         ..Drawing::default()
     };
     for shape in Shape::ALL {
-        let picked = g.click(id(("shape", shape)));
+        let picked = g.click(id(("shape", shape as u32)));
         assert_eq!(picked, [Action::SetDrawing(drawn(shape, 0))]);
     }
     let raised = [Action::SetDrawing(drawn(Shape::Straight, 3))];
-    assert_eq!(g.click(id(("level", true))), raised);
-    assert_eq!(g.click(id(("level", false))), [], "it lies on the ground");
+    assert_eq!(g.click(id(("level", 1_u32))), raised);
+    assert_eq!(g.click(id(("level", 0_u32))), [], "it lies on the ground");
     assert_eq!(g.click(tile(avenue)), put_away, "a second click");
     assert_eq!(g.click(id(("tool", None::<Tool>))), put_away);
     // The tray closes with the tool in it, and opens for one in hand.
@@ -578,6 +578,9 @@ fn a_road_being_drawn_says_what_it_takes_beside_the_pointer() {
             corners: [None; 3],
             bend: None,
             tip: None,
+            points: 1,
+            short: false,
+            twins: [None; 3],
         };
         g.review.set_plan(Some(Plan::Road(Box::new(order))));
         let plan = &g.review.planned_road().unwrap().1;

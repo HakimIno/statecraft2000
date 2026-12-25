@@ -624,7 +624,6 @@ pub fn rejection_text(reason: Rejection) -> &'static str {
         Rejection::TooLong => t!("reason.too_long"),
         Rejection::TooSteep => t!("reason.too_steep"),
         Rejection::TooLow => t!("reason.too_low"),
-        Rejection::MidAir => t!("reason.mid_air"),
     }
 }
 

@@ -28,7 +28,8 @@ use std::sync::Arc;
 /// 12: natural land, rock walls and contour relief.
 /// 13: organic residential evolution (Lv.1-3) and market redevelopment.
 /// 14: squares and lots that follow the bends of roads.
-const RULESET: u32 = 14;
+/// 15: raised roads that meet and cross each other anywhere.
+const RULESET: u32 = 15;
 /// Bound work induced by a file's tick counter in the replay-validated v1 format.
 pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 

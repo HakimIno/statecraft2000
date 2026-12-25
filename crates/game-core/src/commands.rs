@@ -247,8 +247,6 @@ pub enum Rejection {
     TooSteep,
     /// Two roads would cross with too little height between them.
     TooLow,
-    /// Roads above the ground meet only end to end.
-    MidAir,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

@@ -207,6 +207,10 @@ pub fn populate(
         crate::scene::cell_at(x, z).is_some_and(|c| Some(c) == selected || town.is_paved(c))
     };
     thin(out, first, bare, roads, &built, sites);
+    let hanging = roads.hanging(chunk);
+    if !hanging.is_empty() {
+        below(out, first, &hanging);
+    }
     for cell in meadows {
         let (x, z) = cell.coordinates();
         // Few cells have anything on or beside them, and those take longer.
@@ -356,6 +360,26 @@ fn thin(
             at += 1;
         } else {
             out.swap_remove(at);
+        }
+    }
+}
+
+/// Take out what would grow through a road that [hangs](Roads::hanging) there.
+fn below(out: &mut Vec<Instance>, first: usize, hanging: &[([f32; 2], f32, f32)]) {
+    let widest = hanging.iter().map(|p| p.1).fold(0.0, f32::max);
+    let mut at = first;
+    while at < out.len() {
+        let ([x, y, z], [r, h, _]) = (out[at].center, out[at].half);
+        let reach = widest + r;
+        let start = hanging.partition_point(|p| p.0[0] < x - reach);
+        let mut near = hanging[start..].iter().take_while(|p| p.0[0] <= x + reach);
+        let meets = |&([a, b], half, free): &([f32; 2], f32, f32)| {
+            y + h > free && (x - a).hypot(z - b) < half + 0.8 * r
+        };
+        if near.any(meets) {
+            out.swap_remove(at);
+        } else {
+            at += 1;
         }
     }
 }

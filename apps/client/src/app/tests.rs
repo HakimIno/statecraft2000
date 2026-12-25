@@ -133,6 +133,12 @@ impl App {
         self.left_up();
     }
 
+    /// Without a turn of the view.
+    fn right_click(&mut self) {
+        self.orbit = Some(Press::new(self.cursor));
+        self.right_up();
+    }
+
     /// Lots lie along their road and not on the squares of the map.
     fn point_at(&mut self, [x, z]: [f32; 2]) {
         self.moved(self.camera.project(terrain::point(x, z)));
@@ -242,12 +248,18 @@ fn roads_are_drawn_with_the_mouse() {
     app.left_up();
     assert_eq!(app.use_at(71, 128), CellUse::Road(Street));
     assert!(app.draft.is_empty());
-    // So are two clicks, and it takes hold of the end that is there.
+    // So are two clicks, and it takes hold of the end that is there. The next
+    // road goes on from its end, until a right click.
     app.click(71, 128);
     app.hover(76, 128);
     app.click(76, 128);
     assert_eq!(app.use_at(75, 128), CellUse::Road(Street));
+    assert!(!app.draft.is_empty());
+    app.hover(79, 131);
+    assert!(app.review.planned_road().is_some());
+    app.right_click();
     assert!(app.draft.is_empty());
+    assert_eq!(app.tool, Some(Tool::Road(Street)));
     let net = |app: &App| app.review.snapshot().land_use().net().clone();
     assert_eq!(net(&app).at_node(middle(71, 128)).len(), 2);
     // A bend takes a third point, a right click takes one back, and another
@@ -258,17 +270,18 @@ fn roads_are_drawn_with_the_mouse() {
     });
     app.click(76, 128);
     app.click(60, 140);
-    app.orbit = Some(Press::new(app.cursor));
-    app.right_up();
+    app.right_click();
     app.click(82, 128);
     app.take(Some(Tool::Road(Avenue)));
     app.click(82, 122);
     assert_eq!(app.use_at(82, 123), CellUse::Road(Avenue));
     assert_eq!(app.statuses(), [Status::Applied; 3]);
     assert!(app.review.planned_road().is_none());
-    // A right click with nothing drawn puts the tool away.
-    app.orbit = Some(Press::new(app.cursor));
-    app.right_up();
+    // A right click ends it, and one with nothing drawn puts the tool away.
+    for _ in 0..2 {
+        assert!(app.tool.is_some());
+        app.right_click();
+    }
     assert_eq!(app.tool, None);
     assert!(app.review.scene().plan.is_empty());
 }
@@ -319,6 +332,73 @@ fn a_chain_of_clicks_bends_on_and_ends_at_another_road() {
 }
 
 #[test]
+fn a_road_climbs_as_far_as_it_can_and_another_meets_it_in_the_air() {
+    let mut app = app();
+    app.live.as_mut().unwrap().set_paused(true);
+    app.take(Some(Tool::Road(Street)));
+    app.click(71, 119);
+    let mut raised = app.drawing;
+    raised.level = 9;
+    app.draw_as(raised);
+    // 48 m are too short for 9 m, and it says so instead of a refusal.
+    app.hover(71, 122);
+    let (order, answer) = app.review.planned_road().unwrap();
+    assert_eq!((order.short, answer.refused), (true, None));
+    assert_eq!(order.high(), Some(6));
+    app.hover(71, 128);
+    let (order, _) = app.review.planned_road().unwrap();
+    assert_eq!((order.short, order.high()), (false, Some(9)));
+    app.click(71, 128);
+    app.click(71, 138);
+    app.right_click();
+    // From the side, as high.
+    app.click(78, 133);
+    app.click(71, 133);
+    assert!(app.draft.is_empty(), "it met the raised road");
+    assert_eq!(app.statuses(), [Status::Applied; 3]);
+    let snapshot = app.review.snapshot();
+    let net = snapshot.land_use().net();
+    let joint = net.nodes().find(|(_, own)| {
+        let high = own.iter().all(|&id| net.get(id).unwrap().rise == [9, 9]);
+        own.len() == 3 && high
+    });
+    assert!(joint.is_some());
+}
+
+#[test]
+fn a_flyover_is_two_clicks_and_a_second_road_runs_beside_it() {
+    let mut app = app();
+    app.live.as_mut().unwrap().set_paused(true);
+    app.take(Some(Tool::Road(Street)));
+    app.click(71, 119);
+    app.click(71, 140);
+    app.right_click();
+    let count = |app: &App| app.review.snapshot().land_use().net().iter().count();
+    let before = count(&app);
+    app.take(Some(Tool::Road(RoadKind::Carriageway)));
+    app.draw_as(Drawing {
+        shape: Shape::Over,
+        twin: true,
+        ..app.drawing
+    });
+    app.click(62, 131);
+    app.hover(80, 131);
+    let (order, answer) = app.review.planned_road().unwrap();
+    assert_eq!((order.high(), answer.refused), (Some(6), None));
+    app.click(80, 131);
+    assert_eq!(app.statuses().len(), 7);
+    assert!(app.statuses().iter().all(|s| *s == Status::Applied));
+    assert_eq!(count(&app), before + 6, "the street below stays whole");
+    // Traffic runs both ways: one road goes east, the other one west.
+    let snapshot = app.review.snapshot();
+    let net = snapshot.land_use().net();
+    let fast = net.iter().map(|r| r.1);
+    let fast = fast.filter(|r| r.kind == RoadKind::Carriageway);
+    let east = fast.filter(|r| r.curve.c.x > r.curve.a.x).count();
+    assert_eq!(east, 3);
+}
+
+#[test]
 fn a_ring_takes_the_place_of_the_roads_in_it() {
     let mut app = app();
     app.live.as_mut().unwrap().set_paused(true);
@@ -326,6 +406,7 @@ fn a_ring_takes_the_place_of_the_roads_in_it() {
     for (a, b) in [((71, 119), (71, 140)), ((64, 130), (80, 130))] {
         app.click(a.0, a.1);
         app.click(b.0, b.1);
+        app.right_click();
     }
     assert_eq!(app.use_at(71, 130), CellUse::Road(Street));
     app.draw_as(Drawing {
@@ -557,8 +638,7 @@ fn a_road_that_cannot_be_is_not_ordered_and_can_be_mended() {
     assert_eq!(answer.refused, Some(Rejection::TooSharp));
     app.click(78, 129);
     assert_eq!(app.statuses(), [Status::Applied]);
-    assert!(app.draft.is_empty());
-    app.click(71, 119);
+    assert!(!app.draft.is_empty(), "the next one goes on from there");
     app.key(KeyCode::Escape);
     assert!(app.draft.is_empty() && app.tool.is_some());
 }

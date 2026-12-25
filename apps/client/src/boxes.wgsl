@@ -69,6 +69,7 @@ fn turned(p: vec3<f32>, by: f32) -> vec3<f32> {
 }
 
 // Layers of the shared materials, in the order of `material_maps.rs`.
+const SMOOTH: u32 = 0u;
 const TILES: u32 = 6u;
 const SLATE: u32 = 7u;
 const SEAM: u32 = 8u;
@@ -214,6 +215,9 @@ const LOT: u32 = 20u;
 const FORECOURT: u32 = 21u;
 // Poured-concrete boxes (outdoor house steps, parapets).
 const CONCRETE_BOX: u32 = 22u;
+// Models that bend along a piece of road: stretched to its width, or beside it.
+const BENT: u32 = 23u;
+const BESIDE: u32 = 24u;
 const ROAD: u32 = 64u;
 const DECK: u32 = 65u;
 
@@ -584,27 +588,45 @@ fn slab_course(at: vec2<f32>, way: vec2<f32>, pos: vec2<f32>, scale: f32) -> Cou
     return Course(c, raw.lean*0.75*bump);
 }
 
-// Weathered poured concrete on box primitives: outdoor house steps, garage ramps
-// and concrete bridge structures.
+// Soft spots in space, from 0 to 1. They run on round every corner.
+fn spots(p: vec3<f32>) -> f32 {
+    let k = floor(p.y);
+    let t = p.y - k;
+    let low = noise(p.xz + k*vec2(37.3, 17.9));
+    let high = noise(p.xz + (k + 1.)*vec2(37.3, 17.9));
+    return mix(low, high, t*t*(3. - 2.*t));
+}
+
+// Plain concrete, cast in one piece: cloudy as it dried, with sand and a few pores in
+// it, and paler and darker where rain runs down. No joint and no board shows.
+fn poured(p: vec3<f32>, n: vec3<f32>, scale: f32) -> vec3<f32> {
+    let clouds = 0.62*spots(p*0.42) + 0.38*spots(p*1.55 + 7.1) - 0.5;
+    let upright = 1. - smoothstep(0.35, 0.80, abs(n.y));
+    let run = spots(vec3(p.x*2.3, p.y*0.13, p.z*2.3) + 3.7);
+    let thin = spots(vec3(p.x*7.5, p.y*0.22, p.z*7.5) + 11.3);
+    let wet = smoothstep(0.50, 0.92, 0.66*run + 0.34*thin)*smoothstep(0.30, 0.72, spots(p*0.23 + 31.7));
+    let near = 1. - smoothstep(0.02, 0.09, scale);
+    let close = 1. - smoothstep(0.006, 0.028, scale);
+    let sand = near*(spots(p*13.) - 0.5) + close*(spots(p*41.) - 0.5);
+    let pores = close*smoothstep(0.86, 0.96, spots(p*31. + 5.3));
+    let tone = (1. + 0.30*clouds)*(1. + 0.11*sand)*(1. - 0.16*pores);
+    // Damp concrete is darker and warmer.
+    return tone*mix(vec3(1.), vec3(0.71, 0.69, 0.64), 0.55*wet*upright);
+}
+
+// Poured concrete on box primitives: outdoor house steps, garage ramps and concrete
+// structures. It is cast in one piece, so it is plain, without joints between slabs.
 fn concrete_solid(i: VertexOut) -> vec4<f32> {
     let scale = scale_at(i.world);
     let base_n = normalize(i.normal);
-    var c: vec3<f32>;
-    var n = base_n;
-    if abs(base_n.y) > 0.5 {
-        let way = turned(vec3(1., 0., 0.), i.turn).xz;
-        let slab = slab_course(i.local.xz, way, i.world.xz, scale);
-        c = slab.colour*mix(vec3(0.95), i.color.rgb*1.45, 0.42);
-        n = normalize(base_n + vec3(slab.lean.x, 0., slab.lean.y)*0.70);
-    } else {
-        let side_u = dot(i.world.xz, normalize(vec2(base_n.z, -base_n.x) + vec2(1e-5, 0.)));
-        let uv = vec2(side_u, -i.world.y)/3.2;
-        let gx = vec2(length(step_x.xz), abs(step_x.y))/3.2*0.75;
-        let gy = vec2(length(step_y.xz), abs(step_y.y))/3.2*0.75;
-        let t = sample_albedo(uv, SLAB, gx, gy);
-        let blotch = 0.84 + 0.24*noise(vec2(side_u*0.42, i.world.y*0.65));
-        c = vec3(0.37, 0.362, 0.346)*(t.rgb*2.*t.a)*blotch*mix(vec3(0.95), i.color.rgb*1.40, 0.38);
-    }
+    let n = base_n;
+    let flat_ = abs(base_n.y) > 0.5;
+    let side_u = dot(i.world.xz, normalize(vec2(base_n.z, -base_n.x) + vec2(1e-5, 0.)));
+    let at = select(vec2(side_u, -i.world.y), i.world.xz, flat_);
+    let gx = select(vec2(length(step_x.xz), abs(step_x.y)), step_x.xz, flat_);
+    let gy = select(vec2(length(step_y.xz), abs(step_y.y)), step_y.xz, flat_);
+    let t = sample_albedo(at/2., SMOOTH, gx/2.*0.75, gy/2.*0.75);
+    var c = vec3(0.345, 0.335, 0.312)*(t.rgb*2.*t.a)*poured(i.world, n, scale)*mix(vec3(0.95), i.color.rgb*1.42, 0.40);
     let y = i.local.y + i.size.y;
     let base_damp = 1. - 0.26*(1. - smoothstep(0., 0.35, y));
     c *= base_damp;
@@ -750,8 +772,40 @@ fn sheet(hold: u32, u: f32, down: f32, start: vec3<f32>, out: vec3<f32>) -> vec3
     return start + right*u + out*wave - up*(down - 0.5*wave*wave/max(down, 0.3));
 }
 
+// Metres that a bending piece is modelled long. Matches `tools/buildings/viaduct.py`.
+const PIECE: f32 = 4.0;
+
+// What such a piece has for a tone of glass. Rain leaves no streaks on it: they are
+// laid out for flat walls and would break up on a round pier.
+const PLAIN: f32 = -1.;
+
+fn bends(kind: u32) -> bool {
+    return (kind & 0xffffu) == BENT || (kind & 0xffffu) == BESIDE;
+}
+
+// A corner of a piece of a bridge. Both of its ends lie on the line that halves the
+// bend to the next piece, so the two meet there at any width.
+fn along_road(v: ModelIn) -> Placed {
+    let t = v.position.z/PIECE + 0.5;
+    let aside = mix(v.color.z, v.color.w, t);
+    let stretched = (v.kind & 0xffffu) == BENT;
+    let wide = aside/max(v.half_size.x, 1e-3);
+    let x = select(aside + v.position.x, v.position.x*wide, stretched);
+    let lead = mix(v.color.x, v.color.y, t);
+    let along = (t - 0.5)*2.*v.half_size.z + x*lead;
+    var n = v.normal.xyz;
+    if stretched { n.x /= max(wide, 1e-3); }
+    // Light runs on round the bend, and up with the slope.
+    n = normalize(vec3(n.x - n.z*lead, n.y, n.z + n.x*lead));
+    n = normalize(vec3(n.x, n.y, n.z - v.contact*n.y));
+    let by = angle(v.kind);
+    let at = vec3(x, v.position.y + v.contact*along, along);
+    return Placed(v.center + turned(at, by), turned(n, by));
+}
+
 // A corner of a model where it stands. Only cloth moves.
 fn blown(v: ModelIn) -> Placed {
+    if bends(v.kind) { return along_road(v); }
     let by = angle(v.kind);
     let at = v.center + turned(v.position, by);
     let n = turned(v.normal.xyz, by);
@@ -773,6 +827,12 @@ fn vs_model_caster(v: ModelIn) -> @builtin(position) vec4<f32> {
 
 @vertex
 fn vs_model(v: ModelIn) -> ModelOut {
+    // One long thing in many pieces, all of the same age and far from the ground.
+    if bends(v.kind) {
+        var out = coated(v, blown(v), 0.37, 40.);
+        out.pane.x = PLAIN;
+        return out;
+    }
     // Two floors of the same make have other rooms behind their windows.
     let seed = fract(hash(v.center.xz) + v.contact*0.618);
     return coated(v, blown(v), seed, v.contact*3.);
@@ -1700,6 +1760,15 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     }
     if i.finish.y == CLOTH { return vec4(air(woven(i,geometric),i.world),1.); }
     let vis = visibility(i.world,geometric);
+    if i.pane.x == PLAIN {
+        // The air under a road counts as within it, but for a few places at its edges.
+        // Their light would lie on the girder in patches.
+        let above = smoothstep(-0.25, -0.04, geometric.y);
+        bounced.mean *= above;
+        bounced.lean *= above;
+        // It is still open to both sides.
+        gridded *= mix(0.7, 1., above);
+    }
     let house = i.finish.y <= 3u && i.finish.z >= HOUSE;
     // Below a sill, alpha says where water runs.
     let shaded = select(i.shade.a, 1., house && i.finish.z == SILL);
@@ -1722,6 +1791,13 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
         c = own.colour;
         open *= own.sky;
         rough = clamp(rough + own.rough_add, 0.14, 1.);
+    } else if i.pane.x == PLAIN {
+        if layer == SMOOTH {
+            c *= poured(i.world, geometric, scale);
+            // What the ground throws up is yellow. A girder stays as grey as its pier.
+            c *= mix(vec3(1.), vec3(0.98, 1.05, 1.20), smoothstep(0.04, 0.6, -geometric.y));
+            rough = 0.94;
+        }
     } else if abs(geometric.y) < 0.7 && scale < 1.20 {
         let macro_near = 1. - smoothstep(0.42, 1.20, scale);
         let fine_near = 1. - smoothstep(0.18, 0.50, scale);

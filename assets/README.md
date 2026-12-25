@@ -3,7 +3,7 @@
 ## Buildings
 
 Graphics owns the building models in [runtime/buildings](runtime/buildings/):
-214 GLBs and 47 [materials](runtime/buildings/textures/) (28 at 1024 px, 19 at
+228 GLBs and 47 [materials](runtime/buildings/textures/) (28 at 1024 px, 19 at
 512 px), all made by our own
 [scripts](../tools/buildings) ([ADR 0031](../docs/adr/0031-own-building-models.md),
 [ADR 0033](../docs/adr/0033-stacked-buildings-and-companies.md),
@@ -19,6 +19,7 @@ The client embeds them. Do not edit them by hand: the next build overwrites them
 | [harbour.py](../tools/buildings/harbour.py) | The harbour: a terminal for each country, the quay in pieces, the ways for cars and the bays, the yard with its lanes and hut, both gates, gardens, a lighthouse, cranes, containers |
 | [construction.py](../tools/buildings/construction.py) | Building sites of each country: houses in three stages, scaffolds in bays, masts of cranes, yards and signs |
 | [ships.py](../tools/buildings/ships.py) | A ferry, a freighter and a fishing boat. They float at height zero with the bow toward +X, and `.accent` is the colour of the owner |
+| [viaduct.py](../tools/buildings/viaduct.py) | What carries a raised road: girders, piers, parapets and walls of ramps, in pieces of 4 m along Y that the client bends |
 | [skyline.py](../tools/buildings/skyline.py) | Towers of unusual shape and buildings with video walls |
 | [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
 | [streets.py](../tools/buildings/streets.py) | What stands beside the roads of each country: lamps, traffic lights, signs, boards, bus stops, benches, bins, places to buy a drink, racks and poles for wires |

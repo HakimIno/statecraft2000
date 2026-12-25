@@ -134,6 +134,17 @@ fn bounds(kind: Kind, b: &GpuBox) -> Bounds {
         };
     }
     let turn = (b.kind >> 16) as f32 / 65536.0 * std::f32::consts::TAU;
+    if let kind @ (super::BENT | super::BESIDE) = b.kind & 0xffff {
+        // Where it goes to the side, and how far its ends lead on there.
+        let [a, z, from, to] = b.color;
+        let side = from.abs().max(to.abs()) + if kind == super::BESIDE { w } else { 0.0 };
+        let long = d + side * a.abs().max(z.abs());
+        let [w, h, d] = extents([side, h + b.contact.abs() * long, long], turn);
+        return Bounds {
+            center: b.center,
+            half: [w, h, d],
+        };
+    }
     // Slanting braces reach out of their box.
     let h = match b.kind & 255 {
         8..=11 => h + 0.8,

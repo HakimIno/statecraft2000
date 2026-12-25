@@ -23,7 +23,7 @@ pub const SHORTEST: i64 = 800;
 /// Two roads that differ by less than this many metres in height meet.
 const LEVEL: u8 = 1;
 /// Metres along a road for each one that it rises, at least.
-const GRADE: i64 = 8;
+pub const GRADE: i64 = 8;
 /// Centimetres between two looks at a road.
 pub const LOOK: i64 = 400;
 /// Side of the squares that roads are looked up by.
@@ -456,16 +456,19 @@ impl Tracer<'_> {
         }
     }
 
-    /// The end of a road, where a point on it is close to one.
-    fn target(&self, id: u32, foot: &Foot) -> (Point, Target) {
+    /// Where a point on a road joins it, and how high that is: at its end, where one is
+    /// close.
+    fn target(&self, id: u32, foot: &Foot) -> (Point, Target, u8) {
         let road = &self.net.roads[&id];
         let rest = road.line.length() - foot.along;
+        let [a, c] = [road.own.curve.a, road.own.curve.c];
         if foot.along < SHORTEST && foot.along <= rest {
-            (road.own.curve.a, Target::Node)
+            (a, Target::Node, road.own.rise[0])
         } else if rest < SHORTEST {
-            (road.own.curve.c, Target::Node)
+            (c, Target::Node, road.own.rise[1])
         } else {
-            (road.own.curve.at(foot.share), Target::Cut(id, foot.share))
+            let at = road.own.curve.at(foot.share);
+            (at, Target::Cut(id, foot.share), road.own.level(foot.share))
         }
     }
 
@@ -489,11 +492,7 @@ impl Tracer<'_> {
             .filter(|(id, f)| f.square <= JOIN * JOIN && level(*id, f).abs_diff(own) <= LEVEL)
             .min_by_key(|(id, f)| (f.square, *id));
         if let Some((id, foot)) = best {
-            (joint.at, joint.target) = self.target(id, &foot);
-            joint.rise = level(id, &foot);
-            if matches!(joint.target, Target::Cut(..)) && joint.rise > 0 {
-                self.out.refuse(Rejection::MidAir, p);
-            }
+            (joint.at, joint.target, joint.rise) = self.target(id, &foot);
         }
         joint
     }
@@ -552,15 +551,13 @@ impl Tracer<'_> {
             if apart >= HEADROOM {
                 continue;
             }
-            if joint.rise > 0 || there > 0 {
-                // Two raised roads may only meet end to end.
-                let mut ends = [own.curve.a, own.curve.c].into_iter();
-                if apart > LEVEL || !ends.any(|e| e.square(at) < JOIN * JOIN) {
-                    self.out.refuse(Rejection::TooLow, at);
-                }
+            // Raised roads that are as high cross in the air. One on the ground does not
+            // climb onto the foot of a ramp.
+            if apart > LEVEL || (joint.rise > 0) != (there > 0) {
+                self.out.refuse(Rejection::TooLow, at);
                 continue;
             }
-            (joint.at, joint.target) = self.target(id, &road.line.nearest(at));
+            (joint.at, joint.target, joint.rise) = self.target(id, &road.line.nearest(at));
             found.push(joint);
         }
         for (end, share) in [(own.curve.a, 0), (own.curve.c, ONE)] {
@@ -881,9 +878,32 @@ mod tests {
         );
         try_lay(&mut net, down(230).unwrap(), STREET).unwrap();
         assert_eq!(net.at_node(p(100, 150)).len(), 2);
-        // Nothing meets it in the air but at an end.
-        let up = Course::new(p(0, 100), &[[p(50, 100), p(100, 100)]], [8, 8]).unwrap();
-        assert_eq!(try_lay(&mut net, up, STREET), Err(Rejection::MidAir));
+        // Another meets it in the air, where it is as high.
+        let up = |r: u8| Course::new(p(0, 100), &[[p(50, 100), p(100, 100)]], [r, r]).unwrap();
+        assert_eq!(try_lay(&mut net, up(5), STREET), Err(Rejection::TooLow));
+        assert_eq!(try_lay(&mut net, up(8), STREET), Ok(1));
+        assert_eq!(net.at_node(p(100, 100)).len(), 3);
+        // And one crosses it there.
+        let over = Course::new(p(40, 60), &[[p(100, 60), p(160, 60)]], [8, 8]).unwrap();
+        assert_eq!(try_lay(&mut net, over, STREET), Ok(2));
+        assert_eq!(net.at_node(p(100, 60)).len(), 4);
+        assert!(net.iter().all(|(_, r)| r.rise[0].abs_diff(r.rise[1]) <= 8));
+    }
+
+    #[test]
+    fn a_ramp_that_is_cut_keeps_its_slope() {
+        let mut net = RoadNet::default();
+        let ramp = Course::new(p(0, 0), &[[p(50, 0), p(100, 0)]], [0, 10]).unwrap();
+        try_lay(&mut net, ramp, STREET).unwrap();
+        let side = Course::new(p(50, 80), &[[p(50, 40), p(50, 0)]], [5, 5]).unwrap();
+        assert_eq!(try_lay(&mut net, side, STREET), Ok(1));
+        let joint = net.at_node(p(50, 0)).to_vec();
+        let mut levels: Vec<[u8; 2]> = joint.iter().map(|&i| net.get(i).unwrap().rise).collect();
+        levels.sort_unstable();
+        assert_eq!(levels, [[0, 5], [5, 5], [5, 10]]);
+        // A road on the ground cannot cross the foot of it.
+        let below = Course::straight(p(15, -80), p(15, 80)).unwrap();
+        assert_eq!(try_lay(&mut net, below, STREET), Err(Rejection::TooLow));
     }
 
     #[test]

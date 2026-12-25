@@ -144,6 +144,8 @@ and paved forecourts](adr/0073-shops-hedges-and-worn-edges.md). Awaiting review.
 and outside, where gaps lay before. Views are at protocol 18 and saves at ruleset 14. Awaiting review.
 [Grass, distant trees and a moving view](adr/0075-sharp-grass-trees-and-moving-views.md) keep their fine lines, which used to blur.
 Awaiting review.
+[Raised roads](adr/0078-raised-roads-that-look-built.md) stand on modelled girders and piers, meet each other in the air, and are drawn
+as flyovers with two clicks. Saves are at ruleset 15. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

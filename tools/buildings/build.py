@@ -9,6 +9,7 @@ See assets/README.md for setup. Models are independent, so they are built in
 parallel processes.
 """
 import argparse
+import contextlib
 import math
 import multiprocessing
 import os
@@ -36,9 +37,10 @@ def designs(spare=False):
     import singapore
     import skyline
     import streets
+    import viaduct
     import works
 
-    modules = (china, japan, korea, singapore, homes, blocks, skyline, works, grounds, harbour, ships, construction, streets)
+    modules = (china, japan, korea, singapore, homes, blocks, skyline, works, grounds, harbour, ships, construction, streets, viaduct)
     return {f.__name__: f for m in modules for f in (getattr(m, "SPARE", []) if spare else [*m.DESIGNS, *stacks(m)])}
 
 
@@ -79,6 +81,19 @@ def assemble(bpy, stack):
     for thing in things:
         thing.hide_render = False
     return things
+
+
+@contextlib.contextmanager
+def beside(bpy, thing, long):
+    """Put a copy at both ends of a piece that repeats along Y, while it is shaded."""
+    ghosts = []
+    for y in (-long, long) if long else ():
+        ghosts.append(bpy.data.objects.new("ghost", thing.data.copy()))
+        ghosts[-1].location.y = y
+        bpy.context.scene.collection.objects.link(ghosts[-1])
+    yield
+    for ghost in ghosts:
+        bpy.data.objects.remove(ghost)
 
 
 def shade_corners(bpy, thing):
@@ -190,7 +205,8 @@ def make(job):
             model.flora = flora
             design(model)
             things, pieces, rises = [model.object()], [model], [0.0]
-            shade_corners(bpy, things[0])
+            with beside(bpy, things[0], getattr(design, "repeats", 0.0)):
+                shade_corners(bpy, things[0])
         path = OUT / f"{name}.glb"
         far = []
         for piece, rise in zip(pieces, rises):

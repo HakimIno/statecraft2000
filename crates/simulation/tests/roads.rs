@@ -426,7 +426,9 @@ fn a_plan_answers_as_the_order_does() {
                     |o: Point, r: i32| Point::new(o.x + pick(2 * r) - r, o.z + pick(2 * r) - r);
                 let end = by(a, 20_000);
                 let legs = [[by(a.middle(end), 3_000), end]];
-                let rise = [[0, 0], [0, 0], [0, 0], [8, 8]][i % 4];
+                // Roads of eight metres pass over the ground and join each other. Those
+                // of three are too low for the one and too low for the other.
+                let rise = [[0, 0], [3, 3], [0, 0], [8, 8]][i % 4];
                 let course = Course::new(a, &legs, rise).unwrap();
                 (s.plan_road(home(), &course, kind), build(course, kind))
             }
@@ -478,7 +480,7 @@ fn a_plan_answers_as_the_order_does() {
 fn reason_needs_place(outcome: Result<(), Rejection>) -> bool {
     matches!(
         outcome,
-        Err(Rejection::TooSharp | Rejection::TooClose | Rejection::MidAir | Rejection::TooLow)
+        Err(Rejection::TooSharp | Rejection::TooClose | Rejection::TooLow)
     )
 }
 

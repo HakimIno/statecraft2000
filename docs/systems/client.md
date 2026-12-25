@@ -315,8 +315,15 @@ avenue of four. Where the width changes, the road grows over 16 m.
 **Bridges** ([ADR 0040](../adr/0040-bridges.md)) rise from one shore and come down on the
 other. Their road is flat pieces of about 4 m, painted by the same shader. Near a shore the
 paint also goes on over the ground, because a bank slopes and a bridge is level across.
-[Bridgework](../../apps/client/src/bridgework.rs) adds slab, rails, piers and lamps, and two
-steel arches from 90 m of water. Cars and walkers take their height from the bridge.
+Cars and walkers take their height from the bridge.
+
+[Bridgework](../../apps/client/src/bridgework.rs) adds what carries a bridge or a raised road
+([ADR 0078](../adr/0078-raised-roads-that-look-built.md)): a girder, parapets, piers, lamps, walls below low ramps,
+and two steel arches from 90 m of water. They are [designs](../../assets/README.md#buildings) of 4 m. `VisualKey::Bent` holds
+one with its [`Bend`](../../apps/client/src/scene.rs), and `along_road` in the shader bends it between two places on the road.
+Roads that meet above the ground are made equally high near the junction (`even_out` in
+[bridges](../../apps/client/src/roads/bridges.rs)). Concrete is the material `smooth`: `poured` gives it grain and stains
+without joints. A preview shows girders and piers as well.
 
 Each cell that a road touches is one small draped patch. The shader paints tar, sidewalk,
 kerb, lanes, crossings and stop lines on it from the listed shapes, as the [country](#streets) has them. A road
@@ -732,13 +739,19 @@ From afar the lines fade and the colour stays.
 | --- | --- |
 | Straight | Start and end, or one drag |
 | Curve | Start, the point that pulls it into a bend, end |
+| Flyover | The ground before and behind what it passes over. Ramps come by themselves |
 | On and on | Click after click. Each piece goes on the way that the last one went, until it meets a road |
 | Grid | A corner, the end of the first side, the depth |
 | Roundabout | The middle, then the size |
 | Change | Click or drag over roads |
 
 Right click or Backspace takes the last point back. With none left a right click puts the tool away. Esc drops the
-drawing, then the tool. Page Up and Page Down raise and lower the end.
+drawing, then the tool. Page Up and Page Down raise and lower the end. After clicks a straight road or a curve goes on from its
+end, until a right click. A drag lays one road.
+
+The [bar](../../apps/client/src/ui/roadbar.rs) names each way and says what the next click does. **Two roads** lays a second one beside
+the first, for traffic the other way if it is one-way ([spans](../../apps/client/src/drafting/spans.rs)). A road climbs as high as
+its length allows, and the label says when that is less than the height that is set.
 
 A drag keeps its start as a place on the ground, so the view may turn, zoom and move under way. The end stays at the
 pointer. The same holds for the frame of a zone.
@@ -763,7 +776,8 @@ not sent, and the points stay. A road that would not lead to the town shows the 
 becomes a bridge by itself. An order that is given while paused runs one tick, so that it shows.
 
 `--draw street 81,135:73,145` opens a capture with a road being drawn, and `--order` gives an order at
-the start of a live one. `+guides` after the tool lets the lines hold the points. Both also take `low`, `medium`, `high`, `shops`, `offices`, `industry` and `clear` with
+the start of a live one. `+guides` after the tool lets the lines hold the points, `+twin` lays two roads, `/curve`, `/over` and the like choose the way,
+and `@9` sets the height in metres. Both also take `low`, `medium`, `high`, `shops`, `offices`, `industry` and `clear` with
 two corners, or with three points and more for a stroke of the medium brush.
 
 ## Building models
@@ -1603,7 +1617,7 @@ check drags at any angle, curves through every point, ends at other roads, widen
 colours, and [mouse tests](../../apps/client/src/app/tests.rs) draw roads by pressing, moving and
 releasing without a window. [Bridge tests](../../apps/client/src/roads/bridges.rs) check that both ends
 meet the ground, that the road clears the water, that no car jumps between two cells and
-that every point is painted once. The
+that every point is painted once, also at a crossing in the air. The
 [traffic tests](../../apps/client/src/traffic.rs) follow every vehicle on the roads of
 `term_2000.toml` from one frame to the next. The
 [queue tests](../../apps/client/src/queues.rs) follow everyone in its streams with lights for half a minute: nobody passes a line on red, touches

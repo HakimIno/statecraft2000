@@ -85,6 +85,11 @@ pub enum VisualKey {
         steel: bool,
         slope: i16,
     },
+    /// A design that [bends](crate::bridgework) along a piece of road.
+    Bent {
+        model: Model,
+        bend: Bend,
+    },
     /// One of our [plants](crate::plants), in the colours of its leaves and
     /// flowers. Its box stands on the ground.
     Plant {
@@ -141,6 +146,20 @@ pub enum VisualKey {
         pose: Pose,
         turn: u8,
     },
+}
+
+/// How a piece of a bridge follows its road from one end to the other. Its box is as
+/// long as the piece, and its slope is that of the road.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Bend {
+    /// Metres up for each one along, over [`VisualKey::SLOPE`].
+    pub slope: i16,
+    /// Metres that each end leads on for each one to the side, over the same.
+    pub ends: [i16; 2],
+    /// Millimetres at both ends: half of the width that it is stretched to, or how far
+    /// to the side it stands if it keeps its shape.
+    pub aside: [i16; 2],
+    pub stretch: bool,
 }
 
 /// The ground that may lie between sides that lean.
@@ -207,7 +226,7 @@ impl VisualKey {
         match self {
             Self::Wedge { .. } => self.upright(),
             Self::Person { .. } => Self::Walker,
-            Self::Building { .. } | Self::Made { .. } => Self::Building {
+            Self::Building { .. } | Self::Made { .. } | Self::Bent { .. } => Self::Building {
                 model: Model::ALL[0],
                 piece: 0,
                 floor: 0,
@@ -1631,7 +1650,13 @@ fn planned_roads(
     roads: &crate::roads::Roads,
     pieces: &[(Stretch, RoadKind, roads::Look)],
 ) {
-    let (patches, spans, shapes) = roads.planned(pieces);
+    let roads::Planned {
+        patches,
+        spans,
+        shapes,
+        bridges,
+        country,
+    } = roads.planned(pieces);
     let first = scene.shapes.len() as u32;
     scene.plan.extend(patches.iter().map(|p| Patch {
         first: p.first + first,
@@ -1642,6 +1667,12 @@ fn planned_roads(
         ..*s
     }));
     scene.shapes.extend(shapes);
+    // With what will carry them, so that one sees where the piers stand.
+    for bridge in &bridges {
+        let own = (CATALOG.as_ref(), country);
+        let here = |at| bridge.is_plan(at);
+        crate::bridgework::build(&mut scene.instances, bridge, own, Detail::Near, here);
+    }
 }
 
 /// Show on the ground what a map tool is about to change.

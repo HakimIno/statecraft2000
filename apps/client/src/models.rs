@@ -354,6 +354,27 @@ designs! {
     /// Poles that carry wires along the smaller streets.
     JapanPole "japan_pole",
     KoreaPole "korea_pole",
+    // What carries a road above the ground: see [`crate::bridgework`]. A girder is as
+    // wide as the road, and a rail keeps its shape at the edge of it.
+    DeckSlim "deck_slim",
+    DeckBox "deck_box",
+    /// Two boxes with a vault between them.
+    DeckTwin "deck_twin",
+    RailTown "rail_town",
+    RailFast "rail_fast",
+    RailPath "rail_path",
+    /// A trough of flowers outside a rail.
+    RailFlowers "rail_flowers",
+    PierSlim "pier_slim",
+    PierBox "pier_box",
+    /// Two arms from one stem.
+    PierTwin "pier_twin",
+    PierFoot "pier_foot",
+    /// A cap on piles, for a pier in water.
+    PierPile "pier_pile",
+    RampWall "ramp_wall",
+    /// The end of a ramp, where the girder begins.
+    Abutment "abutment",
 }
 
 /// What every country has its own design of beside its roads.
@@ -532,12 +553,20 @@ impl Model {
 
     /// What stands beside roads.
     #[cfg(test)]
-    pub const STREETS: &[Model] = Self::ALL.split_at(Self::ChinaLamp as usize).1;
+    pub const STREETS: &[Model] = Self::ALL
+        .split_at(Self::ChinaLamp as usize)
+        .1
+        .split_at(Self::DeckSlim as usize - Self::ChinaLamp as usize)
+        .0;
 
     /// Whether it stands beside a road.
     pub fn is_street(self) -> bool {
-        self >= Self::ChinaLamp
+        (Self::ChinaLamp..Self::DeckSlim).contains(&self)
     }
+
+    /// What carries a road above the ground.
+    #[cfg(test)]
+    pub const VIADUCT: &[Model] = Self::ALL.split_at(Self::DeckSlim as usize).1;
 
     /// Whether it belongs to a [building site](crate::construction).
     #[cfg(test)]
@@ -828,6 +857,8 @@ pub struct Design {
     /// The origin of its file from the middle of its bounds, across the ground. What
     /// stands beside a road stands there on its pole.
     pub foot: [f32; 2],
+    /// Height zero of its file, in metres above its lowest point.
+    pub sunk: f32,
 }
 
 impl Design {
@@ -1154,6 +1185,7 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
         stack,
         marks,
         foot: [-middle[0], -middle[2]],
+        sunk: -sunk,
     })
 }
 
@@ -1512,6 +1544,26 @@ mod tests {
             assert!((60..=4_000).contains(&triangles), "{model:?} {triangles}");
             assert_eq!(model.use_(), Use::Service);
             assert!(!model.is_harbour() && !model.has_lawn() && !model.is_works());
+        }
+    }
+
+    #[test]
+    fn what_carries_a_road_fits_together() {
+        let catalog = Catalog::load().unwrap();
+        for &model in Model::VIADUCT {
+            let design = catalog.design(model);
+            let mesh = &design.meshes[0];
+            assert!(!model.is_street() && !model.has_lawn() && !model.is_works());
+            let triangles = mesh.indices.len() / 3;
+            // It comes again every few metres of a road. A ramp's wall is plain.
+            assert!((2..=2_000).contains(&triangles), "{model:?} {triangles}");
+            // The road is as far to both sides of it, but for what stands along
+            // one edge.
+            let name = format!("{model:?}");
+            if name.starts_with("Deck") || name.starts_with("Pier") {
+                assert!(design.foot[1].abs() < 0.05, "{name} {:?}", design.foot);
+                assert!(design.sunk > 0.0, "{name} hangs below its road");
+            }
         }
     }
 

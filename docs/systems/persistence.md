@@ -35,7 +35,8 @@ submits a gameplay command or emits a gameplay event.
   ([ADR 0058](../adr/0058-lorries-have-a-gate-of-their-own.md)), and ruleset 12 a drawn map with cliffs
   ([ADR 0064](../adr/0064-land-that-looks-like-land.md)). Ruleset 13 has homes that move up
   ([ADR 0065](../adr/0065-modular-homes-and-organic-evolution.md)), and ruleset 14 lots that curve with the road
-  ([ADR 0074](../adr/0074-lots-that-curve-with-the-road.md)). Older saves are refused.
+  ([ADR 0074](../adr/0074-lots-that-curve-with-the-road.md)). Ruleset 15 has raised roads that meet anywhere
+  ([ADR 0078](../adr/0078-raised-roads-that-look-built.md)). Older saves are refused.
 - A made map is text of 1.4 to 1.6 MB: differences between neighbours, packed. One that is damaged or of the wrong size is
   refused.
 

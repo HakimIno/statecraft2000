@@ -64,6 +64,9 @@ const LANTERN: u32 = 19;
 const FORECOURT: u32 = 21;
 /// Poured-concrete box primitives (outdoor house steps, parapets).
 const CONCRETE_BOX: u32 = 22;
+/// A model that bends along a piece of road: stretched to its width, or beside it.
+const BENT: u32 = 23;
+const BESIDE: u32 = 24;
 /// The squares of a zone, each with a firm edge.
 const LOT: u32 = 20;
 /// The road lies this far above the ground.
@@ -226,6 +229,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Bridge { slope, .. } | VisualKey::Wire { slope } => {
                 f32::from(slope) / VisualKey::SLOPE
             }
+            VisualKey::Bent { bend, .. } => f32::from(bend.slope) / VisualKey::SLOPE,
             // Twelve bits for each side, and one more than nothing. A float holds that
             // exactly.
             VisualKey::Wedge { lean, .. } => {
@@ -245,6 +249,11 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                 paint.accent as f32,
                 f32::from(paint.show) + GLASS * f32::from(glass(i.key)),
             ],
+            (_, VisualKey::Bent { bend, .. }) => {
+                let [a, b] = bend.ends.map(|v| f32::from(v) / VisualKey::SLOPE);
+                let [from, to] = bend.aside.map(|v| f32::from(v) / 1000.0);
+                [a, b, from, to]
+            }
             // Which clip runs on it.
             (
                 _,
@@ -278,6 +287,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Apartment => 5,
             VisualKey::Workplace => 6,
             VisualKey::Bridge { .. } | VisualKey::Wire { .. } => SLOPING,
+            VisualKey::Bent { bend, .. } => [BESIDE, BENT][usize::from(bend.stretch)],
             VisualKey::Plant { plant, .. } => afar::layer(plant).unwrap_or(0),
             VisualKey::Meadow { parts } => u32::from(parts),
             VisualKey::Distant { face, .. } => match face {
@@ -291,7 +301,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         } | quantized(i.turn) << 16,
     };
     let group = |i: &crate::scene::Instance| match i.key.upright() {
-        VisualKey::Building { .. } | VisualKey::Made { .. } => MODELS,
+        VisualKey::Building { .. } | VisualKey::Made { .. } | VisualKey::Bent { .. } => MODELS,
         VisualKey::Land { .. } | VisualKey::Water | VisualKey::Selection => 2,
         VisualKey::Lawn => 4,
         VisualKey::Meadow { .. } => 1,
@@ -314,6 +324,9 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Building { model, piece, .. } => meshes
                 .entry(BuildingMesh::Design(model, piece))
                 .or_default(),
+            VisualKey::Bent { model, .. } => {
+                meshes.entry(BuildingMesh::Design(model, 0)).or_default()
+            }
             VisualKey::Made { shape, .. } => meshes.entry(BuildingMesh::Made(shape)).or_default(),
             VisualKey::Plant { plant, .. } => plants.entry(plant).or_default(),
             _ => &mut groups[usize::from(group(i))],

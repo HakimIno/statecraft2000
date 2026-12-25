@@ -15,6 +15,9 @@ pub const LIFTED: f32 = 0.02;
 /// Metres between two looks at the ground below a raised road, which follows
 /// hills but not every bump.
 const GROUND: f32 = 24.0;
+/// Metres on both sides of a place over which the slope of a raised road changes, so
+/// that it has no edge where a ramp ends.
+const EASE: f32 = 10.0;
 
 /// A point of a bridge's middle line.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,6 +88,9 @@ pub struct Span {
     pub own: u32,
 }
 
+/// Metres that a piece reaches into the next one. A millimetre decides which of two is
+/// nearer, and beside the widest road that is this far along it.
+const REACH: f32 = 0.2;
 /// Metres between two piers, at most, and metres of water from which arches
 /// carry the road instead.
 const BAY: f32 = 30.0;
@@ -139,6 +145,10 @@ impl Bridge {
             let y = y + (bank + 0.05 - y).max(0.0) * free;
             Rib { at, y, along, half }
         };
+        let asked: Vec<V2> = std::iter::once(first)
+            .chain(legs.iter().map(|l| l.to))
+            .map(|s| [s.along - first.along, s.level])
+            .collect();
         let mut line: Vec<Rib> = Vec::new();
         let mut shapes = Vec::new();
         for Leg {
@@ -156,14 +166,14 @@ impl Bridge {
                 a + (b - a) * t + c + (d - c) * t
             };
             if line.is_empty() {
-                line.push(rib(from.at, 0.0, from.level, way, half(0.0)));
+                line.push(rib(from.at, 0.0, eased(&asked, 0.0), way, half(0.0)));
             }
             let parts = (leg / STEP).ceil().max(1.0);
             for i in 1..=parts as u32 {
                 let t = [(i - 1) as f32 / parts, i as f32 / parts];
-                let level = from.level + (to.level - from.level) * t[1];
+                let along = start + leg * t[1];
                 let at = lerp(from.at, to.at, t[1]);
-                line.push(rib(at, start + leg * t[1], level, way, half(t[1])));
+                line.push(rib(at, along, eased(&asked, along), way, half(t[1])));
                 shapes.push(shape.part(t));
             }
         }
@@ -228,6 +238,16 @@ impl Bridge {
         self.line.iter().map(|r| r.half).fold(0.0, f32::max)
     }
 
+    /// Whether the piece nearest to a place is only planned.
+    pub fn is_plan(&self, at: V2) -> bool {
+        let off = |i: usize| {
+            let [a, b] = [self.line[i].at, self.line[i + 1].at];
+            distance(lerp(a, b, 0.5), at)
+        };
+        let near = (0..self.shapes.len()).min_by(|&i, &k| off(i).total_cmp(&off(k)));
+        near.is_some_and(|i| self.shapes[i].is_plan())
+    }
+
     /// The middle of the road some metres from the first shore, and the way it
     /// goes there.
     pub fn place(&self, along: f32) -> (Rib, V2) {
@@ -248,7 +268,8 @@ impl Bridge {
 
     /// A straight piece between two points of the line: its middle, half of its
     /// length, its turn and its slope. It reaches a little into the next ones,
-    /// so that no gap opens at the outside of a bend.
+    /// so that no gap opens at the outside of a bend. Beside the line a piece paints
+    /// some of the next one too, as far as `others` in the shader calls both as near.
     pub fn piece(&self, i: usize) -> ([f32; 3], f32, f32, f32) {
         let (a, b) = (self.line[i], self.line[i + 1]);
         let turn = |i: usize| {
@@ -266,7 +287,7 @@ impl Bridge {
             })
         };
         let after = Some(i + 1).filter(|&o| o + 1 < self.line.len());
-        let over = bend(i.checked_sub(1)).max(bend(after)) + 0.03;
+        let over = bend(i.checked_sub(1)).max(bend(after)) + REACH;
         let long = distance(a.at, b.at).max(1e-4);
         let middle = lerp(a.at, b.at, 0.5);
         (
@@ -367,6 +388,34 @@ fn base(legs: &[Leg]) -> Vec<(f32, f32)> {
     out
 }
 
+/// The mean of a line of (metres along, height) around a place. Both of its ends keep
+/// their height.
+fn eased(line: &[V2], along: f32) -> f32 {
+    let long = line[line.len() - 1][0];
+    let reach = EASE.min(along).min(long - along);
+    let at = |along: f32| {
+        let i = line.partition_point(|p| p[0] < along);
+        let ([a, ya], [b, yb]) = (
+            line[i.clamp(1, line.len() - 1) - 1],
+            line[i.clamp(1, line.len() - 1)],
+        );
+        ya + (yb - ya) * ((along - a) / (b - a).max(1e-4)).clamp(0.0, 1.0)
+    };
+    if reach < 0.1 {
+        return at(along);
+    }
+    // Straight pieces between the corners that lie within reach.
+    let (from, to) = (along - reach, along + reach);
+    let corners = line.iter().map(|p| p[0]).filter(|&p| p > from && p < to);
+    let mut sum = 0.0;
+    let mut last = from;
+    for next in corners.chain([to]) {
+        sum += (at(last) + at(next)) * 0.5 * (next - last);
+        last = next;
+    }
+    sum / (to - from)
+}
+
 /// The height of such a line at a place.
 fn on(line: &[(f32, f32)], along: f32) -> f32 {
     let i = line
@@ -376,14 +425,62 @@ fn on(line: &[(f32, f32)], along: f32) -> f32 {
     ya + (yb - ya) * ((along - a) / (b - a).max(1e-4)).clamp(0.0, 1.0)
 }
 
+/// A place where raised roads meet.
+pub struct Hub {
+    pub at: V2,
+    /// Metres above the ground.
+    pub level: f32,
+    /// Between its roads.
+    pub corners: Vec<Shape>,
+}
+
+/// Every road follows the ground by itself, so those that meet would differ by a hand
+/// or two there, and the girder of one would stand out of the tar of another. A
+/// junction lies level, and its roads run out of that.
+fn even_out(bridges: &mut [Bridge], hub: &Hub) {
+    /// Metres beyond the widest road that lie level, and over which each road finds
+    /// back to its own height.
+    const PAST: f32 = 2.0;
+    const BACK: f32 = 30.0;
+    /// Roads farther from the height of the junction only pass by.
+    const OFF: f32 = 3.0;
+    let high = terrain::height(hub.at[0], hub.at[1]) + hub.level;
+    let mut met: Vec<(usize, f32, Rib)> = Vec::new();
+    for (i, own) in bridges.iter().enumerate() {
+        let feet = own.line.windows(2).map(|pair| {
+            let (foot, t) = surface::nearest(hub.at, pair[0].at, pair[1].at);
+            let along = pair[0].along + (pair[1].along - pair[0].along) * t;
+            (distance(foot, hub.at), along)
+        });
+        let Some((far, along)) = feet.min_by(|a, b| a.0.total_cmp(&b.0)) else {
+            continue;
+        };
+        let rib = own.place(along).0;
+        if far < 1.0 && (rib.y - high).abs() < OFF {
+            met.push((i, along, rib));
+        }
+    }
+    if met.len() < 2 {
+        return;
+    }
+    let y = met.iter().map(|m| m.2.y).sum::<f32>() / met.len() as f32;
+    let flat = met.iter().map(|m| m.2.half).fold(0.0, f32::max) + PAST;
+    for (i, along, _) in met {
+        for rib in &mut bridges[i].line {
+            let t = 1.0 - (((rib.along - along).abs() - flat) / BACK).clamp(0.0, 1.0);
+            rib.y += (y - rib.y) * t * t * (3.0 - 2.0 * t);
+        }
+    }
+}
+
 /// Where raised roads meet, the pieces of one are painted with those of the
-/// others, and none has a rail across the way of another. `places` are the
-/// junctions, with the corners between their roads.
-pub fn join(bridges: &mut [Bridge], places: &[(V2, Vec<Shape>)]) {
+/// others, and none has a rail across the way of another.
+pub fn join(bridges: &mut [Bridge], places: &[Hub]) {
     /// Metres around a junction in which roads still run into each other.
     const NEAR: f32 = 60.0;
     /// Roads that differ by more in height only cross.
     const LEVEL: f32 = 1.2;
+    /// Enough for four of the widest roads that run through one place.
     const MOST: usize = 10;
     struct Part {
         bridge: usize,
@@ -391,7 +488,13 @@ pub fn join(bridges: &mut [Bridge], places: &[(V2, Vec<Shape>)]) {
         y: f32,
         shape: Shape,
     }
-    for (hub, corners) in places {
+    for hub in places {
+        even_out(bridges, hub);
+    }
+    for Hub {
+        at: hub, corners, ..
+    } in places
+    {
         let mut all = Vec::new();
         for (bridge, own) in bridges.iter().enumerate() {
             let near = |s: &Shape| surface::nearest(*hub, s.from(), s.to()).0;
@@ -494,7 +597,7 @@ impl<'a> Decks<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Local, Look, Road, Roads, Setting};
+    use super::super::{Local, Look, Planned, Road, Roads, Setting, metres};
     use super::*;
     use game_core::{
         NationId,
@@ -644,9 +747,9 @@ mod tests {
             .collect();
         assert_eq!(spans.len(), bridges[0].line.len() - 1);
         let away = |p: V2, s: &Shape| distance(p, super::super::nearest(p, s.from(), s.to()).0);
-        for step in 1..(bridges[0].length() * 2.0) as u32 {
-            let (rib, way) = bridges[0].place(step as f32 * 0.5 + 0.13);
-            for aside in [-3.0, 0.4, 3.0] {
+        for step in 1..(bridges[0].length() * 20.0) as u32 {
+            let (rib, way) = bridges[0].place(step as f32 * 0.05);
+            for aside in [-5.0, 0.4, 5.0] {
                 let p = [rib.at[0] + way[1] * aside, rib.at[1] - way[0] * aside];
                 // As the shader asks: `others`.
                 let paints = spans.iter().zip(&shapes).filter(|(s, own)| {
@@ -656,10 +759,76 @@ mod tests {
                         let (i, d) = (i as u32, away(p, o));
                         i != s.own && ((i < s.own && d <= mine + 1e-3) || d + 1e-3 < mine)
                     });
-                    mine < 5.6 && !other
+                    let off = [p[0] - s.middle[0], p[1] - s.middle[2]];
+                    let (sin, cos) = s.turn.sin_cos();
+                    let on = (off[0] * sin + off[1] * cos).abs() < s.half[1];
+                    mine < 5.6 && !other && on
                 });
                 assert_eq!(paints.count(), 1, "{p:?}");
             }
+        }
+    }
+
+    /// Where four raised roads meet no point of them stays bare.
+    #[test]
+    fn a_crossing_in_the_air_is_painted_all_over() {
+        for kind in [RoadKind::Lane, RoadKind::Avenue, RoadKind::Boulevard] {
+            let class = Class::town(kind);
+            let roads = Roads::of(vec![
+                road(0, class, (90, 86), (100, 86), [9; 2]),
+                road(1, class, (100, 86), (108, 86), [9; 2]),
+                road(2, class, (100, 77), (100, 86), [9; 2]),
+                road(3, class, (100, 86), (100, 95), [9; 2]),
+            ]);
+            let mut spans: Vec<(Span, Vec<Shape>)> = Vec::new();
+            for local in (0..CHUNK_COUNT).map(|c| roads.local(c)) {
+                spans.extend(local.spans.iter().map(|s| {
+                    let own = s.first as usize..(s.first + s.count) as usize;
+                    (*s, local.shapes[own].to_vec())
+                }));
+            }
+            let away = |p: V2, s: &Shape| distance(p, super::super::nearest(p, s.from(), s.to()).0);
+            let hub = metres(middle(Cell::new(100, 86).unwrap()));
+            let half = class.tar();
+            let mut bare = Vec::new();
+            for (i, k) in (-60..=60).flat_map(|i| (-60..=60).map(move |k| (i, k))) {
+                let off = [i, k].map(|v| v as f32 * 0.5 + 0.03);
+                if off.iter().all(|v| v.abs() > half) {
+                    continue;
+                }
+                let p = [hub[0] + off[0], hub[1] + off[1]];
+                let painted = spans.iter().any(|(s, own)| {
+                    let mine = away(p, &own[s.own as usize]);
+                    // As the shader asks: `others`.
+                    let other = own.iter().enumerate().any(|(i, o)| {
+                        let (i, d) = (i as u32, away(p, o));
+                        let leg = o.look[0] == own[s.own as usize].look[0];
+                        leg && i != s.own && ((i < s.own && d <= mine + 1e-3) || d + 1e-3 < mine)
+                    });
+                    let off = [p[0] - s.middle[0], p[1] - s.middle[2]];
+                    let (sin, cos) = s.turn.sin_cos();
+                    let along = (off[0] * sin + off[1] * cos).abs() < s.half[1];
+                    let across = (off[0] * cos - off[1] * sin).abs() < s.half[0];
+                    along && across && !other
+                });
+                if !painted {
+                    bare.push(off);
+                }
+            }
+            let decks = bridges(&roads);
+            let mut near = Vec::new();
+            for rib in decks.iter().flat_map(|b| &b.line) {
+                if distance(rib.at, hub) < class.tar() + class.border() {
+                    near.push(rib.y);
+                }
+            }
+            assert!(near.len() > 4 && near.iter().all(|y| (y - near[0]).abs() < 0.01));
+            assert!(
+                bare.is_empty(),
+                "{kind:?}: {} at {:?}",
+                bare.len(),
+                &bare[..bare.len().min(12)]
+            );
         }
     }
 
@@ -672,8 +841,15 @@ mod tests {
             kept: false,
         };
         let roads = Roads::default();
-        let (_, spans, shapes) = roads.planned(&[(piece, RoadKind::Street, Look::Refused)]);
+        let refused = (piece, RoadKind::Street, Look::Refused);
+        let Planned {
+            spans,
+            shapes,
+            bridges,
+            ..
+        } = roads.planned(&[refused]);
         assert!(!spans.is_empty());
+        assert!(bridges.iter().all(|b| b.is_plan(b.line[0].at)));
         for s in &spans {
             let own = &shapes[s.first as usize..(s.first + s.count) as usize];
             assert!(own.iter().all(Shape::is_plan));
