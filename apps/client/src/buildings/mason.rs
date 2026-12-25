@@ -52,6 +52,7 @@ impl Cover {
     pub const SMOOTH: Self = Self::of(0, 2.0);
     pub const BRICK: Self = Self::of(2, 2.0);
     pub const STONE: Self = Self::of(3, 3.2);
+    pub const WOOD: Self = Self::of(5, 2.0);
     pub const GRAVEL: Self = Self::of(10, 2.4);
     pub const PAVING: Self = Self::of(11, 2.4);
     pub const LEAVES: Self = Self::of(12, 1.6);
@@ -68,6 +69,9 @@ impl Cover {
     pub const TRAVERTINE: Self = Self::of(28, 3.2);
     pub const GLAZED: Self = Self::of(29, 1.6);
     pub const RIBBED: Self = Self::of(30, 2.4);
+    pub const ASHLAR: Self = Self::of(43, 3.2);
+    pub const SLAT: Self = Self::of(44, 2.0);
+    pub const METAL: Self = Self::of(45, 2.4);
 
     pub const fn colour(self, rgb: u32) -> Self {
         let shade = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
@@ -409,7 +413,7 @@ impl Mason {
                 place(half, -deep, 0.0),
                 place(-half, -deep, 0.0),
             ],
-            Cover::SMOOTH.colour(0x7E8487).open(150),
+            Cover::METAL.colour(0x5F6568).open(150),
         );
         for u in [-half, half] {
             self.quad(
@@ -419,7 +423,7 @@ impl Mason {
                     place(u, -deep, back),
                     place(u, deep, front),
                 ],
-                Cover::SMOOTH.colour(0x8A9093).open(170),
+                Cover::METAL.colour(0x6C7275).open(170),
             );
         }
     }
@@ -507,14 +511,20 @@ impl Mason {
         }
     }
 
-    /// A roof with a low wall around it. Returns the height of its coping.
+    /// A roof with a low parapet wall and an anodized dark metal coping cap.
+    /// Returns the height of its coping.
     pub fn roof(&mut self, o: &[Point], y: f32, rail: f32, floor: Cover, edge: Cover) -> f32 {
         let inner = outline::grown(o, -0.35);
+        let cap_h = 0.09_f32.min(rail * 0.25);
+        let wall_top = y + rail - cap_h;
         self.sheet(&inner, y + 0.05, true, floor);
-        self.wall(o, y, y + rail, edge);
+        self.wall(o, y, wall_top, edge);
         let back: Outline = inner.iter().rev().copied().collect();
-        self.wall(&back, y, y + rail, edge.open(200));
-        self.ledge(&inner, o, y + rail, true, edge);
+        self.wall(&back, y, wall_top, edge.open(155));
+        let cap = Cover::METAL.colour(0x3B4045);
+        self.wall(o, wall_top, y + rail, cap);
+        self.wall(&back, wall_top, y + rail, cap.open(175));
+        self.ledge(&inner, o, y + rail, true, cap);
         y + rail
     }
 
@@ -638,33 +648,184 @@ impl Mason {
         }
     }
 
-    /// A balcony before the wall from `a` to `b`: its floor and three rails.
-    pub fn balcony(&mut self, a: Point, b: Point, y: f32, deep: f32, slab: Cover, rail: Cover) {
+    /// A balcony before the wall from `a` to `b`: concrete slab, thick clad parapet
+    /// (or low curb with framed metal rail) and anodized coping cap.
+    pub fn balcony(
+        &mut self,
+        [a, b]: [Point; 2],
+        y: f32,
+        deep: f32,
+        [slab, rail]: [Cover; 2],
+        framed: bool,
+        detailed: bool,
+    ) {
         let out = outline::outward(&[a, b], 0);
         // A little short of its ends, where walls may stand.
         let side = [-out[1] * 0.04, out[0] * 0.04];
         let a = [a[0] - side[0], a[1] - side[1]];
         let b = [b[0] + side[0], b[1] + side[1]];
-        let far = |p: Point| [p[0] + out[0] * deep, p[1] + out[1] * deep];
-        let (c, d) = (far(a), far(b));
+        let far = |p: Point, d: f32| [p[0] + out[0] * d, p[1] + out[1] * d];
+        let (c, d) = (far(a, deep), far(b, deep));
         let o = [c, d, b, a];
-        self.sheet(&o, y, true, slab);
-        self.sheet(&o, y - 0.18, false, slab.open(140));
-        let corners = [a, c, d, b];
-        for (cover, low, high) in [(slab, -0.18, 0.02), (rail, 0.08, 1.08)] {
-            for pair in corners.windows(2) {
+        self.sheet(&o, y, true, slab.open(220));
+        self.sheet(&o, y - 0.18, false, slab.open(135));
+        let outer = [a, c, d, b];
+        let cap = Cover::METAL.colour(0x32363B);
+        let thick = 0.10;
+        let in_side = [-out[1] * thick, out[0] * thick];
+        let ia = [a[0] - in_side[0], a[1] - in_side[1]];
+        let ib = [b[0] + in_side[0], b[1] + in_side[1]];
+        let (ic, id) = (far(ia, deep - thick), far(ib, deep - thick));
+        let inner = [ib, id, ic, ia];
+        let wall_top = if framed { y + 0.36 } else { y + 0.96 };
+        let cap_y = if framed { y + 1.04 } else { wall_top + 0.06 };
+        let cap_low = if framed { y + 0.98 } else { wall_top };
+        if detailed {
+            // Full 3D balcony: separate slab fascia, 3-sided outer + inner parapet and coping.
+            for pair in outer.windows(2) {
                 let [p, q] = [pair[0], pair[1]];
                 self.quad(
                     [
-                        [p[0], y + low, p[1]],
-                        [q[0], y + low, q[1]],
-                        [q[0], y + high, q[1]],
-                        [p[0], y + high, p[1]],
+                        [p[0], y - 0.18, p[1]],
+                        [q[0], y - 0.18, q[1]],
+                        [q[0], y, q[1]],
+                        [p[0], y, p[1]],
                     ],
-                    cover,
+                    slab,
+                );
+                self.quad(
+                    [
+                        [p[0], y, p[1]],
+                        [q[0], y, q[1]],
+                        [q[0], wall_top, q[1]],
+                        [p[0], wall_top, p[1]],
+                    ],
+                    rail,
                 );
             }
+            for pair in inner.windows(2) {
+                let [p, q] = [pair[0], pair[1]];
+                self.quad(
+                    [
+                        [p[0], y + 0.005, p[1]],
+                        [q[0], y + 0.005, q[1]],
+                        [q[0], wall_top, q[1]],
+                        [p[0], wall_top, p[1]],
+                    ],
+                    rail.open(160),
+                );
+            }
+            if framed {
+                for p in [c, d] {
+                    let post = [p[0] - out[0] * 0.04, p[1] - out[1] * 0.04];
+                    self.face(
+                        [post[0], wall_top, post[1]],
+                        out,
+                        [0.06, cap_low - wall_top],
+                        cap,
+                    );
+                }
+            }
+            let inner_fwd = [ia, ic, id, ib];
+            for (pair_o, pair_i) in outer.windows(2).zip(inner_fwd.windows(2)) {
+                let [po, qo] = [pair_o[0], pair_o[1]];
+                let [pi, qi] = [pair_i[0], pair_i[1]];
+                self.quad(
+                    [
+                        [po[0], cap_low, po[1]],
+                        [qo[0], cap_low, qo[1]],
+                        [qo[0], cap_y, qo[1]],
+                        [po[0], cap_y, po[1]],
+                    ],
+                    cap,
+                );
+                self.quad(
+                    [
+                        [po[0], cap_y, po[1]],
+                        [qo[0], cap_y, qo[1]],
+                        [qi[0], cap_y, qi[1]],
+                        [pi[0], cap_y, pi[1]],
+                    ],
+                    cap,
+                );
+            }
+        } else {
+            // Compact 32-vertex balcony for tall megablocks: full exterior + dark metal front coping.
+            self.quad(
+                [
+                    [c[0], y - 0.18, c[1]],
+                    [d[0], y - 0.18, d[1]],
+                    [d[0], y, d[1]],
+                    [c[0], y, c[1]],
+                ],
+                slab,
+            );
+            for (idx, pair) in outer.windows(2).enumerate() {
+                let [p, q] = [pair[0], pair[1]];
+                let low = if idx == 1 { y } else { y - 0.18 };
+                self.quad(
+                    [
+                        [p[0], low, p[1]],
+                        [q[0], low, q[1]],
+                        [q[0], wall_top, q[1]],
+                        [p[0], wall_top, p[1]],
+                    ],
+                    rail,
+                );
+            }
+            self.quad(
+                [
+                    [c[0], cap_low, c[1]],
+                    [d[0], cap_low, d[1]],
+                    [d[0], cap_y, d[1]],
+                    [c[0], cap_y, c[1]],
+                ],
+                cap,
+            );
+            self.quad(
+                [
+                    [c[0], cap_y, c[1]],
+                    [d[0], cap_y, d[1]],
+                    [id[0], cap_y, id[1]],
+                    [ic[0], cap_y, ic[1]],
+                ],
+                cap,
+            );
         }
+    }
+
+    /// A planter box with greenery nestled inside a balcony rail.
+    pub fn balcony_planter(&mut self, a: Point, b: Point, y: f32, deep: f32, t: f32, tone: u32) {
+        let out = outline::outward(&[a, b], 0);
+        let turn = out[0].atan2(out[1]);
+        let long = outline::length(a, b);
+        let half_w = (long * 0.22).clamp(0.42, 0.72);
+        let at = [
+            a[0] + (b[0] - a[0]) * t + out[0] * (deep - 0.30).max(0.32),
+            y + 0.01,
+            a[1] + (b[1] - a[1]) * t + out[1] * (deep - 0.30).max(0.32),
+        ];
+        let pot = Cover::CAST.colour(0x6E6B66).open(190);
+        self.block(
+            [at[0], at[1] + 0.20, at[2]],
+            [half_w, 0.20, 0.17],
+            turn,
+            false,
+            pot,
+        );
+        let plant = [Plant::Bush, Plant::Azalea, Plant::Hydrangea, Plant::Hedge][tone as usize % 4];
+        self.marks.push(Mark {
+            item: Item::Plant(Grown {
+                plant,
+                height: 0.78 + (tone % 3) as f32 * 0.14,
+                radius: half_w * 0.92,
+                petal: None,
+                leaf: None,
+            }),
+            at: [at[0], at[1] + 0.36, at[2]],
+            turn,
+            piece: 0,
+        });
     }
 
     /// How many corners there are so far.
@@ -735,7 +896,7 @@ impl Mason {
         );
         let mut grille = place(-0.13, d + 0.012);
         grille[1] += 0.08;
-        self.face(grille, out, [0.46, 0.44], Cover::SMOOTH.colour(0x54585A));
+        self.face(grille, out, [0.46, 0.44], Cover::METAL.colour(0x3B4044));
     }
 
     /// A board with writing on both of its sides that stands out of a wall. `foot`
@@ -743,7 +904,7 @@ impl Mason {
     pub fn blade(&mut self, foot: Vec3, out: Point, [wide, high]: Point, word: u32) {
         const HALF: f32 = 0.09;
         let signs = Cover::SMOOTH.skin(Skin::Signs);
-        let edge = Cover::SMOOTH.colour(0x34383A);
+        let edge = Cover::METAL.colour(0x2F3438);
         let right = [out[1], -out[0]];
         let place = |s: f32, e: f32, h: f32| {
             let [x, z] = [0, 1].map(|k| right[k] * s + out[k] * e);
@@ -1063,6 +1224,7 @@ mod tests {
             (Cover::SMOOTH, "smooth"),
             (Cover::BRICK, "brick"),
             (Cover::STONE, "stone"),
+            (Cover::WOOD, "wood"),
             (Cover::GRAVEL, "gravel"),
             (Cover::PAVING, "paving"),
             (Cover::LEAVES, "leaves"),
@@ -1079,6 +1241,9 @@ mod tests {
             (Cover::TRAVERTINE, "travertine"),
             (Cover::GLAZED, "glazed"),
             (Cover::RIBBED, "ribbed"),
+            (Cover::ASHLAR, "ashlar"),
+            (Cover::SLAT, "slat"),
+            (Cover::METAL, "metal"),
         ] {
             assert_eq!(MATERIALS[usize::from(cover.layer)], name);
             // The shader reads the size of a repeat from one byte.

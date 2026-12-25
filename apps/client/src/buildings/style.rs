@@ -34,250 +34,250 @@ pub struct Style {
     pub homes: &'static [Offer],
 }
 
-const BLUE: u32 = 0x8FAABD;
-const GREEN: u32 = 0x93B3A8;
-const SILVER: u32 = 0xAEB9BE;
-const SMOKE: u32 = 0x76848E;
-const BRONZE: u32 = 0xA39480;
-const TEAL: u32 = 0x6FA6AC;
-const AZURE: u32 = 0x7FB0D8;
-const GILT: u32 = 0xC9A766;
-const ROSE: u32 = 0xB89088;
+const BLUE: u32 = 0x678194;
+const GREEN: u32 = 0x67857B;
+const SILVER: u32 = 0x89959B;
+const SMOKE: u32 = 0x57636C;
+const BRONZE: u32 = 0x837563;
+const TEAL: u32 = 0x4F7B82;
+const AZURE: u32 = 0x5F88AC;
+const GILT: u32 = 0xA88A52;
+const ROSE: u32 = 0x97736B;
 
 static CURTAIN: Scheme = Scheme {
     skin: Skin::Curtain,
     stuff: Stuff::Metal,
-    walls: &[0xC4CACD, 0x9AA5AC, 0x4A5157],
-    trims: &[0xC9CED0, 0x3C4247],
+    walls: &[0xACB3B7, 0x849097, 0x3D444A],
+    trims: &[0xB2B8BA, 0x30363B],
     glass: &[BLUE, SILVER, GREEN, SMOKE, AZURE, TEAL],
 };
 static BLADES: Scheme = Scheme {
     skin: Skin::Fins,
     stuff: Stuff::Metal,
-    walls: &[0xDAD9D3, 0x8E969B],
-    trims: &[0xEAE9E4, 0xB99F78, 0x7E5F48],
+    walls: &[0xC4C3BC, 0x7A8287],
+    trims: &[0xD2D0C9, 0x9F8662, 0x6B4F3B],
     glass: &[SMOKE, BLUE],
 };
 static RIBBONS: Scheme = Scheme {
     skin: Skin::Ribbon,
     stuff: Stuff::Metal,
-    walls: &[0xE6E5E0, 0xD3C8B6, 0xA9B0B4],
-    trims: &[0x6D757A, 0xC9B48F],
+    walls: &[0xD2D0C9, 0xBEB3A1, 0x959C9F],
+    trims: &[0x586065, 0xAD9875],
     glass: &[SMOKE, BLUE, BRONZE],
 };
 static STONE: Scheme = Scheme {
     skin: Skin::Stone,
     stuff: Stuff::Stone,
-    walls: &[0xDCD2BF, 0xC5B79F, 0xBDBAB1, 0x9C9284],
-    trims: &[0x6A5F52, 0x4B4A48],
+    walls: &[0xC8BEAB, 0xB3A58E, 0xABA79F, 0x8A8174],
+    trims: &[0x564D42, 0x3B3B3A],
     glass: &[SMOKE, BRONZE],
 };
 static FRAMES: Scheme = Scheme {
     skin: Skin::Frame,
     stuff: Stuff::Concrete,
-    walls: &[0xE0DDD5, 0xC3BFB6, 0x8D8B86],
-    trims: &[0x55585A, 0xA88C66],
+    walls: &[0xCBC8BF, 0xB0ACA3, 0x7D7B76],
+    trims: &[0x44484B, 0x8F7554],
     glass: &[SMOKE, BLUE],
 };
 static SLOTS: Scheme = Scheme {
     skin: Skin::Slots,
     stuff: Stuff::Tile,
-    walls: &[0xCFC6B6, 0xA79684, 0x7C746B],
-    trims: &[0x3D3B38, 0x6B5A4A],
+    walls: &[0xBDB4A4, 0x968574, 0x6E675F],
+    trims: &[0x32302E, 0x5A4B3D],
     glass: &[SMOKE],
 };
 static TERRACOTTA: Scheme = Scheme {
     skin: Skin::Louvre,
     stuff: Stuff::Tile,
-    walls: &[0xB9775A, 0xC58F6C, 0xD8C7AE],
-    trims: &[0x4A4643, 0xD9D5CB],
+    walls: &[0xA3684E, 0xB07E5E, 0xC4B39B],
+    trims: &[0x3C3937, 0xC2BEB4],
     glass: &[SMOKE],
 };
 static LOFT: Scheme = Scheme {
     skin: Skin::Loft,
     stuff: Stuff::Brick,
-    walls: &[0xA8654C, 0x8E5B49, 0xBC9270, 0x6E6560],
-    trims: &[0x33383B, 0x4F4A44],
+    walls: &[0x945843, 0x7E5040, 0xA88062, 0x615955],
+    trims: &[0x2B3033, 0x423E39],
     glass: &[SMOKE, SILVER],
 };
-/// White metal and bright glass, for shapes that need no more.
+/// Matte light metal and deep glass, for sculptural towers.
 static BRIGHT: Scheme = Scheme {
     skin: Skin::Curtain,
     stuff: Stuff::Metal,
-    walls: &[0xF0F1EF, 0xDDE1E2],
-    trims: &[0xF4F4F0, 0xD9DDDE],
+    walls: &[0xCECFD0, 0xBCC1C2],
+    trims: &[0x363C41, 0xB3B8B9],
     glass: &[AZURE, TEAL, BLUE],
 };
 /// Mirror glass in the colour of old gold.
 static GOLDEN: Scheme = Scheme {
     skin: Skin::Curtain,
     stuff: Stuff::Ribbed,
-    walls: &[0xB08A55, 0x8C6B45],
-    trims: &[0xC9A468, 0x5A4632],
+    walls: &[0x997748, 0x795C3B],
+    trims: &[0xB08E57, 0x4A3A29],
     glass: &[GILT, ROSE, BRONZE],
 };
 static JADE: Scheme = Scheme {
     skin: Skin::Fins,
     stuff: Stuff::Glazed,
-    walls: &[0x4F8073, 0x6A9A8B],
-    trims: &[0x8FB8A6, 0xC9B27A],
+    walls: &[0x436E63, 0x5A8577],
+    trims: &[0x789E8E, 0xAE9967],
     glass: &[GREEN, TEAL],
 };
 static GRANITE: Scheme = Scheme {
     skin: Skin::Stone,
     stuff: Stuff::Granite,
-    walls: &[0xB98F80, 0x6E7072, 0xC9C6BF, 0x8D5F52],
-    trims: &[0x4A4644, 0xB99F78],
+    walls: &[0xA47E70, 0x606365, 0xB5B2AB, 0x7C5347],
+    trims: &[0x3D3A38, 0xA18966],
     glass: &[SMOKE, BLUE, BRONZE],
 };
 static ARCADE: Scheme = Scheme {
     skin: Skin::Arch,
     stuff: Stuff::Travertine,
-    walls: &[0xE3D3B8, 0xD6BFA0, 0xEDE4D3],
-    trims: &[0x6B5747, 0x3F4A4C],
+    walls: &[0xCEBEA4, 0xC2AC8E, 0xD8CFC0],
+    trims: &[0x59483B, 0x353E40],
     glass: &[SMOKE, TEAL],
 };
 static BRICK_ARCADE: Scheme = Scheme {
     skin: Skin::Arch,
     stuff: Stuff::Brick,
-    walls: &[0xA9553D, 0x8D4636, 0xC08762],
-    trims: &[0xE2DACB, 0x35393B],
+    walls: &[0x964C37, 0x7D3E30, 0xAC7856],
+    trims: &[0xCCC4B5, 0x2D3133],
     glass: &[SMOKE, BLUE],
 };
 static LANTERN: Scheme = Scheme {
     skin: Skin::Stagger,
     stuff: Stuff::Travertine,
-    walls: &[0xEFE9DD, 0xD9CDB9],
-    trims: &[0x4C463F, 0xA88C66],
+    walls: &[0xD8D1C4, 0xC4B8A4],
+    trims: &[0x3E3933, 0x917756],
     glass: &[SMOKE, BLUE],
 };
 static KILN: Scheme = Scheme {
     skin: Skin::Stagger,
     stuff: Stuff::Glazed,
-    walls: &[0x2F5B78, 0x7E3B30, 0x3F6B5C, 0xC98F4A, 0xE6E2D8],
-    trims: &[0xD9D2C4, 0x33383B],
+    walls: &[0x2B4E66, 0x6E352B, 0x385E51, 0xAE7C40, 0xCFCBC0],
+    trims: &[0xC2BBAE, 0x2C3134],
     glass: &[SMOKE, SILVER],
 };
 static PIXELS: Scheme = Scheme {
     skin: Skin::Mosaic,
     stuff: Stuff::Ribbed,
-    walls: &[0x7FA7B5, 0xC2A27C, 0xC9CFD1, 0xA86552, 0x5E8272],
-    trims: &[0xEDEDE8, 0x3B4145],
+    walls: &[0x6E929E, 0xAB8E6C, 0xB3B9BB, 0x945948, 0x517062],
+    trims: &[0xD3D3CE, 0x32383B],
     glass: &[SMOKE, BLUE, AZURE],
 };
 /// What stands around a wall of lamps.
 static NIGHT: Scheme = Scheme {
     skin: Skin::Curtain,
     stuff: Stuff::Metal,
-    walls: &[0x3A4046, 0xD5D9DA],
-    trims: &[0xE9EBEA, 0x2C3136],
+    walls: &[0x31373C, 0xBFC4C6],
+    trims: &[0xD1D4D2, 0x252A2E],
     glass: &[SMOKE, BLUE],
 };
-/// Steel tubes, red as a harbour tower or white.
+/// Steel tubes, oxidized crimson or matte architectural light grey.
 static TUBES: Scheme = Scheme {
     skin: Skin::Curtain,
     stuff: Stuff::Metal,
-    walls: &[0xC23B2C, 0xF0F0EC, 0xE0E4E6],
-    trims: &[0xF0EEE8, 0xB99F78],
+    walls: &[0x8E3B30, 0xD4D4CE, 0xC5C9CB],
+    trims: &[0xD4D1C9, 0x9F8663],
     glass: &[BLUE, TEAL, SMOKE],
 };
 static CAPSULES: Scheme = Scheme {
     skin: Skin::Slots,
     stuff: Stuff::Metal,
-    walls: &[0xE9E6DD, 0xD5DAD8, 0xE3D6BF],
-    trims: &[0xC9573C, 0x4F7F8E, 0xD9A84A],
+    walls: &[0xD3CFC6, 0xC0C5C3, 0xCDBFA9],
+    trims: &[0x9E503B, 0x456B77, 0xB38C45],
     glass: &[SMOKE],
 };
 static CORAL_FLATS: Scheme = Scheme {
     skin: Skin::Homes,
     stuff: Stuff::Render,
-    walls: &[0xE2A98C, 0xE9C68F, 0xA9C4BC, 0xF0E2C8, 0xC98B78],
-    trims: &[0xF3EEE4, 0x7C5A4B, 0x4E6D72],
+    walls: &[0xC6957B, 0xCEAF80, 0x92ACA5, 0xD5C7AF, 0xB27C6B],
+    trims: &[0xD8D3C8, 0x684B3E, 0x415B60],
     glass: &[SMOKE, BLUE],
 };
 static BRICK_FLATS: Scheme = Scheme {
     skin: Skin::Homes,
     stuff: Stuff::Brick,
-    walls: &[0xA8604A, 0x8A4F40, 0xC4906C],
-    trims: &[0xEDE6D9, 0x3D4144],
+    walls: &[0x955542, 0x7A4638, 0xAE7F60],
+    trims: &[0xD5CEC2, 0x33373A],
     glass: &[SMOKE, BLUE],
 };
 static STONE_FLATS: Scheme = Scheme {
     skin: Skin::Homes,
     stuff: Stuff::Travertine,
-    walls: &[0xE4D6BD, 0xD2C0A4, 0xF0E9DB],
-    trims: &[0x7A5A45, 0x54606A, 0xB49A74],
+    walls: &[0xCEC1A9, 0xBEAD93, 0xD8D1C4],
+    trims: &[0x674C3A, 0x46515A, 0x9B8463],
     glass: &[SMOKE, BRONZE],
 };
 static DARK_FLATS: Scheme = Scheme {
     skin: Skin::Doors,
     stuff: Stuff::Granite,
-    walls: &[0x5B6063, 0x7A6A60],
-    trims: &[0xD9CDB9, 0xB4774F],
+    walls: &[0x4E5356, 0x6A5C53],
+    trims: &[0xC4B8A5, 0x9B6644],
     glass: &[BLUE, SMOKE],
 };
 static CHINA_FLATS: Scheme = Scheme {
     skin: Skin::Homes,
     stuff: Stuff::Tile,
-    walls: &[0xECE8DF, 0xDDD3C4, 0xD0C3B1, 0xF1EFEA],
-    trims: &[0x8A6F5C, 0x7F7F7E, 0xA38D78, 0x5E5A57],
+    walls: &[0xCCC7BE, 0xC0B7A8, 0xB4A998, 0xD0CDC6],
+    trims: &[0x725B4B, 0x676766, 0x887562, 0x4A4745],
     glass: &[SMOKE, BLUE],
 };
 static CHINA_STONE: Scheme = Scheme {
     skin: Skin::Homes,
     stuff: Stuff::Stone,
-    walls: &[0xDCD0BC, 0xCDC1AE, 0xBDB2A2],
-    trims: &[0x6A564A, 0x8C7863, 0x4F4C4A],
+    walls: &[0xC6BBA8, 0xB8AD9B, 0xAAA091],
+    trims: &[0x59483E, 0x776654, 0x42403E],
     glass: &[SMOKE, BRONZE],
 };
 /// Wide windows from wall to wall.
 static CHINA_OPEN: Scheme = Scheme {
     skin: Skin::Doors,
     stuff: Stuff::Render,
-    walls: &[0xE4DED3, 0xC7B6A0, 0xB9C0C3],
-    trims: &[0x5F6A70, 0x7A5F4C, 0x9A8B78],
+    walls: &[0xCEC8BD, 0xB3A38E, 0xA6ADB0],
+    trims: &[0x4F595F, 0x685040, 0x847766],
     glass: &[BLUE, SMOKE],
 };
 static JAPAN_TILE: Scheme = Scheme {
     skin: Skin::Homes,
     stuff: Stuff::Brick,
-    walls: &[0x9A6E57, 0x7D6051, 0xB3937A],
-    trims: &[0xDAD5CA, 0x4A4541],
+    walls: &[0x88614D, 0x6E5447, 0x9F826B],
+    trims: &[0xC4BFB4, 0x3D3936],
     glass: &[SMOKE, BRONZE],
 };
 static JAPAN_FLATS: Scheme = Scheme {
     skin: Skin::Homes,
     stuff: Stuff::Tile,
-    walls: &[0xBBA78F, 0x907C6A, 0xE4DFD4, 0x716860],
-    trims: &[0x3F3B37, 0xD8D5CD],
+    walls: &[0xA6947E, 0x806E5E, 0xCECAC0, 0x645C55],
+    trims: &[0x35322F, 0xC2BFB8],
     glass: &[SMOKE],
 };
 static KOREA_FLATS: Scheme = Scheme {
     skin: Skin::Homes,
     stuff: Stuff::Render,
-    walls: &[0xEEEDE8, 0xE5E3DC, 0xD6DDE0],
-    trims: &[0x6D8598, 0x9B7D62, 0x6E8C7C],
+    walls: &[0xCDCCC6, 0xC6C4BD, 0xB8BFC2],
+    trims: &[0x566B7B, 0x806750, 0x577164],
     glass: &[BLUE, SMOKE],
 };
 static KOREA_BANDS: Scheme = Scheme {
     skin: Skin::Doors,
     stuff: Stuff::Render,
-    walls: &[0xE9E7E1, 0xC6CCCF, 0xD9CDBB],
-    trims: &[0x4E6170, 0x8A6A52, 0x5C6E64],
+    walls: &[0xCAC8C1, 0xABB1B4, 0xBDB2A1],
+    trims: &[0x3E4E5B, 0x725742, 0x4A5A51],
     glass: &[BLUE, SILVER],
 };
 static TERRACES: Scheme = Scheme {
     skin: Skin::Doors,
     stuff: Stuff::Render,
-    walls: &[0xEFEDE6, 0xDDD3C2, 0xB9B4AC],
-    trims: &[0x5A5148, 0xB2946E],
+    walls: &[0xCDCBC4, 0xBFB5A7, 0xA09B93],
+    trims: &[0x474039, 0x907656, 0x3B5355],
     glass: &[SMOKE, BLUE, BRONZE],
 };
 static TROPICAL: Scheme = Scheme {
     skin: Skin::Doors,
     stuff: Stuff::Render,
-    walls: &[0xF2EFE8, 0xE5D9C6, 0xD4E0DB],
-    trims: &[0x4F7F77, 0xB9805C, 0x6B5B4C],
+    walls: &[0xD0CDC5, 0xC4B8A6, 0xB6C2BD],
+    trims: &[0x3E665F, 0x98684A, 0x56483C],
     glass: &[GREEN, BLUE],
 };
 

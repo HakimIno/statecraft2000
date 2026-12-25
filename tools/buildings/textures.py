@@ -32,6 +32,7 @@ HI_MATERIALS = frozenset(
         "tiles",
         "slate",
         "seam",
+        "corrugated",
         "gravel",
         "paving",
         "rubble",
@@ -41,10 +42,16 @@ HI_MATERIALS = frozenset(
         "painted",
         "panel",
         "felt",
+        "granite",
+        "travertine",
+        "glazed",
+        "ribbed",
         "clapboard",
         "shingle",
         "facing",
         "ashlar",
+        "slat",
+        "metal",
     }
 )
 
@@ -93,6 +100,9 @@ METRES = {
     # Glazed squares and sawn slabs on the walls of houses.
     "facing": 1.6,
     "ashlar": 3.2,
+    # Horizontal timber/composite slats and anodized architectural metal trims.
+    "slat": 2.0,
+    "metal": 2.4,
 }
 
 Y, X = np.mgrid[0:SIDE, 0:SIDE].astype(np.float64)
@@ -218,11 +228,11 @@ def cracks(seed, count, wide=1.3):
 
 
 def smooth():
-    """Paint on metal or timber, for slim parts: subtle brushed finish."""
+    """Matte-satin architectural paint on slim trims and props: avoids plastic glare."""
     brush, patch = spectrum(1, 8, 200, 0.5, (1, 6)), spectrum(3, 1, 12)
-    scuff = step(0.92, 0.99, spectrum(4, 10, 160, 0.5))
-    v = 0.95 + 0.07 * patch + 0.05 * (brush - 0.5) - 0.09 * scuff
-    return grey(v), 0.0005 * brush, 0.36 + 0.12 * patch + 0.18 * scuff, 1.0
+    scuff = step(0.90, 0.99, spectrum(4, 10, 160, 0.5))
+    v = 0.94 + 0.08 * patch + 0.05 * (brush - 0.5) - 0.10 * scuff
+    return grey(v), 0.0006 * brush, 0.56 + 0.14 * patch + 0.16 * scuff, 1.0
 
 
 def plaster():
@@ -528,16 +538,24 @@ def seam():
 
 
 def corrugated():
+    """Industrial corrugated galvanized/coated steel sheeting at 1024 px: crisp
+    sinusoidal ribs, overlapped sheet seams, spangle grain and weather streaks."""
+    px = SIDE / 512.0
     wave = 0.5 + 0.5 * np.cos(2 * np.pi * X * 16 / SIDE)
-    runs = spectrum(91, 2, 70, 0.8, (1, 10))
-    sheet = step(0.0, 3.0, Y % (SIDE / 2))
-    v = (0.80 + 0.26 * wave - 0.12 * step(0.5, 1.0, runs)) * (0.72 + 0.28 * sheet)
-    return grey(v), 0.018 * wave + 0.003 * sheet, 0.45 + 0.2 * runs, 1.0
+    runs = drips(91, high=110, long=16)
+    broad = spectrum(92, 1, 8, 1.0)
+    fine = spectrum(93, 70, 460, 0.3)
+    sheet = step(0.0, 2.8 * px, Y % (SIDE / 2))
+    under_lap = 0.68 + 0.32 * step(0.0, 5.5 * px, Y % (SIDE / 2))
+    v = (0.78 + 0.24 * wave + 0.08 * (broad - 0.5) + 0.05 * (fine - 0.5) - 0.14 * runs) * under_lap
+    height = 0.020 * wave + 0.004 * sheet + 0.0005 * fine
+    rough = 0.38 + 0.12 * broad + 0.24 * runs + 0.08 * (1 - wave)
+    return hue(v, 0.03 * (broad - 0.5) + 0.06 * runs), height, rough, 1.0
 
 
 def gravel():
     """Crisp faceted crushed stone gravel at 1024 px for Zen gardens, yards and
-    flat roofs."""
+    flat roofs, with subtle moisture & mineral patches."""
     px = SIDE / 512.0
     nx = 128 if SIDE >= 1024 else 84
     near, second, index = grid_cells(nx, nx, 101, jitter=0.88)
@@ -546,10 +564,11 @@ def gravel():
     warm = rng.random(nx * nx)[index]
     patch, broad = spectrum(103, 2, 14), spectrum(104, 1, 5)
     fine = spectrum(105, 120, 480, 0.2)
+    damp = step(0.58, 0.94, spectrum(106, 2, 18, 1.1))
     dome = step(0.0, 2.4 * px, second - near)
-    v = (0.76 + 0.36 * tone + 0.06 * (fine - 0.5)) * (0.68 + 0.32 * dome) * (0.84 + 0.18 * patch + 0.10 * broad)
-    height = 0.0055 * dome + 0.0006 * fine
-    return hue(v, 0.06 * (warm - 0.5)), height, 0.90 + 0.06 * (1 - dome), 1.0
+    v = (0.74 + 0.38 * tone + 0.07 * (fine - 0.5)) * (0.64 + 0.36 * dome) * (0.80 + 0.22 * patch + 0.12 * broad) * (1 - 0.12 * damp)
+    height = 0.0060 * dome + 0.0007 * fine
+    return hue(v, 0.065 * (warm - 0.5)), height, 0.90 + 0.06 * (1 - dome) - 0.08 * damp, 1.0
 
 
 def paving():
@@ -691,61 +710,128 @@ def ashlar():
 
 
 def granite():
-    """Polished granite, slabs of 1.6 by 0.8 m: crystals of three kinds, and
-    every slab from another part of the block."""
-    edge, (tone, warm, lean, _), _, _ = bond(2, 4, 241)
-    _, _, index = cells(26000, 242)
-    kind, light = np.random.default_rng(243).random((2, 26000))[:, index]
-    cloud, vein = spectrum(244, 1, 10), spectrum(245, 2, 24, 1.1, (1, 2.2))
-    joint = step(0.6, 2.0, edge)
-    crystal = np.where(kind < 0.18, 0.66 + 0.2 * light, np.where(kind < 0.75, 0.96 + 0.12 * light, 1.14 + 0.14 * light))
-    v = crystal * (0.80 + 0.26 * tone + 0.12 * (cloud - 0.5) + 0.12 * (vein - 0.5)) * (0.34 + 0.66 * joint)
-    height = 0.007 * joint + 0.0016 * lean + 0.0002 * light
-    return hue(v, 0.10 * (warm - 0.5) + 0.05 * (kind - 0.5)), height, 0.20 + 0.10 * (1 - joint) + 0.10 * (kind < 0.20), 1.0
+    """Architectural honed/flamed granite slabs (1.6 by 0.8 m) at 1024 px:
+    vectorized mineral crystal speckle, beveled joints and per-slab variation."""
+    px = SIDE / 512.0
+    edge, (tone, warm, slip, tilt), across, _ = bond(2, 4, 241)
+    sy = (Y + np.floor(slip * SIDE)).astype(int) % SIDE
+    sx = (X + np.floor(tilt * SIDE)).astype(int) % SIDE
+    nx = 160 if SIDE >= 1024 else 110
+    _, _, index = grid_cells(nx, nx, 242, jitter=0.90)
+    kind, light = np.random.default_rng(243).random((2, nx * nx))[:, index]
+    kind = kind[sy, sx]
+    light = light[sy, sx]
+    cloud = spectrum(244, 1, 12)[sy, sx]
+    vein = spectrum(245, 2, 34, 1.1, (1, 2.2))[sy, sx]
+    fine = spectrum(246, 120, 490, 0.2)[sy, sx]
+    joint = step(0.9 * px, 2.2 * px, edge)
+    bevel = step(1.8 * px, 5.0 * px, edge)
+    crystal = np.where(kind < 0.20, 0.66 + 0.18 * light, np.where(kind < 0.76, 0.95 + 0.12 * light, 1.12 + 0.12 * light))
+    v = crystal * (0.80 + 0.24 * tone + 0.12 * (cloud - 0.5) + 0.12 * (vein - 0.5) + 0.06 * (fine - 0.5))
+    v = v * (0.34 + 0.56 * joint + 0.10 * bevel)
+    height = 0.0065 * joint + 0.0024 * bevel + 0.0014 * (tilt - 0.5) * across + 0.0006 * fine
+    rough = 0.34 + 0.16 * (1 - joint) + 0.10 * (kind < 0.20) + 0.06 * fine
+    return hue(v, 0.08 * (warm - 0.5) + 0.04 * (kind - 0.5)), height, rough, 1.0
 
 
 def travertine():
-    """Honed travertine, slabs of 1.07 by 0.53 m, cut across the layers in which
-    it grew, with rows of small open pores."""
-    edge, (tone, warm, slip, tilt), _, _ = bond(3, 6, 251)
+    """Honed travertine slabs (1.07 by 0.53 m) at 1024 px: bedded sedimentary
+    veins, open mineral pores, chamfered joints and crisp surface grain."""
+    px = SIDE / 512.0
+    edge, (tone, warm, slip, tilt), across, _ = bond(3, 6, 251)
     rows = (Y + np.floor(slip * SIDE)).astype(int) % SIDE
-    lines = spectrum(252, 6, 120, 0.7, (5, 1))[rows, X.astype(int)]
-    broad = spectrum(253, 2, 18, 0.9, (4, 1))[rows, X.astype(int)]
-    pores = spectrum(254, 30, 220, 0.3, (3.2, 1))[rows, X.astype(int)]
-    pit = step(0.80, 0.93, pores) * step(0.45, 0.75, broad)
-    joint = step(0.5, 1.7, edge)
-    v = (0.86 + 0.18 * tone + 0.22 * (lines - 0.5) + 0.20 * (broad - 0.5)) * (1 - 0.34 * pit) * (0.42 + 0.58 * joint)
-    height = 0.007 * joint - 0.003 * pit + 0.0015 * tilt
-    return hue(v, 0.06 * (warm - 0.5) + 0.10 * (broad - 0.5)), height, 0.52 + 0.12 * lines + 0.25 * pit, 1.0
+    cols = (X + np.floor(tilt * SIDE)).astype(int) % SIDE
+    lines = spectrum(252, 8, 220, 0.7, (5.5, 1))[rows, cols]
+    broad = spectrum(253, 2, 24, 0.9, (4.0, 1))[rows, cols]
+    pores = spectrum(254, 45, 420, 0.3, (3.4, 1))[rows, cols]
+    fine = spectrum(255, 120, 480, 0.2)[rows, cols]
+    pit = step(0.79, 0.93, pores) * step(0.42, 0.75, broad)
+    joint = step(0.8 * px, 2.0 * px, edge)
+    bevel = step(1.6 * px, 4.4 * px, edge)
+    v = (0.86 + 0.18 * tone + 0.20 * (lines - 0.5) + 0.18 * (broad - 0.5) + 0.05 * (fine - 0.5))
+    v = v * (1 - 0.36 * pit) * (0.40 + 0.50 * joint + 0.10 * bevel)
+    height = 0.0065 * joint + 0.0020 * bevel - 0.0032 * pit + 0.0014 * (tilt - 0.5) * across + 0.0005 * fine
+    return hue(v, 0.055 * (warm - 0.5) + 0.09 * (broad - 0.5)), height, 0.56 + 0.12 * lines + 0.24 * pit, 1.0
 
 
 def glazed():
-    """Glazed terracotta: upright half-round bars, 10 by 40 cm. The glaze pools
-    in the hollows and breaks to a lighter tone on the crown."""
+    """Glazed terracotta upright half-round bars (10 by 40 cm) at 1024 px:
+    rich glaze pooling, kiln speckle and sharp horizontal joints."""
+    px = SIDE / 512.0
     columns = 16
     edge, (tone, warm, odd, _), across, down = bond(columns, 4, 261, offset=0)
     crown = np.sin(np.pi * np.clip(across, 0, 1))
-    pool, craze = spectrum(262, 3, 40, 0.8, (1, 3)), cracks(263, 240, 0.9)
-    joint = step(0.2, 1.6, np.minimum(down, 1 - down) * SIDE / 4)
-    v = (0.62 + 0.42 * crown**1.6 + 0.24 * tone + 0.18 * (pool - 0.5)) * (0.40 + 0.60 * joint) * (1 - 0.06 * craze)
+    pool = spectrum(262, 4, 64, 0.8, (1, 3))
+    fine = spectrum(264, 90, 460, 0.25)
+    craze = cracks(263, 240, 0.9)
+    joint = step(0.4 * px, 1.9 * px, np.minimum(down, 1 - down) * SIDE / 4)
+    v = (0.64 + 0.40 * crown**1.6 + 0.22 * tone + 0.16 * (pool - 0.5) + 0.04 * (fine - 0.5))
+    v = v * (0.38 + 0.62 * joint) * (1 - 0.06 * craze)
     v = np.where(odd > 0.94, v * 0.82, v)
-    return hue(v, 0.10 * (warm - 0.5) + 0.05 * (crown - 0.5)), 0.026 * crown + 0.004 * joint, 0.14 + 0.10 * pool + 0.3 * (1 - joint), 1.0
+    return hue(v, 0.09 * (warm - 0.5) + 0.04 * (crown - 0.5)), 0.026 * crown + 0.004 * joint + 0.0004 * fine, 0.20 + 0.10 * pool + 0.34 * (1 - joint), 1.0
 
 
 def ribbed():
-    """Metal in upright folds 30 cm wide, in sheets of 2.4 m, with the slight
-    clouds of anodizing and dust in the folds."""
+    """Architectural standing-rib metal cladding (30 cm folds) at 1024 px:
+    crisp trapezoidal profile, brushed anodizing and weathered fold crevices."""
+    px = SIDE / 512.0
     folds = 8
     w = SIDE / folds
     u = (X % w) / w
-    rib = step(0.0, 0.10, u) * (1 - step(0.46, 0.56, u))
+    rib = step(0.0, 0.09, u) * (1 - step(0.46, 0.55, u))
     fold = np.floor(X / w).astype(int)
     tone = np.random.default_rng(271).random(folds)[fold]
-    cloud, brushed = spectrum(272, 1, 10, 0.9, (1, 3)), spectrum(273, 20, 220, 0.4, (1, 9))
-    seam_ = 1 - step(0.8, 2.4, np.minimum(Y, SIDE - 1 - Y))
-    run = drips(274, 80, 18)
-    v = (0.70 + 0.30 * rib + 0.10 * tone + 0.14 * (cloud - 0.5) + 0.06 * (brushed - 0.5)) * (1 - 0.5 * seam_) * (1 - 0.10 * run)
-    return hue(v, 0.04 * (cloud - 0.5)), 0.030 * rib - 0.004 * seam_, 0.26 + 0.14 * cloud + 0.2 * run, 1.0
+    cloud = spectrum(272, 1, 12, 0.9, (1, 3))
+    brushed = spectrum(273, 40, 440, 0.38, (1, 12))
+    seam_ = 1 - step(0.9 * px, 2.4 * px, np.minimum(Y, SIDE - 1 - Y))
+    run = drips(274, 100, 18)
+    v = (0.72 + 0.28 * rib + 0.10 * tone + 0.12 * (cloud - 0.5) + 0.06 * (brushed - 0.5)) * (1 - 0.48 * seam_) * (1 - 0.12 * run)
+    return hue(v, 0.035 * (cloud - 0.5)), 0.030 * rib - 0.0045 * seam_ + 0.0004 * brushed, 0.30 + 0.12 * cloud + 0.22 * run, 1.0
+
+
+def slat():
+    """Horizontal architectural timber / composite cladding slats at 1024 px:
+    16 narrow boards with deep shadow reveals, staggered butt joints and grain."""
+    px = SIDE / 512.0
+    rows = 16
+    h = SIDE / rows
+    row = np.floor(Y / h).astype(int)
+    down = (Y - row * h) / h
+    rng = np.random.default_rng(371)
+    butt_shift = rng.random(rows)[row]
+    x_shift = (X / SIDE + butt_shift) % 1.0
+    plank = np.floor(x_shift * 2.0).astype(int)
+    butt_px = np.minimum(x_shift * 2.0 - plank, 1.0 - (x_shift * 2.0 - plank)) * (SIDE / 2.0)
+    tone, warm, slip = rng.random((3, rows, 2))[:, row, plank]
+    grain_map = spectrum(372, 40, 440, 0.45, (16.0, 1.0))
+    fine_map = spectrum(373, 110, 480, 0.25)
+    sx = (X + np.floor(slip * SIDE)).astype(int) % SIDE
+    iy = Y.astype(int)
+    grain = grain_map[iy, sx]
+    fine = fine_map[iy, sx]
+    gap = step(0.10, 0.22, down) * (1 - step(0.92, 0.99, down))
+    bevel = step(0.18, 0.34, down) * (1 - step(0.84, 0.95, down))
+    butt = step(0.8 * px, 2.2 * px, butt_px)
+    v = (0.78 + 0.26 * tone + 0.14 * (grain - 0.5) + 0.05 * (fine - 0.5)) * (0.24 + 0.64 * gap + 0.12 * bevel) * (0.62 + 0.38 * butt)
+    height = 0.011 * gap + 0.0028 * bevel + 0.0012 * grain * gap + 0.0015 * butt
+    rough = 0.64 + 0.14 * (1 - grain) + 0.20 * (1 - gap)
+    return hue(v, 0.08 * (warm - 0.5)), height, rough, 1.0
+
+
+def metal():
+    """Anodized / brushed architectural metal panels, mullions and copings at
+    1024 px: crisp folded cassette joints, subtle hairline grain and matte sheen."""
+    px = SIDE / 512.0
+    edge, (tone, warm, _, _), _, _ = bond(2, 4, 381, offset=0)
+    joint = step(0.9 * px, 2.2 * px, edge)
+    bevel = step(1.8 * px, 4.4 * px, edge)
+    brush = spectrum(382, 45, 460, 0.35, (1.0, 14.0))
+    cloud = spectrum(383, 1, 8, 1.0)
+    run = drips(384, high=95, long=16)
+    v = (0.88 + 0.10 * (tone - 0.5) + 0.06 * (cloud - 0.5) + 0.05 * (brush - 0.5) - 0.06 * run) * (0.56 + 0.36 * joint + 0.08 * bevel)
+    height = 0.0045 * joint + 0.0012 * bevel + 0.0004 * brush
+    rough = 0.30 + 0.10 * cloud + 0.06 * brush + 0.14 * run + 0.26 * (1 - joint)
+    return hue(v, 0.025 * (warm - 0.5)), height, rough, 1.0
 
 
 def cast():
@@ -806,7 +892,7 @@ def panel():
 
 def felt():
     """Flat roof waterproof membrane at 1024 px: crisp heat-welded 1 m roll
-    laps, fine mineral granule finish and subtle weather shading."""
+    laps, fine mineral granule finish, tar patches and subtle moisture pooling."""
     px = SIDE / 512.0
     w = SIDE / 4
     roll = np.floor(X / w).astype(int)
@@ -818,15 +904,15 @@ def felt():
     seal = 1 - step(1.0 * px, 3.6 * px, lap)
     grit = spectrum(233, 110, 490, 0.15)
     broad = spectrum(234, 1, 6)
-    pool = step(0.55, 0.96, spectrum(235, 2, 24, 1.1))
+    pool = step(0.50, 0.94, spectrum(235, 2, 24, 1.1))
     patch = np.zeros((SIDE, SIDE))
     for x, y, a, b in ((60, 90, 46, 30), (300, 210, 34, 52), (420, 420, 56, 28)):
         near = np.maximum(np.abs(X - x * px) - a * px, np.abs(Y - y * px) - b * px) + wave
         patch = np.maximum(patch, 1 - step(-1.0 * px, 1.0 * px, near))
-    v = 0.84 + 0.12 * (tones[roll] - 0.5) + 0.12 * (grit - 0.5) + 0.10 * (broad - 0.5)
-    v = v * (1 - 0.36 * seal) * (1 - 0.14 * patch) * (1 - 0.10 * pool)
-    height = 0.0018 * grit + 0.0045 * seal + 0.0032 * patch
-    return hue(v, 0.04 * (broad - 0.5)), height, 0.88 - 0.22 * seal - 0.08 * pool, 1.0
+    v = 0.82 + 0.14 * (tones[roll] - 0.5) + 0.13 * (grit - 0.5) + 0.12 * (broad - 0.5)
+    v = v * (1 - 0.40 * seal) * (1 - 0.18 * patch) * (1 - 0.16 * pool)
+    height = 0.0020 * grit + 0.0048 * seal + 0.0036 * patch
+    return hue(v, 0.045 * (broad - 0.5)), height, 0.88 - 0.24 * seal - 0.14 * pool, 1.0
 
 
 def blades(seed, count, long, base):

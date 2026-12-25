@@ -731,11 +731,12 @@ two corners, or with three points and more for a stroke of the medium brush.
 The [catalog](../../apps/client/src/models.rs) reads our 81
 [models](../../assets/README.md#buildings) once at startup
 ([ADR 0031](../adr/0031-own-building-models.md),
-[ADR 0063](../adr/0063-crisp-textures-and-varied-houses.md)). They share 42
-textures with the roads, lawns and trees: 19 core architectural, roof, masonry,
-timber and yard materials at 1024 × 1024 px and 23 secondary materials and plant
-atlases at 512 × 512 px, embedded as compressed PNGs and decoded in parallel at
-startup. Taller buildings are piled up from a ground floor, versions of a
+[ADR 0063](../adr/0063-crisp-textures-and-varied-houses.md),
+[ADR 0068](../adr/0068-archviz-buildings-and-materials.md)). They share 46
+textures with the roads, lawns and trees: 28 core architectural, cladding, roof,
+masonry, timber, slat, metal and yard materials at 1024 × 1024 px and 18
+secondary materials and plant atlases at 512 × 512 px, embedded as compressed
+PNGs and decoded in parallel at startup. Taller buildings are piled up from a ground floor, versions of a
 typical floor and a roof
 ([ADR 0033](../adr/0033-stacked-buildings-and-companies.md)). Finished buildings
 can also carry `car`, `car small`, `tree`, `person` and `approach` marks:
@@ -832,8 +833,8 @@ cargo run --release -p client -- --forms --capture forms
 - **If it fails:** without the catalog of designs there are no sites, and detailed boxes stand
   on the lots. Without the thread each frame makes what it shows, and halts for it.
 
-- **Before the walls:** [canvas and flat canopies over shops, upright boards, closed balconies, bedding over rails and air
-  conditioners](../../apps/client/src/buildings/form.rs), each by the habits of the country.
+- **Before the walls:** [canvas and flat canopies over shops, upright boards, closed balconies, bedding over rails, timber-slat and framed metal balconies with planters, ground plinths, floor ledges, roof coping caps, equipment pads and air
+  conditioners](../../apps/client/src/buildings/form.rs), each by the habits of the country ([ADR 0068](../adr/0068-archviz-buildings-and-materials.md)).
 - **Signs of shops:** one sheet of 32 boards for each country, painted by [a script](../../assets/README.md#signs-of-shops). The
   shader picks by the bay, so neighbours never sell the same.
 

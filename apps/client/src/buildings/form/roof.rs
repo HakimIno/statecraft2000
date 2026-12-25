@@ -53,18 +53,19 @@ impl Thing {
     }
 }
 
-const STEEL: Cover = Cover::SMOOTH.colour(0xB4B9BB);
-const ZINC: Cover = Cover::SEAM.colour(0x9DA4A7);
+const STEEL: Cover = Cover::METAL.colour(0x989EA2);
+const ZINC: Cover = Cover::SEAM.colour(0x888F93);
+const PAD: Cover = Cover::CAST.colour(0x6C7072).open(165);
 
 impl Work<'_> {
     /// What a flat roof is laid with.
     pub(super) fn floor(&self) -> Cover {
         let tones: &[u32] = match self.b.country {
             // Waterproof paint in green is the sign of a Korean roof.
-            Country::Korea => &[0x5F8273, 0x70897B, 0x8F928E],
-            Country::Japan => &[0x8B908F, 0x6F7F86, 0xA39E94],
-            Country::China => &[0x94705F, 0x8C8F8D, 0xA89C8A],
-            Country::Singapore => &[0xC4C6C2, 0xA9AFAE, 0xB9A894],
+            Country::Korea => &[0x4C6A5D, 0x5B7165, 0x767975],
+            Country::Japan => &[0x757A79, 0x5E6E74, 0x8A857C],
+            Country::China => &[0x7C6052, 0x767977, 0x8D8273],
+            Country::Singapore => &[0xA4A7A2, 0x8E9493, 0x9C8F7D],
         };
         let tone = tones[self.pick(35, tones.len() as u32) as usize];
         match self.pick(36, 4) {
@@ -138,11 +139,11 @@ impl Work<'_> {
             Thing::Cooler => self.fan([x, z], y, [0.9, 1.5, 0.8], 0.62),
             Thing::Tower => {
                 self.m
-                    .block([x, y + 0.25, z], [2.3, 0.25, 1.4], 0.0, false, GREY);
-                let louvre = Cover::PANEL.colour(0xC9CDCC).skin(Skin::Louvre);
+                    .block([x, y + 0.25, z], [2.4, 0.25, 1.5], 0.0, false, PAD);
+                let louvre = Cover::PANEL.colour(0xB4B9B8).skin(Skin::Louvre);
                 let plan = outline::moved(&outline::rect(4.4, 2.6), x, z);
                 self.m.wall(&plan, y + 0.5, y + 2.7, louvre);
-                self.m.sheet(&plan, y + 2.7, true, PALE);
+                self.m.sheet(&plan, y + 2.7, true, STEEL);
                 for side in [-1.0, 1.0] {
                     self.rotor([x + side * 1.1, z], y + 2.7, 0.92);
                 }
@@ -163,8 +164,11 @@ impl Work<'_> {
                 self.m.lathe([x, z], &cap, 8, STEEL);
             }
             Thing::Tank => {
+                self.m
+                    .block([x, y + 0.08, z], [1.25, 0.08, 1.25], 0.0, false, PAD);
                 for (dx, dz) in [(-0.7, -0.7), (0.7, -0.7), (0.7, 0.7), (-0.7, 0.7)] {
-                    self.m.column([x + dx, z + dz], y, y + 0.9, 0.14, GREY);
+                    self.m
+                        .column([x + dx, z + dz], y + 0.16, y + 0.9, 0.14, DARK);
                 }
                 let r = 1.15;
                 let body = [
@@ -174,7 +178,7 @@ impl Work<'_> {
                     [r * 0.6, y + 3.0],
                     [0.02, y + 3.1],
                 ];
-                let steel = if self.pick(37, 2) == 0 { STEEL } else { PALE };
+                let steel = if self.pick(37, 2) == 0 { STEEL } else { ZINC };
                 self.m.lathe([x, z], &body, 12, steel);
             }
             Thing::Dish => {
@@ -189,18 +193,19 @@ impl Work<'_> {
             Thing::Solar => self.m.solar([x, y, z], [2.3, 1.0], 0.0),
             Thing::Skylight => {
                 let plan = outline::moved(&outline::rect(3.2, 2.2), x, z);
-                self.m.wall(&plan, y, y + 0.45, PALE);
+                self.m.wall(&plan, y, y + 0.45, PAD);
+                self.m.belt(&plan, 0.06, y + 0.42, y + 0.50, DARK);
                 let ridge = outline::moved(&outline::rect(1.8, 0.1), x, z);
-                let glass = Cover::SMOOTH.colour(0x5F7F8E);
+                let glass = Cover::METAL.colour(0x2E434E);
                 self.m.loft(
                     &plan,
-                    &level(&plan, y + 0.45),
-                    &level(&ridge, y + 1.15),
+                    &level(&plan, y + 0.50),
+                    &level(&ridge, y + 1.18),
                     glass,
                 );
             }
             Thing::Pergola => {
-                let wood = Cover::SMOOTH.colour(0x9A6F4B);
+                let wood = Cover::WOOD.colour(0x825A3B);
                 for (dx, dz) in [(-2.0, -1.4), (2.0, -1.4), (2.0, 1.4), (-2.0, 1.4)] {
                     self.m.column([x + dx, z + dz], y, y + 2.5, 0.16, wood);
                 }
@@ -214,7 +219,7 @@ impl Work<'_> {
                     .hedge([x, y, z + 1.0], [1.4, 0.32, 0.35], 0.0, self.seed >> 3);
             }
             Thing::Bed => {
-                let edge = Cover::CAST.colour(0xB7B2A8);
+                let edge = Cover::CAST.colour(0x9E9990);
                 self.m
                     .block([x, y + 0.22, z], [1.7, 0.22, 0.6], 0.0, false, edge);
                 self.m.hedge(
@@ -229,7 +234,7 @@ impl Work<'_> {
                     self.m.column([x + side * 1.8, z], y, y + 1.9, 0.09, STEEL);
                 }
                 for k in 0..5 {
-                    let tone = [0xE9E4DA, 0x7F9DB5, 0xD9B7A6, 0xF1EFE9, 0xA9B79A][k];
+                    let tone = [0xD4CFC5, 0x6F8BA0, 0xC2A394, 0xDCDAD4, 0x95A387][k];
                     let at = [x - 1.3 + 0.65 * k as f32, y + 1.35, z];
                     let sheet = Cover::SMOOTH.colour(tone);
                     self.m.block(at, [0.26, 0.42, 0.02], 0.0, false, sheet);
@@ -241,9 +246,21 @@ impl Work<'_> {
     /// A cooler with a round fan on top. `size` holds half its width, its height
     /// and half its depth.
     fn fan(&mut self, [x, z]: Point, y: f32, [w, h, d]: Vec3, radius: f32) {
-        self.m
-            .block([x, y + 0.2 + h * 0.5, z], [w, h * 0.5, d], 0.0, false, PALE);
-        let grille = Cover::PANEL.colour(0x9BA1A3).skin(Skin::Louvre);
+        self.m.block(
+            [x, y + 0.10, z],
+            [w + 0.12, 0.10, d + 0.12],
+            0.0,
+            false,
+            PAD,
+        );
+        self.m.block(
+            [x, y + 0.2 + h * 0.5, z],
+            [w, h * 0.5, d],
+            0.0,
+            false,
+            Cover::METAL.colour(0xB4B8B9),
+        );
+        let grille = Cover::PANEL.colour(0x7E8588).skin(Skin::Louvre);
         let front = outline::moved(&outline::rect(w * 1.7, d * 2.06), x, z);
         self.m.wall(&front, y + 0.4, y + h, grille);
         self.rotor([x, z], y + 0.2 + h, radius);
@@ -251,9 +268,9 @@ impl Work<'_> {
 
     fn rotor(&mut self, [x, z]: Point, y: f32, radius: f32) {
         let drum = [[radius, y], [radius, y + 0.28], [radius * 0.86, y + 0.28]];
-        self.m.lathe([x, z], &drum, 12, GREY);
+        self.m.lathe([x, z], &drum, 12, DARK);
         let plate = outline::moved(&outline::oval(radius * 1.8, radius * 1.8, 1.0, 12), x, z);
-        self.m.sheet(&plate, y + 0.12, true, DARK);
+        self.m.sheet(&plate, y + 0.12, true, DARK.open(110));
         for turn in [0.4, 0.4 + std::f32::consts::FRAC_PI_2] {
             let blade = [radius * 0.8, 0.02, 0.13];
             self.m.block([x, y + 0.2, z], blade, turn, false, STEEL);
@@ -262,7 +279,7 @@ impl Work<'_> {
 
     /// A mast with rings and a red lamp.
     pub(super) fn mast(&mut self, [x, z]: Point, y: f32, high: f32) {
-        let steel = Cover::SMOOTH.colour(0xD5D8D8);
+        let steel = Cover::METAL.colour(0xB8BCBC);
         let slim = [
             [0.42, y],
             [0.30, y + high * 0.5],
@@ -551,9 +568,9 @@ impl Work<'_> {
                 .belt(&outline::grown(o, -0.9), 0.7, y + 4.6, y + 5.1, self.wall);
         }
         if kind == 2 {
-            // A cornice in the second colour.
-            self.m.belt(o, 0.55, y + 0.5, y + 1.25, self.trim);
-            self.m.belt(o, 0.3, y + 0.1, y + 0.5, self.wall);
+            // A cornice in the second colour, cleanly below the roof coping cap.
+            self.m.belt(o, 0.52, y + 0.52, y + 1.08, self.trim);
+            self.m.belt(o, 0.28, y + 0.10, y + 0.48, self.wall);
         }
     }
 }

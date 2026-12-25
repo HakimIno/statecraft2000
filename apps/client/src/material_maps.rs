@@ -1,7 +1,7 @@
 //! Shared layer order for the texture validator and the GLB reader.
 //! The names are the materials of `tools/buildings/textures.py`, and `sprigs`
 //! and the four from `boughs` to `beds` those of `tools/plants/leaves.py`.
-pub const MATERIALS: [&str; 44] = [
+pub const MATERIALS: [&str; 46] = [
     "smooth",
     "plaster",
     "brick",
@@ -46,11 +46,13 @@ pub const MATERIALS: [&str; 44] = [
     "shingle",
     "facing",
     "ashlar",
+    "slat",
+    "metal",
 ];
 
 /// Core architectural, roof, masonry, timber and yard materials stored at 1024 px.
 /// Matches `HI_MATERIALS` in `tools/buildings/textures.py`.
-pub const HI_FLAGS: [bool; 44] = [
+pub const HI_FLAGS: [bool; 46] = [
     false, // 0 smooth
     true,  // 1 plaster
     true,  // 2 brick
@@ -60,7 +62,7 @@ pub const HI_FLAGS: [bool; 44] = [
     true,  // 6 tiles
     true,  // 7 slate
     true,  // 8 seam
-    false, // 9 corrugated
+    true,  // 9 corrugated
     true,  // 10 gravel
     true,  // 11 paving
     false, // 12 leaves
@@ -78,10 +80,10 @@ pub const HI_FLAGS: [bool; 44] = [
     false, // 24 strands
     false, // 25 blooms
     false, // 26 beds
-    false, // 27 granite
-    false, // 28 travertine
-    false, // 29 glazed
-    false, // 30 ribbed
+    true,  // 27 granite
+    true,  // 28 travertine
+    true,  // 29 glazed
+    true,  // 30 ribbed
     false, // 31 plating
     false, // 32 container
     false, // 33 yard
@@ -95,6 +97,8 @@ pub const HI_FLAGS: [bool; 44] = [
     true,  // 41 shingle
     true,  // 42 facing
     true,  // 43 ashlar
+    true,  // 44 slat
+    true,  // 45 metal
 ];
 
 pub const LO_SIDE: u32 = 512;
@@ -127,12 +131,12 @@ pub const LO_COUNT: usize = MATERIALS.len() - HI_COUNT;
 /// bit 7 (`HI_BIT`) selects the 1024 px array, bits 0..7 are the array layer.
 /// Mirrors `MATERIAL_SLOT` in `boxes.wgsl`.
 #[cfg(test)]
-pub const SLOTS: [u8; 44] = {
-    let mut slots = [0u8; 44];
+pub const SLOTS: [u8; 46] = {
+    let mut slots = [0u8; 46];
     let mut hi = 0u8;
     let mut lo = 0u8;
     let mut i = 0;
-    while i < 44 {
+    while i < 46 {
         if HI_FLAGS[i] {
             slots[i] = HI_BIT | hi;
             hi += 1;
