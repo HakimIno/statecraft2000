@@ -6,21 +6,21 @@ import functools
 
 from details import *
 
-LAWN = Finish("grass", 0x6E8A48)
-ROUGH = Finish("grass", 0x8A8A52)
-EARTH = Finish("gravel", 0x8C7355)
-SAND = Finish("gravel", 0xD9C79C)
-TAR = Finish("asphalt", 0x6B6C6D)
-FLAGS = Finish("paving", 0xC2BBAC)
-WARM = Finish("paving", 0xC9A98C)
-PLASTER = Finish("plaster", 0xEDE8DC)
-WATER = Finish("smooth", 0x3E6B66)
-LILY = Finish("smooth", 0x5E8F4A)
-LINE = Finish("smooth", 0xE9E7DD)
-BLUE = Finish("corrugated", 0x3F7DB0)
-MESH = Finish("smooth", 0x3F6B57)
-LACQUER = Finish("smooth", 0x9C2F26)
-ROCK = Finish("cast", 0xA39D90)
+LAWN = Finish("grass", 0x5F7542)
+ROUGH = Finish("grass", 0x76784B)
+EARTH = Finish("gravel", 0x7E6950)
+SAND = Finish("gravel", 0xC2B28D)
+TAR = Finish("asphalt", 0x606264)
+FLAGS = Finish("paving", 0xB2ABA0)
+WARM = Finish("paving", 0xB69B83)
+PLASTER = Finish("plaster", 0xCFCBC0)
+WATER = Finish("smooth", 0x2C4F4C)
+LILY = Finish("leaves", 0x4E7240)
+LINE = Finish("concrete", 0xCEC9BF)
+BLUE = Finish("corrugated", 0x3D6282)
+MESH = Finish("metal", 0x3B5247)
+LACQUER = Finish("wood", 0x782D26)
+ROCK = Finish("cast", 0x938E83)
 GROUND = 0.05
 FULL = 16.0
 
@@ -89,9 +89,9 @@ def flowers(m, x, y, w, d, tones, z=GROUND, high=0.16):
             m.plant(kind, px, py, z + high - 0.03, {"daisies": 0.28, "lavender": 0.5}.get(kind, 0.42), 0.34, turn, None if kind == "fern" else tone.colour)
 
 
-PETALS = [Finish("leaves", c) for c in (0xE8677F, 0xF2C43C, 0xF1EEE6, 0xD9532F, 0x9A6BC0, 0x6F9140)]
-GREENS = [Finish("leaves", c) for c in (0x6F9140, 0x5C7F33, 0x8FAF4E, 0x4E7A3A)]
-BLADES = [Finish("smooth", c) for c in (0x6E9A3E, 0x5B8534, 0x86AE4C)]
+PETALS = [Finish("leaves", c) for c in (0xAC606E, 0xBF9E48, 0xD4D0C8, 0xA24E38, 0x7E6294, 0x5D763D)]
+GREENS = [Finish("leaves", c) for c in (0x5D763D, 0x4E6832, 0x748D48, 0x446336)]
+BLADES = [Finish("leaves", c) for c in (0x5B7B3A, 0x4E6D32, 0x6E8C46)]
 
 
 # Gardens behind and between buildings
@@ -135,13 +135,13 @@ def court_garden(m):
 
 
 def playground(m):
-    """Soft ground with a slide, swings and a sandpit."""
+    """Granulated rubber pads with a weathered metal-and-timber slide, swings and a sandpit."""
     ground(m, LAWN)
     paths(m, WARM)
-    red, blue, yellow = (Finish("smooth", c) for c in (0xC8553D, 0x3E7FA8, 0xE9B23C))
-    patch(m, rounded(-4.2, 4.2, 6.8, 6.6, 1.6), Finish("smooth", 0xB9694F), GROUND + 0.05)
-    patch(m, rounded(4.3, -4.3, 6.4, 6.4, 1.6), Finish("smooth", 0x5B87A0), GROUND + 0.05)
-    patch(m, disc(-5.6, 5.8, 0.8), yellow, GROUND + 0.06)
+    red, blue, yellow = (Finish("metal", c) for c in (0x96483A, 0x3B6078, 0xB89240))
+    patch(m, rounded(-4.2, 4.2, 6.8, 6.6, 1.6), Finish("gravel", 0x8D5D4E), GROUND + 0.05)
+    patch(m, rounded(4.3, -4.3, 6.4, 6.4, 1.6), Finish("gravel", 0x526A78), GROUND + 0.05)
+    patch(m, disc(-5.6, 5.8, 0.8), Finish("gravel", 0xB49354), GROUND + 0.06)
     # The tower with its slide, steps and a peaked roof.
     x, y, deck = -4.6, 4.8, 1.6
     for a in (-0.75, 0.75):
@@ -203,7 +203,7 @@ def playground(m):
 def ball_court(m):
     """Half a neighbourhood plays here after work."""
     ground(m, FLAGS)
-    green, red = Finish("smooth", 0x4F7F68), Finish("smooth", 0xA9523F)
+    green, red = Finish("asphalt", 0x486658), Finish("asphalt", 0x875044)
     patch(m, rect(0, 0.6, 14.0, 12.6), red, GROUND + 0.02)
     patch(m, rect(0, 0.6, 12.4, 11.0), green, GROUND + 0.03)
     line = lambda x, y, w, d: patch(m, rect(x, y, w, d), LINE, GROUND + 0.04)
@@ -221,8 +221,8 @@ def ball_court(m):
             m.face([(px, py, GROUND + 0.045) for px, py in (q if s < 0 else q[::-1])], LINE)
         # The hoop on its arm.
         f = Frame((s * 6.9, 0.6, 0), 90 * -s)
-        m.post(s * 6.9, 0.6, GROUND, 3.0, 0.16, Finish("smooth", 0x2F5F92))
-        m.bar(f, -0.06, 0.06, 2.85, 2.98, 0, 1.0, Finish("smooth", 0x2F5F92), back=True)
+        m.post(s * 6.9, 0.6, GROUND, 3.0, 0.16, Finish("metal", 0x365270))
+        m.bar(f, -0.06, 0.06, 2.85, 2.98, 0, 1.0, Finish("metal", 0x365270), back=True)
         m.bar(f, -0.9, 0.9, 2.75, 3.8, 1.0, 1.05, WHITE, back=True)
         m.bar(f, -0.3, 0.3, 2.95, 3.4, 1.05, 1.06, RED)
         p = f.at(0, 3.02, 1.3)
@@ -243,7 +243,7 @@ def ball_court(m):
             m.bar(f, u - 0.008, u + 0.008, 0.1, 3.35, -0.008, 0.008, MESH, back=True, under=False)
     for x in (-4.2, 4.2):
         bench(m, x, -6.9, 180)
-    bin_(m, 0, -7.2, Finish("smooth", 0x3F8F6B))
+    bin_(m, 0, -7.2, Finish("metal", 0x3E6854))
     for x in (-7.2, 7.2):
         m.mark("tree 5.2 1.5", x, -7.0, GROUND)
     for x, y, t in ((-3.6, 1.6, 90), (-2.2, -0.8, 110), (2.4, 2.4, 60), (4.0, 0.2, -90)):
@@ -388,7 +388,7 @@ def ting(m, x, y, r, z, eaves, rise, sides_=6, roof=GREY_TILE, trim=LACQUER, tur
         m.cylinder(p.x, p.y, z + 0.16, eaves + 0.35, 0.13, trim, 10)
         way, mid = q - p, (p + q) / 2
         f = Frame((mid.x, mid.y, 0), math.degrees(math.atan2(way.y, way.x)), way.length / 2)
-        m.bar(f, -f.half, f.half, eaves - 0.1, eaves + 0.16, -0.07, 0.07, Finish("smooth", 0x2F6E63), back=True)
+        m.bar(f, -f.half, f.half, eaves - 0.1, eaves + 0.16, -0.07, 0.07, Finish("wood", 0x345952), back=True)
         lattice(m, f, -f.half + 0.14, f.half - 0.14, eaves - 0.5, eaves - 0.12, trim, -0.03, 0.22, 1, 0.035)
         if k != (sides_ * 3 // 4 - (1 if sides_ == 6 else 0)):
             m.bar(f, -f.half + 0.1, f.half - 0.1, z + 0.42, z + 0.5, -0.2, 0.2, trim, back=True)
@@ -522,7 +522,7 @@ def china_square(m):
         y = 5.6
         for a in (-0.9, 0.9):
             m.box(x + a, y, GROUND, 0.2, 1.1, 0.68, OLD)
-        m.box(x, y, 0.73, 2.74, 1.52, 0.09, Finish("smooth", 0x3F6F62))
+        m.box(x, y, 0.73, 2.74, 1.52, 0.09, Finish("cast", 0x3F5E56))
         m.box(x, y, 0.82, 2.74, 0.02, 0.004, LINE)
         m.box(x, y, 0.82, 0.03, 1.6, 0.16, STEEL)
         m.mark("person dance", x - 1.9, y, GROUND, 90)
@@ -532,7 +532,7 @@ def china_square(m):
     for a in (-2.0, 2.0):
         m.post(x + a, y, GROUND, 2.5, 0.16, LACQUER)
     f = Frame((x, y, 0), 0)
-    m.bar(f, -1.9, 1.9, 0.9, 2.1, -0.06, 0.06, Finish("smooth", 0xB13A2E), back=True)
+    m.bar(f, -1.9, 1.9, 0.9, 2.1, -0.06, 0.06, Finish("painted", 0x8A372E), back=True)
     for k in range(6):
         m.bar(f, -1.7 + k * 0.58, -1.22 + k * 0.58, 1.02, 1.98, 0.06, 0.08, CLOTHES[k])
     m.gable(x, y, 4.4, 0.4, 2.45, 0.4, GREY_TILE, LACQUER, over=0.3, verge=0.1, thick=0.08, trim=LACQUER)
@@ -559,7 +559,7 @@ def china_square(m):
         lamp(m, x, y, GROUND, 4.2)
     for x in (-2.8, 2.8):
         bench(m, x, 4.9, 0)
-    bin_(m, -1.9, 5.0, Finish("smooth", 0x3F8F6B))
+    bin_(m, -1.9, 5.0, Finish("metal", 0x3E6854))
     m.mark("person stand", -2.6, -5.0, GROUND, 170)
     m.mark("person stand", 2.8, 4.1, GROUND, 0)
 
@@ -585,7 +585,7 @@ def stall(m, x, y, turn, tone, goods, z=GROUND, w=2.6):
             m.cylinder(p.x, p.y, p.z, p.z + 0.16, 0.26, Finish("wood", 0xC9A46B), 12)
             m.cylinder(p.x, p.y, p.z + 0.16, p.z + 0.3, 0.26, Finish("wood", 0xD9BC86), 12, tip=0.2)
         return
-    tones = {"fruit": (0xD8572F, 0xE8B23A, 0x7FA13C, 0xB2303A), "greens": (0x6F9140, 0x9BB85A, 0xE9E4D0, 0x4E7A3A), "cloth": (0x2F6FB5, 0xE46A9A, 0xF2B62C, 0x6C4BA0)}[goods]
+    tones = {"fruit": (0xA85034, 0xBA933E, 0x6B823D, 0x8E363D), "greens": (0x5B763C, 0x7D9650, 0xCFCBB9, 0x456336), "cloth": (0x365C88, 0xA65C74, 0xBA923C, 0x5B4778)}[goods]
     for k in range(4):
         u = -w / 2 + (k + 0.5) * w / 4
         if goods == "cloth":
@@ -635,8 +635,8 @@ def china_market(m):
     m.mark("tree 5.6 1.8", 6.7, 6.9, GROUND)
     for x, y in ((-6.8, 1.6), (6.8, -0.4), (6.7, 6.9)):
         m.slab(rect(x, y, 1.3, 1.3), GROUND, GROUND + 0.16, GREY_STONE, SOIL)
-    bin_(m, -6.6, 6.9, Finish("smooth", 0x3F8F6B))
-    bin_(m, -5.9, 6.9, Finish("smooth", 0x3B6E8F))
+    bin_(m, -6.6, 6.9, Finish("metal", 0x3E6854))
+    bin_(m, -5.9, 6.9, Finish("metal", 0x3B5E78))
 
 
 def level(design):

@@ -373,12 +373,12 @@ impl Work<'_> {
                     let skin = if h == 5 { self.trim } else { self.wall };
                     self.m.block([x, up, z], half, 0.0, true, skin);
                     let face = z + sz * (half[2] + 0.02);
-                    let grey = Cover::SMOOTH.colour(0x6E7476);
+                    let grey = Cover::METAL.colour(0x5E6467);
                     self.m.disc([x, up, face], [0.0, sz], 0.92, grey);
                     let pane = if h == 7 {
                         GOLD
                     } else {
-                        Cover::SMOOTH.colour(0x1C2A33)
+                        Cover::METAL.colour(0x18252E)
                     };
                     self.m
                         .disc([x, up, face + sz * 0.03], [0.0, sz], 0.74, pane);
@@ -571,6 +571,12 @@ impl Work<'_> {
         let edge = line(0.0);
         self.m.slab(o, &edge, [y - 0.24, y + 0.04], PALE);
         let rim = line(-0.06);
-        self.m.wall(&rim, y + 0.04, y + 0.95, rail);
+        if self.m.corners() < 10_500 {
+            self.m.wall(&rim, y + 0.04, y + 0.90, rail);
+            let cap = Cover::METAL.colour(0x32363B);
+            self.m.wall(&rim, y + 0.90, y + 0.98, cap);
+        } else {
+            self.m.wall(&rim, y + 0.04, y + 0.95, rail);
+        }
     }
 }

@@ -347,11 +347,13 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
         *(1. - 0.90*smoothstep(0.36, 0.56, slope))*deep;
     c = mix(c, vec3(0.80,0.84,0.90), snow);
 
-    // Somebody mows the grass around houses.
+    // Somebody mows the grass around houses, keeping fine turf blade micro-relief.
     let mown = smoothstep(0.34, 0.62, town.y + 0.22*(clumps - 0.5))*(1. - max(max(rock, loose), sandy))*(1. - 0.6*forest);
     if mown > 0. {
-        c = mix(c, lawn(p), mown);
-        land.lean *= 1. - 0.7*mown;
+        let turf = lawn_course(p);
+        c = mix(c, turf.colour, mown);
+        let fade = 1. - smoothstep(0.18, 0.75, scale);
+        land.lean = mix(land.lean, vec3(turf.lean.x, 0., turf.lean.y)*0.72*fade, mown);
     }
     // Long grass keeps light from the ground.
     let long = long_grass(slope, stand, town, clumps, above, scale);

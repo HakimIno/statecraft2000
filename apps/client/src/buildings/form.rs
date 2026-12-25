@@ -152,13 +152,13 @@ impl Stuff {
 
 const GOLD: Cover = Cover::SMOOTH.lamp(0xFFC46B);
 const WHITE: Cover = Cover::SMOOTH.lamp(0xFFF1DC);
-const DARK: Cover = Cover::SMOOTH.colour(0x2B2E31);
-const GREY: Cover = Cover::SMOOTH.colour(0x8E9294);
-const PALE: Cover = Cover::SMOOTH.colour(0xD9DAD6);
-const GRAVEL: Cover = Cover::GRAVEL.colour(0xA9A8A2);
-const DECK: Cover = Cover::PAVING.colour(0xB9B4A8);
-const TURF: Cover = Cover::GRASS.colour(0x5C7444);
-const POOL: Cover = Cover::SMOOTH.colour(0x3FA3B8);
+const DARK: Cover = Cover::METAL.colour(0x2A2E32);
+const GREY: Cover = Cover::CAST.colour(0x7B8083);
+const PALE: Cover = Cover::CAST.colour(0xB8B4AB);
+const GRAVEL: Cover = Cover::GRAVEL.colour(0x96958F);
+const DECK: Cover = Cover::PAVING.colour(0xA6A196);
+const TURF: Cover = Cover::GRASS.colour(0x526A3D);
+const POOL: Cover = Cover::SMOOTH.colour(0x215460);
 
 struct Work<'a> {
     m: Mason,
@@ -178,6 +178,10 @@ struct Work<'a> {
 pub fn build(b: &Blueprint) -> (ModelMesh, Vec<Mark>) {
     let [w, d] = b.size.map(f32::from);
     let wall = b.stuff.cover();
+    let trim = match b.stuff {
+        Stuff::Metal | Stuff::Ribbed | Stuff::Glazed => Cover::METAL.accent(),
+        _ => Cover::CAST.accent(),
+    };
     let mut work = Work {
         m: Mason::default(),
         b,
@@ -185,7 +189,7 @@ pub fn build(b: &Blueprint) -> (ModelMesh, Vec<Mark>) {
         d,
         face: wall.skin(b.skin),
         wall,
-        trim: Cover::SMOOTH.accent(),
+        trim,
         seed: b.seed(),
     };
     match b.form {
@@ -244,7 +248,8 @@ impl Work<'_> {
         self.b.country == Country::Singapore || self.pick(90, 4) == 0
     }
 
-    /// Several floors behind the main skin. Returns the height above them.
+    /// Several floors behind the main skin, with real 3D architectural relief
+    /// (exo-frames, pilasters, floor ledges and cornices) so walls cast crisp shadows.
     fn body(&mut self, o: &[Point], y: f32, floors: f32) -> f32 {
         let floors = floors.round().max(1.0);
         let top = y + floors * self.storey();
@@ -258,12 +263,67 @@ impl Work<'_> {
                     self.m.belt(o, 0.32, at - 0.32, at + 0.95, self.wall);
                 }
             }
-            Skin::Stone | Skin::Loft | Skin::Slots | Skin::Arch | Skin::Stagger => {
-                self.m.belt(o, 0.25, top - 0.45, top, self.wall);
+            Skin::Frame => {
+                // Deep 3D structural exo-grid: proud vertical piers + horizontal beams.
+                let clear = !matches!(self.b.form, Form::Garden | Form::Pencil | Form::Lattice);
+                if clear && self.m.corners() < 11_000 {
+                    self.m.fins(o, [y, top], 6.0, 0.38, self.trim);
+                    let steps = (floors / 2.0).floor() as u32;
+                    for k in 1..=steps {
+                        let at = y + (2 * k) as f32 * self.storey();
+                        if at < top - 0.5 && self.m.corners() < 12_000 {
+                            self.m.belt(o, 0.32, at - 0.18, at + 0.16, self.trim);
+                        }
+                    }
+                }
+                self.m.belt(o, 0.34, top - 0.45, top, self.trim);
+            }
+            Skin::Curtain => {
+                let clear = !matches!(self.b.form, Form::Garden | Form::Pencil | Form::Lattice);
+                if clear && self.pick(88, 2) == 0 && self.m.corners() < 10_500 {
+                    self.m.fins(o, [y, top], 6.0, 0.20, self.trim);
+                }
+            }
+            Skin::Stone | Skin::Loft | Skin::Arch => {
+                let clear = !matches!(self.b.form, Form::Garden | Form::Pencil);
+                if clear && floors >= 6.0 && self.m.corners() < 11_500 {
+                    let mid = y + (floors * 0.5).floor() * self.storey();
+                    self.m.belt(o, 0.22, mid - 0.16, mid + 0.14, self.trim);
+                }
+                self.m.belt(o, 0.34, top - 0.48, top, self.trim);
+            }
+            Skin::Slots | Skin::Stagger => {
+                let clear = !matches!(self.b.form, Form::Garden | Form::Pencil);
+                if clear && floors >= 6.0 && self.m.corners() < 11_000 {
+                    for k in (3..floors as u32).step_by(3) {
+                        let at = y + k as f32 * self.storey();
+                        if at < top - 0.8 && self.m.corners() < 12_000 {
+                            self.m.belt(o, 0.18, at - 0.12, at + 0.10, PALE);
+                        }
+                    }
+                }
+                self.m.belt(o, 0.28, top - 0.45, top, self.wall);
+            }
+            Skin::Homes => {
+                let clear = !matches!(self.b.form, Form::Garden | Form::Pencil);
+                if clear && floors >= 6.0 && self.m.corners() < 10_500 {
+                    for k in (3..floors as u32).step_by(3) {
+                        let at = y + k as f32 * self.storey();
+                        if at < top - 0.8 && self.m.corners() < 11_800 {
+                            self.m.belt(o, 0.16, at - 0.10, at + 0.10, PALE);
+                        }
+                    }
+                }
             }
             _ => {}
         }
         top
+    }
+
+    /// A grounded architectural stone/concrete base plinth anchoring walls to sidewalks.
+    fn plinth(&mut self, o: &[Point], high: f32) {
+        let base = Cover::ASHLAR.colour(0x5B5E61).open(205);
+        self.m.belt(o, 0.07, 0.0, high, base);
     }
 
     /// The high glass hall that a tower stands on, behind columns if there is
@@ -278,6 +338,9 @@ impl Work<'_> {
         }
         let inner = outline::grown(o, -2.4);
         self.m.wall(&inner, y, top, glass);
+        if y == 0.0 {
+            self.plinth(&inner, 0.22);
+        }
         self.m.sheet(o, top, false, PALE.open(130));
         let under = outline::grown(o, -1.0);
         let whole: f32 = perimeter(&under);
@@ -297,6 +360,7 @@ impl Work<'_> {
         let shops = self.wall.skin(Skin::Shops);
         self.m.volume(o, 0.0, 5.0 * floors as f32);
         self.m.wall(o, 0.0, 5.0, shops);
+        self.plinth(o, 0.22);
         self.m.belt(o, 0.62, 4.87, 5.05, self.trim);
         self.m.belt(o, 0.67, 4.91, 4.99, GOLD);
         self.shopfront(o, 5.0);
@@ -839,18 +903,30 @@ impl Work<'_> {
 
     /// Balconies on one side of an outline, one for every flat, floor by floor.
     fn balconies(&mut self, a: Point, b: Point, y: f32, floors: u32, deep: f32) {
-        let rail = match self.pick(33, 3) {
-            0 => PALE,
-            1 => self.trim,
-            _ => Cover::SMOOTH.colour(0x9FB4B8),
-        };
         let country = self.b.country;
+        let (rail, framed) = match (country, self.pick(33, 4)) {
+            (Country::Singapore, 0 | 1) => (Cover::SLAT.colour(0x7A5A40), false),
+            (Country::Singapore, 2) => (Cover::SLAT.colour(0x466163), false),
+            (Country::Japan, 0 | 1) => (PALE, true),
+            (Country::Japan, 2) => (Cover::SLAT.colour(0x6D5645), false),
+            (_, 0) => (Cover::SLAT.colour(0x4A6365), false),
+            (_, 1) => (Cover::SLAT.colour(0x7B5D45), false),
+            (_, 2) => (self.trim, false),
+            _ => (PALE, true),
+        };
         let own = (a[0] * 7.0 + a[1] * 13.0).round() as i32 as u32;
         let long = outline::length(a, b);
         let out = outline::outward(&[a, b], 0);
         let glass = self.trim.skin(Skin::Doors);
         // Whole columns of them are closed in Korea, and one here and there in China.
         let column = country == Country::Korea && self.pick(own ^ 0x51, 5) > 1;
+        let green_rate = match country {
+            Country::Singapore => 55,
+            Country::China => 30,
+            Country::Japan => 22,
+            Country::Korea => 18,
+        };
+        let detailed_balcony = self.b.floors <= 18 && self.w < 36.0;
         for k in 0..floors {
             let y = y + k as f32 * 3.0;
             let luck = self.pick(own.wrapping_mul(31) ^ ((k + 1) * 977), 100);
@@ -859,21 +935,29 @@ impl Work<'_> {
                     .oriel([a, b], y, deep, k + 1 == floors, [PALE, glass]);
                 continue;
             }
-            self.m.balcony(a, b, y, deep, PALE, rail);
+            let full = detailed_balcony && self.m.corners() < 11_000;
+            self.m.balcony([a, b], y, deep, [PALE, rail], framed, full);
+            // Balcony planter boxes with lush shrubs soften concrete edges.
+            let flora_luck = self.pick(own.wrapping_mul(53) ^ ((k + 7) * 419), 100);
+            let planter_cap = if detailed_balcony { 10_000 } else { 5_500 };
+            if flora_luck < green_rate && long > 2.2 && self.m.corners() < planter_cap {
+                let t = 0.25 + 0.5 * (flora_luck % 5) as f32 / 4.0;
+                self.m.balcony_planter(a, b, y, deep, t, own ^ k);
+            }
             // Bedding airs over the rail.
             let airs = match country {
-                Country::Japan => 24,
-                Country::China => 46,
-                _ => 14,
+                Country::Japan => 22,
+                Country::China => 42,
+                _ => 12,
             };
-            if luck < airs && self.m.corners() < 13_000 {
+            if luck < airs && self.m.corners() < 12_800 {
                 let t = 0.24 + 0.5 * (luck % 7) as f32 / 7.0;
                 let wide = (long * 0.4).clamp(0.7, 1.3);
                 let place = |c: usize| a[c] + (b[c] - a[c]) * t + out[c] * (deep + 0.035);
-                let tone = [0xE9E4DA, 0xC9D5DE, 0xDDBFB5, 0xE4D7B4][(luck / 7 % 4) as usize];
+                let tone = [0xD5D0C6, 0xB4C0CA, 0xC7ABA1, 0xD0C3A2][(luck / 7 % 4) as usize];
                 let at = [place(0), y + 0.34, place(1)];
                 self.m
-                    .cloth(at, out, [wide, 0.80], Cover::SMOOTH.colour(tone));
+                    .cloth(at, out, [wide, 0.72], Cover::SMOOTH.colour(tone));
             }
         }
     }
@@ -909,9 +993,9 @@ impl Work<'_> {
                 let [x, z] = [0, 1].map(|c| a[c] + (b[c] - a[c]) * t);
                 for k in 0..floors {
                     let some = self.pick(own * 101 + k * 7, 10) < flats;
-                    if some && self.m.corners() < 13_800 {
+                    if some && self.m.corners() < 13_200 {
                         let at = [x, y + k as f32 * 3.0 + 0.42, z];
-                        self.m.cooler(at, out, Cover::SMOOTH.colour(0xD5D5CE));
+                        self.m.cooler(at, out, Cover::METAL.colour(0xBFC0B9));
                     }
                 }
             }
@@ -1017,12 +1101,14 @@ impl Work<'_> {
         // Shops line the street in towns, and a quiet hall stands elsewhere.
         if self.b.version.is_multiple_of(3) {
             self.m.wall(o, 0.0, 4.6, self.trim.skin(Skin::Shops));
+            self.plinth(o, 0.22);
             self.m.belt(o, 0.35, 4.44, 4.545, self.trim);
             self.shopfront(o, 4.6);
             self.blades(o, 1.95 + 0.5, 0.30, [0.58, 1.72]);
         } else {
             self.m
-                .wall(o, 0.0, 4.6, Cover::STONE.accent().skin(Skin::Slots));
+                .wall(o, 0.0, 4.6, Cover::ASHLAR.accent().skin(Skin::Slots));
+            self.plinth(o, 0.62);
             self.m.belt(o, 0.35, 4.15, 4.52, PALE);
         }
         4.6
@@ -1124,11 +1210,12 @@ impl Work<'_> {
         self.m.wall(&o, y, top, self.face);
         self.m.volume(&o, 0.0, top);
         let planted = self.green();
-        let rail = if self.pick(21, 2) == 0 {
-            self.wall
-        } else {
-            PALE
+        let rail = match self.pick(21, 3) {
+            0 => Cover::SLAT.colour(0x7A5A40),
+            1 => Cover::SLAT.colour(0x486264),
+            _ => self.wall,
         };
+        let cap = Cover::METAL.colour(0x32363B);
         for k in 0..floors {
             let at = y + k as f32 * 3.0;
             // Every other floor reaches out less, in a slow wave.
@@ -1136,7 +1223,8 @@ impl Work<'_> {
             let out = deep - wave;
             self.m.belt(&o, out, at - 0.2, at + 0.04, PALE);
             let line = outline::grown(&o, out - 0.05);
-            self.m.wall(&line, at + 0.04, at + 0.92, rail);
+            self.m.wall(&line, at + 0.04, at + 0.90, rail);
+            self.m.wall(&line, at + 0.90, at + 0.98, cap);
             if planted && k % 2 == 0 {
                 let whole = perimeter(&line);
                 let count = (whole / 7.0) as u32;

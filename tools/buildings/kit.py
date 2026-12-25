@@ -29,15 +29,15 @@ class Finish(NamedTuple):
     colour: int = 0xFFFFFF
 
 
-# Colours every design may share. Tinted finishes stay near white.
-WHITE = Finish("smooth", 0xEDEAE2)
-CREAM = Finish("smooth", 0xE3D9C2)
-DARK = Finish("smooth", 0x343B40)
-STEEL = Finish("smooth", 0x7D858A)
-BRONZE = Finish("smooth", 0x6A5038)
-ACCENT = Finish("smooth.accent")
+# Colours every design may share. Matte architectural finishes instead of plastic smooth.
+WHITE = Finish("cast", 0xCFCBC2)
+CREAM = Finish("cast", 0xC8BFA9)
+DARK = Finish("metal", 0x30363B)
+STEEL = Finish("metal", 0x737B80)
+BRONZE = Finish("metal", 0x624C37)
+ACCENT = Finish("painted.accent")
 RENDER = Finish("plaster.wall")
-PALE = Finish("plaster", 0xE9E4D8)
+PALE = Finish("plaster", 0xCFCBC0)
 RED_BRICK = Finish("brick", 0x99543F)
 BUFF_BRICK = Finish("brick", 0xB99A6B)
 BROWN_BRICK = Finish("brick", 0x6E4A3C)
@@ -88,16 +88,16 @@ TREES = {
     "singapore": ("camphor", "magnolia"),
 }
 BLOOMS = {
-    "azalea": (0xD8466F, 0xF1EEE6, 0xE56F9A, 0xC8322F, 0xB04AA0),
-    "hydrangea": (0x6F86D6, 0x9A7CCB, 0xDD86A8, 0xE4E9F4),
-    "bougainvillea": (0xD0307E, 0xC2408F, 0xE0663A, 0xF0EDE6),
-    "tulips": (0xD8352F, 0xF2C43C, 0xE8677F, 0xF1EEE6),
-    "daisies": (0xF4F1EA, 0xF2B62C, 0xE8862C),
-    "lavender": (0x8A6BC9, 0x7657B8),
-    "silvergrass": (0xE6DCC8, 0xD9C2B4),
-    "geranium_pot": (0xD8352F, 0xE5557F, 0xF0EDE6, 0xE8862C),
-    "hydrangea_pot": (0x6F86D6, 0x9A7CCB, 0xDD86A8),
-    "magnolia": (0xF1E4EA, 0xD995BC),
+    "azalea": (0xA45C6C, 0xD6D2C9, 0xBC8492, 0x9C4442, 0x886280),
+    "hydrangea": (0x6C7FA8, 0x8676A4, 0xB48094, 0xCFD4DC),
+    "bougainvillea": (0x964564, 0x8D4E6E, 0xA86048, 0xD6D2C9),
+    "tulips": (0x9E463E, 0xBC9E4C, 0xB26E78, 0xD8D4CA),
+    "daisies": (0xDCD8CE, 0xC49C46, 0xB47442),
+    "lavender": (0x78669E, 0x6A5892),
+    "silvergrass": (0xD4CCBA, 0xC8BAAC),
+    "geranium_pot": (0x9E443C, 0xAD5E72, 0xD8D4CC, 0xB47442),
+    "hydrangea_pot": (0x6C7FA8, 0x8676A4, 0xB48094),
+    "magnolia": (0xDFD8D9, 0xC6A2B4),
 }
 # How large they mostly are: radius and height in metres.
 SIZES = {
@@ -111,7 +111,7 @@ LOOSE = ("fern", "silvergrass", "strelitzia")
 def is_green(colour):
     red, green, blue = colour >> 16, colour >> 8 & 255, colour & 255
     return green >= max(red, blue)
-SOIL = Finish("smooth", 0x4A382B)
+SOIL = Finish("gravel", 0x4E3E30)
 SOLAR = Finish("solar")
 GLASS = "glass"
 # A surface that shines by itself: see `Model.screen`.

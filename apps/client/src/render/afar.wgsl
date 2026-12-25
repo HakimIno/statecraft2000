@@ -241,6 +241,6 @@ fn fs_afar(i: AfarOut) -> @location(0) vec4<f32> {
     let n = vec3(flat_.x*i.look.y + flat_.y*i.look.x, up, flat_.y*i.look.y - flat_.x*i.look.x);
     let world = i.world + i.toward*clamp(shape.z*2., -1., 1.);
     if all(i.leaf == vec3(0.8, 0., 0.8)) { return vec4(i.leaf, 1.); }
-    let c = 2.*(tones.r*i.leaf + tones.g*i.petal + tones.b*TIMBER);
+    let c = 2.*(tones.r*i.leaf + tones.g*i.petal*PETAL_LIGHT + tones.b*TIMBER);
     return vec4(air(foliage(c, n, world, clamp(shape.w, 0., 1.), tones.r), world), 1.);
 }

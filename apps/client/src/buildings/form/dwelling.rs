@@ -6,7 +6,7 @@ use crate::buildings::{
     skin::Skin,
 };
 
-const GLASS_RAIL: Cover = Cover::SMOOTH.colour(0x9FB4B8);
+const SLAT_RAIL: Cover = Cover::SLAT.colour(0x4A6365);
 
 impl Work<'_> {
     /// Balconies that swell and shrink from floor to floor, like hills.
@@ -30,7 +30,7 @@ impl Work<'_> {
             })
             .collect();
         let shift = self.pick(160, 7) as f32;
-        let rail = [self.wall, PALE, GLASS_RAIL][self.pick(161, 3) as usize];
+        let rail = [self.wall, Cover::SLAT.colour(0x7A5A40), SLAT_RAIL][self.pick(161, 3) as usize];
         for k in 0..=floors {
             let t = k as f32;
             let out: Vec<f32> = places

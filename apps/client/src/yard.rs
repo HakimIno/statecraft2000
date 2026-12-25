@@ -1,38 +1,27 @@
-//! What lies on a lot beside its building: a garden behind a house, a court
-//! between flats, cars behind a shop. Presentation only.
+//! What lies on a lot beside its building: trees on the space behind a
+//! structure (automatic court gardens, playgrounds and car parks are disabled
+//! pending custom replacement models). Presentation only.
 use crate::{
-    buildings, flora, grounds,
-    models::{Catalog, Country, Model},
+    buildings, flora,
+    models::Country,
     roads::{Plot, Roads},
-    scene::{self, ChunkView, Drawing, Trees},
+    scene::{ChunkView, Drawing, Trees},
     terrain,
 };
 use simulation::{Structure, StructureState};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Kind {
-    House,
-    Flats,
-    /// Offices, shops and works.
-    Work,
-}
 
 pub struct Yard {
     lot: Plot,
     /// Metres from the front of the lot that the building takes.
     used: f32,
-    kind: Kind,
     /// The building fills the width of the lot.
     wide: bool,
     country: Country,
 }
 
-/// Steeper ground keeps its trees.
-const STEEPEST: f32 = 1.6;
-
 impl Yard {
     /// Behind a building at the road which is `used` metres deep.
-    pub fn of(s: &Structure, lot: Plot, used: f32, lawn: bool) -> Self {
+    pub fn of(s: &Structure, lot: Plot, used: f32) -> Self {
         let work = matches!(
             s.state,
             StructureState::Firm { .. } | StructureState::Workplace { .. }
@@ -40,11 +29,6 @@ impl Yard {
         Self {
             lot,
             used,
-            kind: match (work, lawn) {
-                (true, _) => Kind::Work,
-                (_, true) => Kind::House,
-                _ => Kind::Flats,
-            },
             wide: work,
             country: Country::of(s.owner),
         }
@@ -56,27 +40,12 @@ impl Yard {
         Some(Self {
             lot,
             used: site.ground.size[1] + 1.4,
-            kind: if site.blueprint.form.homes() {
-                Kind::Flats
-            } else {
-                Kind::Work
-            },
             wide: true,
             country: site.blueprint.country,
         })
     }
 
-    /// What may fill sixteen metres of it. `None` leaves them to the trees.
-    fn models(&self) -> &'static [Option<Model>] {
-        use Model::*;
-        match self.kind {
-            Kind::House => &[Some(CourtGarden), None, None, None],
-            Kind::Flats => &[Some(CourtGarden), Some(Playground), None, Some(CarPark)],
-            Kind::Work => &[Some(CarPark), Some(CarPark), None],
-        }
-    }
-
-    pub fn draw(&self, catalog: &Catalog, view: ChunkView, roads: &Roads, out: &mut Drawing) {
+    pub fn draw(&self, view: ChunkView, roads: &Roads, out: &mut Drawing) {
         let [w, d] = self.lot.size;
         let left = d - self.used;
         let all = view.trees == Trees::All;
@@ -113,32 +82,17 @@ impl Yard {
             (w / Plot::PAD).floor() as u32,
             (left / Plot::PAD + 0.2).floor() as u32,
         );
-        let mut courts = Vec::new();
         for row in 0..rows {
             for column in 0..columns {
                 let x = (column as f32 + 0.5) / columns as f32 * w - w / 2.0;
                 let z = (row as f32 + 0.5) / rows as f32 * left - d / 2.0;
                 let own = seed(30 + 8 * row + column);
-                let pad = Plot::pad(self.lot.place([x, z]), self.lot.turn);
-                let models = self.models();
-                let model = models[own as usize % models.len()];
-                let relief = scene::relief(pad);
-                match model {
-                    Some(model) if relief.1 - relief.0 < STEEPEST => {
-                        courts.push((model, pad, relief));
-                    }
-                    _ => {
-                        for (k, dx) in [-4.0, 4.0].into_iter().enumerate() {
-                            if all || k == 0 {
-                                tree(x + dx, z - 3.0 * dx.signum(), own.rotate_left(9 * k as u32));
-                            }
-                        }
+                for (k, dx) in [-4.0, 4.0].into_iter().enumerate() {
+                    if all || k == 0 {
+                        tree(x + dx, z - 3.0 * dx.signum(), own.rotate_left(9 * k as u32));
                     }
                 }
             }
-        }
-        for (model, pad, relief) in courts {
-            grounds::stand(out, catalog, model, pad, relief, (self.country, view));
         }
     }
 }

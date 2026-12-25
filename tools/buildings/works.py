@@ -2,8 +2,8 @@
 from kit import *
 
 FLOOR = 3.4
-GREEN = Finish("smooth", 0x2F8F5B)
-PAINT = Finish("smooth", 0xF2F1EC)
+GREEN = Finish("painted", 0x346B4D)
+PAINT = Finish("painted", 0xD2D1CC)
 
 
 def parasol(m, x, y, z=0.0, tone=ACCENT, r=1.15):

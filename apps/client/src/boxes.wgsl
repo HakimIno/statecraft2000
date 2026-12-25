@@ -69,31 +69,39 @@ fn turned(p: vec3<f32>, by: f32) -> vec3<f32> {
 }
 
 // Layers of the shared materials, in the order of `material_maps.rs`.
+const SEAM: u32 = 8u;
+const CORRUGATED: u32 = 9u;
 const GRAVEL: u32 = 10u;
 const PAVING: u32 = 11u;
 const LEAVES: u32 = 12u;
+const CAST: u32 = 16u;
 const GRASS: u32 = 17u;
 const ASPHALT: u32 = 18u;
 const PAINTED: u32 = 20u;
 const PANEL: u32 = 21u;
+const FELT: u32 = 22u;
+const RIBBED: u32 = 30u;
 // The first of the sidewalks, one for each country.
 const FLAGS: u32 = 36u;
 const CLAPBOARD: u32 = 40u;
 const SHINGLE: u32 = 41u;
 const FACING: u32 = 42u;
 const ASHLAR: u32 = 43u;
+const SLAT: u32 = 44u;
+const METAL: u32 = 45u;
+const GRILLE: u32 = 46u;
 // Boughs in winter, for the cards of a crown.
-const TWIGS: u32 = 44u;
-const LAST_MATERIAL: u32 = 45u;
+const TWIGS: u32 = 47u;
+const LAST_MATERIAL: u32 = 48u;
 
 // Maps a `MATERIALS` index to its texture array slot (bit 7 = 1024 px array).
 // Verified by unit test against `material_maps::SLOTS`.
-const MATERIAL_SLOT = array<u32, 46>(
-    0u, 128u, 129u, 130u, 131u, 132u, 133u, 134u, 135u, 1u,
-    136u, 137u, 2u, 3u, 138u, 139u, 140u, 141u, 4u, 5u,
-    142u, 143u, 144u, 6u, 7u, 8u, 9u, 10u, 11u, 12u,
-    13u, 14u, 15u, 16u, 17u, 18u, 19u, 20u, 21u, 22u,
-    145u, 146u, 147u, 148u, 23u, 24u
+const MATERIAL_SLOT = array<u32, 49>(
+    0u, 128u, 129u, 130u, 131u, 132u, 133u, 134u, 135u, 136u,
+    137u, 138u, 1u, 2u, 139u, 140u, 141u, 142u, 3u, 4u,
+    143u, 144u, 145u, 5u, 6u, 7u, 8u, 146u, 147u, 148u,
+    149u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u, 17u,
+    150u, 151u, 152u, 153u, 154u, 155u, 18u, 19u, 20u
 );
 
 fn sample_albedo(uv: vec2<f32>, layer: u32, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
@@ -141,15 +149,27 @@ fn paved(at: vec2<f32>, way: vec2<f32>, layer: u32, metres: f32) -> Course {
     return Course(t.rgb*2.*t.a, way*b.x - across*b.y);
 }
 
-// Grass without a visible repeat: two sizes at two angles, in patches.
-fn turf_at(p: vec2<f32>) -> vec3<f32> {
+// Grass without a visible repeat: two sizes at two angles, with micro-normal relief.
+fn turf_course(p: vec2<f32>) -> Course {
     let turn = mat2x2<f32>(0.788, 0.616, -0.616, 0.788);
     let q = turn*p;
-    let part = smoothstep(0.35, 0.65, noise(q*0.23));
-    let a = sample_albedo(p/5., GRASS, step_x.xz*0.15, step_y.xz*0.15);
-    let b = sample_albedo(q/7.3 + 0.37, GRASS, turn*step_x.xz*0.103, turn*step_y.xz*0.103);
+    let part = smoothstep(0.32, 0.68, noise(q*0.21));
+    let gx_a = step_x.xz*(0.75/3.0);
+    let gy_a = step_y.xz*(0.75/3.0);
+    let gx_b = turn*step_x.xz*(0.75/4.6);
+    let gy_b = turn*step_y.xz*(0.75/4.6);
+    let a = sample_albedo(p/3.0, GRASS, gx_a, gy_a);
+    let b = sample_albedo(q/4.6 + 0.37, GRASS, gx_b, gy_b);
+    let sa = sample_surface(p/3.0, GRASS, gx_a, gy_a).rg*2. - 1.;
+    let sb = sample_surface(q/4.6 + 0.37, GRASS, gx_b, gy_b).rg*2. - 1.;
+    let sb_world = vec2(0.788*sb.x - 0.616*sb.y, 0.616*sb.x + 0.788*sb.y);
     let t = mix(a, b, part);
-    return t.rgb*2.*t.a;
+    let lean = mix(vec2(sa.x, -sa.y), vec2(sb_world.x, -sb_world.y), part);
+    return Course(t.rgb*2.*t.a, lean);
+}
+
+fn turf_at(p: vec2<f32>) -> vec3<f32> {
+    return turf_course(p).colour;
 }
 
 // Boxes that climb along their length, and the roads on a cell and on a piece of
@@ -989,9 +1009,11 @@ fn media_wall(i: ModelOut, n: vec3<f32>, step_u: vec2<f32>, step_v: vec2<f32>) -
 
 struct Wall {
     albedo: vec3<f32>,
-    openness: f32,  // what the reveal leaves of sky and sun
-    glass: f32,     // share of the pixel that is glass
-    behind: vec3<f32>, // light that comes from the glass
+    openness: f32,       // what the reveal leaves of sky and sun
+    glass: f32,          // share of the pixel that is glass
+    behind: vec3<f32>,   // light that comes from the glass
+    reveal_n: vec3<f32>, // analytical inner normal of the recessed window reveal
+    reveal_mix: f32,     // blend from wall relief normal toward reveal_n
 };
 
 fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) -> Wall {
@@ -1049,10 +1071,13 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     let lean = (vec2(hash(id + 3.7), hash(id + 9.1)) - 0.5)*0.035*(1. - 0.8*far);
     let true_n = normalize(n + right*lean.x + vec3(0., lean.y, 0.));
     let ray = reflect(-view, true_n);
-    let edge = pow(1. - clamp(dot(n, view), 0., 1.), 5.);
-    let mirror = select(0.22, 0.46, s.glassy > 0.5);
-    let fresnel = mirror + (1. - mirror)*edge;
-    let coat = i.pane*(0.80 + 0.46*tone);
+    let nv = clamp(dot(n, view), 0., 1.);
+    let edge = pow(1. - nv, 4.4);
+    // Physically grounded dielectric Fresnel: deep clear interiors straight-on for
+    // residential/masonry windows, richer architectural sky reflection on curtain walls.
+    let base_refl = select(0.07, 0.20, s.glassy > 0.5);
+    let fresnel = base_refl + (0.92 - base_refl)*edge;
+    let coat = i.pane*(0.80 + 0.44*tone);
     let around = city_glass(ray, i.height, i.seed)*mix(0.45, 1., open_sky);
 
     // Some floors of an office are lit from end to end.
@@ -1061,13 +1086,13 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     let own_light = select(pick, hash(vec2(cell.y*3.1, i.seed*71.)), whole);
     let on = mix(room_light(own_light, work), rooms_light(work),
                  smoothstep(0.35, 1.1, max(w.x/step.x, w.y/step.y)))*f32(which != SIGNS);
-    var shine = on*0.42;
-    var inside = vec3(0.022,0.028,0.032)*daylight();
+    var shine = on*0.44;
+    var inside = vec3(0.020,0.026,0.030)*daylight();
     if far < 1. && which != SIGNS {
         let size = vec2(high.x - low.x, high.y - low.y);
         let deep = room(pick, size, inner, n, view);
-        inside = mix(deep*(0.30 + 0.30*lit)*daylight(), inside*(0.7 + 0.6*tone), max(far, s.glassy*0.65));
-        shine = mix(deep*on*2.6, shine, max(far, s.glassy*0.35));
+        inside = mix(deep*(0.38 + 0.36*lit)*daylight(), inside*(0.72 + 0.56*tone), max(far, s.glassy*0.60));
+        shine = mix(deep*on*2.9, shine, max(far, s.glassy*0.30));
     }
     // Back-painted glass covers the floors of a curtain wall.
     let floors = s.glassy*(1. - between(at.y, s.sill, s.storey, w.y, s.storey));
@@ -1079,27 +1104,41 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     let goods = 0.25 + 2.6*dot(inside, vec3(0.4))/max(daylight().g, 0.05);
     inside += shop*mix(0.42, 1., g.lamps.x)*mix(1., min(goods, 1.35)*smoothstep(0.02, 0.24, g.lamps.z), g.lamps.x);
 
-    let glare = g.tone.rgb*g.sun.w*lit*1.6*pow(max(dot(ray,g.sun.xyz),0.),500.);
+    let glare = g.tone.rgb*g.sun.w*lit*1.8*pow(max(dot(ray,g.sun.xyz),0.),500.);
     var out: Wall;
-    out.behind = inside*(1. - fresnel) + shine*(1. - 0.6*edge) + around*coat*(fresnel*1.35 + 0.05) + glare;
+    out.behind = inside*(1. - fresnel*0.86) + shine*(1. - 0.52*edge) + around*coat*(fresnel*1.08 + 0.03) + glare;
     out.glass = opening*clear*bare;
-    // Frames take a darker tone of the wall.
+    // Frames take a deeper anodized tone of the wall for sharp architectural contrast.
     let frame = opening*clear*(1. - bare);
     let reveal = opening*(1. - clear);
-    let metal = mix(vec3(0.035), i.shade.rgb*i.tint.rgb, select(0.25, 0.55, s.glassy > 0.5));
-    out.albedo = mix(mix(wall, wall*0.8, reveal), metal, frame/max(1. - out.glass, 1e-3)*step2(1. - out.glass));
-    out.openness = mix(1., 0.42, clamp(reveal + frame*0.6, 0., 1.));
+    // Analytical 3D normal of whichever recessed reveal face (jamb, sill or lintel) the
+    // view ray intersects first, so deep windows catch crisp directional sun and shadow.
+    let tx = select(select(2., (high.x - at.x)/max(slip.x, 1e-4), seen.x > high.x),
+                    (at.x - low.x)/max(-slip.x, 1e-4), seen.x < low.x);
+    let ty = select(select(2., (high.y - at.y)/max(slip.y, 1e-4), seen.y > high.y),
+                    (at.y - low.y)/max(-slip.y, 1e-4), seen.y < low.y);
+    let jamb_n = select(-right, right, slip.x < 0.);
+    let sill_n = select(vec3(0., -1., 0.), vec3(0., 1., 0.), slip.y < 0.);
+    let hit_jamb = smoothstep(-0.08, 0.08, ty - tx);
+    out.reveal_n = normalize(mix(sill_n, jamb_n, hit_jamb));
+    out.reveal_mix = clamp(reveal, 0., 1.)*(1. - far)*select(1., 0., which == SIGNS);
+    let metal = mix(vec3(0.028), i.shade.rgb*i.tint.rgb, select(0.20, 0.48, s.glassy > 0.5));
+    out.albedo = mix(mix(wall, wall*0.86, reveal), metal, frame/max(1. - out.glass, 1e-3)*step2(1. - out.glass));
+    out.openness = mix(1., 0.54, clamp(reveal + frame*0.55, 0., 1.));
     if which == MOSAIC {
         let tone = mix(0.55 + 0.95*fract(field*7.3), 1., far*0.6);
         out.albedo = mix(out.albedo, wall*tone, step2(0.40 - field)*(1. - opening));
     } else if s.glassy < 0.5 && which != SHOPS && which != SIGNS {
-        // A pale sill, rain that ran down below it, and the shade of the head.
+        // A pale sill, rain-drip streaks from sill ends, lintel shade and storey line AO.
         let bare_wall = 1. - opening;
-        let sill = between(at.y, low.y - 0.10, low.y, w.y, step.y)*between(at.x, low.x - 0.08, high.x + 0.08, w.x, step.x);
-        let run = noise(vec2(place.x*3.1, cell.y*7. + i.seed*9.))*between(at.x, low.x, high.x, w.x, step.x)
-            *step2(low.y - 0.10 - at.y)*smoothstep(0., low.y, at.y);
-        let head = between(at.y, high.y, high.y + 0.07, w.y, step.y)*between(at.x, low.x, high.x, w.x, step.x);
-        out.albedo *= 1. + bare_wall*(0.20*sill - 0.20*run - 0.22*head);
+        let sill = between(at.y, low.y - 0.11, low.y, w.y, step.y)*between(at.x, low.x - 0.10, high.x + 0.10, w.x, step.x);
+        let end_dist = min(abs(at.x - low.x), abs(at.x - high.x));
+        let sill_ends = 0.45 + 0.85*exp(-end_dist*4.5);
+        let run = noise(vec2(place.x*3.4, cell.y*7. + i.seed*9.))*between(at.x, low.x - 0.08, high.x + 0.08, w.x, step.x)
+            *step2(low.y - 0.11 - at.y)*smoothstep(0., low.y, at.y)*sill_ends;
+        let head = between(at.y, high.y, high.y + 0.09, w.y, step.y)*between(at.x, low.x - 0.04, high.x + 0.04, w.x, step.x);
+        let spandrel = between(at.y, step.y - 0.14, step.y, w.y, step.y)*(1. - far*0.7);
+        out.albedo *= 1. + bare_wall*(0.18*sill - 0.24*run - 0.26*head - 0.12*spandrel);
     }
     // Shops carry boards above their windows, each in its own colours.
     if which == SHOPS || which == SIGNS {
@@ -1220,32 +1259,39 @@ fn blocks(layer: u32) -> vec4<f32> {
         case 3u: { return vec4(4., 8., 0.5, 0.26); }
         case 4u: { return vec4(2., 3., 0., 0.16); }
         case 15u: { return vec4(16., 32., 0.5, 0.18); }
+        case 20u: { return vec4(1., 2., 0., 0.11); }
+        case 21u: { return vec4(2., 4., 0., 0.15); }
         case 27u: { return vec4(2., 4., 0.5, 0.20); }
         case 28u: { return vec4(3., 6., 0.5, 0.22); }
+        case 29u: { return vec4(16., 4., 0., 0.20); }
+        case 30u: { return vec4(8., 1., 0., 0.14); }
         case 42u: { return vec4(8., 8., 0., 0.13); }
         case 43u: { return vec4(4., 8., 0.5, 0.17); }
+        case 44u: { return vec4(2., 16., 0.5, 0.24); }
+        case 45u: { return vec4(2., 4., 0., 0.10); }
         default: { return vec4(0.); }
     }
 }
 
-// The wall of a house after some years: the tone of each block, runs of dirt below
-// what the rain drips from, and damp at its foot. `spread` is how much of the picture
-// one pixel covers, and `coat` how much of it is not mortar. Also gives how much of
-// the sky the ledge above leaves.
-fn aged(i: ModelOut, bare: vec3<f32>, n: vec3<f32>, uv: vec2<f32>, spread: f32, coat: f32) -> vec4<f32> {
+// Per-brick / per-slab / per-cassette tonal variation so tiled architectural
+// textures never visibly repeat across tall towers, houses or GLB facades.
+fn block_variation(layer: u32, uv: vec2<f32>, seed: f32, spread: f32, coat: f32) -> vec3<f32> {
+    let b = blocks(layer);
+    if b.x <= 0. { return vec3(1.); }
+    let row = floor(uv.y*b.y);
+    let odd = row - 2.*floor(row*0.5);
+    let block = vec2(floor(uv.x*b.x + odd*b.z), row) + floor(seed*97.)*vec2(13., 7.);
+    let clear = coat*(1. - smoothstep(0.25, 0.7, spread*b.y));
+    let hue = select(select(0.10, 0.22, layer == SLAT), 0.40, layer == 2u);
+    let warm = (hash(block + 41.3) - 0.5)*vec3(hue, 0., -hue);
+    return vec3(1.) + b.w*clear*(hash(block) - 0.5 + warm);
+}
+
+// The wall of a house after some years: runs of dirt below what the rain drips
+// from, and damp at its foot. Also gives how much of the sky the ledge above leaves.
+fn aged(i: ModelOut, bare: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     var c = bare;
     let far = scale_at(i.world);
-    let b = blocks(i.finish.x);
-    // The picture comes again after a few metres. The tone of a block does not.
-    if b.x > 0. {
-        let row = floor(uv.y*b.y);
-        let odd = row - 2.*floor(row*0.5);
-        let block = vec2(floor(uv.x*b.x + odd*b.z), row) + floor(i.seed*97.)*vec2(13., 7.);
-        let clear = coat*(1. - smoothstep(0.25, 0.7, spread*b.y));
-        let hue = select(0.12, 0.40, i.finish.x == 2u);
-        let warm = (hash(block + 41.3) - 0.5)*vec3(hue, 0., -hue);
-        c *= 1. + b.w*clear*(hash(block) - 0.5 + warm);
-    }
     if abs(n.y) > 0.5 || far > 0.45 { return vec4(c, 1.); }
     let near = 1. - smoothstep(0.20, 0.45, far);
     // Metres along the wall, whichever way it faces.
@@ -1358,31 +1404,46 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     let scale = scale_at(i.world);
     // Tinted texels average one half, and the mask spares mortar and the like.
     var c = base.rgb*mix(vec3(1.),paint*2.,detail.a);
-    // Weather: broad patches wider than a texture, subtle vertical rainwash,
-    // and natural ground-contact darkening where walls meet soil or paving.
-    let along = lies.x + lies.y;
+    // Universal per-block tonal variation for houses, large towers and GLB models.
+    c *= block_variation(layer, uv, i.seed, max(length(du), length(dv)), detail.a);
+    var rough = clamp(detail.b, 0.14, 1.);
+    // Weather: broad patches wider than a texture, tangent-aware vertical rainwash,
+    // ground-contact darkening, and flat-roof parapet/equipment staining.
     if house {
-        let own = aged(i, c, geometric, uv, max(length(du), length(dv)), detail.a);
+        let own = aged(i, c, geometric);
         c = own.rgb;
         open *= own.a;
-    } else if scale < 0.28 {
-        let macro_var = 0.91 + 0.16*noise(vec2(along*0.21, i.world.y*0.16 + i.seed*40.));
-        let streak = 0.96 + 0.07*noise(vec2(along*1.6 + i.seed*19., i.world.y*0.09));
-        c *= macro_var*streak;
-        if i.height < 1.25 {
-            let splash = 1. - smoothstep(0., 1.25, i.height + 0.45*noise(vec2(along*1.9, i.seed)));
-            c *= 1. - 0.24*(1. - abs(geometric.y))*splash;
+    } else if abs(geometric.y) < 0.7 && scale < 0.48 {
+        let near = 1. - smoothstep(0.24, 0.48, scale);
+        let way = normalize(vec2(geometric.z, -geometric.x) + vec2(1e-5, 0.));
+        let wall_u = dot(lies, way) + i.seed*61.;
+        let macro_var = 0.90 + 0.18*noise(vec2(wall_u*0.18, i.world.y*0.14 + i.seed*40.));
+        let streak = 0.93 + 0.11*noise(vec2(wall_u*1.75 + i.seed*19., i.world.y*0.08));
+        c *= mix(1., macro_var*streak, near);
+        if i.height < 1.8 {
+            let splash = 1. - smoothstep(0., 1.8, i.height + 0.50*noise(vec2(wall_u*1.9, i.seed)));
+            c *= 1. - 0.28*near*(1. - abs(geometric.y))*splash;
         }
     }
-    let rough = clamp(detail.b,0.14,1.);
+    // Flat roof edge grime & moisture pooling around parapets and rooftop HVAC pads.
+    if geometric.y > 0.7 && (layer == FELT || layer == GRAVEL || layer == PAVING || layer == CAST) && scale < 0.68 {
+        let roof_near = 1. - smoothstep(0.28, 0.68, scale);
+        let pool = 0.60*noise(lies*0.13 + i.seed*19.) + 0.40*noise(lies*0.47 + 7.3);
+        let damp = smoothstep(0.40, 0.84, pool);
+        let edge_grime = clamp((1. - open_sky)*1.55 + (1. - i.shade.a)*0.90, 0., 1.);
+        let stain = clamp(0.30*damp + 0.38*edge_grime, 0., 0.62)*roof_near;
+        c *= mix(vec3(1.), vec3(0.65, 0.64, 0.61), stain);
+        rough = clamp(rough - 0.16*damp*roof_near, 0.14, 1.);
+    }
     let view = eye_direction(i.world);
     // What the model itself shades counts against the sky, not against the sun.
-    // Slightly deepen base contact & soffit crevices for crisp architectural grounding.
-    let eave_ao = mix(1., 0.80, smoothstep(-0.15, -0.75, geometric.y));
+    // Deepen base contact & soffit crevices for crisp architectural grounding.
+    let eave_ao = mix(1., 0.76, smoothstep(-0.15, -0.75, geometric.y));
     open_sky *= open*eave_ao;
     var hollow = base.a;
     var front_glass = 0.;
     var behind = vec3(0.);
+    var surf_n = relief;
     if made {
         let width = vec2(length(vec2(step_u.x, step_v.x)), length(vec2(step_u.y, step_v.y)));
         let own = facade(i, geometric, c, vis, max(width, vec2(1e-3)));
@@ -1390,15 +1451,22 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
         hollow *= own.openness;
         front_glass = own.glass;
         behind = own.behind*mix(0.7, 1., open);
+        surf_n = normalize(mix(relief, own.reveal_n, own.reveal_mix));
     }
     c = snowed(c, geometric.y, lies, 1.);
     c *= 1. - 0.30*g.fall.x*max(geometric.y, 0.15);
-    let facing = max(dot(relief,view),0.);
-    let f0 = select(0.04, 0.08, layer == 6u || layer == 8u || layer == 15u || layer == PANEL || layer == SHINGLE || layer == FACING);
-    let mirror = mix(mirrored(reflect(-view,relief),i.height,rough,i.seed), ambient(relief), rough);
-    let shine = g.tone.rgb*g.sun.w*vis*min(glint(relief,view,rough,f0),6.)
-        + mirror*sheen(f0,rough,facing)*open_sky*hollow;
-    let lit = c*(ambient(relief)*hollow + sunshine(relief,vis)*mix(1.,hollow,0.48));
+    let facing = max(dot(surf_n, view), 0.);
+    // Architectural metallic workflow for brushed aluminum, zinc seams, rainscreen panels, grilles & steel.
+    let is_metal = layer == SEAM || layer == CORRUGATED || layer == PANEL || layer == RIBBED || layer == METAL || layer == GRILLE;
+    let metalness = select(0., select(0.42, 0.58, layer == SEAM || layer == CORRUGATED), is_metal)*detail.a*(1. - front_glass);
+    let dielec_f0 = select(0.04, 0.075, layer == 6u || layer == 15u || layer == SHINGLE || layer == FACING || layer == 29u);
+    let f0 = mix(dielec_f0, 0.55, metalness);
+    let spec_tint = mix(vec3(1.), clamp(c*1.25, vec3(0.28), vec3(1.0)), metalness);
+    let diff_c = c*(1. - metalness*0.52);
+    let mirror = mix(mirrored(reflect(-view, surf_n), i.height, rough, i.seed), ambient(surf_n), rough);
+    let shine = (g.tone.rgb*g.sun.w*vis*min(glint(surf_n, view, rough, f0), 6.)
+        + mirror*sheen(f0, rough, facing)*open_sky*hollow)*spec_tint;
+    let lit = diff_c*(ambient(surf_n)*hollow + sunshine(surf_n, vis)*mix(1., hollow, 0.48));
     return vec4(air(mix(lit + shine, behind, front_glass),i.world),1.);
 }
 
@@ -1475,24 +1543,30 @@ fn fs_vehicle(i: VehicleOut, @builtin(front_facing) front: bool) -> @location(0)
     let glare = g.tone.rgb*g.sun.w*0.47*vis;
     open_sky *= i.open;
     let paint = snowed(i.color, n.y, i.world.xz, select(0.55, 0., i.surface == 5u));
-    var c = paint*diffuse(n, vis)*mix(0.7, 1., i.open);
+    // Subtle lower-body road-dust grounding and photographic automotive paint restraint.
+    let dust = smoothstep(0.82, 0.35, i.open)*0.22;
+    let luma = dot(paint, vec3(0.2126, 0.7152, 0.0722));
+    let toned = mix(vec3(luma), paint, 0.80);
+    let body = mix(toned, toned*vec3(0.76, 0.74, 0.70), dust);
+    var c = body*diffuse(n, vis)*mix(0.58, 1., i.open);
     switch i.surface {
         case 0u, 1u: {
-            // Clear lacquer over the paint, with a broad sheen from its flakes.
-            c += mirror*(0.045 + 0.60*edge) + glare*(1.1*pow(sun, 260.) + (0.03 + 0.16*i.color)*pow(sun, 16.));
+            // Clear lacquer over metallic/automotive paint, damped near lower dusty sills.
+            let coat = 1. - dust*1.6;
+            c += mirror*(0.038 + 0.46*edge)*coat + glare*(0.85*pow(sun, 220.) + (0.025 + 0.12*body)*pow(sun, 18.))*coat;
         }
         case 3u: {
-            c = i.color*0.5 + mirror*(0.11 + 0.75*edge) + glare*1.4*pow(sun, 320.);
+            c = i.color*0.42 + mirror*(0.11 + 0.68*edge) + glare*1.2*pow(sun, 280.);
         }
         case 4u: {
-            c = c*0.35 + i.color*mirror*0.95 + glare*pow(sun, 60.)*0.8;
+            c = c*0.35 + i.color*mirror*0.88 + glare*pow(sun, 60.)*0.75;
         }
         case 5u: {
             // Headlights and tail lights, with the glare that eyes and films add.
-            c = c*0.85 + i.color*(0.16 + 7.*g.lamps.x) + mirror*(0.05 + 0.4*edge) + glare*0.6*pow(sun, 120.);
+            c = c*0.85 + i.color*(0.14 + 7.*g.lamps.x) + mirror*(0.05 + 0.38*edge) + glare*0.55*pow(sun, 120.);
         }
         default: {
-            c += mirror*edge*0.08;
+            c += mirror*edge*0.06;
         }
     }
     return vec4(air(c, i.world), LIVELY);
@@ -1510,6 +1584,8 @@ const POT: u32 = 3u;
 const ROCK: u32 = 4u;
 // Stamens and twigs, which every plant has alike.
 const STALK: vec3<f32> = vec3(0.45, 0.30, 0.12);
+// Petals are held back, or a bed of flowers outshines the houses. Near and far alike.
+const PETAL_LIGHT: f32 = 0.48;
 // Leaves in autumn, by `Plant::autumn`.
 const AUTUMN: array<vec3<f32>, 4> = array(vec3(0.52,0.31,0.030), vec3(0.40,0.055,0.020), vec3(0.37,0.155,0.035), vec3(0.44,0.140,0.030));
 
@@ -1727,7 +1803,7 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4<f32> {
     }
     let warm = i.shade.b - 0.5;
     let leaf = i.leaf*(1. + warm*vec3(0.42, 0.05, -0.25));
-    let c = 4.*i.shade.r*(picture.r*leaf + picture.g*i.petal + picture.b*mix(STALK, TIMBER, i.bare));
+    let c = 4.*i.shade.r*(picture.r*leaf + picture.g*i.petal*PETAL_LIGHT + picture.b*mix(STALK, TIMBER, i.bare));
     return vec4(air(foliage(c, n, i.world, i.shade.a, picture.r), i.world), 1.);
 }
 
@@ -1982,18 +2058,25 @@ fn court(p: vec2<f32>) -> vec3<f32> {
     return snowed(c, 1., p, 0.8)*(1. - 0.36*g.fall.x);
 }
 
-// Turf that is mown: patches of it are dry, and soil shows in deep shade.
-fn lawn(p: vec2<f32>) -> vec3<f32> {
-    let broad = noise(p*0.075);
-    let patch_ = noise(p*0.24 + 5.7);
-    let blade = 0.90 + 0.20*noise(p*1.85);
-    var c = mix(vec3(0.080,0.128,0.046), vec3(0.122,0.162,0.060), broad*0.65 + patch_*0.35);
-    c *= turf_at(p)*blade;
-    c = mix(vec3(0.115,0.095,0.068), c, smoothstep(0.12, 0.58, open_sky));
+// Turf that is mown: layered micro-blades, organic wear patches, soil in deep shade, and micro-normal relief.
+fn lawn_course(p: vec2<f32>) -> Course {
+    let broad = noise(p*0.068);
+    let patch_ = noise(p*0.23 + 5.7);
+    let wear = smoothstep(0.58, 0.90, noise(p*0.14 + 11.3));
+    let blade = 0.86 + 0.28*noise(p*2.15);
+    let turf = turf_course(p);
+    var c = mix(vec3(0.072,0.118,0.044), vec3(0.114,0.150,0.058), broad*0.62 + patch_*0.38);
+    c = mix(c, vec3(0.118,0.120,0.062), 0.28*wear);
+    c *= turf.colour*blade;
+    c = mix(vec3(0.105,0.088,0.064), c, smoothstep(0.10, 0.62, open_sky));
     // What is mown turns to pale straw in winter, and stays greener in the lee.
-    let straw = vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.95,1.62,0.92);
-    c = mix(c, straw, (0.42 + 0.30*broad)*g.season.z);
-    return snowed(c, 1., p, 1.)*(1. - 0.26*g.fall.x);
+    let straw = vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.88,1.56,0.92);
+    c = mix(c, straw, (0.40 + 0.28*broad)*g.season.z);
+    return Course(snowed(c, 1., p, 1.)*(1. - 0.26*g.fall.x), turf.lean*(1. - 0.7*g.fall.y));
+}
+
+fn lawn(p: vec2<f32>) -> vec3<f32> {
+    return lawn_course(p).colour;
 }
 
 // The colours that the player asks the map for, and the borders, over the lit
@@ -2671,9 +2754,16 @@ fn road(i: VertexOut) -> vec4<f32> {
 // The ground of a lot: paving or lawn.
 fn lot(i: VertexOut) -> vec4<f32> {
     let pos = i.world.xz;
+    let base_n = normalize(i.normal);
     var c: vec3<f32>;
-    if i.kind == 14u { c = lawn(pos); } else { c = court(pos); }
-    let n = normalize(i.normal);
+    var n = base_n;
+    if i.kind == 14u {
+        let turf = lawn_course(pos);
+        c = turf.colour;
+        n = normalize(base_n + vec3(turf.lean.x, 0., turf.lean.y)*0.65);
+    } else {
+        c = court(pos);
+    }
     c *= light(n,i.world);
     if i.kind != 14u { c = soaked(c, i.world, n, scale_at(i.world)); }
     return vec4(air(c,i.world), 1.);
