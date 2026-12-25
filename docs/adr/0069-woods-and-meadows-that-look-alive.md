@@ -1,6 +1,6 @@
 # 0069 • Woods and meadows that look alive
 
-**Implemented, awaiting review.** Extends [0034](0034-frame-and-culling.md), [0045](0045-plants-of-our-own.md),
+**Implemented, awaiting review.** The tufts of long grass in decision 3 gave way to [0070](0070-meadows-of-single-blades.md). Extends [0034](0034-frame-and-culling.md), [0045](0045-plants-of-our-own.md),
 [0047](0047-hours-weather-and-seasons.md) and [0064](0064-land-that-looks-like-land.md). Presentation only: no rule,
 command or save changes. No new package and no dependency edge changes.
 

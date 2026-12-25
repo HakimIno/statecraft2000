@@ -369,6 +369,7 @@ mod tests {
                         | VisualKey::Water
                         | VisualKey::Selection
                         | VisualKey::Plant { .. }
+                        | VisualKey::Meadow { .. }
                 )
             })
             .collect()

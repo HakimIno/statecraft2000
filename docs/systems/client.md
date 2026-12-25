@@ -271,7 +271,8 @@ nothing of what follows.
 | --- | --- | --- |
 | Layers | [land.wgsl](../../apps/client/src/render/land.wgsl), [ground.rs](../../apps/client/src/render/ground.rs) | Eight [pictures of ground](../../assets/README.md#ground), chosen by slope, height, distance to water and forest |
 | Rock | [crag.wgsl](../../apps/client/src/render/crag.wgsl), [crags.rs](../../apps/client/src/render/crags.rs) | A finer skin over cells steeper than 0.55, pushed out into beds and ribs. It casts shadows |
-| Stones and tufts | [woods.rs](../../apps/client/src/woods.rs) | [Plants](#plants) that lie below cliffs, in the surf, on slopes and by rivers |
+| Stones | [woods.rs](../../apps/client/src/woods.rs) | [Plants](#plants) that lie below cliffs, in the surf, on slopes and by rivers |
+| Long grass | [meadow.wgsl](../../apps/client/src/render/meadow.wgsl), [meadow.rs](../../apps/client/src/render/meadow.rs) | Single blades that close to a field, up to 0.1 m per pixel |
 | Contour lines | `contoured` in `land.wgsl` | Every 2, 10 or 50 m, by how close they would lie on the screen |
 
 - **Reads:** heights and water of the [relief](world.md#ground), forests, the camera. **Writes:** nothing.
@@ -279,8 +280,14 @@ nothing of what follows.
 - **Always:** the skin lies only on cells that the rules call too steep, but for the rim of a wall. The coarse land under it
   sinks, except by the sea, where water would come in.
 - **Colour of wild grass:** `ripened` runs from lush through olive and gold to rust, by how dry a place is (`ripeness`): height above
-  water, slope, patches of several sizes and the season. Long grass that stands there takes the same colour. Leaves lie under
+  water, slope, patches of several sizes and the season. `tufts` varies it within a step or two. Leaves lie under
   trees from where the first ones stand ([ADR 0069](../adr/0069-woods-and-meadows-that-look-alive.md)).
+- **Long grass** ([ADR 0070](../adr/0070-meadows-of-single-blades.md)): `woods.rs` lists squares of 8 m, each with a bit for every 2 m of it that is
+  free of roads, lots and sites. The card draws one mesh of 7,168 blades for each. `meadow.wgsl` asks the maps of height, forest and town
+  what the place of a blade is like, so blades have the colour of the ground, and get shorter toward mown lawn, sand, cliffs, paving
+  and trees through the same function (`long_grass`) that darkens the ground below them. Farther away there are fewer and wider blades.
+  They cast no shadows, are short while a tool is in hand, and are gone under snow and under a map layer in colours. At `Light` they end
+  at 0.062 m per pixel. The outline of a chosen lot stands 0.42 m high in them.
 - **Contour lines** show with a tool in hand, while a town is founded and with the height layer.
 - **A new layer** needs its picture in the script, a row in `ground.rs`, and its place and metres in `land.wgsl`. A test compares them.
 
@@ -384,7 +391,7 @@ lots and each other.
 Before the first frame, [afar.rs](../../apps/client/src/render/afar.rs) takes the [pictures of plants](#plants) for the distance.
 
 [Culling](../../apps/client/src/render/cull.rs) picks instances for the eye and for each shadow
-square, and for each how many of its parts to draw.
+square, and for each how many of its parts to draw. Long grass is only drawn for the eye.
 [Scene](../../apps/client/src/scene.rs) keeps one piece per chunk and gives each joined scene a
 revision, and the client sends it to the card only when that changes. A piece has four parts, and
 each is made again only when something that it follows from has changed:
@@ -425,15 +432,15 @@ a late morning, as `Look::studio` gives it.
 
 ## Plants
 
-[41 plants](../../apps/client/src/plants.rs), rocks among them, are our own [models](../../assets/README.md#plants)
+[40 plants](../../apps/client/src/plants.rs), rocks among them, are our own [models](../../assets/README.md#plants)
 ([ADR 0045](../adr/0045-plants-of-our-own.md)). [Flora](../../apps/client/src/flora.rs) lists what
 grows in each country, how large, and in which colours of leaf and petal. The colours are those of
 summer, and the shader turns them in autumn as `Plant::autumn` says.
 
 | Where | What stands there |
 | --- | --- |
-| Forest | Groves of a kind, with undergrowth, ferns and grass at their feet. Willows, pines and silver grass by the water, coconut palms on warm shores |
-| Meadow | A few trees and brush in groups, and long grass in fields up to 0.1 m per pixel. None shows under snow |
+| Forest | Groves of a kind, with undergrowth and ferns at their feet. Willows, pines and silver grass by the water, coconut palms on warm shores |
+| Meadow | A few trees and brush in groups, in [long grass](#natural-land) |
 | Cliffs, surf, steep slopes, rivers | Boulders, slabs, stacks and small stones |
 | Street | One kind of tree for a quarter |
 | Buildings and open ground | What the design marks: pots, hedges, beds, garden trees, plants that hang over an edge |
@@ -983,7 +990,7 @@ the first time, which the views that stand still cannot.
 where they are, and the end of a fast pan to look for trails. It keeps the first `--sky` too.
 
 The profile renders offscreen with the interface and its longest page at 60 frames per second, so it
-covers 200 ticks in nine views. One is a town that has just been founded, seen from the gate of its harbour. Three show nation 1 of `term_2000.toml`: its town twice, and its coast. It times the host step (played and baseline
+covers 200 ticks in ten views. One is a meadow with long grass from near by. One is a town that has just been founded, seen from the gate of its harbour. Three show nation 1 of `term_2000.toml`: its town twice, and its coast. It times the host step (played and baseline
 sessions), scene rebuild and render with the interface, waiting for the GPU each
 frame. It measures the small policy fixture, not the loaded
 [headless benchmark](../PHASE_6_5.md).

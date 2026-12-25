@@ -544,25 +544,6 @@ def stack(p):
     p.stone((2.7, -1.0, 0.2), (1.2, 1.0, 1.1), 11, 0.4, 2)
 
 
-def tussock(p):
-    """A patch of long grass in a meadow, a few steps wide: tufts of many sizes that
-    stand close in its middle and apart at its rim."""
-    count = (40, 27, 17)[p.level]
-    for i in range(count):
-        t = (i + 0.4) / count
-        a, r = i * 2.399963, 2.2 * t ** 0.62 * p.toss.uniform(0.9, 1.1)
-        size = (0.40 - 0.18 * t) * p.toss.uniform(0.70, 1.20)
-        at = (r * math.cos(a), r * math.sin(a), -0.03)
-        turn, lean = p.toss.random() * math.pi, p.toss.normal(size=2) * 0.16
-        picture = "straw" if p.toss.random() < 0.30 else "sward"
-        own, hue = 0.5 * p.toss.uniform(0.78, 1.18), p.toss.random()
-        # Two cards across each other, so that it is a tuft from every side.
-        for k in range(2 if p.level == FINE else 1):
-            face = (math.cos(turn + k * 1.45), math.sin(turn + k * 1.45), 0.35)
-            p.card(at, face, unit((lean[0], lean[1], 1)), size, picture, (0.2 * math.cos(a), 0.2 * math.sin(a), 1), own, hue, (1.0, 1.15, 1.45)[p.level], True)
-    p.opens = [0.60 if p.points[k][2] < 0.05 else 1.0 for k in range(len(p.points))]
-
-
 def thicket(p):
     """The undergrowth of a forest: shrubs, brambles and young trees that have grown
     into each other. One of them is as wide as the crown of a tree."""
@@ -594,5 +575,5 @@ DESIGNS = [
     bush, boxwood, azalea, hydrangea, silvergrass, strelitzia, fern, bougainvillea, hedge,
     tulips, lavender, daisies, cabbage,
     geranium_pot, kumquat_pot, bonsai_pot, boxwood_pot, snake_pot, hydrangea_pot, areca_pot,
-    boulder, slab, stones, stack, tussock, thicket,
+    boulder, slab, stones, stack, thicket,
 ]

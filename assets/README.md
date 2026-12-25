@@ -184,7 +184,7 @@ often they come and their colours. A test fails if nobody or a colour is never s
 
 ## Plants
 
-Graphics owns the 41 plants, five of them rocks and wild grass, in [runtime/plants](runtime/plants/) and the pictures of their leaves
+Graphics owns the 40 plants, four of them rocks, in [runtime/plants](runtime/plants/) and the pictures of their leaves
 (`sprigs`, `boughs`, `strands`, `blooms`, `beds`, `twigs` and `wild` in
 [textures](runtime/buildings/textures/)), made by our own [scripts](../tools/plants)
 ([ADR 0045](../docs/adr/0045-plants-of-our-own.md)). The client embeds them. Do

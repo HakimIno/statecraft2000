@@ -1527,7 +1527,7 @@ struct PlantOut {
 
 // How far a tree has shed its leaves. Each has its own week for it.
 fn bareness(v: ModelIn) -> f32 {
-    if v.color.z < 0.5 || v.color.z > 4.5 { return 0.; }
+    if v.color.z < 0.5 { return 0.; }
     let late = 0.4*hash(v.center.xz + 5.);
     // Blossoms come before the leaves.
     let blossom = select(0., g.spring.x, v.color.z > 3.5);
@@ -1551,12 +1551,7 @@ struct Dress {
 fn dressed(v: ModelIn, bare: f32) -> Dress {
     if missing(v.color) { return Dress(v.color.rgb, v.color.rgb); }
     var out = Dress(painted(v.color.x), painted(v.color.y));
-    if v.color.z > 4.5 {
-        // Wild grass has the colour of the meadow it stands in.
-        let dry = dryness(v.center.xz) + 0.16*(hash(v.center.xz) - 0.5);
-        out.leaf = 0.80*ripened(MEADOW_MEAN, dry - 0.10);
-        out.petal = 0.98*ripened(MEADOW_MEAN, dry + 0.10);
-    } else if v.color.z > 0.5 {
+    if v.color.z > 0.5 {
         // Trees that shed their leaves turn one after another, each its own way.
         let own = hash(v.center.xz);
         var tones = AUTUMN;
@@ -1584,11 +1579,8 @@ fn is_gone(finish: vec2<u32>, own: f32, bare: f32) -> bool {
 fn plant_vertex(v: ModelIn) -> PlantOut {
     let turn = angle(v.kind);
     let p = v.position;
-    var high = 2.*v.half_size.y;
+    let high = 2.*v.half_size.y;
     let foot = v.center.y - v.half_size.y;
-    // Wild grass sinks into the ground where it gets too small to see, and lies
-    // under the snow.
-    if v.color.z > 4.5 { high *= (1. - smoothstep(0.065, 0.098, scale_at(v.center)))*(1. - smoothstep(0.35, 0.8, g.fall.y)); }
     var lean = sway(v.center.xz, high, max(p.y, 0.));
     // Leaves stir on their own.
     var stir = 0.;
@@ -1665,7 +1657,7 @@ fn some_samples(share: f32, clip: vec2<f32>) -> u32 {
 // leaves them, and `leafy` how much of `c` is leaf and not flower or wood.
 fn foliage(c0: vec3<f32>, n: vec3<f32>, world: vec3<f32>, open_: f32, leafy: f32) -> vec3<f32> {
     // The heart of a crown is deep: light that gets there has met leaves before.
-    let open = open_*mix(0.55, 1., smoothstep(0.25, 0.95, open_));
+    let open = open_*mix(0.68, 1., smoothstep(0.25, 0.95, open_));
     let vis = visibility(world, n);
     let view = eye_direction(world);
     // Snow settles on the top of a crown, and rain darkens it.

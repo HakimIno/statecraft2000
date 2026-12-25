@@ -92,6 +92,11 @@ pub enum VisualKey {
         leaf: u32,
         petal: u32,
     },
+    /// Long [grass](crate::render) in a square of a meadow. Its box lies level around
+    /// the ground, and each bit is a part of it where grass may stand.
+    Meadow {
+        parts: u16,
+    },
     ContactShadow,
     Selection,
     /// The paint of a [road](crate::roads). Its shapes are not instances.
@@ -170,6 +175,7 @@ impl VisualKey {
                 leaf: 0,
                 petal: 0,
             },
+            Self::Meadow { .. } => Self::Meadow { parts: 0 },
             key => key,
         }
     }
@@ -1454,7 +1460,10 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         // The ring grows outward so it never covers the parcel it marks.
         let plot = plot(&land.roads, cell);
         let [x, z] = plot.at;
-        let (y0, y1, w) = (0.0, 0.08, params.outline);
+        // Long grass would hide one on the ground.
+        let long = land.town.is_wild(cell) && params.chunks.iter().any(|c| c.grass);
+        let y0 = if long { 0.42 } else { 0.0 };
+        let (y1, w) = (y0 + 0.08, params.outline);
         let [a, b] = plot.size.map(|s| s / 2.0);
         let (c, d) = (a + w, b + w);
         let start = scene.instances.len();
@@ -2041,6 +2050,59 @@ mod tests {
                 .any(|v| grows(v) && cell_at(v.center[0], v.center[2]) == Some(selected))
         );
         assert_eq!(original, build(&snapshot, &mut cache, &params, None));
+    }
+
+    #[test]
+    fn long_grass_keeps_off_roads_and_lots_and_out_of_sight_from_afar() {
+        use crate::render::meadow::{PARTS, SIDE};
+        let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let snapshot = sim.snapshot();
+        let mut cache = LandCache::default();
+        let mut look = |zoom: f32, selected| {
+            let c = Camera::new(terrain::point(9600.0, 10_100.0), zoom, 1600, 900);
+            let scene = build(
+                &snapshot,
+                &mut cache,
+                &ViewParams::from_camera(&c),
+                selected,
+            );
+            let grass = |i: Instance| match i.key {
+                VisualKey::Meadow { parts } => Some((i, parts)),
+                _ => None,
+            };
+            scene.instances.into_iter().filter_map(grass).collect()
+        };
+        let near: Vec<(Instance, u16)> = look(30.0, None);
+        let chosen = Cell::new(600, 625).unwrap();
+        assert_eq!(near, look(30.0, Some(chosen)), "stands on the chosen lot");
+        assert_eq!(look(1000.0, None), []);
+        let on = |i: &&(Instance, u16)| cell_at(i.0.center[0], i.0.center[2]) == Some(chosen);
+        assert_eq!(near.iter().filter(on).count(), 4);
+        // Whole squares in the open, and parts of them along roads.
+        let whole = near.iter().filter(|i| i.1 == u16::MAX).count();
+        assert!(whole > near.len() / 2 && whole < near.len(), "{whole}");
+        let world = snapshot.world_view();
+        for (i, parts) in near {
+            let cell = cell_at(i.center[0], i.center[2]).unwrap();
+            let built = neighbours(cell, 1).filter(|&c| world.parcel(c).occupant.is_some());
+            let lots: Vec<Plot> = built.filter_map(|c| cache.roads.plot(c)).collect();
+            let part = |n: u32, a: usize| {
+                i.center[a] - SIDE / 2.0 + (n as f32 + 0.5) * SIDE / PARTS as f32
+            };
+            for n in (0..PARTS * PARTS).filter(|n| parts >> n & 1 == 1) {
+                let at = [part(n % PARTS, 0), part(n / PARTS, 2)];
+                assert!(cache.roads.free(at[0], at[1], 1.0), "on a road at {at:?}");
+                let ground = terrain::height(at[0], at[1]);
+                assert!(
+                    (ground - i.center[1]).abs() < i.half[1] + 1e-3,
+                    "off the ground"
+                );
+                assert!(
+                    !lots.iter().any(|p| p.covers(at, 0.0)),
+                    "on a lot at {at:?}"
+                );
+            }
+        }
     }
 
     #[test]

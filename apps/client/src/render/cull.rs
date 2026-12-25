@@ -1,7 +1,7 @@
 //! What each view of a frame draws: the eye and every square of the sun. Only
 //! instances that the view can show are sent, each with as many of its parts as
 //! are large enough to see there.
-use super::{Batches, BuildingMesh, GpuBox, afar};
+use super::{Batches, BuildingMesh, GpuBox, afar, meadow};
 use crate::{
     camera::{Camera, Frustum, Vec3},
     models::PART_SIZES,
@@ -37,6 +37,8 @@ pub enum Kind {
     Model(BuildingMesh),
     Cube,
     Plant(Plant),
+    /// Squares of long grass.
+    Meadow,
 }
 
 /// Instances of one mesh in one view.
@@ -77,6 +79,7 @@ impl Solids {
         let groups: Vec<_> = models
             .chain([(Kind::Cube, batches.boxes()..batches.solid)])
             .chain(plants)
+            .chain([(Kind::Meadow, batches.meadow_range())])
             .map(|(kind, r)| (kind, r.start as usize..r.end as usize))
             .filter(|(_, r)| !r.is_empty())
             .collect();
@@ -213,6 +216,7 @@ fn level(kind: Kind, scale: f32, b: &GpuBox) -> usize {
                 None => PLANT_PIXELS.partition_point(|&least| least > pixels),
             }
         }
+        Kind::Meadow => meadow::level(scale),
         Kind::Cube => 0,
     }
 }
@@ -224,6 +228,8 @@ pub struct Shown {
     pub views: [Vec<Draw>; VIEWS],
     /// Plants never get all their twigs, which are costly to cut out.
     pub plain_plants: bool,
+    /// Metres per pixel from which long grass is not drawn.
+    pub no_grass: f32,
 }
 
 impl Shown {
@@ -256,6 +262,11 @@ impl Shown {
             let mut blocks = solids.blocks.iter();
             for (kind, range) in &solids.groups {
                 let shown = range.clone().step_by(BLOCK).zip(&mut blocks);
+                if i > 0 && *kind == Kind::Meadow {
+                    // It casts no shadow, but its blocks have to be passed over.
+                    shown.for_each(drop);
+                    continue;
+                }
                 let shown = shown.filter(|(_, block)| view.scale(block).is_some());
                 for at in shown.flat_map(|(at, _)| at..(at + BLOCK).min(range.end)) {
                     let b = &solids.bounds[at];
@@ -266,7 +277,8 @@ impl Shown {
                         Kind::Plant(..) if i > 0 => SMALLEST * SHADOW_PLANT,
                         _ => SMALLEST,
                     };
-                    let speck = 2.0 * size < scale * least;
+                    let sunk = *kind == Kind::Meadow && scale > self.no_grass;
+                    let speck = sunk || 2.0 * size < scale * least;
                     let veil = i == 0
                         && matches!(kind, Kind::Plant(p) if p.is_tree())
                         && scale < CLEARING * camera.pixel_angle();
@@ -275,6 +287,8 @@ impl Shown {
                         let level = match kind {
                             Kind::Plant(..) if i > 0 => level(*kind, scale * SHADOW_PLANT, own),
                             Kind::Plant(..) if self.plain_plants => level(*kind, scale, own).max(1),
+                            // Half of the blades still close to a field.
+                            Kind::Meadow if self.plain_plants => level(*kind, scale, own).max(2),
                             _ => level(*kind, scale, own),
                         };
                         found[level].push(at as u32);

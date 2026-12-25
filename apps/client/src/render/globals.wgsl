@@ -49,7 +49,8 @@ struct Globals {
     pools: array<Cascade, POOLS>,
     last_view_proj: mat4x4<f32>,
     // How much of the new frame counts, and how far exposure moves toward what
-    // it wants. One forgets the last frame.
+    // it wants. One forgets the last frame. Then the metres per pixel at which long
+    // grass has sunk into the ground.
     memory: vec4<f32>,
     // Whether borders are known, whether the ground shows whose it is, whether it
     // shows what it holds, and how clear the lines of height are. Beyond one they

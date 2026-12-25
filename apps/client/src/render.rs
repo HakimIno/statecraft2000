@@ -8,6 +8,7 @@ mod frame;
 mod ground;
 mod lamps;
 mod materials;
+pub mod meadow;
 mod screens;
 mod ships;
 pub mod timing;
@@ -37,6 +38,7 @@ use frame::{Frame, LIGHT, SAMPLES};
 use game_core::grid::CELLS_PER_SIDE;
 use lamps::{Lamps, POOLS};
 use materials::Materials;
+use meadow::Meadow;
 use screens::Screens;
 use ships::{Ships, WAKES, Wake};
 use std::{collections::HashMap, sync::Arc};
@@ -134,6 +136,8 @@ pub struct Batches {
     solid: u32,
     /// The end of one batch per plant, after the boxes.
     plants: Vec<(Plant, u32)>,
+    /// The end of the squares of long grass, after the plants.
+    meadows: u32,
     terrain: u32,
     overlays: u32,
 }
@@ -162,9 +166,14 @@ impl Batches {
         self.models.last().map_or(0, |m| m.1)
     }
 
+    fn meadow_range(&self) -> std::ops::Range<u32> {
+        let start = self.plants.last().map_or(self.solid, |p| p.1);
+        start..self.meadows.max(start)
+    }
+
     /// Where the land begins.
     fn land(&self) -> u32 {
-        self.plants.last().map_or(self.solid, |p| p.1)
+        self.meadow_range().end
     }
 }
 
@@ -241,6 +250,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Workplace => 6,
             VisualKey::Bridge { .. } | VisualKey::Wire { .. } => SLOPING,
             VisualKey::Plant { plant, .. } => afar::layer(plant).unwrap_or(0),
+            VisualKey::Meadow { parts } => u32::from(parts),
             VisualKey::Distant { face, .. } => match face {
                 Face::Homes => 5,
                 Face::Work => 6,
@@ -255,6 +265,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         VisualKey::Building { .. } | VisualKey::Made { .. } => MODELS,
         VisualKey::Land { .. } | VisualKey::Water | VisualKey::Selection => 2,
         VisualKey::Lawn => 4,
+        VisualKey::Meadow { .. } => 1,
         VisualKey::Paving => 6,
         VisualKey::ContactShadow | VisualKey::Lot { .. } => 9,
         VisualKey::Preview | VisualKey::Marquee => 9,
@@ -336,6 +347,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
         models,
         solid,
         plants,
+        meadows: batch(1),
         terrain: batch(2),
         overlays: batch(3),
     };
@@ -692,6 +704,11 @@ pub struct Renderer {
     afar_bytes: u64,
     /// The card in the buffers of the plants.
     card: std::ops::Range<u32>,
+    depth_meadow: wgpu::RenderPipeline,
+    meadow_pipeline: wgpu::RenderPipeline,
+    /// Squares of long grass, by how finely they are drawn.
+    meadow: Mesh,
+    blades: Vec<std::ops::Range<u32>>,
     materials: wgpu::BindGroup,
     screens: Screens,
     shadow_solid: wgpu::RenderPipeline,
@@ -787,6 +804,7 @@ impl Renderer {
                     &Skin::table(),
                     include_str!("boxes.wgsl"),
                     include_str!("render/afar.wgsl"),
+                    include_str!("render/meadow.wgsl"),
                     include_str!("render/crag.wgsl"),
                     include_str!("render/fall.wgsl"),
                 ]
@@ -841,7 +859,8 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    // Grass asks them for the place where it stands.
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
@@ -851,7 +870,8 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    // Grass asks them for the place where it stands.
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
@@ -931,7 +951,7 @@ impl Renderer {
                 (Crags::STRIDES, [&Crags::VERTEX, &Crags::INSTANCE])
             } else if vs.starts_with("vs_person") {
                 (Crowd::STRIDES, [&Crowd::VERTEX, &Crowd::INSTANCE])
-            } else if ["vs_model", "vs_plant", "vs_canopy", "vs_afar"]
+            } else if ["vs_model", "vs_plant", "vs_canopy", "vs_afar", "vs_meadow"]
                 .iter()
                 .any(|start| vs.starts_with(start))
             {
@@ -1040,6 +1060,7 @@ impl Renderer {
             cache: None,
         });
         let capacity = 1024;
+        let grass = Meadow::new();
         let (plants, card) = {
             let (mut vertices, mut indices) = (PLANTS.vertices.clone(), PLANTS.indices.clone());
             let first = indices.len() as u32;
@@ -1079,6 +1100,10 @@ impl Renderer {
             afar_pipeline: pipeline("vs_afar", Some("fs_afar"), false),
             afar_bytes: afar::bytes(&distant),
             card,
+            depth_meadow: pipeline("vs_meadow", None, false),
+            meadow_pipeline: pipeline("vs_meadow", Some("fs_meadow"), false),
+            blades: grass.levels.to_vec(),
+            meadow: Mesh::new(device, (grass.vertices, grass.indices)),
             depth_person: pipeline("vs_person", None, false),
             person_pipeline: pipeline("vs_person", Some("fs_person"), false),
             shadow_person: pipeline("vs_person_caster", None, false),
@@ -1137,6 +1162,7 @@ impl Renderer {
             solids: Solids::default(),
             shown: Shown {
                 plain_plants: quality == Quality::Light,
+                no_grass: meadow::sunk(quality),
                 ..Shown::default()
             },
             visible: Self::instance_buffer(device, capacity),
@@ -1186,6 +1212,7 @@ impl Renderer {
             + self.grid.bytes()
             + self.plants.bytes()
             + self.afar_bytes
+            + self.meadow.bytes()
             + self.models.bytes()
             + self.made.bytes()
             + self.traffic.bytes()
@@ -1512,6 +1539,15 @@ impl Renderer {
                     }
                     continue;
                 }
+                Kind::Meadow => {
+                    let Some(pipeline) = by.meadow else { continue };
+                    pass.set_pipeline(pipeline);
+                    pass.set_vertex_buffer(0, self.meadow.vertices.slice(..));
+                    pass.set_index_buffer(self.meadow.indices.slice(..), wgpu::IndexFormat::Uint16);
+                    pass.draw_indexed(self.blades[*level].clone(), 0, range.clone());
+                    last = None;
+                    continue;
+                }
                 Kind::Cube => (&self.cube, by.cube),
             };
             mesh.draw(pass, pipeline, range.clone());
@@ -1577,11 +1613,9 @@ impl Renderer {
             sky && !resized && (0.0..CUT).contains(&seconds)
         });
         let memory = match past {
-            Some((_, at)) if self.weather > at => {
-                [0.0, 1.0 - (-(self.weather - at) / ADAPT).exp(), 0.0, 0.0]
-            }
-            Some(_) => [0.0, 1.0, 0.0, 0.0],
-            None => [1.0, 1.0, 0.0, 0.0],
+            Some((_, at)) if self.weather > at => [0.0, 1.0 - (-(self.weather - at) / ADAPT).exp()],
+            Some(_) => [0.0, 1.0],
+            None => [1.0, 1.0],
         };
         if sky {
             self.last = Some((view_proj, self.weather));
@@ -1612,7 +1646,7 @@ impl Renderer {
             cascades,
             pools: lamps::squares(camera),
             last_view_proj: past.map_or(view_proj, |p| p.0),
-            memory,
+            memory: [memory[0], memory[1], self.shown.no_grass, 0.0],
             chart: self.chart.as_ref().map_or([0.0; 4], |chart| {
                 let lines = f32::from(u8::from(chart.lines));
                 match chart.layer {
@@ -1668,6 +1702,7 @@ impl Renderer {
                 cube: &self.shadow_solid,
                 plant: &self.shadow_plant,
                 afar: &self.shadow_afar,
+                meadow: None,
                 wood: Some(&self.shadow_wood),
                 person: &self.shadow_person,
                 ship: &self.shadow_ship,
@@ -1689,6 +1724,7 @@ impl Renderer {
                 cube: &self.depth_box,
                 plant: &self.depth_plant,
                 afar: &self.depth_afar,
+                meadow: Some(&self.depth_meadow),
                 wood: Some(&self.depth_wood),
                 person: &self.depth_person,
                 ship: &self.depth_ship,
@@ -1731,6 +1767,7 @@ impl Renderer {
                 cube: &self.opaque_pipeline,
                 plant: &self.plant_pipeline,
                 afar: &self.afar_pipeline,
+                meadow: Some(&self.meadow_pipeline),
                 wood: None,
                 person: &self.person_pipeline,
                 ship: &self.ship_pipeline,
@@ -1768,6 +1805,8 @@ struct Solid<'a> {
     cube: &'a wgpu::RenderPipeline,
     plant: &'a wgpu::RenderPipeline,
     afar: &'a wgpu::RenderPipeline,
+    /// Long grass. It casts no shadow of its own: its foot is dark as it is.
+    meadow: Option<&'a wgpu::RenderPipeline>,
     /// The solid part of plants, where leaves have a pipeline of their own.
     wood: Option<&'a wgpu::RenderPipeline>,
     person: &'a wgpu::RenderPipeline,

@@ -37,7 +37,7 @@ struct View {
     scenario: Option<&'static str>,
 }
 
-const VIEWS: [View; 9] = [
+const VIEWS: [View; 10] = [
     View {
         name: "close-up",
         cell: (100, 100),
@@ -96,6 +96,13 @@ const VIEWS: [View; 9] = [
         cell: (24, 85),
         half_height: 90.0,
         scenario: Some(simulation::NEW_CITY_SCENARIO),
+    },
+    // Long grass from near by, up to the edge of a village.
+    View {
+        name: "meadow",
+        cell: (600, 625),
+        half_height: 28.0,
+        scenario: Some(simulation::TERM_SCENARIO),
     },
 ];
 

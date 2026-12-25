@@ -61,10 +61,12 @@ impl Town {
         self.cells[z as usize * SIDE + x as usize] & 15 >= 8
     }
 
-    /// Whether somebody mows most of the grass of a cell.
-    pub fn is_kept(&self, cell: Cell) -> bool {
+    /// Whether some grass of a cell grows wild. The shader evens the numbers out from
+    /// one cell to the next, so its neighbours count too.
+    pub fn is_wild(&self, cell: Cell) -> bool {
         let (x, z) = cell.coordinates();
-        self.cells[z as usize * SIDE + x as usize] >> 4 >= 7
+        let side = |v: u32| (v as usize).saturating_sub(1)..=(v as usize + 1).min(SIDE - 1);
+        side(z).any(|z| side(x).any(|x| self.cells[z * SIDE + x] >> 4 < 11))
     }
 
     /// A number that changes when other cells of a chunk are paved or mown.

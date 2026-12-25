@@ -74,23 +74,29 @@ fn unrepeated(layer: u32, world: vec3<f32>, patches: f32) -> Cover {
 fn ripened(c: vec3<f32>, dry: f32) -> vec3<f32> {
     let bright = dot(c, vec3(0.30,0.60,0.10));
     let lush = mix(c, bright*vec3(0.74,1.10,0.27), 0.55)*0.86;
-    let gold = mix(c, bright*vec3(1.94,1.40,0.44), 0.80)*1.12;
-    let rust = mix(c, bright*vec3(1.98,1.20,0.50), 0.82)*0.94;
+    let gold = mix(c, bright*vec3(1.80,1.42,0.34), 0.82)*1.10;
+    let rust = mix(c, bright*vec3(1.98,1.25,0.36), 0.84)*1.02;
     var out = mix(lush, c, smoothstep(0.04, 0.34, dry));
     out = mix(out, gold, smoothstep(0.36, 0.74, dry));
     return mix(out, rust, smoothstep(0.80, 1.12, dry));
 }
 
 fn ripeness(broad: f32, grove: f32, clumps: f32, patches: f32) -> f32 {
-    return 0.95*(broad - 0.5) + 0.90*(grove - 0.5) + 0.55*(clumps - 0.5) + 0.42*(patches - 0.5) + 0.42
+    return 0.95*(broad - 0.5) + 0.90*(grove - 0.5) + 0.46*(clumps - 0.5) + 0.30*(patches - 0.5) + 0.31
         + max(0.34*g.season.z, 0.26*g.season.y);
 }
 
-// The same up close and on level ground, for the grass that stands there.
-fn dryness(p: vec2<f32>) -> f32 {
-    let broad = noise(p*0.0019);
-    let grove = noise(p*0.007 + 1.8*broad);
-    return ripeness(broad, grove, noise(p*0.039 + grove), noise(p*0.075 + 3.*grove));
+// Grass grows in tufts a step or two wide that the wind has laid over: each a
+// little drier or greener than the next (x), and turned more or less to the light (y).
+fn tufts(p: vec2<f32>, scale: f32) -> vec2<f32> {
+    let seen = 1. - smoothstep(0.25, 0.75, scale);
+    if seen <= 0. { return vec2(0.); }
+    let q = vec2(0.93*p.x + 0.37*p.y, 0.93*p.y - 0.37*p.x)*vec2(0.62, 1.);
+    let bent = q + 0.9*noise(p*0.33);
+    let one = noise(bent*0.62) - 0.5;
+    let two = noise(bent*1.7 + 7.) - 0.5;
+    let three = (noise(bent*vec2(3.1, 4.6) + 3.) - 0.5)*(1. - smoothstep(0.07, 0.18, scale));
+    return seen*vec2(0.24*one + 0.34*two + 0.26*three, 0.14*one + 0.34*two + 0.46*three);
 }
 
 // Rock is seen from the side: the picture hangs on the two upright planes.
@@ -223,18 +229,20 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
     // Grassland from the air, and blades up close.
     var land = unrepeated(MEADOW, world, 1.3);
     let far = on_ground(MEADOW, 11.7, 1.13, world);
-    let varied = mix(vec3(1.), far.colour/MEADOW_MEAN, 0.62);
+    let varied = mix(vec3(1.), far.colour/MEADOW_MEAN, 0.45);
     let close = 1. - smoothstep(0.035, 0.20, scale);
     if close > 0. {
         let turf = unrepeated(TURF, world, 2.6);
-        let own = Cover(turf.colour*mix(vec3(1.), land.colour/MEADOW_MEAN, 0.75), turf.height, turf.lean*0.75, turf.open);
+        // The blades in the picture of the meadow are far larger than real ones.
+        let own = Cover(turf.colour*mix(vec3(1.), meadow_patches(p)/MEADOW_MEAN, 0.25), turf.height, turf.lean*0.75, turf.open);
         land = over(land, own, close);
     }
     // Hollows hold water and stay lush. Ridges and sunny slopes ripen first, in
     // patches of every size, and in the cold months nearly all of it does.
     let patches = mix(noise(p*0.075 + 3.*grove), 0.5, smoothstep(5., 16., scale));
     let dry = ripeness(broad, grove, clumps, patches) + 0.9*(slope - 0.10) - 0.20*clamp(1. - above/7., 0., 1.);
-    land.colour = ripened(land.colour*varied, dry);
+    let tuft = tufts(p, scale);
+    land.colour = ripened(land.colour*varied, dry + tuft.x)*(1. + tuft.y);
 
     // Trees stand where the rules know a forest, as `woods.rs` plants them. Below
     // them lie leaves, and from afar their crowns are all there is to see.
@@ -345,6 +353,9 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
         c = mix(c, lawn(p), mown);
         land.lean *= 1. - 0.7*mown;
     }
+    // Long grass keeps light from the ground.
+    let long = long_grass(slope, stand, town, clumps, above, scale);
+    c *= 1. - mix(0.26, 0.08, smoothstep(0.02, 0.05, scale))*long;
     if paved_ > 0. {
         let rim = 1. - smoothstep(0.22, 0.22 + max(scale, 0.02), inside);
         c = mix(c, mix(court(p), vec3(0.43,0.425,0.40), rim), paved_);
@@ -356,6 +367,8 @@ fn landscape(i: VertexOut, f: Fact) -> vec3<f32> {
     let hilly = mix(mix(1.25, 2.0, smoothstep(0.6, 6., scale)), 1., paved_);
     let up = normalize(vec3(n.x*hilly, n.y, n.z*hilly) + land.lean*(1. - 0.8*snow));
     let vis = visibility(world, n);
+    // The blades over it are no walls, and it is darker already.
+    open_sky = mix(open_sky, 1., 0.7*long);
     open_sky *= mix(land.open, 1., 0.7*snow);
     c *= ambient(up) + sunshine(up, vis)*mix(1., land.open, 0.35);
     let strategic = smoothstep(1.1, 9., scale);

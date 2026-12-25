@@ -216,7 +216,6 @@ pub fn leaf(plant: Plant, own: u32) -> u32 {
         Boxwood | Hedge | BoxwoodPot => [0x344721, 0x495B29],
         Azalea | Bougainvillea => [0x394B26, 0x4B5C2B],
         Hydrangea | HydrangeaPot => [0x3C5026, 0x50612E],
-        Tussock => [0x5B5F26, 0x7C7236],
         Thicket => [0x344320, 0x525E2F],
         // The shader takes the colour of rock from the picture of a cliff.
         Boulder | Slab | Stones | Stack => [0x808080, 0x808080],

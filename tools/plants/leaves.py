@@ -419,66 +419,6 @@ def twig_hanging(p):
         p.stem([(x + sway * math.sin(t * 3), 0.93 - long * t, 0.01 * (k % 5)) for t in np.linspace(0, 1, 10)], 0.0085, WOOD, p.random.uniform(0.7, 1.05))
 
 
-def tuft_of(p, blades, tall, wide, foot=0.13, green=LEAF):
-    """Blades that rise from one foot and arch out to all sides."""
-    for i in range(blades):
-        level = i / blades
-        x = p.random.normal() * foot
-        out = np.clip(x / foot * 0.5 + p.random.normal() * 0.7, -2, 2)
-        a, long = math.pi / 2 - out * 0.30, tall * p.random.uniform(0.45, 1.0) * (1.08 - 0.30 * level)
-        bend = -out * p.random.uniform(0.15, 0.75)
-        own = tone(p, level, 0.60, 1.12)
-        at, points = Vector((x, -0.95, 0.15 * level)), []
-        for _ in range(8):
-            points.append(tuple(at))
-            at = at + Vector((math.cos(a), math.sin(a), 0)) * long / 8
-            at.x = max(-0.95, min(0.95, at.x))
-            a += bend / 8
-        rows, tones = [], []
-        for k, q in enumerate(points):
-            t = k / 7
-            half = wide * p.random.uniform(0.8, 1.2) * (1 - t) ** 0.6 / 2 + 0.003
-            rows.append([Vector(q) - Vector((half, 0, 0)), Vector(q) + Vector((0, 0, 0.004)), Vector(q) + Vector((half, 0, 0))])
-            # Its foot lies in the shade of the others, and its tip is dry.
-            value = own * (0.45 + 0.75 * t)
-            tones.append([tuple(value if c == green else 0.0 for c in range(3))] * 3)
-        p.grid(rows, tones)
-
-
-def panicle(p, count, tall):
-    """Stalks with loose, drooping seed heads."""
-    for i in range(count):
-        x, a = p.random.normal() * 0.10, math.pi / 2 + p.random.normal() * 0.22
-        a -= x * 1.2
-        long, bend, own = tall * p.random.uniform(0.75, 1.0), p.random.normal() * 0.35, p.random.uniform(0.8, 1.15)
-        at, line = Vector((x, -0.95, 0.2 + 0.004 * i)), []
-        for _ in range(12):
-            line.append(tuple(at))
-            at = at + Vector((math.cos(a), math.sin(a), 0)) * long / 12
-            a += bend / 12
-        p.stem(line, 0.0065, PETAL, own)
-        for k in range(26):
-            t = 0.70 + 0.30 * k / 26
-            u = t * 11
-            n = min(int(u), 10)
-            root = Vector(line[n]).lerp(Vector(line[n + 1]), u - n)
-            side = 1 if k % 2 else -1
-            p.leaf(root, a + side * p.random.uniform(0.35, 0.8), 0.10 * (1.25 - t) / 0.55, 0.009, own * p.random.uniform(0.85, 1.15), PETAL, "blade", 0, 0, side * 0.1, 0)
-
-
-def sward(p):
-    """A tuft of long grass from the side."""
-    tuft_of(p, 230, 1.72, 0.022)
-    panicle(p, 5, 1.7)
-
-
-def straw(p):
-    """A tuft that has flowered, with old stalks above its green."""
-    tuft_of(p, 90, 1.25, 0.020)
-    tuft_of(p, 90, 1.45, 0.016, green=PETAL)
-    panicle(p, 17, 1.78)
-
-
 def bramble(p):
     """Leaves of undergrowth, small and large, with gaps and a few bare canes."""
     for k in range(9):
@@ -506,7 +446,7 @@ def bracken(p):
             p.leaf(root + way * long * t, a + side * 1.05, 0.21 * (1.12 - t) + 0.02, 0.034, own * p.random.uniform(0.88, 1.12), LEAF, "lance", 0, side * 0.3, 0.05)
 
 
-# Four to a layer: the upper ones first, from the left. A card whose leaves fall
+# Up to four to a layer: the upper ones first, from the left. A card whose leaves fall
 # takes the picture at the same place in `twigs`.
 LAYERS = {
     "sprigs": (broad, fine, needles, frond),
@@ -515,7 +455,7 @@ LAYERS = {
     "blooms": (hydrangea, feather, tropic, spears),
     "beds": (tulip, lavender, daisy, cabbage),
     "twigs": (twig_broad, twig_fine, twig_upright, twig_hanging),
-    "wild": (sward, straw, bramble, bracken),
+    "wild": (bramble, bracken),
 }
 PLACES = {f.__name__: (layer, k) for layer, own in LAYERS.items() for k, f in enumerate(own)}
 

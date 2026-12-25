@@ -83,8 +83,6 @@ designs! {
     Stones "stones",
     /// A pillar in the sea.
     Stack "stack",
-    /// A patch of wild grass.
-    Tussock "tussock",
     /// Undergrowth: shrubs and young trees that have grown into each other.
     Thicket "thicket",
 }
@@ -106,8 +104,7 @@ impl Plant {
 
     /// How its leaves turn in autumn before they fall, as `AUTUMN` in
     /// `boxes.wgsl` lists it: golden, red, rusty, or as those that blossom in
-    /// spring do. Zero for a plant that keeps its leaves. Wild grass takes the colour
-    /// of the meadow around it.
+    /// spring do. Zero for a plant that keeps its leaves.
     pub fn autumn(self) -> u8 {
         use Plant::*;
         match self {
@@ -115,7 +112,6 @@ impl Plant {
             Maple => 2,
             Plane | Zelkova => 3,
             Cherry | Magnolia => 4,
-            Tussock => 5,
             _ => 0,
         }
     }

@@ -5,8 +5,9 @@ use crate::{
     land::chunk_origin,
     models::Country,
     plants::{PLANTS, Plant},
+    render::meadow,
     roads::{Plot, Roads},
-    scene::Instance,
+    scene::{Instance, Layer, VisualKey},
     terrain,
     town::Town,
 };
@@ -119,6 +120,7 @@ pub fn populate(
         .filter_map(|cell| roads.plot(cell))
         .collect();
     let first = out.len();
+    let mut meadows = Vec::new();
     for (i, &lot) in lots.iter().enumerate() {
         if lot == Lot::Taken || land.at(Cell::from_address(chunk, i)) != CellUse::Unzoned {
             continue;
@@ -127,10 +129,12 @@ pub fn populate(
         let z = oz + i as u32 / CHUNK_SIDE;
         let seed = hash(x, z);
         let cell = Cell::new(x, z).expect("visible chunk");
-        if Some(cell) == selected || town.is_paved(cell) {
+        if town.is_paved(cell) {
             continue;
         }
-        if lot == Lot::Open {
+        // Only grass stands on the chosen lot.
+        let chosen = Some(cell) == selected;
+        if lot == Lot::Open && !chosen {
             lay(out, cell, seed, all);
         }
         // Trees stand where the rules know a forest, with a ragged edge, up to the
@@ -165,14 +169,18 @@ pub fn populate(
         let country = Country::of(snapshot.map().land(cell).owner);
         if cover != Cover::Bank {
             // Somebody mows around houses.
-            let wild = grass && !town.is_kept(cell);
             let close = ((wood - EDGE) / (FOREST - EDGE)).clamp(0.0, 1.0);
-            grow(out, [x, z], (country, cover, close), seed, (all, wild));
+            if !chosen {
+                grow(out, [x, z], (country, cover, close), seed, all);
+            }
+            if grass && cover != Cover::Ledge && town.is_wild(cell) {
+                meadows.push(cell);
+            }
             continue;
         }
         // Beaches stay open but for a few palms in the warm south. Elsewhere
         // grass grows in the wind, with a willow or a pine here and there.
-        if seed % 100 >= 34 {
+        if chosen || seed % 100 >= 34 {
             continue;
         }
         let offset = |n: u32| 4.0 + ((seed >> n) & 255) as f32 / 32.0;
@@ -199,6 +207,25 @@ pub fn populate(
         crate::scene::cell_at(x, z).is_some_and(|c| Some(c) == selected || town.is_paved(c))
     };
     thin(out, first, bare, roads, &built, sites);
+    for cell in meadows {
+        let (x, z) = cell.coordinates();
+        // Few cells have anything on or beside them, and those take longer.
+        let middle = [x, z].map(|v| (v as f32 + 0.5) * CELL_METRES as f32);
+        let reach = CELL_METRES as f32 * 0.75;
+        let near = |p: &&Plot| {
+            let away = [0, 1].map(|a| (p.at[a] - middle[a]).abs());
+            away[0].max(away[1]) < p.reach() + reach
+        };
+        let built: Vec<&Plot> = built.iter().filter(near).collect();
+        let own = |s: &&Placed| s.ground.covers(middle, reach);
+        let sites: Vec<&Placed> = sites.iter().filter(own).collect();
+        let open = built.is_empty() && sites.is_empty() && roads.free(middle[0], middle[1], reach);
+        sow(out, [x, z], |p| {
+            open || roads.free(p[0], p[1], 1.3)
+                && !built.iter().any(|b| b.covers(p, 0.8))
+                && !sites.iter().any(|s| s.ground.covers(p, 0.8))
+        });
+    }
 }
 
 /// The stones of one cell: below cliffs, on bare slopes, in the surf at the foot of
@@ -340,7 +367,7 @@ fn grow(
     [x, z]: [u32; 2],
     (country, cover, close): (Country, Cover, f32),
     seed: u32,
-    (all, grass): (bool, bool),
+    all: bool,
 ) {
     let chance = seed % 100;
     // What stands together comes in groups, and so does what grows on open land.
@@ -428,27 +455,37 @@ fn grow(
     for k in 0..bushes {
         stand(k + 7, true);
     }
-    // Long grass closes to a field, but for bare places here and there.
-    let tufts = match cover {
-        _ if !grass => 0.0,
-        Cover::Meadow => 46.0 * (waves(x + 311, z + 77, 5) - 0.12).clamp(0.0, 0.62),
-        Cover::Edge => 15.0 - 9.0 * close,
-        Cover::Forest => 5.0,
-        _ => 0.0,
-    };
-    for k in 0..tufts as u32 {
-        let own = hash(x.wrapping_mul(53) + k, z.wrapping_mul(29) + 11 * k);
-        let part = |n: u32| ((own >> n) & 255) as f32 / 255.0;
-        // One after another over the lot, each a little off its place.
-        let place = [k as f32 * 0.7549, k as f32 * 0.5698];
-        let off = [seed & 255, seed >> 8 & 255].map(|v| v as f32 / 255.0);
-        let [cx, cz] = [(x, 0), (z, 1)].map(|(v, a)| {
-            let t = (place[a] + off[a] + 0.10 * part(8 * a as u32)).fract();
-            (v as f32 + t) * unit
+}
+
+/// Long grass on one cell, a square at a time. A square leaves out the parts where
+/// `free` finds no room. How high it stands is up to the shader, which knows where
+/// somebody mows.
+fn sow(out: &mut Vec<Instance>, [x, z]: [u32; 2], free: impl Fn([f32; 2]) -> bool) {
+    const SIDE: f32 = meadow::SIDE;
+    const PARTS: usize = meadow::PARTS as usize;
+    const PART: f32 = SIDE / PARTS as f32;
+    let unit = CELL_METRES as f32;
+    let count = (unit / SIDE) as u32;
+    for (i, k) in (0..count).flat_map(|k| (0..count).map(move |i| (i, k))) {
+        let [west, north] = [(x, i), (z, k)].map(|(v, n)| v as f32 * unit + n as f32 * SIDE);
+        let middle = |n: usize, from: f32| from + (n as f32 + 0.5) * PART;
+        let parts = (0..PARTS * PARTS)
+            .filter(|n| free([middle(n % PARTS, west), middle(n / PARTS, north)]))
+            .fold(0_u16, |all, n| all | 1 << n);
+        if parts == 0 {
+            continue;
+        }
+        let ends = [[0.0, 0.0], [SIDE, 0.0], [0.0, SIDE], [SIDE, SIDE]]
+            .map(|[a, b]| terrain::height(west + a, north + b));
+        let low = ends.into_iter().fold(f32::INFINITY, f32::min);
+        let high = ends.into_iter().fold(f32::NEG_INFINITY, f32::max) + meadow::TALLEST;
+        out.push(Instance {
+            center: [west + SIDE / 2.0, (low + high) / 2.0, north + SIDE / 2.0],
+            half: [SIDE / 2.0, (high - low) / 2.0, SIDE / 2.0],
+            turn: 0.0,
+            key: VisualKey::Meadow { parts },
+            layer: Layer::Opaque,
         });
-        let h = 0.30 + 0.34 * part(16);
-        let r = 1.9 + 0.9 * part(24);
-        out.push(flora::stand(Plant::Tussock, terrain::point(cx, cz), h, r));
     }
 }
 

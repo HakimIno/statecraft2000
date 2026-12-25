@@ -128,7 +128,7 @@ impl Palette {
             leaf: 0,
             petal: 0,
         };
-        for key in [building, distant, plant] {
+        for key in [building, distant, plant, VisualKey::Meadow { parts: 0 }] {
             map.insert(key.material(), [1.0; 4]);
         }
         // The shader paints water. The entry only marks it present.
