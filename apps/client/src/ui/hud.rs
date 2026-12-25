@@ -1750,6 +1750,11 @@ fn map_overlay(ui: &mut Ui, overlay: &MapOverlay) {
     if let Some(aids) = &overlay.aids {
         drawing_aids(ui, aids);
     }
+    if !ui.covers_pointer() {
+        let rim: Vec<_> = overlay.brush.iter().map(|&p| ui.point(p)).collect();
+        trail(ui, &rim, 3.6, theme::INK.fade(0.45), None);
+        trail(ui, &rim, 1.8, theme::WHITE, None);
+    }
     for f in &overlay.flows {
         map_flow(ui, f);
     }

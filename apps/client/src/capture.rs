@@ -1,21 +1,19 @@
 //! Pictures without a window, for reviews and tests of how the game looks.
 use crate::{
     camera::Camera,
-    course::{Course, drawn},
-    drafting::Drawing,
+    course::{self, Course, drawn},
     focus::{focus_cell, focus_point},
     governor,
     host::Live,
     menu::Menu,
     palette,
-    panel_data::{PanelData, home_nation, map_overlay, menu_input},
+    panel_data::{PanelData, brush_rim, home_nation, map_overlay, menu_input},
     png,
     render::{self, Quality, Renderer},
     review::{Plan, Review},
     scene::{self, ViewParams},
     sky::{Look, Place, Sky, Weather},
     terrain,
-    tools::Brush,
     ui::{self, Painter, Ui},
 };
 use game_core::{commands::Command, grid::Cell};
@@ -158,7 +156,14 @@ pub fn capture_all(
             far_detail: review.params().detail == scene::Detail::Far,
             gpu_bytes: renderer.gpu_bytes(),
         };
-        let overlay_data = map_overlay(&review, &camera, data.home);
+        let (tool, drawing, brush) = match &draw {
+            Some((tool, drawing, points)) => (Some(*tool), *drawing, course::brush(points)),
+            None => Default::default(),
+        };
+        let overlay_data = ui::MapOverlay {
+            brush: brush_rim(&camera, (tool, brush), pointer),
+            ..map_overlay(&review, &camera, data.home)
+        };
         let place = Place::at(review.snapshot(), focus_cell(&camera));
         let held = |&(hour, weather): &(f32, Weather)| Some(Sky::held(place, hour, weather));
         let mut skies: Vec<Option<Sky>> = shots.skies.iter().map(held).collect();
@@ -175,13 +180,7 @@ pub fn capture_all(
                 &review,
                 live.as_ref(),
                 false,
-                draw.as_ref().map_or(
-                    (None, Drawing::default(), Brush::default()),
-                    |(tool, drawing, points)| {
-                        let brush = Brush::ALL[usize::from(points.len() > 2)];
-                        (Some(*tool), *drawing, brush)
-                    },
-                ),
+                (tool, drawing, brush),
                 pointer,
                 debug,
                 None,

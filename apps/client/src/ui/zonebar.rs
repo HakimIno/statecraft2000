@@ -7,21 +7,25 @@ use super::{
 use crate::{lang::t, tools::Brush};
 
 const TALL: f32 = 32.0;
-const WIDE: f32 = 104.0;
+const WIDE: f32 = 88.0;
 const PAD: f32 = 4.0;
 
 fn brush_name(brush: Brush) -> &'static str {
     match brush {
+        Brush::Small => t!("brush.small"),
+        Brush::Medium => t!("brush.medium"),
+        Brush::Large => t!("brush.large"),
         Brush::Block => t!("brush.block"),
-        Brush::Square => t!("brush.square"),
     }
 }
 
 /// What to do with the pointer.
 pub fn brush_note(brush: Brush) -> &'static str {
     match brush {
+        Brush::Small => t!("brush.small_note"),
+        Brush::Medium => t!("brush.medium_note"),
+        Brush::Large => t!("brush.large_note"),
         Brush::Block => t!("brush.block_note"),
-        Brush::Square => t!("brush.square_note"),
     }
 }
 

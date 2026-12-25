@@ -337,10 +337,14 @@ iron_ore = "Under the high mountains."
 coal = "At the foot of the hills."
 
 [brush]
+small = "Small"
+small_note = "Hold and drag to paint one square at a time. Each is 8 metres wide."
+medium = "Medium"
+medium_note = "Hold and drag to paint, about 3 squares wide."
+large = "Large"
+large_note = "Hold and drag to paint, about 6 squares wide: a whole side of the road at once."
 block = "Whole block"
 block_note = "Click to fill the block, or drag a frame over it."
-square = "By the square"
-square_note = "Drag to paint square by square. Each is 8 metres wide."
 
 [demand]
 heading = "Demand"

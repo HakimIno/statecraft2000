@@ -444,6 +444,7 @@ fn zones_are_painted_on_the_squares_beside_a_road() {
         let at = game_core::curve::Point::new((x * 100.0) as i32, (ROW * 100.0) as i32);
         s.land_use().zone_at(at)
     };
+    app.brush = Brush::Block;
     app.take(Some(Tool::Zone(Zone::Offices)));
     app.hover(75, 125);
     let nothing = |app: &App| {
@@ -478,7 +479,7 @@ fn zones_are_painted_on_the_squares_beside_a_road() {
     assert_eq!(zone(&app, 1_276.0), Zone::Industrial);
     // Square by square, only what the pointer passed.
     app.take(Some(Tool::Zone(Zone::Commercial)));
-    app.brush = Brush::Square;
+    app.brush = Brush::Small;
     app.point_at([1_180.0, ROW]);
     app.left_down();
     app.point_at([1_212.0, ROW]);
@@ -486,6 +487,41 @@ fn zones_are_painted_on_the_squares_beside_a_road() {
     assert_eq!(zone(&app, 1_196.0), Zone::Commercial);
     assert_eq!(zone(&app, 1_232.0), Zone::Unzoned);
     assert!(app.stroke.is_empty(), "the next one starts anew");
+}
+
+#[test]
+fn a_zone_in_hand_is_a_brush_that_paints_while_the_button_is_held() {
+    let mut app = app();
+    app.live.as_mut().unwrap().set_paused(true);
+    let squares = |app: &App| match app.review.plan() {
+        Some(Plan::Zone { squares, frame, .. }) => {
+            assert!(frame.is_none(), "no frame to draw");
+            squares.clone()
+        }
+        other => panic!("no zone: {other:?}"),
+    };
+    app.take(Some(Tool::Zone(Zone::Commercial)));
+    // Pointing shows the ground under the brush, not a whole block.
+    app.point_at([1_180.0, 1_930.0]);
+    let under = squares(&app).len();
+    assert!((4..=12).contains(&under), "{under}");
+    // The squares light up on the way and stay lit behind the pointer.
+    app.left_down();
+    let mut last = squares(&app);
+    for x in [1_200.0, 1_220.0, 1_240.0] {
+        app.point_at([x, 1_930.0]);
+        let now = squares(&app);
+        assert!(now.len() > last.len());
+        assert!(last.iter().all(|s| now.contains(s)), "none goes out again");
+        last = now;
+    }
+    assert_eq!(app.statuses(), []);
+    app.left_up();
+    assert!(app.statuses().iter().all(|s| *s == Status::Applied));
+    let s = app.live.as_ref().unwrap().snapshot();
+    for square in &last {
+        assert_eq!(s.land_use().zone_at(square.at), Zone::Commercial);
+    }
 }
 
 #[test]
@@ -637,6 +673,7 @@ fn what_a_drag_began_stays_on_the_ground_while_the_view_moves() {
 fn the_frame_of_a_zone_stays_where_it_began_while_the_view_moves() {
     let mut app = app();
     app.live.as_mut().unwrap().set_paused(true);
+    app.brush = Brush::Block;
     app.take(Some(Tool::Zone(Zone::Offices)));
     let squares = |app: &App| match app.review.plan() {
         Some(Plan::Zone { squares, .. }) => squares.clone(),

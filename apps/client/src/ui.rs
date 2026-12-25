@@ -281,13 +281,15 @@ pub struct Aids {
     pub tip: Option<([f32; 2], bool)>,
 }
 
-/// What lies over the map: names and movers at national scale, and the lines of
-/// a road that is being drawn.
+/// What lies over the map: names and movers at national scale, the lines of a
+/// road that is being drawn, and the brush.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapOverlay {
     pub labels: Vec<MapLabel>,
     pub flows: Vec<MapFlow>,
     pub aids: Option<Aids>,
+    /// The rim of the brush that paints zones, as it lies on the ground.
+    pub brush: Vec<[f32; 2]>,
 }
 
 /// A short message over the map.

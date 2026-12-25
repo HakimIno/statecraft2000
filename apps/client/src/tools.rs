@@ -10,15 +10,30 @@ use game_core::{
 /// How a zone tool paints.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum Brush {
-    /// A click fills the block, and a drag everything in its rectangle.
+    /// The squares that the pointer passes, one by one.
+    Small,
+    /// Three or four squares at once.
     #[default]
+    Medium,
+    /// All six squares beside a road at once.
+    Large,
+    /// A click fills the block, and a drag everything in its rectangle.
     Block,
-    /// The squares that the pointer passes.
-    Square,
 }
 
 impl Brush {
-    pub const ALL: [Self; 2] = [Self::Block, Self::Square];
+    pub const ALL: [Self; 4] = [Self::Small, Self::Medium, Self::Large, Self::Block];
+
+    /// Metres from the pointer to the rim of a brush that paints where it is
+    /// drawn. None for the one that fills.
+    pub fn reach(self) -> Option<f32> {
+        match self {
+            Self::Small => Some(0.0),
+            Self::Medium => Some(12.0),
+            Self::Large => Some(24.0),
+            Self::Block => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

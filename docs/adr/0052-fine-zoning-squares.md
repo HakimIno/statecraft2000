@@ -27,8 +27,11 @@ needs. They also asked for more zones, with a picture of seven coloured ones.
 6. **Two more zones.** Mixed ground takes apartments and shops, each in a building of its own, because the owner does
    not want uses mixed within one. A green area takes no building. It is worth something to the
    [homes nearby](../systems/land-value.md).
-7. **Two ways to paint.** *Whole block* fills one side of a road by a click and a turned frame by a drag. *By the
-   square* paints what the pointer passes.
+7. **Zones are painted with a brush.** Hold the button and draw it over the squares. It comes in three sizes, and the
+   medium one is in hand at first. *Whole block* is there for those who ask for it: it fills one side of a road by a
+   click and a turned frame by a drag. It was in hand at first until 25 December 2026. Pointing at a road then lit a
+   whole side of it and waited for a click, which the owner did not take for painting, and the only brush was one
+   square wide.
 8. **Scenarios without `[zoning.lots]` keep lots of 2 by 2 squares**, as large as a cell.
 
 ## Rejected

@@ -633,11 +633,12 @@ A [bar](../../apps/client/src/ui/zonebar.rs) over the tray chooses how to paint:
 
 | Way | Gesture | What it does |
 | --- | --- | --- |
+| Small, medium or large brush | Hold and drag, or click | Paints the squares that the brush passes: the one under the pointer, those within 12 m, or those within 24 m, which is a whole side of a road |
 | Whole block | Click | Paints the squares along the same side of the road that have the same zone now, up to 160 m away |
 | Whole block | Drag | Paints the squares in the frame, which is turned as the squares where it began and at most 320 m long |
-| By the square | Click or drag | Paints the squares that the pointer passes |
 
-The label says how many squares will change, and they light up before the button is released. Built ground
+The medium brush is in hand at first. A ring on the ground shows how far the medium and the large one reach.
+The label says how many squares will change, and they light up before the button is released and stay lit behind the brush. Built ground
 and other nations' land are left out. A gesture sends as few commands as its ground takes, and none if nothing changes.
 
 Neighbours of the same zone share a draped rectangle of 3 by 2 squares, and the shader draws the lines between them.
@@ -682,7 +683,7 @@ becomes a bridge by itself. An order that is given while paused runs one tick, s
 
 `--draw street 81,135:73,145` opens a capture with a road being drawn, and `--order` gives an order at
 the start of a live one. `+guides` after the tool lets the lines hold the points. Both also take `low`, `medium`, `high`, `shops`, `offices`, `industry` and `clear` with
-two corners.
+two corners, or with three points and more for a stroke of the medium brush.
 
 ## Building models
 

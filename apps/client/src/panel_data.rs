@@ -175,15 +175,47 @@ pub fn map_overlay(review: &Review, camera: &Camera, player: Option<NationId>) -
     overlay
 }
 
+/// Where a place on the ground is seen, or something so many metres over it.
+fn seen(camera: &Camera, [x, z]: [f32; 2], rise: f32) -> Option<[f32; 2]> {
+    let (w, h) = camera.viewport();
+    let [x, y, z] = terrain::point(x, z);
+    let (x, y) = camera.project([x, y + rise, z]);
+    // Far outside the window a line has no use, and behind the eye no place.
+    let near = x.abs() < 4.0 * w as f32 && y.abs() < 4.0 * h as f32;
+    near.then_some([x, y])
+}
+
+/// The rim of the brush at the pointer, where the tool in hand paints with one
+/// that is wider than a square.
+pub fn brush_rim(
+    camera: &Camera,
+    (tool, brush): (Option<Tool>, Brush),
+    (x, y): (f32, f32),
+) -> Vec<[f32; 2]> {
+    let reach = brush.reach().filter(|&r| r > 0.0);
+    let (Some(Tool::Zone(_)), Some(reach)) = (tool, reach) else {
+        return Vec::new();
+    };
+    let Some([x, _, z]) = camera.ground_point(x, y) else {
+        return Vec::new();
+    };
+    const PARTS: u8 = 48;
+    let on = |k: u8| {
+        let (s, c) = (f32::from(k) / f32::from(PARTS) * std::f32::consts::TAU).sin_cos();
+        seen(camera, [x + reach * c, z + reach * s], 0.0)
+    };
+    (0..=PARTS)
+        .map(on)
+        .collect::<Option<_>>()
+        .unwrap_or_default()
+}
+
 /// The lines and corners of a road that is being drawn, as they are seen.
 fn aids(order: &Order, camera: &Camera) -> ui::Aids {
     let (w, h) = camera.viewport();
     let seen = |p: Point, rise: u8| {
-        let [x, y, z] = terrain::point(p.x as f32 / 100.0, p.z as f32 / 100.0);
-        let (x, y) = camera.project([x, y + f32::from(rise), z]);
-        // Far outside the window a line has no use, and behind the eye no place.
-        let near = x.abs() < 4.0 * w as f32 && y.abs() < 4.0 * h as f32;
-        near.then_some([x, y])
+        let at = [p.x, p.z].map(|v| v as f32 / 100.0);
+        seen(camera, at, f32::from(rise))
     };
     // The ground rises and falls under a line.
     let line = |from: Point, to: Point| -> Vec<[f32; 2]> {

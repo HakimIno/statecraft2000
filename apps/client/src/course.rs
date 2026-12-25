@@ -3,7 +3,7 @@ use crate::{
     drafting::{Aimed, Draft, Drawing, Shape},
     guides::Snaps,
     review::{Plan, Review},
-    tools::Tool,
+    tools::{Brush, Tool},
     zones,
 };
 use game_core::{NationId, commands::Zone, grid::Density, road::RoadKind};
@@ -86,14 +86,22 @@ pub fn aimed(
     }
 }
 
+/// How a zone tool paints what such points name: a click, a frame or a stroke.
+pub fn brush(points: &[[f32; 2]]) -> Brush {
+    match points.len() {
+        1 | 2 => Brush::Block,
+        _ => Brush::default(),
+    }
+}
+
 /// What such points make when the last one is still under the pointer.
 pub fn drawn(review: &Review, nation: NationId, (tool, drawing, points): &Course) -> Option<Plan> {
     if let Tool::Zone(zone) = *tool {
         let snapshot = review.snapshot();
-        return Some(match points[..] {
-            [at] => zones::along(snapshot, nation, zone, at),
-            [from, to] => zones::within(snapshot, nation, zone, from, to),
-            _ => zones::stroke(snapshot, nation, zone, points),
+        return Some(match (brush(points).reach(), &points[..]) {
+            (Some(reach), _) => zones::stroke(snapshot, nation, zone, points, reach),
+            (None, &[from, to]) => zones::within(snapshot, nation, zone, from, to),
+            (None, _) => zones::along(snapshot, nation, zone, points[0]),
         });
     }
     let mut draft = Draft::default();

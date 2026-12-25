@@ -204,6 +204,18 @@ impl<'a> Field<'a> {
             .copied()
     }
 
+    /// The squares whose middle is no farther from a point than so many
+    /// centimetres.
+    fn within(&self, p: Point, reach: i32) -> impl Iterator<Item = usize> + '_ {
+        let corner = |by: i32| Self::bin(Point::new(p.x + by, p.z + by));
+        let (low, high) = (corner(-reach), corner(reach));
+        let bins = (low.1..=high.1).flat_map(move |z| (low.0..=high.0).map(move |x| (x, z)));
+        let near = bins.filter_map(|bin| self.bins.get(&bin)).flatten();
+        let far = i64::from(reach).pow(2);
+        near.copied()
+            .filter(move |&i| self.all[i].at.square(p) <= far)
+    }
+
     /// The square that shows at a point.
     fn at(&self, p: Point) -> Option<usize> {
         self.near(p).find(|&i| self.all[i].covers(p))
@@ -309,11 +321,12 @@ pub fn along(snapshot: &Snapshot, nation: NationId, zone: Zone, at: V2) -> Plan 
     field.plan(found, None)
 }
 
-/// A stroke: the squares that the pointer passed.
-pub fn stroke(snapshot: &Snapshot, nation: NationId, zone: Zone, path: &[V2]) -> Plan {
+/// A stroke of a brush: the squares that the pointer passed, and those whose
+/// middle came within its reach in metres.
+pub fn stroke(snapshot: &Snapshot, nation: NationId, zone: Zone, path: &[V2], reach: f32) -> Plan {
     /// Metres from one look at the ground to the next.
     const STEP: f32 = 2.0;
-    let Some(bounds) = around(path.iter().copied().map(point)) else {
+    let Some([low, high]) = around(path.iter().copied().map(point)) else {
         let empty = Vec::new();
         return Plan::Zone {
             zone,
@@ -321,9 +334,14 @@ pub fn stroke(snapshot: &Snapshot, nation: NationId, zone: Zone, path: &[V2]) ->
             frame: None,
         };
     };
+    let reach = (reach * 100.0) as i32;
+    let bounds = [(low, -reach), (high, reach)].map(|(p, by)| Point::new(p.x + by, p.z + by));
     let field = Field::new(snapshot, nation, zone, bounds);
     let mut found = HashSet::new();
-    let mut look = |p: V2| found.extend(field.at(point(p)));
+    let mut look = |p: V2| {
+        found.extend(field.at(point(p)));
+        found.extend(field.within(point(p), reach));
+    };
     look(path[0]);
     for pair in path.windows(2) {
         let [a, b] = [pair[0], pair[1]];
@@ -522,12 +540,12 @@ mod tests {
         let (all, _) = of(within(&s, nation, zone, m(26.0, 112.0), m(41.0, 127.0)));
         // A single point paints one, and ten metres farther another.
         let [x, z] = metres(all[0].at);
-        let (one, frame) = of(stroke(&s, nation, zone, &[[x, z]]));
+        let (one, frame) = of(stroke(&s, nation, zone, &[[x, z]], 0.0));
         assert_eq!((one.len(), one[0].at), (1, all[0].at));
         assert!(frame.is_none());
         let next = all[1..].iter().min_by_key(|p| p.at.square(all[0].at));
         let next = next.unwrap().at;
-        let (two, _) = of(stroke(&s, nation, zone, &[[x, z], metres(next)]));
+        let (two, _) = of(stroke(&s, nation, zone, &[[x, z], metres(next)], 0.0));
         let mut painted: Vec<Point> = two.iter().map(|p| p.at).collect();
         let mut wanted = vec![all[0].at, next];
         painted.sort_unstable_by_key(|p| (p.x, p.z));
@@ -537,9 +555,35 @@ mod tests {
         carry_out(
             &mut sim,
             nation,
-            stroke(&s, nation, zone, &[[x, z], metres(next)]),
+            stroke(&s, nation, zone, &[[x, z], metres(next)], 0.0),
         );
         assert_eq!(count(&shown(&sim.snapshot()), zone), 2);
-        assert!(of(stroke(&s, nation, zone, &[])).0.is_empty());
+        assert!(of(stroke(&s, nation, zone, &[], 12.0)).0.is_empty());
+    }
+
+    #[test]
+    fn a_wide_brush_takes_every_square_within_its_reach() {
+        let sim = new_city();
+        let nation = sim.snapshot().nations()[0];
+        let s = sim.snapshot();
+        let zone = Zone::Park;
+        let (all, _) = of(within(&s, nation, zone, m(26.0, 112.0), m(41.0, 127.0)));
+        let from = metres(all[all.len() / 2].at);
+        let to = [from[0] + 40.0, from[1]];
+        let mut last = 0;
+        for reach in [0.0, 12.0, 24.0] {
+            let (own, _) = of(stroke(&s, nation, zone, &[from, to], reach));
+            assert!(own.len() > last, "{reach} m: {} after {last}", own.len());
+            last = own.len();
+            // As far from the line as it reaches, and half a square's corner more.
+            let far = |p: Point| {
+                let [x, z] = metres(p);
+                (x - x.clamp(from[0], to[0])).hypot(z - from[1])
+            };
+            assert!(own.iter().all(|p| far(p.at) < reach.max(5.7) + 0.1));
+            // None is left out in between, which a stroke in steps could do.
+            let missed = |p: &&Lot| far(p.at) < reach - 0.5 && !own.contains(p);
+            assert_eq!(all.iter().filter(missed).count(), 0, "{reach} m");
+        }
     }
 }

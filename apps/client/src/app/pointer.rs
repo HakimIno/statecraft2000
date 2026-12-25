@@ -1,9 +1,6 @@
 //! The mouse on the map: presses, drags and clicks.
 use super::App;
-use crate::{
-    scene,
-    tools::{Brush, Tool},
-};
+use crate::{scene, tools::Tool};
 
 const DRAG_THRESHOLD: f32 = 4.0;
 
@@ -74,7 +71,7 @@ impl App {
                 let under = self.aimed(&self.draft, tool, now);
                 self.draft.sweep(under.and_then(|a| a.over));
             }
-            let paints = matches!(tool, Tool::Zone(_)) && self.brush == Brush::Square;
+            let paints = matches!(tool, Tool::Zone(_)) && self.brush.reach().is_some();
             if let Some(press) = self.press.filter(|p| paints && p.dragging) {
                 if self.stroke.is_empty() {
                     self.stroke.extend(press.anchor.map(|a| a.at));

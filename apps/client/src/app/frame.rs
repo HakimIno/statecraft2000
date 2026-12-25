@@ -2,7 +2,7 @@
 use super::App;
 use crate::{
     focus::{focus_cell, focus_point},
-    panel_data::{PanelData, map_overlay, menu_input},
+    panel_data::{PanelData, brush_rim, map_overlay, menu_input},
     scene::{self, ViewParams},
     sky::Place,
     ui,
@@ -144,7 +144,10 @@ impl App {
         debug.chunks = review.params().chunks.len();
         debug.far_detail = review.params().detail == scene::Detail::Far;
         debug.gpu_bytes = gfx.renderer.gpu_bytes();
-        let overlay_data = map_overlay(review, camera, data.home);
+        let overlay_data = ui::MapOverlay {
+            brush: brush_rim(camera, (*tool, *brush), *cursor),
+            ..map_overlay(review, camera, data.home)
+        };
         let input = data.input(
             review,
             live.as_ref(),

@@ -6,7 +6,7 @@ use crate::{
     host::Live,
     review::Plan,
     scene,
-    tools::{Brush, Tool},
+    tools::Tool,
     zones,
 };
 use game_core::{NationId, commands::Command};
@@ -75,8 +75,8 @@ impl App {
         let snapshot = self.review.snapshot();
         let ground = |at| self.ground(at);
         if let (Tool::Zone(zone), Some(press)) = (tool, press.filter(|p| p.dragging)) {
-            if self.brush == Brush::Square {
-                return Some(zones::stroke(snapshot, nation, zone, &self.stroke));
+            if let Some(reach) = self.brush.reach() {
+                return Some(zones::stroke(snapshot, nation, zone, &self.stroke, reach));
             }
             let (from, to) = (press.anchor?.at, ground(self.cursor)?);
             return Some(zones::within(snapshot, nation, zone, from, to));
@@ -87,9 +87,9 @@ impl App {
         }
         let at = ground(self.cursor)?;
         match tool {
-            Tool::Zone(zone) => Some(match self.brush {
-                Brush::Block => zones::along(snapshot, nation, zone, at),
-                Brush::Square => zones::stroke(snapshot, nation, zone, &[at]),
+            Tool::Zone(zone) => Some(match self.brush.reach() {
+                Some(reach) => zones::stroke(snapshot, nation, zone, &[at], reach),
+                None => zones::along(snapshot, nation, zone, at),
             }),
             Tool::Service(service) => {
                 let lot = self.review.roads().cell_at(at[0], at[1])?;
