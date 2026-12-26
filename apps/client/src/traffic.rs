@@ -1,23 +1,18 @@
-//! Who drives along the streams of the [roads](crate::roads): which vehicles
-//! each country has, their colours, and where each one is at a moment. Ambient
-//! only: no vehicle is a simulated trip, and none is ever stored.
+//! What people drive: which vehicles each country has, their colours, and how one stands
+//! on its road. Where each of them goes is for the [journeys](crate::journeys) to say.
 use crate::{
-    calls::{Errand, Port, Side},
+    calls::Errand,
     camera::{Vec3, add, cross, normalize, scale, sub},
     models::Country,
-    roads::{Hop, Passage},
     terrain,
+    trips::Reason,
     vehicles::Vehicle,
 };
 use game_core::NationId;
 
-/// Metres per second, for everyone in a stream: nobody overtakes.
+/// Metres per second in a town, and on a road without houses.
 pub const SPEED: f64 = 8.5;
-const FAST: f64 = 19.0;
-/// Metres from one place in a stream to the next. With the shift below, two
-/// vehicles never meet in one cell, which holds up to `Hop::LONGEST`.
-const GAP: f64 = 40.0;
-const SHIFT: f64 = 12.0;
+pub const FAST: f64 = 19.0;
 /// The road lies this far above the ground.
 pub const ROAD_TOP: f32 = 0.06;
 
@@ -42,6 +37,12 @@ const CARS: &[Livery] = liveries!(one:
     0xd6d5cf, 0xd6d5cf, 0xcfcfca, 0xdad9d4, 0xa5a9ac, 0xb2b6b8, 0x969b9f, 0x181a1d, 0x1e2024,
     0x23262a, 0x52585e, 0x686d72, 0x3e4348, 0x243450, 0x2f486e, 0x4b6e8a, 0x7d292b, 0x5c2228,
     0xa2967e, 0x7c6f59, 0x31473b, 0x6b4630);
+/// What they bought before: paler, and less black.
+const OLD_CARS: &[Livery] = liveries!(one:
+    0xcfcdc4, 0xcfcdc4, 0xd2d0c8, 0xa3a7a8, 0x9b9fa0, 0xb3a98f, 0x9a8f78, 0x5e6a5a, 0x2f4538,
+    0x5f2c2c, 0x6d3230, 0x2c3c58, 0x54708a, 0x6f7678, 0x3b3e42);
+const ELECTRIC_CARS: &[Livery] = liveries!(one:
+    0xdad9d4, 0xdad9d4, 0xc9ccce, 0x8a9196, 0x5b6268, 0x1c1f22, 0x4e7186, 0x8fa9ad, 0x35506a);
 const DARK_CARS: &[Livery] = liveries!(one:
     0x141518, 0x141518, 0x191b1e, 0x1f2532, 0x2c3035, 0x3a2426, 0xcfcfca, 0x989ca0);
 const BRIGHT_CARS: &[Livery] = liveries!(one:
@@ -58,6 +59,21 @@ const VANS: &[Livery] = liveries!(
 const BOX_TRUCKS: &[Livery] = liveries!(
     0xd6d5cf 0xd6d5cf, 0xd6d5cf 0xc2c6c9, 0x2a4c78 0xd6d5cf, 0x88302a 0xd6d5cf, 0xd6d5cf 0x34618e,
     0xb69338 0xcfcfc8, 0x346648 0xcfcfc8, 0xd6d5cf 0xaa6434);
+/// The cab with the wave on its load, and the load.
+const FRIDGE_TRUCKS: &[Livery] = liveries!(
+    0x2a4c78 0xd8d7d2, 0x4b7d92 0xd8d7d2, 0x346648 0xd8d7d2, 0x88302a 0xd8d7d2, 0x3c5a68 0xc3ced3,
+    0xaa6434 0xd8d7d2);
+/// The cab with the stripe on its tank, and the tank.
+const TANKERS: &[Livery] = liveries!(
+    0x88302a 0xd6d5cf, 0x2a4c78 0xd6d5cf, 0x346648 0xcfcfc8, 0xb68d36 0xd6d5cf, 0x2f5378 0xa9aeb2,
+    0x6b403a 0xa9aeb2);
+/// The truck, and its crane.
+const CRANE_TRUCKS: &[Livery] = liveries!(
+    0x2a4c78 0xb68d36, 0xd6d5cf 0xb68d36, 0x346648 0x88302a, 0xd6d5cf 0x88302a, 0x4b6e8a 0xb68d36);
+/// The truck, and the car on it.
+const TOW_TRUCKS: &[Livery] = liveries!(
+    0xb68d36 0x2f486e, 0xb68d36 0xa5a9ac, 0xd6d5cf 0x7d292b, 0x88302a 0xcfcfca, 0x2a4c78 0x52585e,
+    0xb68d36 0x31473b, 0xd6d5cf 0x1e2024);
 const TIPPERS: &[Livery] = liveries!(
     0x2a4c78 0x707980, 0xb68d36 0xb68d36, 0x88302a 0x565d63, 0xd6d5cf 0xa65c2e, 0x346648 0x787f82);
 const MIXERS: &[Livery] = liveries!(
@@ -70,124 +86,161 @@ const REFUSE: &[Livery] = liveries!(
     0xd6d5cf 0x3e725a, 0xd6d5cf 0x487296, 0xaa6230 0xaa6230, 0x346648 0x346648);
 
 impl Country {
-    /// What drives here, and how often.
+    /// What drives here, and how often among those with the same [`Reason`].
     fn vehicles(self) -> &'static [(Vehicle, u8)] {
         use Vehicle::*;
         match self {
             Self::China => &[
-                (Sedan, 16),
+                (Sedan, 14),
+                (SaloonOld, 9),
+                (Fastback, 4),
                 (Executive, 5),
                 (Hatch, 4),
+                (HatchOld, 2),
+                (CityCar, 3),
                 (Wagon, 1),
-                (Crossover, 6),
-                (Suv, 5),
+                (Crossover, 5),
+                (FamilySuv, 5),
+                (Suv, 3),
                 (Mpv, 3),
                 (Coupe, 1),
                 (Pickup, 2),
-                (Microvan, 10),
-                (Trike, 6),
+                (Electric, 4),
+                (Microvan, 9),
+                (Scooter, 8),
+                (Bicycle, 5),
                 (ChinaTaxi, 10),
                 (ChinaBus, 7),
                 (Minibus, 2),
+                (Coach, 2),
                 (Van, 2),
+                (PostVan, 1),
+                (Courier, 4),
                 (BoxTruck, 4),
+                (FridgeTruck, 2),
+                (Tanker, 2),
+                (Trike, 6),
                 (Dump, 3),
                 (Mixer, 2),
+                (CraneTruck, 1),
                 (Garbage, 1),
-                (FireEngine, 1),
                 (Ambulance, 1),
-                (Police, 2),
-                (Scooter, 8),
-                (Courier, 4),
-                (Bicycle, 5),
+                (Police, 3),
+                (FireEngine, 1),
+                (TowTruck, 1),
             ],
             Self::Japan => &[
-                (Sedan, 7),
+                (Sedan, 5),
+                (SaloonOld, 3),
                 (Executive, 2),
-                (Hatch, 9),
+                (Hatch, 7),
+                (HatchOld, 3),
+                (Hybrid, 8),
                 (Wagon, 5),
                 (Crossover, 4),
+                (FamilySuv, 1),
                 (Suv, 2),
-                (Mpv, 9),
+                (Mpv, 8),
                 (Coupe, 3),
+                (Electric, 1),
                 (Kei, 15),
-                (KeiTruck, 6),
-                (JapanTaxi, 9),
-                (JapanBus, 6),
-                (Minibus, 1),
-                (Van, 6),
-                (BoxTruck, 5),
-                (Dump, 1),
-                (Mixer, 1),
-                (Garbage, 1),
-                (FireEngine, 1),
-                (Ambulance, 1),
-                (Police, 2),
                 (Scooter, 4),
                 (Motorbike, 2),
                 (Bicycle, 5),
+                (JapanTaxi, 9),
+                (JapanBus, 6),
+                (Minibus, 1),
+                (Coach, 2),
+                (Van, 5),
+                (PostVan, 3),
+                (KeiVan, 7),
+                (KeiTruck, 6),
+                (BoxTruck, 5),
+                (FridgeTruck, 3),
+                (Tanker, 1),
+                (Dump, 1),
+                (Mixer, 1),
+                (CraneTruck, 1),
+                (Garbage, 1),
+                (Ambulance, 1),
+                (Police, 3),
+                (FireEngine, 1),
+                (TowTruck, 1),
             ],
             Self::Korea => &[
-                (Sedan, 15),
+                (Sedan, 11),
+                (SaloonOld, 4),
+                (Fastback, 8),
                 (Executive, 7),
-                (Hatch, 4),
+                (Hatch, 3),
+                (CityCar, 8),
                 (Wagon, 1),
-                (Crossover, 6),
-                (Suv, 8),
+                (Crossover, 5),
+                (FamilySuv, 8),
+                (Suv, 4),
                 (Mpv, 6),
                 (Coupe, 1),
                 (Pickup, 1),
-                (Flatbed, 11),
+                (Electric, 3),
+                (Motorbike, 2),
                 (KoreaTaxi, 11),
                 (KoreaBus, 7),
-                (Minibus, 4),
+                (Minibus, 3),
+                (Coach, 3),
                 (Van, 3),
+                (PostVan, 1),
+                (Courier, 6),
+                (Flatbed, 11),
                 (BoxTruck, 4),
+                (FridgeTruck, 3),
+                (Tanker, 1),
                 (Dump, 2),
                 (Mixer, 2),
+                (CraneTruck, 1),
                 (Garbage, 1),
-                (FireEngine, 1),
                 (Ambulance, 1),
-                (Police, 2),
-                (Courier, 6),
-                (Motorbike, 2),
+                (Police, 3),
+                (FireEngine, 1),
+                (TowTruck, 1),
             ],
             Self::Singapore => &[
-                (Sedan, 14),
+                (Sedan, 10),
+                (SaloonOld, 1),
+                (Fastback, 5),
                 (Executive, 5),
-                (Hatch, 6),
+                (Hatch, 5),
+                (HatchOld, 1),
+                (CityCar, 3),
+                (Hybrid, 5),
                 (Wagon, 1),
-                (Crossover, 7),
-                (Suv, 4),
+                (Crossover, 6),
+                (FamilySuv, 4),
+                (Suv, 3),
                 (Mpv, 6),
                 (Coupe, 2),
-                (Lorry, 9),
+                (Electric, 2),
+                (Motorbike, 6),
+                (Bicycle, 1),
                 (SingaporeTaxi, 13),
                 (DoubleDecker, 8),
-                (Minibus, 3),
+                (Minibus, 2),
+                (Coach, 2),
                 (Van, 8),
+                (PostVan, 1),
+                (Courier, 4),
+                (Lorry, 9),
                 (BoxTruck, 4),
+                (FridgeTruck, 2),
+                (Tanker, 2),
                 (Dump, 1),
                 (Mixer, 2),
+                (CraneTruck, 1),
                 (Garbage, 1),
-                (FireEngine, 1),
                 (Ambulance, 1),
-                (Police, 2),
-                (Motorbike, 6),
-                (Courier, 4),
-                (Bicycle, 1),
+                (Police, 3),
+                (FireEngine, 1),
+                (TowTruck, 1),
             ],
-        }
-    }
-
-    /// What runs on the lanes of buses.
-    fn buses(self) -> &'static [(Vehicle, u8)] {
-        use Vehicle::*;
-        match self {
-            Self::China => &[(ChinaBus, 6), (ChinaTaxi, 1)],
-            Self::Japan => &[(JapanBus, 6), (JapanTaxi, 1)],
-            Self::Korea => &[(KoreaBus, 8), (Minibus, 1)],
-            Self::Singapore => &[(DoubleDecker, 6), (Minibus, 1)],
         }
     }
 
@@ -198,7 +251,12 @@ impl Country {
         match (vehicle, self) {
             (Executive, _) => DARK_CARS,
             (Coupe, _) => BRIGHT_CARS,
-            (Kei, _) => KEI_CARS,
+            (Kei | CityCar, _) => KEI_CARS,
+            (SaloonOld | HatchOld, _) => OLD_CARS,
+            (Electric, _) => ELECTRIC_CARS,
+            (KeiVan, _) => {
+                liveries!(one: 0xd8d6cf, 0xd8d6cf, 0xd8d6cf, 0xadb1b4, 0xadb1b4, 0x6e7478, 0x31404f)
+            }
             (KeiTruck, _) => {
                 liveries!(one: 0xd8d6cf, 0xd8d6cf, 0xd8d6cf, 0xadb1b4, 0x6f8ca0, 0x48624e)
             }
@@ -216,6 +274,15 @@ impl Country {
                 0xd6d5cf 0x34608c, 0x88302a 0xd6d5cf),
             (Van, _) => VANS,
             (BoxTruck, _) => BOX_TRUCKS,
+            (FridgeTruck, _) => FRIDGE_TRUCKS,
+            (Tanker, _) => TANKERS,
+            (CraneTruck, _) => CRANE_TRUCKS,
+            (TowTruck, _) => TOW_TRUCKS,
+            // The post has one colour in a country.
+            (PostVan, Country::China) => liveries!(0x24583e 0xb89a36),
+            (PostVan, Country::Japan) => liveries!(0x9c2a2a 0xd6d5cf),
+            (PostVan, Country::Korea) => liveries!(0x9a3a2c 0xd6d5cf),
+            (PostVan, Country::Singapore) => liveries!(0xd6d5cf 0x9c2a2a),
             (Dump, _) => TIPPERS,
             (Mixer, _) => MIXERS,
             (ContainerLorry, _) => CONTAINER_LORRIES,
@@ -251,6 +318,12 @@ impl Country {
             (Minibus, Country::Korea) => liveries!(0xba9334 0xba9334, 0xba9334 0x356448),
             (Minibus, Country::China) => liveries!(0xba9334 0x2b2e32, 0xd6d5cf 0x34608c),
             (Minibus, _) => liveries!(0xd6d5cf 0x356448, 0xd4ceb9 0x8c3430, 0xd6d5cf 0x2c5688),
+            (Coach, Country::Korea) => liveries!(
+                0xd6d5cf 0x8e322e, 0xd6d5cf 0x2a4c78, 0xb8bcbd 0x4a3c62, 0x8e322e 0xb89134),
+            (Coach, Country::Japan) => liveries!(
+                0xd6d5cf 0x34608c, 0xd4ceb9 0x8c3430, 0xd6d5cf 0x356448, 0x2c4a72 0xd6d5cf),
+            (Coach, _) => liveries!(
+                0xd6d5cf 0x2c5688, 0xd6d5cf 0x9a5a2c, 0x3e6e60 0xd6d5cf, 0xd6d5cf 0x5b4170),
             (Police, Country::Japan) => liveries!(0xd6d5cf 0x191b1e),
             (Police, Country::Korea) => liveries!(0xd6d5cf 0x30588c),
             (Police, _) => liveries!(0xd6d5cf 0x284070),
@@ -262,24 +335,6 @@ impl Country {
     }
 }
 
-/// The place of at most one vehicle on one piece of road.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Slot {
-    /// The stream here, and in the cells before and after, which long vehicles
-    /// reach into.
-    pub passage: Passage,
-    pub country: Country,
-    /// How many of 256 places in the stream are taken here.
-    pub busy: u16,
-    /// The lane, counted from the middle of the road.
-    pub row: u8,
-}
-
-/// How many of 256 places are taken near this many structures.
-pub fn busy(structures: usize) -> u16 {
-    (70 + structures.min(200) as u16 * 5 / 4).min(230)
-}
-
 /// A vehicle at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Driven {
@@ -288,7 +343,7 @@ pub struct Driven {
     pub position: Vec3,
     pub forward: Vec3,
     pub up: Vec3,
-    /// It grows and shrinks where its stream begins and ends.
+    /// It grows and shrinks where it comes into sight and goes out of it.
     pub size: f32,
 }
 
@@ -325,8 +380,16 @@ fn private(country: Country) -> impl Iterator<Item = &'static (Vehicle, u8)> + C
                 | Suv
                 | Mpv
                 | Coupe
+                | SaloonOld
+                | HatchOld
+                | Fastback
+                | CityCar
+                | Hybrid
+                | FamilySuv
+                | Electric
                 | Microvan
                 | Kei
+                | KeiVan
                 | Van
         )
     })
@@ -335,10 +398,20 @@ fn private(country: Country) -> impl Iterator<Item = &'static (Vehicle, u8)> + C
 /// Smaller private cars that fit comfortably in tight urban carports.
 fn private_compact(country: Country) -> impl Iterator<Item = &'static (Vehicle, u8)> + Clone {
     use Vehicle::*;
-    country
-        .vehicles()
-        .iter()
-        .filter(|(v, _)| matches!(v, Kei | Hatch | Coupe | Sedan | Microvan))
+    country.vehicles().iter().filter(|(v, _)| {
+        matches!(
+            v,
+            Kei | KeiVan
+                | CityCar
+                | Hatch
+                | HatchOld
+                | Hybrid
+                | Coupe
+                | Sedan
+                | SaloonOld
+                | Microvan
+        )
+    })
 }
 
 /// Who comes to a harbour with an errand. `own` picks which.
@@ -405,359 +478,89 @@ pub fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Which places of a lane lie where: a number that stays with whoever has a place,
-/// and the metres that it is ahead of an even row.
-fn place(stream: u64, k: i64) -> (u64, f64) {
-    let own = scramble(stream << 40 ^ k as u64);
-    (own, (own >> 48) as f64 / 65536.0 * SHIFT)
+/// Who drives for a reason. `number` picks which.
+pub fn own(country: Country, reason: Reason, number: u64) -> (Vehicle, Livery) {
+    let kinds = country.vehicles().iter();
+    let fit = kinds.filter(|(v, _)| Reason::of(*v) == Some(reason));
+    pick(country, fit, number >> 8)
 }
 
-/// The number of a lane, and how far its first place is into the stream at zero.
-fn numbered(stream: u16, row: u8) -> (u64, f64) {
-    let stream = u64::from(stream) + 1 + (u64::from(row) << 20);
-    (stream, (scramble(stream) % 1024) as f64 / 1024.0 * GAP)
+/// The car of someone who has a house.
+pub fn family(country: Country, number: u64) -> (Vehicle, Livery) {
+    pick(country, private_compact(country), number)
 }
 
-/// Everyone who comes to the beginning of a lane between two moments if nothing holds
-/// them up: the second, and the number of the one that has the place.
-pub fn places(stream: u16, row: u8, [from, to]: [f64; 2]) -> impl Iterator<Item = (f64, u64)> {
-    let (stream, start) = numbered(stream, row);
-    let first = ((-from * SPEED - start) / GAP).ceil() as i64;
-    let last = ((-to * SPEED - start - SHIFT) / GAP).floor() as i64;
-    (last..=first).rev().filter_map(move |k| {
-        let (own, shift) = place(stream, k);
-        let moment = -(k as f64 * GAP + shift + start) / SPEED;
-        (from..to).contains(&moment).then_some((moment, own))
-    })
-}
-
-/// Who has a place in a lane, which may be one for buses.
-pub fn own(country: Country, bus: bool, number: u64) -> (Vehicle, Livery) {
-    let kinds = if bus {
-        country.buses()
+/// Someone whose axles stand on two points of the ground, or of a road that hangs.
+pub fn stand(
+    (vehicle, livery): (Vehicle, Livery),
+    [front, back]: [Vec3; 2],
+    hangs: bool,
+    size: f32,
+) -> Driven {
+    let forward = normalize(sub(front, back));
+    let middle = scale(add(front, back), 0.5);
+    let out = normalize([forward[2], 0.0, -forward[0]]);
+    let beside = |s: f32| terrain::point(middle[0] + out[0] * s, middle[2] + out[2] * s);
+    // The road of a bridge is level across.
+    let across = if hangs {
+        out
     } else {
-        country.vehicles()
+        normalize(sub(beside(0.8), beside(-0.8)))
     };
-    pick(country, kinds.iter(), number >> 8)
-}
-
-impl Slot {
-    /// The place in the stream that is in this cell now: a number that stays
-    /// with the vehicle, and how many metres it is into the cell.
-    fn passing(&self, clock: f32) -> Option<(u64, f32)> {
-        let hop = self.passage.hop;
-        if let Some(port) = hop.port.filter(|_| self.row == 0) {
-            let (number, into) = port.passing(clock, hop.length)?;
-            return Some((number as u64, into));
-        }
-        let (stream, start) = numbered(hop.stream, self.row);
-        let speed = if hop.fast { FAST } else { SPEED };
-        let travelled = f64::from(clock) * speed + start;
-        let behind = f64::from(hop.start) - travelled;
-        let first = (behind / GAP).floor() as i64;
-        (first..=first + 1).find_map(|k| {
-            let (own, shift) = place(stream, k);
-            let into = k as f64 * GAP + shift - behind;
-            (0.0..f64::from(hop.length))
-                .contains(&into)
-                .then_some((own, into as f32))
-        })
-    }
-
-    /// A point of the lane, `into` metres from where the stream enters this
-    /// cell. It reaches on into the cells before and after.
-    /// Where it is a bridge, its height comes along.
-    fn lane(&self, into: f32, narrow: bool) -> ([f32; 2], Option<f32>) {
-        let Passage {
-            hop, before, after, ..
-        } = self.passage;
-        let (hop, into) = match (before, after) {
-            (Some(before), _) if into < 0.0 => (before, into + before.length),
-            (_, Some(after)) if into > hop.length => (after, into - hop.length),
-            _ => (hop, into),
-        };
-        // Past the end of a stream the road runs straight on.
-        let inside = into.clamp(0.0, hop.length);
-        let (at, way) = hop.course(inside / hop.length);
-        let over = into - inside;
-        let rows = hop.row(inside / hop.length);
-        // Bicycles keep to the edge of the last lane.
-        let lane = if narrow && self.row + 1 >= hop.lanes.max(1) {
-            rows.cycle
-        } else {
-            rows.at[usize::from(self.row)]
-        };
-        let lane = if self.country.keeps_left() {
-            -lane
-        } else {
-            lane
-        };
-        let at = [
-            at[0] + way[0] * over - way[1] * lane,
-            at[1] + way[1] * over + way[0] * lane,
-        ];
-        (at, hop.height(inside / hop.length))
-    }
-
-    /// Where the lorries of a harbour drive through this cell, if they do.
-    pub fn yard(&self) -> Option<Port> {
-        let port = self.passage.hop.port.filter(|_| self.row == 0)?;
-        (port.gate.side == Side::Yard).then_some(port)
-    }
-
-    /// Who drives through this cell now, if anyone. `nose` tells how long a
-    /// vehicle is, from its middle. The [lorries of a harbour](Self::yard) go by its
-    /// work.
-    pub fn at(&self, clock: f32, nose: impl Fn(Vehicle) -> f32) -> Option<Driven> {
-        let (own, into) = self.passing(clock)?;
-        let hop = self.passage.hop;
-        let port = hop.port.filter(|_| self.row == 0);
-        if port.is_none() && own % 256 >= u64::from(self.busy) {
-            return None;
-        }
-        let who = match port {
-            Some(port) => port.gate.caller(own as i64)?,
-            None => self::own(self.country, hop.bus == Some(self.row), own),
-        };
-        self.drives(who, into, nose)
-    }
-
-    /// Someone who is so many metres into this cell.
-    pub fn drives(
-        &self,
-        (vehicle, livery): (Vehicle, Livery),
-        into: f32,
-        nose: impl Fn(Vehicle) -> f32,
-    ) -> Option<Driven> {
-        let hop = self.passage.hop;
-        let port = hop.port.filter(|_| self.row == 0);
-        // Behind the gate of a harbour everyone goes on.
-        let gate = |leaves: bool| port.is_some_and(|p| p.leaves == leaves);
-        // A lane that does not go on ends there.
-        let alone = |other: Option<Hop>| other.is_some_and(|h| h.lanes <= self.row);
-        let Passage { before, after, .. } = self.passage;
-        let ends = [
-            ((hop.starts && !gate(true)) || alone(before), into),
-            (
-                (hop.ends && !gate(false)) || alone(after),
-                hop.length - into,
-            ),
-        ];
-        let size: f32 = ends
-            .into_iter()
-            .map(|(end, gap)| if end { smooth(gap / 6.4) } else { 1.0 })
-            .product();
-        if size < 0.05 {
-            return None;
-        }
-        // It stands on its axles, so it turns and tilts with the road.
-        let narrow = vehicle.is_narrow();
-        let reach = nose(vehicle) * 0.6;
-        let ground = |[x, z]: [f32; 2]| terrain::point(x, z);
-        let road = |into: f32| match self.lane(into, narrow) {
-            ([x, z], Some(y)) => [x, y, z],
-            (at, None) => ground(at),
-        };
-        let (front, back) = (road(into + reach), road(into - reach));
-        let forward = normalize(sub(front, back));
-        let middle = scale(add(front, back), 0.5);
-        let out = normalize([forward[2], 0.0, -forward[0]]);
-        let beside = |s: f32| ground([middle[0] + out[0] * s, middle[2] + out[2] * s]);
-        // The road of a bridge is level across.
-        let across = match hop.deck {
-            Some(_) => out,
-            None => normalize(sub(beside(0.8), beside(-0.8))),
-        };
-        Some(Driven {
-            vehicle,
-            livery,
-            position: add(middle, [0.0, ROAD_TOP, 0.0]),
-            forward,
-            up: normalize(cross(forward, across)),
-            size,
-        })
+    Driven {
+        vehicle,
+        livery,
+        position: add(middle, [0.0, ROAD_TOP, 0.0]),
+        forward,
+        up: normalize(cross(forward, across)),
+        size,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::camera::dot;
     use std::collections::HashSet;
 
-    /// Slots of a straight eastward road, away from both of its ends.
-    fn street(cells: usize, country: Country) -> Vec<Slot> {
-        let mut street: Vec<Slot> = Passage::street(cells + 2)
-            .into_iter()
-            .map(|passage| Slot {
-                passage,
-                country,
-                busy: 256,
-                row: 0,
-            })
-            .collect();
-        street.remove(0);
-        street.pop();
-        street
-    }
-
     #[test]
-    fn a_vehicle_leaves_one_cell_as_it_enters_the_next() {
-        let street = street(40, Country::Korea);
-        let mut last: Option<Vec<Driven>> = None;
-        for frame in 0..600 {
-            let clock = frame as f32 / 60.0;
-            let now: Vec<Driven> = street.iter().filter_map(|s| s.at(clock, |_| 2.2)).collect();
-            // About one place in 2.4 cells, and nobody too close to the next.
-            assert!((15..=18).contains(&now.len()), "{}", now.len());
-            for pair in now.windows(2) {
-                assert!(pair[1].position[0] - pair[0].position[0] > 20.0);
-            }
-            if let Some(last) = last {
-                let moved = now.iter().filter(|n| {
-                    last.iter().any(|l| {
-                        let step = n.position[0] - l.position[0];
-                        l.vehicle == n.vehicle
-                            && l.livery == n.livery
-                            && (step - 0.1417).abs() < 0.02
-                    })
-                });
-                // Only one may have come in at the start.
-                assert!(moved.count() + 1 >= now.len(), "{clock}");
-            }
-            last = Some(now);
-        }
-    }
-
-    #[test]
-    fn each_country_drives_its_own_vehicles_on_its_own_side() {
+    fn whoever_drives_for_a_reason_has_the_vehicle_for_it() {
         use Vehicle::*;
-        let own = [
+        let own_kinds = [
             (Country::China, vec![Microvan, Trike, ChinaTaxi, ChinaBus]),
-            (Country::Japan, vec![Kei, KeiTruck, JapanTaxi, JapanBus]),
+            (
+                Country::Japan,
+                vec![Kei, KeiVan, KeiTruck, JapanTaxi, JapanBus],
+            ),
             (Country::Korea, vec![Flatbed, KoreaTaxi, KoreaBus]),
             (Country::Singapore, vec![Lorry, SingaporeTaxi, DoubleDecker]),
         ];
-        let mut seen_anywhere = HashSet::new();
-        for (country, special) in &own {
-            let street = street(60, *country);
+        let mut anywhere = HashSet::new();
+        for (country, special) in &own_kinds {
             let mut seen = HashSet::new();
             let mut paints = HashSet::new();
-            for minute in 0..60 {
-                for s in &street {
-                    if let Some(d) = s.at(minute as f32 * 60.0, |_| 2.2) {
-                        seen.insert(d.vehicle);
-                        paints.insert(d.livery.paint);
-                        let right = d.position[2] > 1400.0;
-                        let left_hand = matches!(country, Country::Japan | Country::Singapore);
-                        assert_eq!(right, !left_hand, "{country:?}");
-                    }
+            for reason in Reason::ALL {
+                for k in 0..900 {
+                    let (vehicle, livery) = own(*country, reason, scramble(k));
+                    assert_eq!(Reason::of(vehicle), Some(reason), "{country:?}");
+                    seen.insert(vehicle);
+                    paints.insert(livery.paint);
                 }
             }
-            for (other, vehicles) in &own {
+            for (other, vehicles) in &own_kinds {
                 for v in vehicles {
                     assert_eq!(seen.contains(v), other == country, "{country:?} {v:?}");
                 }
             }
-            assert!(seen.len() > 20 && paints.len() > 25, "{country:?} varies");
-            assert_eq!(seen.len(), country.vehicles().len());
-            assert!(special.iter().all(|v| seen.contains(v)));
-            seen_anywhere.extend(seen);
+            assert_eq!(seen.len(), country.vehicles().len(), "each is of some use");
+            assert!(paints.len() > 25 && special.iter().all(|v| seen.contains(v)));
+            anywhere.extend(seen);
         }
         // These only come to a harbour, or stand there.
         let port = [lorry(NationId::new(1).unwrap(), 0).0].into_iter();
         let parts = [BarrierArm, Container, Trolley, Spreader, Ropes];
         // What turns over a building site, and what hangs from it.
         let site = Vehicle::ALL.into_iter().filter(|v| *v >= Saddle);
-        seen_anywhere.extend(port.chain(parts).chain(site));
-        assert_eq!(seen_anywhere.len(), Vehicle::ALL.len(), "none is unused");
-    }
-
-    /// The played map, where roads bend, slant, climb and end.
-    #[test]
-    fn nobody_jumps_or_spins_on_the_real_roads() {
-        use game_core::grid::CHUNK_COUNT;
-        let snapshot = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None)
-            .unwrap()
-            .snapshot();
-        let mut roads = crate::roads::Roads::default();
-        roads.refresh(&snapshot);
-        let all = || (0..CHUNK_COUNT).flat_map(|chunk| roads.local(chunk).passages.clone());
-        // A few streams share a number and so the same vehicles, on different
-        // roads. Nobody can tell, but here each must be known by its number.
-        let mut begun = std::collections::HashMap::<u16, u32>::new();
-        for (_, p) in all().filter(|(_, p)| p.hop.starts) {
-            *begun.entry(p.hop.stream).or_default() += 1;
-        }
-        let slots: Vec<Slot> = all()
-            .filter(|(_, p)| begun[&p.hop.stream] == 1)
-            .map(|(cell, passage)| Slot {
-                passage,
-                country: Country::of(snapshot.map().land(cell).owner),
-                busy: 256,
-                row: 0,
-            })
-            .collect();
-        assert!(slots.len() > 2500, "{}", slots.len());
-        let drive = |clock: f32| {
-            let mut out = std::collections::HashMap::new();
-            for s in &slots {
-                if let Some((own, _)) = s.passing(clock)
-                    && let Some(d) = s.at(clock, |_| 5.8)
-                {
-                    let twice = out.insert((s.passage.hop.stream, own), (s.country, d));
-                    assert!(twice.is_none(), "one vehicle in two places");
-                }
-            }
-            out
-        };
-        // A sixtieth of a second apart. A lane outside a bend is longer.
-        for start in [0.0, 1234.5] {
-            let (one, two) = (drive(start), drive(start + 1.0 / 60.0));
-            assert!(one.len() > 2000, "{}", one.len());
-            let mut compared = 0;
-            for (key, (country, a)) in &one {
-                let Some((there, b)) = two.get(key) else {
-                    continue;
-                };
-                assert_eq!(country, there, "roads do not cross a border");
-                compared += 1;
-                assert_eq!((a.vehicle, a.livery), (b.vehicle, b.livery));
-                let step = sub(b.position, a.position);
-                let step = dot(step, step).sqrt();
-                assert!(step < 0.45, "{key:?} {step}");
-                let turn = dot(a.forward, b.forward)
-                    .clamp(-1.0, 1.0)
-                    .acos()
-                    .to_degrees();
-                assert!(turn < 4.0, "{key:?} {:?} turns {turn}", a.vehicle);
-                assert!(a.up[1] > 0.85, "{key:?} {:?}", a.up);
-            }
-            assert!(
-                compared * 100 > one.len() * 97,
-                "{compared} of {}",
-                one.len()
-            );
-        }
-    }
-
-    #[test]
-    fn vehicles_stand_upright_and_shrink_where_a_stream_ends() {
-        for s in street(30, Country::China) {
-            for k in 0..50 {
-                let Some(d) = s.at(k as f32 * 0.37, |_| 5.0) else {
-                    continue;
-                };
-                assert!(dot(d.forward, d.up).abs() < 1e-4);
-                assert!(d.up[1] > 0.8 && d.forward[0] > 0.9);
-                assert_eq!(d.size, 1.0);
-            }
-        }
-        let quiet = Slot {
-            busy: 0,
-            ..street(1, Country::China)[0]
-        };
-        assert!((0..100).all(|k| quiet.at(k as f32, |_| 2.0).is_none()));
-        assert!(busy(0) > 0 && busy(10) < busy(100) && busy(5000) < 256);
+        anywhere.extend(port.chain(parts).chain(site));
+        assert_eq!(anywhere.len(), Vehicle::ALL.len(), "none is unused");
     }
 }

@@ -1,14 +1,15 @@
 //! Street-scale details. Only the underlying structure has a parcel identity.
 use crate::{
-    flora,
+    crowd, flora,
     homes::place::Home,
     models::{Catalog, Country, Street},
     paving::Paving,
     roads::{Furniture, Hop, Plot, Post, Roads},
-    scene::{Drawing, Inputs, Instance, Layer, VisualKey as K, Walker, cell_at},
-    street, terrain, traffic, woods,
+    scene::{Detail, Drawing, Inputs, Instance, Layer, VisualKey as K, Walker, cell_at},
+    street, terrain, woods,
 };
 use game_core::grid::Cell;
+use std::sync::Arc;
 
 fn block(out: &mut Vec<Instance>, center: [f32; 3], half: [f32; 3], key: K) {
     out.push(Instance {
@@ -141,16 +142,10 @@ pub fn paved(
     }
 }
 
-/// Metres from one walker in a stream to the next, on average. Busier chunks are
-/// denser.
+/// Metres from one walker in a stream to the next, on average on a usual late morning.
+/// Busier chunks are denser, and [the hour](crate::crowd) changes it.
 pub fn spacing(activity: usize) -> u8 {
     120usize.saturating_sub(activity).max(Hop::LONGEST as usize) as u8
-}
-
-/// How busy the streets of a chunk look by the number of its structures: metres
-/// between people, and the share of places with a vehicle.
-pub fn bustle(structures: usize) -> (u8, u16) {
-    (spacing(structures), traffic::busy(structures))
 }
 
 /// The ground before houses that street furniture leaves free, so that people get in and
@@ -184,6 +179,9 @@ impl<'a> Clear<'a> {
             Furniture::Street(Street::Bench | Street::Kiosk | Street::Rack) => Some(1.1),
             Furniture::Street(Street::Bin | Street::Lamp | Street::LampTall | Street::Lantern)
             | Furniture::Tree => Some(0.5),
+            // Nobody stops to talk where a car comes out.
+            Furniture::Group => Some(1.0),
+            Furniture::Sweeper => Some(1.2),
             _ => None,
         }
     }
@@ -216,8 +214,8 @@ impl<'a> Clear<'a> {
     }
 }
 
-/// Traffic, lights and street trees along a chunk's roads. `country` tells what
-/// drives there.
+/// Those who walk, lights and street trees along a chunk's roads. `country` tells who
+/// lives there.
 pub fn streets(
     out: &mut Drawing,
     catalog: Option<&Catalog>,
@@ -225,37 +223,38 @@ pub fn streets(
     place: &Inputs,
     country: impl Fn(Cell) -> Country,
 ) {
-    // Busier blocks draw more traffic. Presentation only.
-    let (spacing, busy) = bustle(place.standing().count());
+    // Busier blocks draw more people. Presentation only.
+    let spacing = spacing(place.standing().count());
     let local = roads.local(place.view().index);
+    let around = roads.around(place.view().index);
     let sites = place.sites();
+    let homes = place.homes_on(roads);
+    let clear = Clear::of(&homes, &local.posts);
+    let posts: Vec<Post> = local.posts.iter().filter_map(|p| clear.moved(p)).collect();
+    let near = || {
+        let others = around.iter().flatten().filter(|l| !Arc::ptr_eq(l, local));
+        others.flat_map(|l| &l.posts).chain(&posts)
+    };
     for &(cell, passage) in &local.passages {
-        for row in 0..passage.hop.lanes.min(4) {
-            out.traffic.push(traffic::Slot {
-                passage,
-                country: country(cell),
-                busy,
-                row,
-            });
-        }
         if passage.sidewalk {
             out.walkers.push(Walker {
                 hop: passage.hop,
                 spacing,
+                country: country(cell),
+                narrows: crowd::narrows(&passage.hop, near()),
             });
         }
     }
-    let homes = place.homes_on(roads);
-    let clear = Clear::of(&homes, &local.posts);
-    for post in &local.posts {
-        let Some(post) = &clear.moved(post) else {
-            continue;
-        };
+    for post in &posts {
         let [x, z] = post.at;
         let Some(cell) = cell_at(x, z) else { continue };
         let country = country(cell);
         if post.what != Furniture::Tree {
             street::furnish(&mut out.instances, catalog, country, post);
+            if place.view().detail == Detail::Near {
+                let busy = (45.0 / f32::from(spacing)).min(1.0);
+                crowd::beside(&mut out.instances, country, post, busy);
+            }
             continue;
         }
         let h = 5.2 + (post.own % 7) as f32 * 0.25;

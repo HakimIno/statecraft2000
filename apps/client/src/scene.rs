@@ -7,6 +7,7 @@ use crate::{
     camera::{Camera, Ray, Vec3},
     companies::{self, Look, Paint},
     construction::{self, Tower, Works},
+    crowd,
     drafting::Marks,
     flora,
     harbour::{Footprint, Harbour, Lorries, Rounds},
@@ -19,7 +20,8 @@ use crate::{
     roads::{self, Hop, Local, Patch, Plot, Shape, Span},
     ships::Line,
     terrain,
-    traffic::{Driven, Slot},
+    traffic::Driven,
+    trips::Town,
     woods::Lot,
     yard::Yard,
 };
@@ -151,6 +153,7 @@ pub enum VisualKey {
     Person {
         pose: Pose,
         turn: u8,
+        country: Country,
     },
 }
 
@@ -562,10 +565,11 @@ pub struct Scene {
     pub plan_spans: Vec<Span>,
     pub shapes: Vec<Shape>,
     pub walkers: Vec<Walker>,
-    /// Where vehicles may be.
-    pub traffic: Vec<Slot>,
-    /// The streams of all roads that meet others.
+    /// The streams of all roads.
     pub streams: Arc<Vec<Stream>>,
+    /// The places between which people drive, and the chunks drawn with all on their lots.
+    pub places: Arc<Town>,
+    pub near: Vec<usize>,
     /// Cars that stand still.
     pub parked: Vec<Driven>,
     /// Those who call at a harbour, one for each in view.
@@ -597,8 +601,9 @@ impl Scene {
             plan_spans: Vec::new(),
             shapes: Vec::new(),
             walkers: Vec::new(),
-            traffic: Vec::new(),
             streams: Arc::default(),
+            places: Arc::default(),
+            near: Vec::new(),
             parked: Vec::new(),
             callers: Vec::new(),
             ships: Arc::default(),
@@ -617,8 +622,11 @@ impl Scene {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walker {
     pub hop: Hop,
-    /// Metres from one to the next.
+    /// Metres from one to the next on a usual late morning.
     pub spacing: u8,
+    pub country: Country,
+    /// Where others stay beside it.
+    pub narrows: crowd::Narrows,
 }
 
 pub fn cell_origin(cell: Cell) -> (f32, f32) {
@@ -892,6 +900,12 @@ pub fn large(
                 instances.push(flora::garden_tree(country, at, height, radius));
             }
             Item::Plant(grown) => instances.push(grown.stand(at, mark.turn + plot.turn)),
+            // Before the building, where the ground is not level.
+            Item::Person(pose) => {
+                let at = [tx, terrain::height(tx, tz) + 0.045, tz];
+                let turn = mark.turn + plot.turn;
+                instances.push(crowd::stand(pose, at, turn, site.blueprint.country));
+            }
             _ => {}
         }
     }
@@ -1110,18 +1124,7 @@ fn structures(
                                     instances.push(flora::garden_tree(country, at, height, radius));
                                 }
                                 Item::Person(pose) => {
-                                    instances.push(Instance {
-                                        center: at,
-                                        half: [0.4, 1.0, 0.4],
-                                        turn: 0.0,
-                                        key: VisualKey::Person {
-                                            pose,
-                                            turn: (heading / std::f32::consts::TAU * 256.0).round()
-                                                as i32
-                                                as u8,
-                                        },
-                                        layer: Layer::Opaque,
-                                    });
+                                    instances.push(crowd::stand(pose, at, heading, country));
                                 }
                                 _ => {}
                             }
@@ -1163,7 +1166,6 @@ fn home_slots(s: &Structure) -> Option<u32> {
 pub struct Drawing {
     pub instances: Vec<Instance>,
     pub walkers: Vec<Walker>,
-    pub traffic: Vec<Slot>,
     pub parked: Vec<Driven>,
     pub callers: Vec<Arc<Rounds>>,
     pub towers: Vec<Tower>,
@@ -1286,7 +1288,7 @@ impl Inputs {
 
     /// For [`Piece::streets`], besides the place.
     fn same_streets(&self, other: &Self) -> bool {
-        let bustle = |i: &Self| crate::city::bustle(i.standing.len());
+        let bustle = |i: &Self| crate::city::spacing(i.standing.len());
         self.zones == other.zones
             && self.value == other.value
             && bustle(self) == bustle(other)
@@ -1434,7 +1436,7 @@ fn ground(
     out
 }
 
-/// How much goes on along every stream that meets others. Returns whether it is
+/// How much goes on along every stream, and who may drive there. Returns whether it is
 /// something else than before.
 fn listen(snapshot: &Snapshot, land: &mut LandCache) -> bool {
     let world = snapshot.world_view();
@@ -1443,6 +1445,8 @@ fn listen(snapshot: &Snapshot, land: &mut LandCache) -> bool {
         let count = || world.structures_in_chunk(chunk).count();
         *known.entry(chunk).or_insert_with(count) as f32
     };
+    let before = land.survey.town().clone();
+    let moved = !Arc::ptr_eq(&before, land.survey.refresh(snapshot, &land.roads));
     let all = land.roads.flows().map(|flow| {
         let long: f32 = flow.chunks.iter().map(|c| c.1).sum();
         let own = flow
@@ -1460,7 +1464,7 @@ fn listen(snapshot: &Snapshot, land: &mut LandCache) -> bool {
     let same =
         |(a, b): (&Stream, &Stream)| a.activity == b.activity && Arc::ptr_eq(&a.flow, &b.flow);
     if land.streams.len() == all.len() && land.streams.iter().zip(&all).all(same) {
-        return false;
+        return moved;
     }
     land.streams = Arc::new(all);
     true
@@ -1585,8 +1589,12 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
         plan_spans: Vec::new(),
         shapes: Vec::new(),
         walkers: Vec::new(),
-        traffic: Vec::new(),
         streams: land.streams.clone(),
+        places: land.survey.town().clone(),
+        near: {
+            let near = params.chunks.iter().filter(|c| c.detail == Detail::Near);
+            near.map(|c| c.index).collect()
+        },
         parked: Vec::new(),
         callers: Vec::new(),
         ships: land.ships.lines().clone(),
@@ -1611,7 +1619,6 @@ pub fn join(tick: Tick, land: &LandCache, params: &ViewParams, selected: Option<
             let start = scene.instances.len();
             scene.instances.extend_from_slice(&part.instances);
             scene.walkers.extend_from_slice(&part.walkers);
-            scene.traffic.extend_from_slice(&part.traffic);
             scene.parked.extend_from_slice(&part.parked);
             scene.towers.extend_from_slice(&part.towers);
             // Every chunk that a harbour reaches into has all of them.
@@ -1999,7 +2006,7 @@ mod tests {
         type Kept = (
             [*const Instance; 4],
             Vec<(Cell, (bool, bool))>,
-            (Vec<Cell>, u64),
+            (Vec<Cell>, u64, Vec<(Structure, u8)>),
             Vec<Instance>,
         );
         let kept = |land: &LandCache| -> Vec<Kept> {
@@ -2009,8 +2016,13 @@ mod tests {
                 (
                     p.parts().map(|part| part.instances.as_ptr()),
                     p.made_from.standing().map(uses).collect(),
-                    // A tower next door may pave the ground here.
-                    (p.made_from.beside.clone(), p.made_from.paved),
+                    // A tower next door may pave the ground here, and a house that gets
+                    // better may have its drive elsewhere.
+                    (
+                        p.made_from.beside.clone(),
+                        p.made_from.paved,
+                        p.made_from.homes().collect(),
+                    ),
                     p.buildings.instances.clone(),
                 )
             };

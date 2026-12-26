@@ -1,6 +1,6 @@
 # 0044 • People of our own models
 
-**Implemented, awaiting review.** Extends the ambient life of
+**Models, joints and the walk are superseded by [0089](0089-people-from-measured-bodies.md).** Extends the ambient life of
 [0023](0023-perspective-camera.md) and the way vehicles are made and placed in
 [0032](0032-traffic-of-own-vehicles.md). Everyone on the streets was one mesh of tubes in
 one of a few colours. The project owner found them ugly and asked for new models made

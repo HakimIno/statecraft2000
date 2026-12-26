@@ -1,22 +1,19 @@
-//! Who waits at the [lights](crate::roads::lights), and how long. A stream without
-//! lights needs none of this: everyone there goes at an even pace. In one with lights
-//! whoever comes on red stands, and whoever comes behind stands behind.
+//! Who waits on foot at the [lights](crate::roads::lights), and how long. Beside a stream
+//! without lights nobody needs any of this: everyone there goes at an even pace. In one
+//! with lights whoever comes on red stands, and whoever comes behind stands behind. Those
+//! who [drive](crate::journeys) have a state of their own.
 //!
 //! Nobody has a state. For half a minute at a time the way of everyone in a stream
 //! is worked out from the presentation clock, beginning with some who have long left,
 //! so the same comes out whenever it is asked for.
 use crate::{
-    calls::{self, DAY, ERRANDS, Gate},
-    roads::{
-        Flow,
-        lights::{AMBER, Light},
-    },
-    traffic::{self, Livery, scramble},
-    vehicles::Vehicle,
+    crowd::Passer,
+    roads::{Flow, lights::Light},
+    traffic::scramble,
 };
 use std::{collections::HashMap, sync::Arc};
 
-/// How vehicles or people move.
+/// How people move.
 #[derive(Clone, Copy, Debug)]
 pub struct Manner {
     /// Metres per second.
@@ -31,14 +28,6 @@ pub struct Manner {
     pub open: f64,
 }
 
-/// What starts softly passes a line half of that time after it could have.
-pub const DRIVING: Manner = Manner {
-    speed: traffic::SPEED,
-    react: 1.2,
-    space: 2.2,
-    soft: 3.0,
-    open: AMBER - 1.5,
-};
 /// People do not begin to cross when the green man blinks.
 pub const WALKING: Manner = Manner {
     speed: 1.3,
@@ -47,27 +36,6 @@ pub const WALKING: Manner = Manner {
     soft: 0.6,
     open: 8.0,
 };
-
-/// What holds someone up at a place.
-#[derive(Clone, Copy, Debug)]
-enum Hold {
-    Light(Light),
-    /// The same for whoever goes back in time.
-    Undone(Light),
-    Until(f64),
-}
-
-impl Hold {
-    /// The first moment from `clock` on at which one may go on.
-    fn next(self, clock: f64, open: f64) -> f64 {
-        match self {
-            Self::Light(light) => light.next(clock, open),
-            // Rounding must not close a light that was open on the way back.
-            Self::Undone(light) => -light.last(-clock, open - 0.05),
-            Self::Until(moment) => clock.max(moment),
-        }
-    }
-}
 
 /// Where someone is over time: always at the same speed, but for the places where
 /// they stand.
@@ -81,11 +49,11 @@ pub struct Path {
 }
 
 impl Path {
-    /// The way of someone past some holds, behind whoever goes `ahead` with so many
+    /// The way of someone past some lights, behind whoever goes `ahead` with so many
     /// metres between the middles of both.
     fn new(
         first: f64,
-        holds: impl Iterator<Item = (f64, Hold)>,
+        holds: impl Iterator<Item = (f64, Light)>,
         ahead: Option<(&Self, f64)>,
         by: Manner,
     ) -> Self {
@@ -111,10 +79,10 @@ impl Path {
                 }
             }
         };
-        for (place, hold) in holds {
+        for (place, light) in holds {
             follow(&mut out, &mut delay, place);
             let come = place / by.speed + delay;
-            let go = hold.next(come, by.open);
+            let go = light.next(come, by.open);
             if go > come {
                 delay = go - place / by.speed;
                 out.stops.push((place, delay));
@@ -167,7 +135,7 @@ pub struct Stream {
 
 /// Seconds for which ways are worked out at a time, and those of the ones before them
 /// who may still hold somebody up.
-const SPAN: f64 = 30.0;
+pub const SPAN: f64 = 30.0;
 const WARM: f64 = 150.0;
 /// The longest that anyone waits for one light.
 const RED: f64 = 30.0;
@@ -214,6 +182,11 @@ impl<T> Queues<T> {
         self.ways.retain(|(key, _), _| same(key));
     }
 
+    /// Work out all ways again.
+    pub fn forget(&mut self) {
+        self.ways.clear();
+    }
+
     pub fn flow(&self, key: Option<u64>) -> Option<&Arc<Flow>> {
         self.streams.get(&key?).map(|s| &s.flow)
     }
@@ -252,157 +225,10 @@ pub fn between<T>(
     near.take_while(move |&(_, place)| place >= from)
 }
 
-/// Someone who drives in a stream with lights.
-#[derive(Clone, Debug)]
-pub struct Car {
-    pub who: (Vehicle, Livery),
-    /// Metres from its middle to its front.
-    half: f64,
-    path: Path,
-    /// When it came through the gate of a harbour.
-    left: Option<f64>,
-}
-
-impl Car {
-    /// Metres of its middle from where the stream begins.
-    pub fn at(&self, clock: f64) -> f64 {
-        let ahead = self.left.map_or(0.0, |gate| calls::ahead(clock - gate));
-        self.path.at(clock, DRIVING) + ahead
-    }
-}
-
-/// Of 256 places in a lane with lights no more are ever taken. All of them have left
-/// before the next red, as long as they do not come all at once.
-const MOST: u16 = 160;
-
-/// Everyone in one lane of a stream during some seconds.
-pub fn lane(stream: &Stream, row: u8, span: Span, nose: impl Fn(Vehicle) -> f32) -> Vec<Car> {
-    let flow = &*stream.flow;
-    let nose = |v| f64::from(nose(v));
-    let gate = flow.port.filter(|_| row == 0);
-    let mut out: Vec<Car> = Vec::new();
-    match gate {
-        Some((gate, false)) => out = arrive(flow, gate, span, nose),
-        Some((gate, true)) => {
-            let from = span.first(flow, DRIVING, flow.stops.len());
-            for (left, who) in callers(gate, true, [from, span.to]) {
-                let first = left + calls::LOST / DRIVING.speed - DRIVING.soft * 0.5;
-                join(&mut out, flow, first, (who, nose(who.0)), Some(left));
-            }
-        }
-        None => {
-            // A few places more or less change the ways of all behind them.
-            let busy = traffic::busy(usize::from(stream.activity)).min(MOST) & !15;
-            let from = span.first(flow, DRIVING, flow.stops.len());
-            let places = traffic::places(flow.stream, row, [from, span.to]);
-            for (first, own) in places.filter(|p| p.1 % 256 < u64::from(busy)) {
-                let who = traffic::own(flow.country, flow.bus == Some(row), own);
-                join(&mut out, flow, first, (who, nose(who.0)), None);
-            }
-        }
-    }
-    let gone = f64::from(flow.length) / DRIVING.speed + 2.0 * DRIVING.soft;
-    out.retain(|car| car.path.last() + gone > span.from);
-    out
-}
-
-/// The holds of someone with so many metres before their middle.
-fn holds(flow: &Flow, half: f64) -> impl DoubleEndedIterator<Item = (f64, Light)> {
-    let stops = flow.stops.iter();
-    stops.map(move |s| (f64::from(s.line) - half, s.light))
-}
-
-fn apart(a: f64, b: f64) -> f64 {
-    a + b + DRIVING.space
-}
-
-/// One more behind all others.
-fn join(
-    all: &mut Vec<Car>,
-    flow: &Flow,
-    first: f64,
-    (who, half): ((Vehicle, Livery), f64),
-    left: Option<f64>,
-) {
-    let ahead = all.last().map(|c| (&c.path, apart(c.half, half)));
-    let holds = holds(flow, half).map(|(place, light)| (place, Hold::Light(light)));
-    let path = Path::new(first, holds, ahead, DRIVING);
-    all.push(Car {
-        who,
-        half,
-        path,
-        left,
-    });
-}
-
-/// Who comes from the terminal of a harbour or goes there between two moments, and
-/// the second in which they pass its gate.
-fn callers(gate: Gate, leaves: bool, [from, to]: [f64; 2]) -> Vec<(f64, (Vehicle, Livery))> {
-    let stays = gate.plan().stays;
-    let days = (from / DAY).floor() as i64 - 1..=(to / DAY).ceil() as i64;
-    let mut out: Vec<_> = days
-        .flat_map(|day| (0..ERRANDS.len()).map(move |place| (day, place)))
-        .filter_map(|(day, place)| {
-            let stay = if leaves { stays[place] } else { 0.0 };
-            let pass = day as f64 * DAY + calls::comes(place) + stay;
-            let number = day * ERRANDS.len() as i64 + place as i64;
-            let near = (from..to).contains(&pass);
-            Some((pass, gate.caller(number).filter(|_| near)?))
-        })
-        .collect();
-    out.sort_by(|a, b| a.0.total_cmp(&b.0));
-    out
-}
-
-/// Those who go to a harbour come to its gate in a given second, whatever the lights
-/// show. So their way is first found backward from the gate: how late each may leave.
-/// With all of time turned around this is the same as going forward. From there they
-/// go as everyone does, and stand before the gate for a moment. Only where a light is
-/// so near to the gate that those who stand there reach back to it, one may be late.
-fn arrive(flow: &Flow, gate: Gate, span: Span, nose: impl Fn(Vehicle) -> f64) -> Vec<Car> {
-    let by = DRIVING;
-    let from = span.from - WARM;
-    let long = f64::from(flow.length);
-    let to = 2.0 * span.to - span.first(flow, by, flow.stops.len());
-    let all = callers(gate, false, [from, to]);
-    // Where each stands before the gate, and when it leaves there.
-    let halt = |half: f64, pass: f64| {
-        let way = half + 1.0;
-        (long - way, pass - (2.0 * by.soft * way / by.speed).sqrt())
-    };
-    let mut undone: Vec<(Path, f64)> = Vec::new();
-    for &(pass, who) in all.iter().rev() {
-        let half = nose(who.0);
-        let (place, go) = halt(half, pass);
-        let come = go - by.soft - 0.5;
-        let ahead = undone
-            .last()
-            .map(|(path, other)| (path, apart(*other, half)));
-        let holds = holds(flow, half).rev();
-        let holds = holds.map(|(place, light)| (-place, Hold::Undone(light)));
-        let path = Path::new(-come + place / by.speed, holds, ahead, by);
-        undone.push((path, half));
-    }
-    let mut out: Vec<Car> = Vec::new();
-    for ((pass, who), (back, half)) in all.into_iter().zip(undone.into_iter().rev()) {
-        let (place, go) = halt(half, pass);
-        let ahead = out.last().map(|c| (&c.path, apart(c.half, half)));
-        let holds = holds(flow, half).map(|(place, light)| (place, Hold::Light(light)));
-        let holds = holds.chain([(place, Hold::Until(go))]);
-        out.push(Car {
-            who,
-            half,
-            path: Path::new(-back.last(), holds, ahead, by),
-            left: None,
-        });
-    }
-    out
-}
-
 /// Someone who walks beside a stream with lights.
 #[derive(Clone, Debug)]
 pub struct Pedestrian {
-    pub own: u64,
+    pub who: Passer,
     path: Path,
 }
 
@@ -418,20 +244,21 @@ impl Pedestrian {
     }
 }
 
-/// Everyone who walks beside a stream during some seconds.
+/// Everyone who may walk beside a stream during some seconds. At a quiet hour many of
+/// them stay at home, and leave a gap where they would stand.
 pub fn sidewalk(stream: &Stream, span: Span) -> Vec<Pedestrian> {
     let flow = &*stream.flow;
     let holds = || {
         let lit = flow.crossings.iter().filter_map(|c| Some((c, c.light?)));
-        lit.map(|(c, light)| (f64::from(c.kerbs[0]), Hold::Light(light)))
+        lit.map(|(c, light)| (f64::from(c.kerbs[0]), light))
     };
     let from = span.first(flow, WALKING, holds().count());
     let spacing = crate::city::spacing(usize::from(stream.activity & !15));
     let mut out: Vec<Pedestrian> = Vec::new();
-    for (first, own) in crate::crowd::places(flow.stream, spacing, [from, span.to]) {
+    for (first, who) in crate::crowd::places(flow.stream, spacing, [from, span.to]) {
         let ahead = out.last().map(|p| (&p.path, WALKING.space));
         let path = Path::new(first, holds(), ahead, WALKING);
-        out.push(Pedestrian { own, path });
+        out.push(Pedestrian { who, path });
     }
     let gone = f64::from(flow.length) / WALKING.speed + 2.0 * WALKING.soft;
     out.retain(|p| p.path.last() + gone > span.from);
@@ -441,7 +268,7 @@ pub fn sidewalk(stream: &Stream, span: Span) -> Vec<Pedestrian> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{roads::Roads, vehicles::FLEET};
+    use crate::roads::Roads;
     use std::sync::LazyLock;
 
     /// The streams with lights on the played map.
@@ -451,7 +278,7 @@ mod tests {
             .snapshot();
         let mut roads = Roads::default();
         roads.refresh(&snapshot);
-        let all = roads.flows().filter(|f| f.has_lights());
+        let all = roads.flows().filter(|f| !f.stops.is_empty());
         // As busy as it ever gets.
         let stream = |flow: &Arc<Flow>| Stream {
             flow: flow.clone(),
@@ -459,9 +286,6 @@ mod tests {
         };
         all.map(stream).collect()
     });
-    fn nose(v: Vehicle) -> f32 {
-        FLEET.design(v).reach[2]
-    }
     const SPANS: [Span; 2] = [
         Span {
             from: 1_230.0,
@@ -472,48 +296,9 @@ mod tests {
             to: 1_290.0,
         },
     ];
-    /// Cars show up when their middle passes the beginning, and are gone at the end.
+    /// People show up when they pass the beginning, and are gone at the end.
     fn there(flow: &Flow, at: f64) -> bool {
         (0.0..f64::from(flow.length)).contains(&at)
-    }
-
-    #[test]
-    fn nobody_drives_past_a_red_light_or_into_anyone() {
-        assert!(LIT.len() > 60, "{}", LIT.len());
-        let (mut passed, mut stood, mut seen) = (0, 0, 0);
-        for stream in LIT.iter() {
-            let flow = &stream.flow;
-            for row in 0..2 {
-                let cars = lane(stream, row, SPANS[0], nose);
-                let mut before: Vec<f64> = Vec::new();
-                for step in 0..300 {
-                    let clock = SPANS[0].from + f64::from(step) * 0.1;
-                    let now: Vec<f64> = cars.iter().map(|c| c.at(clock)).collect();
-                    for (k, pair) in now.windows(2).enumerate() {
-                        let both = there(flow, pair[0]) && there(flow, pair[1]);
-                        let free = pair[0] - pair[1] - cars[k].half - cars[k + 1].half;
-                        assert!(!both || free > 1.9, "{free} {:?}", flow.port);
-                    }
-                    for (car, (&was, &is)) in cars.iter().zip(before.iter().zip(&now)) {
-                        assert!(is >= was - 1e-6 && is - was < 0.86, "{was} {is}");
-                        seen += u32::from(there(flow, is));
-                        stood += u32::from(there(flow, is) && is - was < 0.01);
-                        for stop in &flow.stops {
-                            let line = f64::from(stop.line) - car.half;
-                            if was < line - 1e-3 && is >= line + 1e-3 {
-                                passed += 1;
-                                let since = stop.light.since(clock);
-                                assert!(since < AMBER + 0.2, "{since} s into the cycle");
-                            }
-                        }
-                    }
-                    before = now;
-                }
-            }
-        }
-        assert!(passed > 300, "{passed}");
-        let share = f64::from(stood) / f64::from(seen);
-        assert!((0.1..0.6).contains(&share), "{share} stand");
     }
 
     #[test]
@@ -521,68 +306,17 @@ mod tests {
         let clock = SPANS[1].from;
         let (mut all, mut other) = (0, 0);
         for stream in LIT.iter() {
-            let mut same = |a: Vec<f64>, b: Vec<f64>| {
-                let near = |v: Vec<f64>| -> Vec<f64> {
-                    v.into_iter().filter(|&x| there(&stream.flow, x)).collect()
-                };
-                let (a, b) = (near(a), near(b));
-                all += a.len();
-                let found = |x: &&f64| b.iter().any(|y| (*x - y).abs() < 0.01);
-                other += a.iter().filter(|x| !found(x)).count();
-                other += a.len().abs_diff(b.len());
-            };
-            for row in 0..2 {
-                let [a, b] = SPANS.map(|span| {
-                    let cars = lane(stream, row, span, nose);
-                    cars.iter().map(|c| c.at(clock)).collect()
-                });
-                same(a, b);
-            }
-            let [a, b] = SPANS.map(|span| {
+            let [a, b] = SPANS.map(|span| -> Vec<f64> {
                 let people = sidewalk(stream, span);
-                people.iter().map(|p| p.at(clock)).collect()
+                let at = people.iter().map(|p| p.at(clock));
+                at.filter(|&x| there(&stream.flow, x)).collect()
             });
-            same(a, b);
+            all += a.len();
+            let found = |x: &&f64| b.iter().any(|y| (*x - y).abs() < 0.01);
+            other += a.iter().filter(|x| !found(x)).count() + a.len().abs_diff(b.len());
         }
-        assert!(all > 2_000, "{all}");
+        assert!(all > 1_000, "{all}");
         assert_eq!(other, 0, "of {all} jump");
-    }
-
-    #[test]
-    fn whoever_calls_at_a_harbour_comes_to_its_gate_in_time() {
-        // No harbour of this map lies behind a light, so some streams pretend to lead
-        // to one.
-        let gate = |nation| Gate {
-            nation: game_core::NationId::new(nation).unwrap(),
-            depth: 80,
-            side: calls::Side::Town,
-        };
-        let mut count = 0;
-        for (k, stream) in LIT.iter().enumerate() {
-            let (gate, leaves) = (gate(k as u32 % 4 + 1), k % 3 == 0);
-            // A gate lies away from any junction, and some may wait before it.
-            let free = 40.0..stream.flow.length - 40.0;
-            let stops = stream.flow.stops.iter().copied();
-            let stream = &Stream {
-                flow: Arc::new(Flow {
-                    port: Some((gate, leaves)),
-                    stops: stops.filter(|s| free.contains(&s.line)).collect(),
-                    ..Flow::clone(&stream.flow)
-                }),
-                activity: 200,
-            };
-            let long = f64::from(stream.flow.length);
-            for span in SPANS {
-                let cars = lane(stream, 0, span, nose);
-                for (pass, who) in callers(gate, leaves, [span.from, span.to]) {
-                    let place = if leaves { 0.0 } else { long };
-                    let near = |c: &&Car| c.who == who && (c.at(pass) - place).abs() < 0.3;
-                    assert!(cars.iter().any(|c| near(&c)), "{pass} {leaves}");
-                    count += 1;
-                }
-            }
-        }
-        assert!(count > 100, "{count}");
     }
 
     #[test]

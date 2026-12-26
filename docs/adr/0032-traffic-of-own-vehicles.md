@@ -1,16 +1,19 @@
 # 0032 • Traffic of our own vehicle models
 
-**Implemented, awaiting review.** Extends the ambient traffic of
+**Implemented, awaiting review.** [0086](0086-people-drive-for-a-reason.md) replaces how many vehicles there are and why, and
+[0092](0092-trips-from-door-to-door.md) how they move: they stop, turn, park and give way. Extends the ambient traffic of
 [0023](0023-perspective-camera.md) and the modelling scripts of
 [0031](0031-own-building-models.md). Every vehicle was the same two boxes in one
 of eight colours. The project owner asked for many kinds of vehicle.
 
 ## Decision
 
-1. **36 vehicles made with our own Blender scripts** in
+1. **36 vehicles made with our own Blender scripts**, and 51 since 26 December 2026, in
    [tools/vehicles](../../tools/vehicles): private cars, taxis, buses, vans, trucks,
    services and two-wheelers with riders. Each GLB holds a detailed model and a plain
-   one for the distance.
+   one for the distance. The later ones are cars from about 1995 to 2020 (square saloon and hatchback, small car, fastback, hybrid,
+   family off-roader, electric car) and working vehicles (tanker, refrigerated truck, tow truck, truck with a crane, post van,
+   craftsmen's van, coach). Their mix does not follow the date in the game.
 2. **Each country has its own traffic.** [traffic.rs](../../apps/client/src/traffic.rs)
    holds a table of vehicles and their share for each country, and the colours that
    each vehicle wears there. Taxis, buses, police cars and small trucks differ, so

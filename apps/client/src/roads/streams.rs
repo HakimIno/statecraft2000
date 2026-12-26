@@ -1,5 +1,6 @@
-//! Who follows whom along the roads. Traffic keeps to the road it is on: it
-//! goes on through a junction where its road does, and ends where it does not.
+//! The streams along the roads. Each keeps to its road: it goes on through a junction
+//! where that road does, and ends where it does not. People walk beside them from end to
+//! end. Whoever drives goes from one to another at the [joints](Joint).
 use super::{
     Bed, Class, Setting, V2,
     bridges::Decks,
@@ -94,13 +95,15 @@ pub struct Hop {
     pub bus: Option<u8>,
     /// Traffic goes faster on a road without houses.
     pub fast: bool,
+    /// Something stands between the two ways of the road.
+    pub parted: bool,
     /// Where it enters and where it leaves.
     pub rows: [Rows; 2],
     /// On a bridge, the heights of the three points of the line.
     pub deck: Option<[f32; 3]>,
     /// The harbour where the stream begins or ends.
     pub port: Option<Port>,
-    /// The [`Flow`] that it belongs to, if it meets anyone on its way.
+    /// The [`Flow`] that it belongs to.
     pub flow: Option<u64>,
 }
 
@@ -121,6 +124,7 @@ impl Hop {
             lanes: lanes(class.kind, false),
             bus: (class.kind == RoadKind::BusAvenue).then_some(1),
             fast: false,
+            parted: class.kind.spec().median > 0,
             rows: [Rows::new(class); 2],
             deck: None,
             port: None,
@@ -182,28 +186,55 @@ pub struct Crossing {
     pub light: Option<Light>,
 }
 
+/// Where a stream comes through a junction, begins in one or ends there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Joint {
+    /// The middle of the junction, the same for all streams there.
+    pub at: V2,
+    /// Metres along the stream.
+    pub along: f32,
+    /// Metres from there to the edges of the junction: back, and ahead.
+    pub mouths: [f32; 2],
+    /// Metres before the junction where the front of whoever has to wait stands.
+    pub line: f32,
+    pub light: Option<Light>,
+    /// Whoever comes along the stream waits for those on the larger road.
+    pub yields: bool,
+}
+
 /// What a whole stream meets on its way.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flow {
     pub key: u64,
+    /// Another key, which stays the same when roads are built elsewhere.
+    pub name: u64,
+    /// Points on its way, and how many metres from its beginning they lie.
+    pub course: Vec<(V2, f32)>,
     /// As in [`Hop::stream`].
     pub stream: u16,
     pub country: Country,
     pub length: f32,
+    pub hops: Vec<Hop>,
+    /// The junctions on its way, the first one first.
+    pub joints: Vec<Joint>,
     pub stops: Vec<Stop>,
     pub crossings: Vec<Crossing>,
     /// Metres of its ends that lie in a junction, where nobody walks.
     pub mouths: [f32; 2],
     pub bus: Option<u8>,
     /// The harbour that it comes from or leads to.
-    pub port: Option<(Gate, bool)>,
+    pub port: Option<Port>,
     /// The chunks that it goes through, and how many metres of it lie there.
     pub chunks: Vec<(usize, f32)>,
 }
 
 impl Flow {
-    pub fn has_lights(&self) -> bool {
-        !self.stops.is_empty()
+    /// Whether whoever drives along it finds it as it was before.
+    pub fn lies_as(&self, other: &Self) -> bool {
+        let same = |(a, b): (&Hop, &Hop)| (a.line, a.lanes) == (b.line, b.lanes);
+        self.joints == other.joints
+            && self.hops.len() == other.hops.len()
+            && self.hops.iter().zip(&other.hops).all(same)
     }
 
     /// How far people leave their way at a place to cross on the stripes, which lie
@@ -380,6 +411,28 @@ fn stream(
     let meeting = |arm: Arm| meets[arm.strand as usize].ends[usize::from(arm.back)];
     let mouth = |arm: Arm| meeting(arm).mouth.unwrap_or(0.0);
     let mut mouths = [mouth(first), 0.0];
+    // The junctions, as metres from the beginning of a leg.
+    let mut joints: Vec<(usize, Joint)> = Vec::new();
+    let joint = |come: Option<Arm>, next: Option<Arm>, along: f32| {
+        let arm = come.or(next)?;
+        let node = net.strands[arm.strand as usize].ends[usize::from(arm.back)];
+        let node = net.nodes.get(node as usize)?;
+        let own = come.map(&meeting).unwrap_or_default();
+        let striped = come.is_some_and(|arm| {
+            net.road_of(arm).0.class.has_crossings() && meets[arm.strand as usize].room
+        });
+        (node.arms.len() > 2).then_some(Joint {
+            at: node.at,
+            along,
+            mouths: [come, next].map(|arm| arm.map_or(0.0, &mouth)),
+            line: if striped { LINE } else { 1.2 },
+            light: own.light,
+            yields: own.yields,
+        })
+    };
+    if !net.strands[first.strand as usize].ring {
+        joints.extend(joint(None, Some(first), 0.0).map(|j| (0, j)));
+    }
     // From the middle of a junction nobody comes on red.
     if let Some(light) = meeting(first).light {
         stops.push((0, Stop { line: 0.0, light }));
@@ -412,6 +465,10 @@ fn stream(
         if let Some((light, mouth)) = meeting(come).light.zip(meeting(come).mouth) {
             let line = turn.unwrap_or(0.0) - mouth - LINE;
             stops.push((legs.len(), Stop { line, light }));
+        }
+        if !strand.ring {
+            let own = joint(Some(come), next, turn.unwrap_or(0.0));
+            joints.extend(own.map(|j| (legs.len(), j)));
         }
         let Some((next, turn)) = next.zip(turn) else {
             mouths[1] = mouth(come);
@@ -464,10 +521,12 @@ fn stream(
     for (leg, stop) in &mut stops {
         stop.line += begins[*leg];
     }
+    for (leg, joint) in &mut joints {
+        joint.along += begins[*leg];
+    }
     for (leg, over) in &mut crossings {
         over.kerbs = over.kerbs.map(|k| k + begins[*leg]);
     }
-    let meets_any = !(stops.is_empty() && crossings.is_empty() && mouths == [0.0; 2]);
     let key = u64::from(road.id) << 32 | u64::from(first.strand) << 1 | u64::from(first.back);
     let marks: Vec<f32> = hops.iter().map(|h| h.0.start).chain([start]).collect();
     let classes: Vec<Class> = hops.iter().map(|h| h.1).collect();
@@ -478,16 +537,26 @@ fn stream(
             Rows::new(a).mix(&Rows::new(b), t)
         });
         hop.fast = fast;
-        hop.flow = meets_any.then_some(key);
-        let port = |gate, leaves, far| Port { gate, leaves, far };
+        hop.flow = Some(key);
+        let port = |gate, leaves| Port { gate, leaves };
         hop.port = match (leaves, comes) {
             _ if fast => None,
-            (Some(gate), _) => Some(port(gate, true, hop.start)),
-            (_, Some(gate)) => Some(port(gate, false, start - hop.start)),
+            (Some(gate), _) => Some(port(gate, true)),
+            (_, Some(gate)) => Some(port(gate, false)),
             _ => None,
         };
     }
-    if meets_any {
+    if !hops.is_empty() {
+        let middle = |hop: &Hop| (hop.course(0.5).0, hop.start + hop.length * 0.5);
+        let begins = hops[0].0.line[0].map(|v| (v * 4.0).round() as u64);
+        let name = [
+            u64::from(road.id) << 1 | u64::from(back),
+            begins[0],
+            begins[1],
+        ];
+        let name = name.into_iter().fold(7, |all, own| {
+            crate::traffic::scramble(all ^ own.wrapping_add(0x9e37_79b9))
+        });
         let mut chunks: Vec<(usize, f32)> = Vec::new();
         for (hop, _) in &hops {
             let ([x, z], _) = hop.course(0.5);
@@ -500,17 +569,18 @@ fn stream(
         }
         flows.push(Flow {
             key,
+            name,
+            course: hops.iter().map(|(hop, _)| middle(hop)).collect(),
             stream: id as u16,
             country: road.country,
             length: start,
+            hops: hops.iter().map(|(hop, _)| *hop).collect(),
+            joints: joints.into_iter().map(|j| j.1).collect(),
             stops: stops.into_iter().map(|s| s.1).collect(),
             crossings: crossings.into_iter().map(|c| c.1).collect(),
             mouths,
             bus: hops.iter().find_map(|h| h.0.bus),
-            port: hops
-                .first()
-                .and_then(|h| h.0.port)
-                .map(|p| (p.gate, p.leaves)),
+            port: hops.first().and_then(|h| h.0.port),
             chunks,
         });
     }

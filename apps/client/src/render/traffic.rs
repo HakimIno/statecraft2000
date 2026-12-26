@@ -4,10 +4,12 @@ use super::lamps::Lamp;
 use crate::{
     camera::Camera,
     construction::Tower,
-    harbour::{self, Lorries, Rounds, Work},
-    queues::{self, Car, Queues, Stream},
-    ships::{Line, Sailing},
-    traffic::{Driven, Slot},
+    harbour::{self, Haul, Rounds, Work},
+    journeys::Journeys,
+    scene::Scene,
+    ships::Sailing,
+    sky::Moment,
+    traffic::Driven,
     vehicles::{FLEET, Fleet, Part, Vehicle, VehicleVertex},
 };
 use bytemuck::{Pod, Zeroable};
@@ -39,10 +41,8 @@ pub(super) struct Traffic {
     indices: wgpu::Buffer,
     instances: wgpu::Buffer,
     capacity: usize,
-    slots: Vec<Slot>,
-    /// Who waits at lights.
-    queues: Queues<Car>,
-    parked: Vec<Driven>,
+    /// Everyone on the streets, and the cars that stand beside them.
+    journeys: Journeys,
     callers: Vec<Arc<Rounds>>,
     /// What goes on in the yard of every harbour, in view or not. It goes on through
     /// pictures without any harbour, which show none of it.
@@ -85,9 +85,7 @@ impl Traffic {
             ),
             instances: Self::buffer(device, capacity),
             capacity,
-            slots: Vec::new(),
-            queues: Queues::default(),
-            parked: Vec::new(),
+            journeys: Journeys::default(),
             callers: Vec::new(),
             works: Vec::new(),
             away: true,
@@ -107,31 +105,22 @@ impl Traffic {
         })
     }
 
-    pub(super) fn upload(
-        &mut self,
-        (slots, streams): (&[Slot], &[Stream]),
-        parked: &[Driven],
-        callers: &[Arc<Rounds>],
-        yards: Yards,
-        towers: &[Tower],
-        painted: bool,
-    ) {
-        self.slots.clear();
-        self.slots.extend_from_slice(slots);
-        self.queues.hear(streams);
-        self.parked.clear();
-        self.parked.extend_from_slice(parked);
+    /// Take over a scene. `clock` is that of the town.
+    pub(super) fn upload(&mut self, scene: &Scene, clock: f32, painted: bool) {
+        let seen = (&scene.parked[..], &scene.near[..]);
+        self.journeys.hear(&scene.places, &scene.streams, seen);
         self.callers.clear();
-        self.callers.extend_from_slice(callers);
-        self.hear(yards);
+        self.callers.extend_from_slice(&scene.callers);
+        self.hear(scene, clock);
         self.towers.clear();
-        self.towers.extend_from_slice(towers);
+        self.towers.extend_from_slice(&scene.towers);
         self.painted = painted;
     }
 
     /// Tell the harbours how much there is to do. A picture without any does not stop
     /// their work.
-    fn hear(&mut self, (yards, ships, clock): Yards) {
+    fn hear(&mut self, scene: &Scene, clock: f32) {
+        let (yards, ships) = (&scene.yards, &scene.ships);
         self.away = yards.is_empty();
         if self.away {
             return;
@@ -151,6 +140,15 @@ impl Traffic {
         self.works = all.collect();
     }
 
+    pub(super) fn set_moment(&mut self, now: &Moment) {
+        self.journeys.set_moment(now);
+    }
+
+    /// The next picture does not follow the last one.
+    pub(super) fn cut(&mut self) {
+        self.journeys.cut();
+    }
+
     /// Place everyone for one frame. The second clock is that of the water.
     pub(super) fn drive(
         &mut self,
@@ -162,17 +160,12 @@ impl Traffic {
         for own in &mut self.works {
             own.go_on(clocks[0]);
         }
+        let hauls: Vec<Haul> = self.works.iter().flat_map(Work::hauls).collect();
+        self.journeys.go_on(clocks[0], &hauls);
         let works = if self.away { &[] } else { &self.works[..] };
         let (placed, draws, lamps) = place(
             &FLEET,
-            (
-                &self.slots,
-                &self.parked,
-                &self.callers,
-                works,
-                &self.towers,
-            ),
-            &mut self.queues,
+            (&self.journeys, &self.callers, works, &self.towers),
             camera,
             clocks,
             self.painted,
@@ -223,25 +216,14 @@ impl Traffic {
 /// What to draw of each mesh.
 type Draws = Vec<(Part, Range<u32>)>;
 
-/// Who drives in a stream, who is parked, who calls at a harbour, what goes on in the
-/// yards, and the cranes of building sites.
-type Everyone<'a> = (
-    &'a [Slot],
-    &'a [Driven],
-    &'a [Arc<Rounds>],
-    &'a [Work],
-    &'a [Tower],
-);
-
-/// The lorries of all harbours and how many of each are wanted, the ships, and the clock
-/// of the town.
-type Yards<'a> = (&'a [(Arc<Lorries>, usize)], &'a [Line], f32);
+/// Who is on the streets or stands beside them, who calls at a harbour, what goes on in
+/// the yards, and the cranes of building sites.
+type Everyone<'a> = (&'a Journeys, &'a [Arc<Rounds>], &'a [Work], &'a [Tower]);
 
 /// Everyone in view, grouped by mesh, and the lamps of those that drive.
 fn place(
     fleet: &Fleet,
-    (slots, parked, callers, works, towers): Everyone,
-    queues: &mut Queues<Car>,
+    (journeys, callers, works, towers): Everyone,
     camera: &Camera,
     [clock, waves]: [f32; 2],
     painted: bool,
@@ -285,42 +267,18 @@ fn place(
     }
     let mut hauled = Vec::new();
     let mut driving: Vec<Driven> = Vec::new();
-    for slot in slots {
-        // The cell and everything that a vehicle in it can reach.
-        let hop = &slot.passage.hop;
-        let [x, z] = hop.line[1];
+    let near = |[x, z]: [f32; 2]| {
         let y = crate::terrain::height(x, z);
-        let reach = 14.0 + MARGIN;
+        // Itself, and its shadow.
         let (min, max) = (
-            [x - reach, y - 8.0, z - reach],
-            [x + reach, y + 14.0, z + reach],
+            [x - MARGIN, y - 8.0, z - MARGIN],
+            [x + MARGIN, y + 14.0, z + MARGIN],
         );
-        if !frustum.intersects(min, max) {
-            continue;
-        }
-        if let Some(port) = slot.yard() {
-            let of = |own: &&Work| own.lorries().gate() == port.gate;
-            let own = works.iter().find(of);
-            let comes = own.and_then(|own| own.passing(&port, hop.length));
-            let here = comes.and_then(|(who, into, colour)| {
-                let driven = slot.drives(who, into, nose)?;
-                Some((driven, colour))
-            });
-            if let Some((driven, colour)) = here {
-                hauled.push(harbour::on(&driven, colour));
-                driving.push(driven);
-            }
-            continue;
-        }
-        let Some(flow) = queues.flow(hop.flow).filter(|f| f.has_lights()) else {
-            driving.extend(slot.at(clock, nose));
-            continue;
-        };
-        let (row, now) = ((flow.key, slot.row), f64::from(clock));
-        let all = queues.row(row, now, |own, span| queues::lane(own, row.1, span, nose));
-        let [from, to] = [hop.start, hop.start + hop.length].map(f64::from);
-        let here = queues::between(all, [from, to], |car| car.at(now));
-        driving.extend(here.filter_map(|(car, at)| slot.drives(car.who, (at - from) as f32, nose)));
+        frustum.intersects(min, max)
+    };
+    for (driven, load) in journeys.driving(clock, near) {
+        hauled.extend(load.map(|colour| harbour::on(&driven, colour)));
+        driving.push(driven);
     }
     for driven in &driving {
         let half = nose(driven.vehicle) * driven.size;
@@ -330,7 +288,7 @@ fn place(
         .into_iter()
         .chain(hauled)
         .chain(lifted)
-        .chain(parked.iter().copied().chain(called).filter(|d| {
+        .chain(journeys.parked().chain(called).filter(|d| {
             let [x, y, z] = d.position;
             let (min, max) = (
                 [x - MARGIN, y - 1.0, z - MARGIN],
@@ -372,31 +330,25 @@ fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{models::Country, roads::Passage, terrain};
+    use crate::{journeys::tests::TOWN, terrain};
 
     #[test]
     fn everyone_in_view_is_drawn_once_and_plainly_from_afar() {
-        let slots: Vec<Slot> = Passage::street(60)
-            .into_iter()
-            .map(|passage| Slot {
-                passage,
-                country: Country::Japan,
-                busy: 256,
-                row: 0,
-            })
-            .collect();
-        let look = |half_height: f32| {
-            let focus = terrain::point(1480.0, 1400.0);
-            let camera = Camera::new(focus, half_height, 1600, 900);
-            let all: Everyone = (&slots, &[], &[], &[], &[]);
-            place(&FLEET, all, &mut Queues::default(), &camera, [5.0; 2], true)
+        let clock = 200.1;
+        let mut journeys = Journeys::default();
+        journeys.hear(&TOWN, &[], (&[], &[]));
+        journeys.go_on(clock, &[]);
+        let look = |half_height: f32, painted| {
+            let camera = Camera::new(terrain::point(1290.0, 1570.0), half_height, 1600, 900);
+            let all: Everyone = (&journeys, &[], &[], &[]);
+            place(&FLEET, all, &camera, [clock; 2], painted)
         };
         let near_parts = |draws: &[(Part, Range<u32>)]| {
             let near = |p: &Part| Vehicle::ALL.iter().any(|&v| FLEET.design(v).near == *p);
             draws.iter().filter(|(p, _)| near(p)).count()
         };
-        let (wide, draws, _) = look(300.0);
-        assert!((20..=28).contains(&wide.len()), "{}", wide.len());
+        let (wide, draws, _) = look(300.0, true);
+        assert!((60..=170).contains(&wide.len()), "{}", wide.len());
         assert_eq!(near_parts(&draws), 0);
         let mut next = 0;
         for (_, range) in &draws {
@@ -404,20 +356,11 @@ mod tests {
             next = range.end;
         }
         assert_eq!(next as usize, wide.len());
-        let (close, draws, lamps) = look(14.0);
+        let (close, draws, lamps) = look(30.0, true);
         assert!(!close.is_empty() && close.len() < wide.len());
         assert!(near_parts(&draws) > 0);
         assert_eq!(lamps.len(), 2 * close.len(), "before and behind each");
-        let camera = Camera::new(terrain::point(1480.0, 1400.0), 300.0, 1600, 900);
-        let all: Everyone = (&slots, &[], &[], &[], &[]);
-        let (bare, _, _) = place(
-            &FLEET,
-            all,
-            &mut Queues::default(),
-            &camera,
-            [5.0; 2],
-            false,
-        );
+        let (bare, _, _) = look(300.0, false);
         assert_eq!(bare.len(), wide.len(), "missing colours hide nothing");
         assert!(bare.iter().all(|v| v.paint < 0.0 && v.band < 0.0));
     }
