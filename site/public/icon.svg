@@ -1,1 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#1E1D2A"/><path d="M6 26V15h6v11zM13 26V6l7 3v17zM21 26V13h5v13z" fill="#80DE98"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect x="16" y="54" width="28" height="58" rx="6" fill="#58B4FA" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="24" y="66" width="12" height="9" rx="2" fill="#EAF6FF" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="24" y="83" width="12" height="9" rx="2" fill="#FAD43B" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M48 112 V22 C48 18.8 51.2 16.8 54.2 18 L81 28.8 C83.4 29.8 85 32 85 34.5 V112 Z" fill="#68B84E" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="57" y="38" width="19" height="10" rx="2.5" fill="#FAD43B" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="57" y="56" width="19" height="10" rx="2.5" fill="#F2FBF0" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="57" y="74" width="19" height="10" rx="2.5" fill="#F2FBF0" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="57" y="92" width="19" height="10" rx="2.5" fill="#FAD43B" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="89" y="46" width="23" height="66" rx="6" fill="#9E7CF5" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="95" y="58" width="11" height="9" rx="2" fill="#EFE8FF" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="95" y="75" width="11" height="9" rx="2" fill="#FAD43B" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="95" y="92" width="11" height="9" rx="2" fill="#EFE8FF" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

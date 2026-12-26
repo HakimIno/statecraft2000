@@ -154,6 +154,8 @@ as flyovers with two clicks. Saves are at ruleset 15. Awaiting review.
 one had a pattern before. Awaiting review.
 [Houses have levels 1 to 5](adr/0081-houses-that-people-earn.md) that their households earn with their pay and savings, and roofs,
 walls, plans and fences that go together freely. Views are at protocol 19 and saves at ruleset 16. Awaiting review.
+[Seas and rivers](adr/0082-a-sea-of-many-waves.md) have thousands of waves, foam where they break, and the bank in their mirror.
+Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

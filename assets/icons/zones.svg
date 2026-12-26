@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect x="18" y="18" width="42" height="42" rx="9" fill="#68B84E" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="68" y="18" width="42" height="42" rx="9" fill="#58B4FA" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="18" y="68" width="42" height="42" rx="9" fill="#FAD43B" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="68" y="68" width="42" height="42" rx="9" fill="#9E7CF5" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="27" y="27" width="14" height="14" rx="3" fill="#A6E06B" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="77" y="27" width="14" height="14" rx="3" fill="#B8E2FF" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="27" y="77" width="14" height="14" rx="3" fill="#FFF0A8" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="77" y="77" width="14" height="14" rx="3" fill="#DACBFF" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

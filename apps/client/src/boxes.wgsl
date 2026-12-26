@@ -3817,8 +3817,8 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
     if (i.kind == 0u || ground) && any(room_in(i) < vec2(0.)) { discard; }
     if missing(i.color) { return i.color; }
     if (i.kind == 1u || i.kind == 2u) && i.local.x < -5. {
-        let deep = sea(Water(i.world, OFFSHORE, i.world.y, vec2(0.)), 1.);
-        return vec4(air(charted(deep, fact_at(i.world.xz), i.world, true), i.world), 1.);
+        let deep = sea(Water(i.world, OFFSHORE, i.world.y, vec2(0.)), under_clouds(i.world));
+        return vec4(air(charted(deep, fact_at(i.world.xz), i.world, true), i.world), AFLOAT);
     }
     if i.kind == 1u || i.kind == 2u {
         let f = fact_at(i.world.xz);
@@ -3831,7 +3831,7 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
         let vis = visibility(i.world, vec3(0.,1.,0.));
         let water = Water(i.world, i.local.x, i.normal.x, i.local.yz);
         let c = charted(sea(water, vis), fact_at(i.world.xz), i.world, true);
-        return vec4(air(c, i.world), 1.);
+        return vec4(air(c, i.world), AFLOAT);
     }
     if ground { return lot(i); }
     if i.kind == ROAD || i.kind == DECK { return road(i); }

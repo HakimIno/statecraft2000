@@ -42,7 +42,7 @@ pub fn capture_start(
     }
     let (mut ui, mut painter) = (
         Ui::default(),
-        Painter::new(&device, render::CAPTURE_FORMAT, &portraits),
+        Painter::new(&device, &queue, render::CAPTURE_FORMAT, &portraits),
     );
     std::fs::create_dir_all(dir)?;
     let (w, h) = camera.viewport();
@@ -105,7 +105,7 @@ pub fn capture_all(
     let portraits = renderer.portraits(&device, &queue);
     let (mut ui, mut painter) = (
         Ui::default(),
-        Painter::new(&device, render::CAPTURE_FORMAT, &portraits),
+        Painter::new(&device, &queue, render::CAPTURE_FORMAT, &portraits),
     );
     let palette = palette(no_assets);
     std::fs::create_dir_all(shots.dir)?;

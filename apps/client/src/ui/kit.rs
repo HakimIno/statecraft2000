@@ -140,6 +140,7 @@ enum Kind {
     Ribbon,
     Curve,
     Triangle,
+    Icon,
 }
 
 impl Shape {
@@ -610,15 +611,17 @@ impl Ui {
         );
     }
 
-    /// A pictogram centred on a point.
-    pub fn icon(&mut self, icon: Icon, cx: f32, cy: f32, size: f32, paint: impl Into<[Color; 2]>) {
-        let side = (size * self.scale).round();
-        let Some(s) = self.text.icon(icon, side) else {
-            return;
-        };
-        let origin = [cx, cy].map(|v| (v * self.scale - side / 2.0).round());
-        let ends = [origin[1], origin[1] + side, 0.0, 0.0];
-        self.sprite(s, origin, ends, paint.into());
+    /// A colourful glossy icon centred on a point.
+    pub fn icon(&mut self, icon: Icon, cx: f32, cy: f32, size: f32) {
+        self.icon_toned(icon, cx, cy, size, false, 1.0);
+    }
+
+    /// A colourful glossy icon with optional desaturation and opacity.
+    pub fn icon_toned(&mut self, icon: Icon, cx: f32, cy: f32, size: f32, grey: bool, alpha: f32) {
+        let r = Rect::around(cx, cy, size, size);
+        let a = [icon.layer() as f32, f32::from(u8::from(grey)), 0.0, 0.0];
+        let paint = theme::WHITE.fade(alpha);
+        self.push(Kind::Icon, r, a, [0.0; 4], [paint; 2]);
     }
 
     fn sprite(

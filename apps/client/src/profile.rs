@@ -208,7 +208,7 @@ pub fn run(
         let portraits = renderer.portraits(&device, &queue);
         let (mut ui, mut painter) = (
             Ui::default(),
-            Painter::new(&device, render::CAPTURE_FORMAT, &portraits),
+            Painter::new(&device, &queue, render::CAPTURE_FORMAT, &portraits),
         );
         // The longest page is part of the cost.
         let mut panel = ui::Panel::on(Some(ui::Page::Records));

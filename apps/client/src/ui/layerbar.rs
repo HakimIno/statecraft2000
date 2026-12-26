@@ -133,7 +133,6 @@ pub fn tray(
             let on = map.layer == Some(layer);
             let tile = Tile {
                 icon: icon(layer),
-                ink: Some(color(layer)),
                 picture: None,
                 name: match layer {
                     MapLayer::Wealth(Wealth::FreshWater) => t!("map.water_tile"),
@@ -233,8 +232,8 @@ fn card(
         let x = r.x + MARGIN;
         let right = r.right() - MARGIN;
         let (left, cy) = (Align::Left, r.y + HEAD / 2.0 + 1.0);
-        ui.icon(icon(layer), x + 8.0, cy, 17.0, color(layer));
-        ui.line(left, x + 24.0, cy, theme::NAME, theme::WHITE, name(layer));
+        ui.icon(icon(layer), x + 9.5, cy, 21.0);
+        ui.line(left, x + 26.0, cy, theme::NAME, theme::WHITE, name(layer));
         let y = r.y + HEAD;
         let ink = theme::MUTED;
         let mut y = ui.paragraph(left, x, y, wide, body, ink, note(layer)) + SPACE;
@@ -327,12 +326,12 @@ pub fn strip(ui: &mut Ui, map: &ShownMap, bottom: f32) {
     };
     const RUN: f32 = 190.0;
     let text = name(layer);
-    let named = ui.width(theme::LABEL, text) + 24.0;
+    let named = ui.width(theme::LABEL, text) + 25.0;
     let w = named + RUN + 3.0 * MARGIN;
     let r = Rect::new(ui.window().cx() - w / 2.0, bottom - 26.0, w, 26.0);
     ui.panel(r, CORNER);
     let (x, cy) = (r.x + MARGIN, r.cy());
-    ui.icon(icon(layer), x + 7.0, cy, 14.0, color(layer));
-    ui.line(Align::Left, x + 21.0, cy, theme::LABEL, theme::WHITE, text);
+    ui.icon(icon(layer), x + 8.0, cy, 17.0);
+    ui.line(Align::Left, x + 22.0, cy, theme::LABEL, theme::WHITE, text);
     ramp(ui, map, layer, Rect::new(x + named + MARGIN, r.y, RUN, r.h));
 }

@@ -1,6 +1,5 @@
-//! Shapes text and rasterises glyphs and pictograms into one coverage atlas.
+//! Shapes text and rasterises glyphs into one coverage atlas.
 //! Works in physical pixels and knows nothing about layout or the GPU.
-use super::icons::Icon;
 use crate::lang;
 use icu_segmenter::{LineSegmenter, LineSegmenterBorrowed};
 use std::{collections::HashMap, rc::Rc};
@@ -8,7 +7,7 @@ use swash::{
     FontRef, GlyphId,
     scale::{Render, ScaleContext, Source},
     shape::ShapeContext,
-    zeno::{Fill, Format, Mask, Transform, Vector},
+    zeno::{Format, Vector},
 };
 
 /// Weights of Google Sans.
@@ -61,7 +60,6 @@ pub struct Sprite {
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 enum Key {
     Glyph(Face, GlyphId, u32, u8),
-    Icon(Icon, u32),
 }
 
 /// Shelf-packed single-channel coverage.
@@ -229,23 +227,6 @@ impl Text {
         });
         sprite.map(|s| (s, whole))
     }
-
-    /// A pictogram `side` pixels wide, offset from its top-left corner.
-    pub fn icon(&mut self, icon: Icon, side: f32) -> Option<Sprite> {
-        let side = side.round().max(1.0);
-        let key = Key::Icon(icon, side as u32);
-        *self.sprites.entry(key).or_insert_with(|| {
-            let (mask, p) = Mask::new(icon.path())
-                .style(Fill::EvenOdd)
-                .transform(Some(Transform::scale(side / 24.0, side / 24.0)))
-                .render();
-            Some(Sprite {
-                texel: self.atlas.insert(p.width, p.height, &mask)?,
-                offset: [p.left as f32, p.top as f32],
-                size: [p.width as f32, p.height as f32],
-            })
-        })
-    }
 }
 
 #[cfg(test)]
@@ -301,18 +282,14 @@ mod tests {
     fn sprites_are_cached_and_never_overlap() {
         let mut t = Text::new();
         let mut boxes = Vec::new();
-        for icon in Icon::ALL {
-            let s = t.icon(icon, 20.0).expect("fits");
-            assert_eq!(t.icon(icon, 20.0), Some(s));
-            // Filled inside its own square.
-            let inside = |k: usize| s.offset[k] >= -1.0 && s.offset[k] + s.size[k] <= 21.0;
-            assert!(inside(0) && inside(1), "{icon:?} {s:?}");
-            boxes.push(s);
-        }
-        let line = t.line(Face::Title, 23.0, 0.0, "Statecraft");
+        let line = t.line(Face::Title, 23.0, 0.0, "Statecraft 2000");
         for &(id, x) in &line.glyphs {
-            boxes.extend(t.glyph(Face::Title, id, 23.0, x).map(|(s, _)| s));
+            if let Some((s, _)) = t.glyph(Face::Title, id, 23.0, x) {
+                assert_eq!(t.glyph(Face::Title, id, 23.0, x).map(|p| p.0), Some(s));
+                boxes.push(s);
+            }
         }
+        assert!(!boxes.is_empty());
         for (i, a) in boxes.iter().enumerate() {
             for b in &boxes[..i] {
                 let apart = |k: usize| {
@@ -327,14 +304,15 @@ mod tests {
     #[test]
     fn a_full_atlas_starts_over_between_frames() {
         let mut t = Text::new();
-        let mut size = 200.0;
+        let id = t.font.charmap().map('M');
+        let mut size = 240.0;
         while !t.atlas.full {
-            t.icon(Icon::Clinic, size);
+            t.glyph(Face::Title, id, size, 0.0);
             size += 1.0;
         }
-        assert!(t.icon(Icon::Road, 180.0).is_none());
+        assert!(t.glyph(Face::Title, id, size + 20.0, 0.0).is_none());
         t.trim();
-        assert!(t.icon(Icon::Road, 180.0).is_some());
+        assert!(t.glyph(Face::Title, id, size + 20.0, 0.0).is_some());
         assert_eq!(t.atlas.dirty, Some((0, ATLAS_SIDE)));
     }
 }

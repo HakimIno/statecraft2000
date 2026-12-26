@@ -53,7 +53,7 @@ impl Head<'_> {
         let mut closed = false;
         if let Some((name, hint)) = self.close {
             let b = Rect::new(r.right() - 26.0, r.y + 8.0, 18.0, 18.0);
-            closed = icon_button(ui, name, b, Icon::Close, true, hint);
+            closed = icon_button(ui, name, b, Icon::Close, false, hint);
             right = b.x - 4.0;
         }
         if let Some(p) = self.picture {
@@ -67,8 +67,8 @@ impl Head<'_> {
             ui.badge(x + 8.0, cy, 8.5, theme::nation(n), &number);
             x += 22.0;
         } else if let Some(icon) = self.icon {
-            ui.icon(icon, x + 8.0, cy, 16.0, theme::MAIN);
-            x += 22.0;
+            ui.icon(icon, x + 9.0, cy, 20.0);
+            x += 24.0;
         }
         ui.line(Align::Left, x, cy, theme::TITLE, theme::WHITE, self.title);
         let (style, w) = (theme::LABEL, right - left);
@@ -111,7 +111,7 @@ pub fn height(ui: &Ui, name: &str, head: f32) -> f32 {
     head + ui.content(name) + 10.0
 }
 
-/// A small square button with a pictogram.
+/// A small square button with a colourful bordered icon.
 pub fn icon_button(
     ui: &mut Ui,
     name: impl Hash,
@@ -122,7 +122,7 @@ pub fn icon_button(
 ) -> bool {
     let hit = ui.hit(id(name), r, true);
     ui.face(r, 5.0, hit, on);
-    ui.icon(icon, r.cx(), r.cy(), r.h * 0.55, theme::on_face(on));
+    ui.icon(icon, r.cx(), r.cy(), r.h * 0.78);
     ui.hint(r, hint);
     hit.clicked
 }
@@ -336,7 +336,7 @@ impl<'a> Column<'a> {
             let on = value == chosen;
             self.ui.face(r, CORNER - 5.0, hit, on);
             let ink = theme::on_face(on);
-            self.ui.icon(icon, r.cx(), r.y + 14.0, 16.0, ink);
+            self.ui.icon(icon, r.cx(), r.y + 13.5, 21.0);
             let y = r.bottom() - 10.0;
             self.ui
                 .line(Align::Centre, r.cx(), y, theme::SMALL, ink, label);

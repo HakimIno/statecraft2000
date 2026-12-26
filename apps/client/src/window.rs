@@ -56,7 +56,7 @@ impl Gfx {
         surface.configure(&device, &config);
         let mut renderer = Renderer::new(&device, &queue, config.format, quality);
         let portraits = renderer.portraits(&device, &queue);
-        let painter = Painter::new(&device, config.format, &portraits);
+        let painter = Painter::new(&device, &queue, config.format, &portraits);
         Ok(Self {
             window,
             surface,

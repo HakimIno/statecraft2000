@@ -93,14 +93,14 @@ fn stat(icon: Icon, value: String, hint: impl Into<String>) -> Stat {
 
 impl Stat {
     fn width(&self, ui: &mut Ui) -> f32 {
-        ui.width(theme::FIGURE, &self.value) + self.icon.map_or(0.0, |_| 17.0)
+        ui.width(theme::FIGURE, &self.value) + self.icon.map_or(0.0, |_| 19.0)
     }
 
     fn show(&self, ui: &mut Ui, mut x: f32, cy: f32) {
         let r = Rect::new(x - 5.0, cy - 9.0, self.width(ui) + 10.0, 18.0);
         if let Some(icon) = self.icon {
-            ui.icon(icon, x + 6.0, cy, 13.0, theme::MUTED);
-            x += 17.0;
+            ui.icon(icon, x + 7.5, cy, 17.0);
+            x += 19.0;
         }
         ui.line(Align::Left, x, cy, theme::FIGURE, self.color, &self.value);
         ui.hint(r, self.hint.as_str());
@@ -137,7 +137,11 @@ impl Group {
         let lit = lit.max(hit.warm);
         let tab = Rect::around(cx, r.bottom(), 16.0 + 6.0 * lit, 6.0);
         ui.pill(tab, 3.0, theme::MAIN);
-        ui.icon(Icon::Down, cx, tab.cy() + 0.5, 6.0, theme::INK);
+        let ty = tab.cy() + 0.3;
+        ui.triangle(
+            [[cx - 2.6, ty - 1.2], [cx + 2.6, ty - 1.2], [cx, ty + 1.5]],
+            theme::INK,
+        );
         hit.clicked
     }
 }
@@ -564,8 +568,8 @@ impl Panel {
                     let (x, ink) = (c.x + 7.0, theme::MUTED);
                     let mut at = x;
                     if g.reached_at.is_some() {
-                        c.ui.icon(Icon::Check, x + 5.0, cy, 12.0, theme::GOOD);
-                        at += 16.0;
+                        c.ui.icon(Icon::Check, x + 6.0, cy, 15.0);
+                        at += 18.0;
                     }
                     c.ui.line(Align::Left, at, cy, theme::BODY, ink, name);
                     c.ui.line(Align::Right, right, cy, theme::FIGURE, ink, &text);
@@ -713,13 +717,7 @@ impl Panel {
             } else {
                 Icon::from(sky.weather)
             };
-            let color = if clear { theme::CAUTION } else { theme::WHITE };
-            let color = if clear && sky.night {
-                theme::SHOPS
-            } else {
-                color
-            };
-            ui.icon(icon, area.x + 18.0, area.cy(), 19.0, color);
+            ui.icon(icon, area.x + 17.5, area.cy(), 24.0);
             let (x, cy) = (area.x + 34.0, area.cy());
             ui.line(Align::Left, x, cy - 6.5, time, theme::WHITE, &hour);
             ui.line(Align::Left, x, cy + 8.0, theme::SMALL, theme::MUTED, &says);
@@ -772,7 +770,7 @@ impl Panel {
     /// What needs the player's attention, at the bottom right. A click opens
     /// the page where it can be dealt with. Returns the top edge.
     fn warnings(&mut self, ui: &mut Ui, s: &NationSummary) -> f32 {
-        const INDENT: f32 = 21.0;
+        const INDENT: f32 = 22.0;
         const SPACE: f32 = 8.0;
         let window = ui.window();
         let floor = window.h - EDGE;
@@ -803,16 +801,12 @@ impl Panel {
                 let row = Rect::new(c.x - 5.0, c.y, c.w + 10.0, h);
                 let hit = c.ui.hit(id(("warning", i)), row, true);
                 c.ui.pill(row, CORNER, theme::HOVER.fade(hit.warm));
-                let color = if w.urgent() {
-                    theme::BAD
-                } else {
-                    theme::CAUTION
-                };
+                let ink = if w.urgent() { theme::BAD } else { theme::WHITE };
                 let y = c.y + SPACE / 2.0;
                 let middle = y + style.size * style.leading / 2.0;
-                c.ui.icon(Icon::Warning, c.x + 7.0, middle, 14.0, color);
+                c.ui.icon(Icon::Warning, c.x + 8.0, middle, 17.0);
                 let x = c.x + INDENT;
-                c.ui.paragraph(Align::Left, x, y, wide, style, theme::WHITE, &text);
+                c.ui.paragraph(Align::Left, x, y, wide, style, ink, &text);
                 let page = warning_page(w);
                 c.ui.hint(row, t!("page.open", page = page.name()));
                 if hit.clicked {
@@ -930,13 +924,13 @@ fn first_steps(c: &mut Column, steps: FirstSteps, s: &NationSummary) {
             }
             _ => {
                 let (x, cy) = (c.x + 7.0, c.y + GOAL / 2.0);
-                let (icon, color, ink) = if *done {
-                    (Icon::Check, theme::GOOD, theme::MUTED)
+                let (icon, ink) = if *done {
+                    (Icon::Check, theme::MUTED)
                 } else {
-                    (Icon::Shops, theme::SHOPS, theme::WHITE)
+                    (Icon::Shops, theme::WHITE)
                 };
-                c.ui.icon(icon, x + 5.0, cy, 12.0, color);
-                c.ui.line(Align::Left, x + 16.0, cy, theme::BODY, ink, name);
+                c.ui.icon(icon, x + 6.0, cy, 15.0);
+                c.ui.line(Align::Left, x + 18.0, cy, theme::BODY, ink, name);
                 c.gap(GOAL + 4.0);
             }
         }
@@ -1041,7 +1035,7 @@ enum Look {
     Chosen,
 }
 
-/// A pictogram that lights under the pointer.
+/// A colourful bordered icon button that highlights in mint when chosen.
 fn dock_button(ui: &mut Ui, id: u64, r: Rect, icon: Icon, look: Look, hint: &str) -> bool {
     let hit = ui.hit(id, r, true);
     let chosen = f32::from(u8::from(look == Look::Chosen));
@@ -1051,8 +1045,8 @@ fn dock_button(ui: &mut Ui, id: u64, r: Rect, icon: Icon, look: Look, hint: &str
     }
     ui.pill(r, CORNER, theme::HOVER.fade(hit.warm));
     ui.pill(r, CORNER, theme::MAIN.map(|p| p.fade(lit)));
-    let ink = theme::WHITE.mix(theme::INK, lit);
-    ui.icon(icon, r.cx(), r.cy(), 17.0, ink);
+    let size = (r.h * 0.78).min(24.0) + 1.5 * hit.warm;
+    ui.icon(icon, r.cx(), r.cy(), size);
     ui.hint(r, hint);
     hit.clicked
 }
@@ -1332,7 +1326,6 @@ impl Tray {
                 let on = live.tool == Some(tool);
                 let look = Tile {
                     icon: tool.into(),
-                    ink: None,
                     picture: tile_picture(tool, country),
                     name: tile_name(tool),
                     on,
@@ -1448,7 +1441,7 @@ fn tool_card(tool: Tool, country: Country, demand: Option<&ZoneDemand>, live: &L
 impl Card {
     /// Draws upward from `bottom`. Returns the top edge.
     fn show(&self, ui: &mut Ui, x: f32, bottom: f32) -> f32 {
-        const INDENT: f32 = 18.0;
+        const INDENT: f32 = 20.0;
         const HEAD: f32 = 50.0;
         const SPACE: f32 = 6.0;
         let (body, figure) = (theme::BODY, theme::FIGURE);
@@ -1484,7 +1477,7 @@ impl Card {
             let (at, room) = (x + INDENT, wide - INDENT);
             if !self.cost.is_empty() {
                 let ink = theme::FIGURES;
-                ui.icon(Icon::Coins, x + 6.0, y + half(figure), 13.0, theme::MUTED);
+                ui.icon(Icon::Coins, x + 7.0, y + half(figure), 16.0);
                 y = ui.paragraph(left, at, y, room, figure, ink, &self.cost) + SPACE;
             }
             if let Some((color, wanted, tone, status)) = &self.demand {
@@ -1548,7 +1541,7 @@ fn sketch_label(ui: &mut Ui, sketch: &Sketch) {
         h += 18.0;
     }
     if priced {
-        w = w.max(ui.width(figure, &cost) + 21.0);
+        w = w.max(ui.width(figure, &cost) + 23.0);
         h += 20.0;
     }
     let (why, tone) = match refused {
@@ -1587,8 +1580,8 @@ fn sketch_label(ui: &mut Ui, sketch: &Sketch) {
     }
     if priced {
         y += 20.0;
-        ui.icon(Icon::Coins, x + 7.0, y, 14.0, theme::WHITE);
-        ui.line(Align::Left, x + 21.0, y, figure, theme::FIGURES, &cost);
+        ui.icon(Icon::Coins, x + 7.5, y, 16.5);
+        ui.line(Align::Left, x + 22.0, y, figure, theme::FIGURES, &cost);
     }
     y += 1.0;
     for line in &why {
@@ -1660,9 +1653,7 @@ fn painted_label(ui: &mut Ui, painted: &Painted) {
 
 pub(super) struct Tile<'a> {
     pub icon: Icon,
-    /// The colour of the pictogram, if it has one of its own.
-    pub ink: Option<Color>,
-    /// Shown in place of the pictogram.
+    /// Shown in place of the icon.
     pub picture: Option<Picture>,
     pub name: &'a str,
     pub on: bool,
@@ -1693,8 +1684,10 @@ impl Tile<'_> {
             let size = 42.0 + 4.0 * hit.warm;
             ui.picture(p, Rect::around(x, middle, size, size), self.locked);
         } else {
-            let own = self.ink.unwrap_or(theme::WHITE);
-            ui.icon(self.icon, x, middle, 20.0, own.mix(theme::INK, lit));
+            let base = if self.zone.is_some() { 28.0 } else { 34.0 };
+            let size = base + 3.0 * hit.warm;
+            let alpha = if self.locked { 0.45 } else { 1.0 };
+            ui.icon_toned(self.icon, x, middle, size, self.locked, alpha);
         }
         if let (Some(z), false) = (self.demand, self.locked) {
             let bar = Rect::new(x - 17.0, r.bottom() - 16.5, 34.0, 3.0);
@@ -1708,7 +1701,7 @@ impl Tile<'_> {
             }
         }
         if self.locked {
-            ui.icon(Icon::Lock, x, middle, 15.0, theme::WHITE);
+            ui.icon(Icon::Lock, x, middle, 20.0);
         }
         let name = if self.locked {
             theme::DIM

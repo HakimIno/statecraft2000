@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect x="60" y="42" width="8" height="70" rx="4" fill="#8CC44B" stroke="#1E242B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M64 16 C73 24 73 37 64 45 C55 37 55 24 64 16 Z" fill="#FAD43B" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M68 58 C69 44 80 36 94 36 C94 50 83 58 68 58 Z" fill="#FAD43B" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M60 58 C59 44 48 36 34 36 C34 50 45 58 60 58 Z" fill="#F2B429" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M68 80 C69 66 80 58 94 58 C94 72 83 80 68 80 Z" fill="#F2B429" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M60 80 C59 66 48 58 34 58 C34 72 45 80 60 80 Z" fill="#FAD43B" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M68 102 C69 88 80 80 94 80 C94 94 83 102 68 102 Z" fill="#FAD43B" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M60 102 C59 88 48 80 34 80 C34 94 45 102 60 102 Z" fill="#F2B429" stroke="#1E242B" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
