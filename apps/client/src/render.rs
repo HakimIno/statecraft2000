@@ -72,6 +72,8 @@ const CONCRETE_BOX: u32 = 22;
 /// A model that bends along a piece of road: stretched to its width, or beside it.
 const BENT: u32 = 23;
 const BESIDE: u32 = 24;
+/// The lawn and the beds within the walls of a garden.
+const GARDEN: u32 = 25;
 /// The squares of a zone, each with a firm edge.
 const LOT: u32 = 20;
 /// The road lies this far above the ground.
@@ -277,6 +279,16 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                     ..
                 },
             ) => [f32::from(own.code()), 0.0, 0.0, 1.0],
+            (
+                _,
+                VisualKey::Garden(own)
+                | VisualKey::Wedge {
+                    ground: Flat::Garden(own),
+                    ..
+                },
+            ) => [f32::from(own.code()), 0.0, 0.0, 1.0],
+            // One more, since zero stands for no paving of a lot.
+            (_, VisualKey::Terrace(own)) => [f32::from(own.code()) + 1.0, 0.0, 0.0, 1.0],
             (_, VisualKey::Plant { plant, leaf, petal }) => {
                 let autumn = f32::from(plant.autumn());
                 [leaf as f32, petal as f32, autumn, 1.0]
@@ -294,8 +306,9 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Paving(_) => 7,
             VisualKey::Lamp => LANTERN,
             VisualKey::Limestone => CONCRETE_BOX,
-            VisualKey::Foundation => FORECOURT,
+            VisualKey::Foundation | VisualKey::Terrace(_) => FORECOURT,
             VisualKey::Lawn => 14,
+            VisualKey::Garden(_) => GARDEN,
             VisualKey::ContactShadow => 13,
             VisualKey::Lot { .. } => LOT,
             VisualKey::Apartment => 5,
@@ -317,7 +330,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
     let group = |i: &crate::scene::Instance| match i.key.upright() {
         VisualKey::Building { .. } | VisualKey::Made { .. } | VisualKey::Bent { .. } => MODELS,
         VisualKey::Land { .. } | VisualKey::Water | VisualKey::Selection => 2,
-        VisualKey::Lawn => 4,
+        VisualKey::Lawn | VisualKey::Garden(_) => 4,
         VisualKey::Meadow { .. } => 1,
         VisualKey::Paving(_) => 6,
         VisualKey::ContactShadow | VisualKey::Lot { .. } => 9,

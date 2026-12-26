@@ -382,8 +382,14 @@ each side ([ADR 0066](../adr/0066-the-look-of-a-city.md)). Presentation only.
 | Around a place | The ground |
 | --- | --- |
 | Towers: homes of more than 7 households, work of more than 20 jobs | Plain concrete of many years with closed trenches (`court_course`), up to a line of stones |
-| Houses | Mown lawn, pale straw in winter. Its picture lies there once more, larger the farther one looks (`grass_from_afar`) |
+| Houses | Mown lawn, a little pale in winter. Its picture lies there once more, larger the farther one looks (`grass_from_afar`) |
+| Within the walls of a garden | A greener lawn that people keep, with beds of soil along the walls (`garden`) |
 | Neither | Wild, as [natural land](#natural-land) says |
+
+**The ground of a lot** is one piece up to its edges ([ADR 0083](../adr/0083-one-ground-for-each-lot.md)). A design loses the yard that
+it was drawn with when it is loaded (`take_yard` in [models.rs](../../apps/client/src/models.rs)) and stands on that ground. Only where
+the lot falls by more than 3 cm does a slab carry the building, with the same ground on top. Beside gardens soil and grass come over the
+edges. A strip of concrete or stones keeps the lawn off the walls of a house.
 
 A chunk is worked out again when something is finished or torn down in it or next to it. The shader reads all cells
 from one buffer, eight bits for each. On paved cells nothing grows but what
@@ -880,31 +886,53 @@ workplaces of more than 20 jobs are [made by the client](#large-buildings).
 Homes of up to seven households are made by [homes](../../apps/client/src/homes/mod.rs) from a
 short description and kept in `buildings::Library` beside large buildings
 ([ADR 0065](../adr/0065-modular-homes-and-organic-evolution.md),
-[ADR 0067](../adr/0067-houses-that-stand-on-their-land.md)). Presentation only.
+[ADR 0067](../adr/0067-houses-that-stand-on-their-land.md),
+[ADR 0084](../adr/0084-rendered-houses-with-garages.md),
+[ADR 0085](../adr/0085-gardens-that-people-keep.md),
+[ADR 0087](../adr/0087-parts-of-a-house-that-keep-clear.md),
+[ADR 0090](../adr/0090-roofs-with-rolls-seams-and-gutters.md)). Presentation only.
 
 - **Follows from:** country, level (1 to 5), row or detached, size of the lot (`8×16`, `16×16`,
   `16×24` or `24×24` m) and a style by the cell. Up to four households have a house of their own, more live in a
   row. Built homes take the level from `StructureState::Completed { level, .. }`, and those of an opening town
   from the value of their land.
-- **A style is four choices of four each** ([style](../../apps/client/src/homes/style.rs),
-  [ADR 0081](../adr/0081-houses-that-people-earn.md)): roof, walls, plan (side of the drive, deep or broad) and yard
-  (fence, steps, planting). They do not depend on each other. Of lots beside or behind each other, fewer than one in
+- **A style is five choices of four each** ([style](../../apps/client/src/homes/style.rs),
+  [ADR 0081](../adr/0081-houses-that-people-earn.md)): roof, walls, plan (side of the drive, deep or broad), yard
+  (fence, steps, planting) and how soon its people buy a car. They do not depend on each other. Of lots beside or behind each other, fewer than one in
   ten share a roof and none share roof, walls and colour. A house keeps its style through all levels.
 
 | Level | Detached | In a row |
 | --- | --- | --- |
 | 1 | Cottage of one storey, low wall | Two low storeys, plain fronts |
 | 2 | Front room and attic, or two small storeys | Balconies on every other house |
-| 3 | Two storeys, balcony, front room, carport | Rooms in the roof, or oriels |
+| 3 | Two storeys, front room with a terrace or tiles, or a balcony | Rooms in the roof, or oriels |
 | 4 | Broader, fine materials, a wing as high as the house or a terrace | Three storeys |
-| 5 | Villa with a pool or pond, double drive on broad lots | Higher floors, dormers or a roof terrace |
+| 5 | Villa with a pool or pond, garage for two cars on broad lots | Higher floors, dormers or a roof terrace |
 
 | Part | What it does |
 | --- | --- |
-| [Kit](../../apps/client/src/homes/kit.rs) | Walls with openings, roofs, porches, balconies. Lays textures by place, so courses run on |
-| [Ground](../../apps/client/src/homes/ground.rs) | The yard as a list: lengths of wall, gates, carports, ponds, paved ways, entries, trees and shrubs |
+| [Kit](../../apps/client/src/homes/kit.rs) | Walls with openings, flat roofs, porches, balconies, railings, decks. Lays textures by place, so courses run on |
+| [Roof](../../apps/client/src/homes/roof.rs) | Pitched roofs: slopes with rolls of tiles or seams of metal, ridges, hips, verges and gutters |
+| [Garage](../../apps/client/src/homes/garage.rs) | The room for a car beside a house, its door and what lies on it |
+| [Ground](../../apps/client/src/homes/ground.rs) | The yard as a list: lengths of wall, gates, ponds, tables, washing, vegetables, paved ways, entries, trees and shrubs |
 | [Place](../../apps/client/src/homes/place.rs) | Puts the house level on the land and each thing of the yard on the ground below it. Adds steps, garage ramps and, where the ground falls more than 1.2 m, a base |
 
+- **Walls are rendered:** masonry uses only `smooth`, `plaster` and `slab`, and the shader keeps them smooth in low sun. Pictures with joints
+  look like bricks from the street.
+- **One wall between two gardens:** it stands on the border. `Home::border` says who builds it, the one whose cell comes first, as high
+  as the higher of both. So a chunk also depends on the houses on lots beside it (`Inputs::next`).
+- **Cars:** half of the households have one from level 1, the others from level 2 or 3, on slim lots none before level 2. It stands in the
+  garage, or before its shut door. The ends of a row have a roof on posts. Without a car there is no drive. Street furniture moves aside
+  for drives and paths (`Clear` in [city](../../apps/client/src/city.rs)).
+- **Gardens:** within its walls a lot has the ground `VisualKey::Garden`. The level says how well the lawn is kept, how wide the beds along
+  the walls are and how much grows there. Behind the house stand washing, vegetables, or a table. Each thing stands clear of walls, decks,
+  ways and the others (`Grounds::clear`), or is left out.
+- **Parts keep clear of each other:** what stands out from a wall is noted with `HomeKit::claim`, and a test looks for two that meet. A new
+  part has to call it. A front room decides what is on the wall behind it, and a tall door upstairs always has a floor before it.
+- **Decks** lie as high as the floor of the house, of weathered boards (`Mat::PLANKS`), with a step to the garden and pots, better ones with chairs or
+  a pergola. Terraces have the same boards.
+- **Roofs:** the picture shades the rolls of tiles, so these keep the normal of their slope. A tile hangs further down on its roll in
+  `textures.py`, and `block_variation` in the shader repeats that.
 - **Weather:** a wall says what it stands under (`Ledge` in the kit), and `aged` in
   [boxes.wgsl](../../apps/client/src/boxes.wgsl) lets dirt run down from there. `blocks` there lists how many bricks
   or slabs a picture holds, and has to follow `textures.py`.
@@ -913,8 +941,10 @@ short description and kept in `buildings::Library` beside large buildings
 - **Holds always:** a paved way leads from each door to the street, no car stands on it, and nothing
   but the house is raised above the ground.
 - **Checks:** tests in `homes/mod.rs` make every level, style, country and lot, and check that each level is larger than the one before.
-  Tests in `homes/style.rs` compare neighbours. `--forms --capture DIR` draws all levels side by side. Tests in `homes/place.rs` put homes of
-  all countries on flat land and on hills.
+  Tests in `homes/style.rs` compare neighbours. `--houses --capture DIR` draws all levels in rows whose lots touch, with
+  their cars. Tests in `homes/place.rs` put homes of
+  all countries on flat land and on hills, look for one wall on each border, and check that the kept lawn ends at the wall. A test in `scene.rs` looks for trees in cars and for
+  shelters before drives in the opening town.
 
 ### Large buildings
 

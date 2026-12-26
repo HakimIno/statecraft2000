@@ -459,3 +459,60 @@ fn a_town_without_houses_has_only_those_who_call_at_its_harbour() {
         assert!(!passed.is_empty(), "{country:?}: {all:?}");
     });
 }
+
+#[test]
+fn whoever_leaves_a_garage_keeps_to_the_drive_and_the_floor() {
+    use crate::{camera::Camera, land::LandCache, models::Catalog, scene};
+    let game = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+    let (snapshot, catalog) = (game.snapshot(), Catalog::load().unwrap());
+    everywhere(|country| {
+        let own = |p: &&Place| p.country() == country && p.is_house();
+        let [x, z] = TOWN.places.iter().find(own).unwrap().lot.at;
+        let camera = Camera::new(terrain::point(x, z), 90.0, 1600, 900);
+        let params = scene::ViewParams::from_camera(&camera);
+        let mut land = LandCache::default();
+        let shown = scene::build_with(&snapshot, &mut land, &params, None, Some(&catalog));
+        let mut all = Journeys::default();
+        all.hear(&TOWN, &[], (&shown.parked, &shown.near));
+        let mut cities = all.cities.iter();
+        let city = cities.find(|c| c.country == Some(country)).unwrap();
+        let (mut garages, mut shut_in, mut ways) = (0, 0, 0);
+        for owner in &city.owners {
+            let Some(bay) = owner.bay else { continue };
+            garages += u32::from(bay.level);
+            let lot = city.places[owner.home as usize].lot;
+            let long = half(owner.who.0);
+            let doors = city.doors(owner.home, Some(bay), long, true);
+            shut_in += u32::from(doors.is_empty());
+            for (_, door) in doors {
+                ways += 1;
+                for k in 0..=60 {
+                    let gone = door.line.long() * k as f32 / 60.0;
+                    let ([x, y, z], way) = (door.line.at(gone), door.line.way(gone));
+                    for [ahead, aside] in [[1.0, 0.9], [1.0, -0.9], [-1.0, 0.9], [-1.0, -0.9]] {
+                        let corner = [
+                            x + way[0] * long * ahead - way[1] * aside,
+                            z + way[1] * long * ahead + way[0] * aside,
+                        ];
+                        if lot.within(corner)[1] > lot.size[1] * 0.5 {
+                            continue;
+                        }
+                        let [u, v] = [corner[0] - bay.at[0], corner[1] - bay.at[2]];
+                        let off = (u * bay.inward[1] - v * bay.inward[0]).abs();
+                        assert!(
+                            off < 1.5,
+                            "{country:?} {off} beside the drive at {corner:?}"
+                        );
+                    }
+                    let inside = far([x, z], [bay.at[0], bay.at[2]]) < 2.7;
+                    if bay.level && inside {
+                        assert!((y - bay.at[1]).abs() < 0.02, "{country:?} {y} {bay:?}");
+                    }
+                }
+            }
+        }
+        let who = (garages, shut_in, ways);
+        assert!(garages > 20 && ways > 40, "{country:?} {who:?}");
+        assert!(shut_in * 12 < garages, "{country:?} {who:?}");
+    });
+}

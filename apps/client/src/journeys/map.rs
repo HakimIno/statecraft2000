@@ -322,6 +322,8 @@ pub struct Bay {
     pub inward: V2,
     pub nose_in: bool,
     pub hides: bool,
+    /// The floor of a garage, which may lie above or below the ground.
+    pub level: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -792,6 +794,9 @@ impl Map {
         half: f32,
     ) -> Option<Door> {
         const RADIUS: [f32; 2] = [5.2, 7.0];
+        /// Metres from the middle of a car in a garage to the ramp, and those of the ramp.
+        const FLOOR: f32 = 2.75;
+        const RAMP: f32 = 2.4;
         // Whoever is long takes a wider turn.
         let wider = (half / 2.5).clamp(1.0, 1.6);
         let own = self.way(access.way);
@@ -830,12 +835,16 @@ impl Map {
         let rest = long(sub(flat, gate));
         let count = (rest / 0.8).ceil().max(1.0) as u32;
         points.extend((1..=count).map(|k| go(gate, bay.inward, rest * k as f32 / count as f32)));
-        let whole = (points.len() - 1) as f32;
-        // In a garage or on a drive it stands a little higher.
-        let rise = bay.at[1] - terrain::height(flat[0], flat[1]);
-        let line = points.into_iter().enumerate().map(|(k, [x, z])| {
-            let up = crate::traffic::smooth(k as f32 / whole * 2.0 - 1.0);
-            [x, terrain::height(x, z) + rise * up, z]
+        // On a drive it stands on the ground. The floor of a garage is level, with a ramp
+        // before it.
+        let line = points.into_iter().map(|[x, z]| {
+            let ground = terrain::height(x, z);
+            let left = long(sub(flat, [x, z]));
+            let on = match bay.level {
+                true => 1.0 - ((left - FLOOR) / RAMP).clamp(0.0, 1.0),
+                false => 0.0,
+            };
+            [x, ground + (bay.at[1] - ground) * on, z]
         });
         let mut out = Door {
             way: access.way,

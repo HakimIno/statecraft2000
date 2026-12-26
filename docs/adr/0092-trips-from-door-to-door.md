@@ -15,7 +15,8 @@ the junction, and home again in the evening.
    They turn at junctions and drive into the lot at the other end.
 2. **The cars of a home belong to people with a day of their own.** Six of ten who drive go to work, from between 5:24 and 9:24 until
    between 15:24 and 19:24. The others fetch something around noon, and some go out in the evening. The car that stands at a house is
-   the one that leaves, and its place is empty meanwhile.
+   the one that leaves, and its place is empty meanwhile. It keeps to its drive between the garden walls, and to the level floor of its
+   [garage](0084-rendered-houses-with-garages.md). Nobody stops to talk before a drive.
 3. **As many people drive as the roads can take.** An hour of the day is over in 45 s, and it takes about two minutes to cross a town. If
    all 875 owners of the largest town drove, the roads would be full from morning to night. So 1.1 owners drive for each car that may be on
    the road, which is one for every 165 m of lane, and a quarter of the road is left to those who work there. In a small town everyone drives.
@@ -72,5 +73,5 @@ What happens when something fails:
 
 [`journeys/tests.rs`](../../apps/client/src/journeys/tests.rs) lets all four towns of `term_2000.toml` go on for a minute of the rush. Nobody touches anyone, spins,
 jumps or passes a line at red. Others check that whoever sets out gets there without a gap, that those who work leave in the morning and
-stand at home at night, that a car is never both parked and on the road, that a town goes on the same way twice, that all drive on when a road is
+stand at home at night, that a car is never both parked and on the road, that whoever leaves a garage keeps to the drive, that a town goes on the same way twice, that all drive on when a road is
 torn down, and that callers are at the gate of a harbour on time, also in a new town without a house.

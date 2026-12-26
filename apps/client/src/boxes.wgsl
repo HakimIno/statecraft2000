@@ -229,6 +229,8 @@ const CONCRETE_BOX: u32 = 22u;
 // Models that bend along a piece of road: stretched to its width, or beside it.
 const BENT: u32 = 23u;
 const BESIDE: u32 = 24u;
+// The lawn and the beds within the walls of a garden.
+const GARDEN: u32 = 25u;
 const ROAD: u32 = 64u;
 const DECK: u32 = 65u;
 
@@ -591,6 +593,12 @@ const LOOSE: u32 = 3u;
 const STRIP: u32 = 1u;
 const DRIVE: u32 = 2u;
 const TRACKS: u32 = 3u;
+// Sides that end on land without paving, as bits from the eleventh on.
+const EAST: u32 = 1u;
+const WEST: u32 = 2u;
+const BEHIND: u32 = 4u;
+// Only beds of a garden lie there.
+const AHEAD: u32 = 8u;
 
 struct Finish {
     what: u32,
@@ -806,7 +814,13 @@ fn forecourt(i: VertexOut) -> vec4<f32> {
         let own = hash(floor((i.world.xz - turned(vec3(i.local.x, 0., i.local.z), i.turn).xz)*0.5 + 0.5));
         var inner: vec3<f32>;
         var lean: vec2<f32>;
-        if own < 0.8 {
+        if i.color.r > 0.99 {
+            // The ground of the lot goes on over it.
+            let f = finish_of(u32(i.color.r - 0.5));
+            let same = finished(f, nation, i.local.xz, way, i.world.xz, scale);
+            inner = patched(same.colour, f, mended(i.world.xz, vec2(9.), f.own, scale), i.world.xz);
+            lean = same.lean;
+        } else if own < 0.8 {
             let slab = poured_course(Finish(POURED, 0.4, 0.5, 0u), i.local.xz, way, i.world.xz, scale);
             inner = slab.colour*mix(0.92, 1.06, fract(own*13.7));
             lean = slab.lean;
@@ -821,9 +835,12 @@ fn forecourt(i: VertexOut) -> vec4<f32> {
         // Dirt and damp accumulate along the kerb and drainage channel.
         let kerb_grime = (1. - smoothstep(0.34, 1.15, edge))*(0.45 + 0.55*noise(i.world.xz*1.1));
         inner *= 1. - 0.22*kerb_grime;
-        let rim = 1. - smoothstep(0.34 - blur*0.5, 0.34 + blur*0.5, edge);
-        let drain = band(edge - 0.52, 0.05, blur)*(1. - smoothstep(0.06, 0.2, scale));
-        c = mix(inner*(1. - 0.62*drain), c, rim);
+        // The ground of a small lot has neither, only a coping where it stands high.
+        let terrace = i.color.r > 0.99;
+        let wide = select(0.34, 0.16*step(0.12, i.size.y), terrace);
+        let rim = 1. - smoothstep(wide - blur*0.5, wide + blur*0.5, edge);
+        let drain = select(1., 0., terrace)*band(edge - 0.52, 0.05, blur)*(1. - smoothstep(0.06, 0.2, scale));
+        c = mix(inner*(1. - 0.62*drain), c, select(rim, 0., wide <= 0.));
         n = normalize(n + vec3(lean.x, 0., lean.y)*0.65*(1. - rim)*(1. - smoothstep(0.04, 0.22, scale)));
     }
     c = snowed(c, n.y, i.world.xz, 0.8)*(1. - 0.30*g.fall.x);
@@ -1913,6 +1930,7 @@ fn woven(i: ModelOut, facing: vec3<f32>) -> vec3<f32> {
 // What a wall of a house stands under, and how far houses reach into the ground, in
 // metres. Matches `homes/kit.rs`.
 const HOUSE: u32 = 1u;
+const PLASTER: u32 = 1u;
 const EAVE: u32 = 2u;
 const SILL: u32 = 3u;
 const CAP: u32 = 4u;
@@ -1925,6 +1943,7 @@ fn blocks(layer: u32) -> vec4<f32> {
         case 2u: { return vec4(8., 28., 0.5, 0.34); }
         case 3u: { return vec4(4., 8., 0.5, 0.26); }
         case 4u: { return vec4(2., 3., 0., 0.16); }
+        case 6u: { return vec4(10., 8., 0., 0.26); }
         case 15u: { return vec4(16., 32., 0.5, 0.18); }
         case 20u: { return vec4(1., 2., 0., 0.11); }
         case 21u: { return vec4(2., 4., 0., 0.15); }
@@ -1932,6 +1951,7 @@ fn blocks(layer: u32) -> vec4<f32> {
         case 28u: { return vec4(3., 6., 0.5, 0.22); }
         case 29u: { return vec4(16., 4., 0., 0.20); }
         case 30u: { return vec4(8., 1., 0., 0.14); }
+        case 41u: { return vec4(8., 12., 0.5, 0.16); }
         case 42u: { return vec4(8., 8., 0., 0.13); }
         case 43u: { return vec4(4., 8., 0.5, 0.17); }
         case 44u: { return vec4(2., 16., 0.5, 0.24); }
@@ -1946,7 +1966,12 @@ fn blocks(layer: u32) -> vec4<f32> {
 fn block_variation(layer: u32, uv: vec2<f32>, seed: f32, spread: f32, coat: f32) -> vec3<f32> {
     let b = blocks(layer);
     if b.x <= 0. { return vec3(1.); }
-    let row = floor(uv.y*b.y);
+    var high = uv.y*b.y;
+    if layer == TILES {
+        // A tile hangs further down on its roll.
+        high -= 0.11*pow(max(sin(3.14159*min(fract(uv.x*b.x)/0.44, 1.)), 0.), 0.82);
+    }
+    let row = floor(high);
     let odd = row - 2.*floor(row*0.5);
     let block = vec2(floor(uv.x*b.x + odd*b.z), row) + floor(seed*97.)*vec2(13., 7.);
     let clear = coat*(1. - smoothstep(0.25, 0.7, spread*b.y));
@@ -2026,35 +2051,44 @@ struct Aged {
     rough_add: f32,
 };
 
-// Weathered patina on pitched and flat roofs (sun-fading, dust, lichen/moss on
-// shaded/cool slopes, and rust oxidation on metal roofs).
+// A roof after years of sun and rain: paler where it is dry, darker in runs that go down
+// the slope, with moss where the sun comes last and in the corners, and spots of lichen.
 fn aged_roof(world: vec3<f32>, n: vec3<f32>, bare: vec3<f32>, layer: u32, seed: f32, far: f32) -> Aged {
     if far > 1.35 { return Aged(bare, 1., 0.); }
     let macro_near = 1. - smoothstep(0.45, 1.35, far);
     let fine_near = 1. - smoothstep(0.18, 0.52, far);
     let age_h = fract(seed*7.31);
-    let age = mix(0.45, 1.55, age_h*0.6 + age_h*age_h*0.4);
+    let age = mix(0.45, 1.45, age_h*0.6 + age_h*age_h*0.4);
+    let metal = layer == SEAM || layer == CORRUGATED;
     let p = world.xz;
     let broad = noise(p*0.26 + seed*19.);
     let med = noise(p*0.85 + 7.3);
     let fine = noise(p*2.6 + seed*5.);
     var c = bare;
-    // Patchy sun-bleaching & atmospheric dust settling across tiles/sheets.
+    // Sun and dust take some of the colour, in patches.
     let luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    let dust = smoothstep(0.32, 0.85, broad*0.65 + med*0.35)*macro_near*age;
-    c = mix(c, mix(c, vec3(luma)*vec3(0.95, 0.93, 0.88), 0.35)*0.88, clamp(0.28*dust, 0., 0.40));
-    // Moss, dark mildew and crevice grime on cooler/shaded roof faces and valleys.
-    let cool_slope = smoothstep(0.30, -0.45, n.z)*0.55 + 0.45;
-    let crevice = clamp((1. - open_sky)*1.4, 0., 1.);
-    let moss_mask = smoothstep(0.44, 0.84, broad*0.55 + med*0.30 + fine*0.15*fine_near)*cool_slope + 0.45*crevice;
-    let moss = clamp(moss_mask*0.34*age*macro_near, 0., 0.52);
-    c *= mix(vec3(1.), vec3(0.56, 0.58, 0.46), moss);
-    var rough_add = 0.06*dust - 0.06*moss;
-    if layer == SEAM || layer == CORRUGATED {
-        // Subtle oxidation/rust patina along weathered metal roofs.
-        let rust = smoothstep(0.58, 0.90, med*0.65 + fine*0.35)*macro_near*clamp(age - 0.5, 0., 1.1);
-        c = mix(c, vec3(0.26, 0.14, 0.08), 0.36*rust);
-        rough_add += 0.22*rust;
+    let dry = smoothstep(0.30, 0.85, broad*0.6 + med*0.4)*macro_near*age;
+    c = mix(c, vec3(luma)*vec3(1.10, 1.07, 1.01), clamp(0.26*dry, 0., 0.36));
+    // Rain runs down the slope, and leaves long dark marks.
+    let way = normalize(n.xz + vec2(1e-5, 0.));
+    let lies = vec2(dot(p, vec2(-way.y, way.x)), dot(p, way));
+    let run = 0.62*noise(vec2(lies.x*1.9 + seed*31., lies.y*0.30)) + 0.38*noise(vec2(lies.x*5.3, lies.y*0.55 + seed*9.));
+    let wet = smoothstep(0.50, 0.86, run)*macro_near*age*select(1., 0.45, metal);
+    c *= mix(vec3(1.), vec3(0.72, 0.72, 0.71), clamp(0.62*wet, 0., 0.60));
+    let north = smoothstep(0.30, -0.45, n.z)*0.65 + 0.35;
+    let corner = clamp((1. - open_sky)*1.4, 0., 1.);
+    var rough_add = 0.05*dry - 0.04*wet;
+    if metal {
+        // Only plain sheets rust, and only a little.
+        let rust = smoothstep(0.66, 0.92, med*0.65 + fine*0.35)*macro_near*clamp(age - 0.7, 0., 0.8);
+        if layer == CORRUGATED { c = mix(c, vec3(0.26, 0.14, 0.08), 0.12*rust); }
+        c *= 1. - 0.18*corner*macro_near;
+    } else {
+        let moss = smoothstep(0.50, 0.86, broad*0.50 + med*0.28 + fine*0.22)*north + 0.40*corner;
+        c *= mix(vec3(1.), vec3(0.60, 0.65, 0.46), clamp(0.40*moss*age*macro_near, 0., 0.50));
+        let spots = smoothstep(0.76, 0.90, noise(p*7.7 + seed*3.))*smoothstep(0.40, 0.75, med)*fine_near;
+        c = mix(c, vec3(luma)*vec3(1.50, 1.50, 1.36), 0.34*spots*age);
+        rough_add += 0.08*spots;
     }
     return Aged(c, 1., rough_add);
 }
@@ -2092,25 +2126,25 @@ fn aged(i: ModelOut, bare: vec3<f32>, n: vec3<f32>, layer: u32) -> Aged {
     var sky = 1.;
     if i.finish.z == EAVE {
         sky = mix(0.50, 1., smoothstep(0., 1.75, below));
-        dirt = 0.22*exp(-1.45*below)
-            + (0.34*macro_near + 0.40*fine_near)*smoothstep(0.46, 0.86, mix(wide, thin, 0.55))*exp(-below/(0.45 + 2.1*wide));
+        dirt = 0.12*exp(-1.45*below)
+            + (0.13*macro_near + 0.15*fine_near)*smoothstep(0.46, 0.86, mix(wide, thin, 0.55))*exp(-below/(0.45 + 2.1*wide));
     } else if i.finish.z == SILL {
         // Water runs off at both ends of a sill. The model says where they are.
         let ends = 1. - i.shade.a;
-        dirt = ends*(0.36*macro_near + 0.78*fine_near*smoothstep(0.28, 0.74, thin))*exp(-below/(0.42 + 1.35*wide));
+        dirt = ends*(0.16*macro_near + 0.34*fine_near*smoothstep(0.28, 0.74, thin))*exp(-below/(0.42 + 1.35*wide));
         sky = mix(0.68, 1., smoothstep(0., 0.40, below));
     } else if i.finish.z == CAP {
-        dirt = (0.38*macro_near + 0.82*fine_near*smoothstep(0.28, 0.72, 0.5*thin + 0.5*wide))*exp(-below/(0.16 + 0.95*wide));
+        dirt = (0.14*macro_near + 0.30*fine_near*smoothstep(0.28, 0.72, 0.5*thin + 0.5*wide))*exp(-below/(0.16 + 0.95*wide));
     } else {
         // Ambient vertical rainwash even on unsheltered masonry faces.
-        dirt = 0.24*smoothstep(0.42, 0.84, wide*0.65 + thin*0.35*fine_near);
+        dirt = 0.07*smoothstep(0.42, 0.84, wide*0.65 + thin*0.35*fine_near);
     }
     // Splashes, rising damp and humid moss climb cleanly above the foundation plinth.
     let climb = (0.34 + 0.95*noise(vec2(at*0.72, 3.7))*(0.35 + 0.65*noise(vec2(at*2.5, 8.1))))*(0.75 + 0.35*age);
     let damp = exp(-max(i.height - 0.18, 0.)/climb);
     let crevice_damp = clamp((1. - open_sky)*1.2, 0., 1.)*exp(-max(i.height, 0.)/1.6);
     let stain = clamp(dirt*age*macro_near, 0., 0.76);
-    let wet_base = clamp((0.68*damp + 0.32*crevice_damp)*age*macro_near, 0., 0.78);
+    let wet_base = clamp((0.42*damp + 0.24*crevice_damp)*age*macro_near, 0., 0.60);
     c *= mix(vec3(1.), vec3(0.46, 0.44, 0.39), stain);
     c *= mix(vec3(1.), vec3(0.46, 0.47, 0.38), wet_base);
     let rough_add = 0.06*stain - 0.05*wet_base;
@@ -2152,7 +2186,9 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     let base = sample_albedo(uv, layer, du, dv);
     let detail = sample_surface(uv, layer, du, dv);
     let geometric = normalize(i.normal)*select(-1.,1.,front);
-    let relief = bumped(geometric,i.world,place,detail.rg*2.-1.);
+    // The render of a house is floated smooth. In low sun its grain would look like stones.
+    let floated = (layer == PLASTER || layer == SLAB) && i.finish.y <= 3u && i.finish.z >= HOUSE;
+    let relief = bumped(geometric,i.world,place,(detail.rg*2.-1.)*select(1., 0.22, floated));
     if missing(i.tint) { return i.tint; }
     if i.finish.y == 5u {
         let show = u32(i.tint.a + 0.5);
@@ -2977,16 +3013,69 @@ fn lawn_course(p: vec2<f32>) -> Course {
     let turf = turf_course(p);
     var c = mix(vec3(0.072,0.118,0.044), vec3(0.114,0.150,0.058), broad*0.62 + patch_*0.38);
     c = mix(c, vec3(0.118,0.120,0.062), 0.28*wear);
-    c *= turf.colour*grass_from_afar(p);
-    c = mix(vec3(0.105,0.088,0.064), c, smoothstep(0.10, 0.62, open_sky));
+    c *= turf.colour*mix(vec3(1.), grass_from_afar(p), 0.80);
+    c = mix(vec3(0.088,0.086,0.054), c, smoothstep(0.04, 0.45, open_sky));
     // What is mown turns to pale straw in winter, and stays greener in the lee.
-    let straw = vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.88,1.56,0.92);
-    c = mix(c, straw, (0.40 + 0.28*broad)*g.season.z);
+    let straw = vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.66,1.48,0.84);
+    c = mix(c, straw, (0.24 + 0.24*broad)*g.season.z);
     return Course(snowed(c, 1., p, 1.)*(1. - 0.26*g.fall.x), turf.lean*(1. - 0.7*g.fall.y));
 }
 
 fn lawn(p: vec2<f32>) -> vec3<f32> {
     return lawn_course(p).colour;
+}
+
+// The ground within the walls of a garden. Its people water and mow the lawn, so it is
+// greener and more even than what lies outside, and along the walls they dug beds.
+const BEDS: vec3<f32> = vec3(0.75, 1.05, 1.30);
+
+fn garden(i: VertexOut, p: vec2<f32>, scale: f32) -> Course {
+    let code = u32(i.color.x + 0.5);
+    let care = clamp(code & 3u, 1u, 3u);
+    let beds = code >> 3u;
+    let kept = 0.5*f32(care - 1u);
+    let blur = max(scale, 0.012);
+    let broad = noise(p*0.11 + 2.3);
+    let patch_ = noise(p*0.47 + 8.1);
+    let turf = turf_course(p);
+    var c = mix(vec3(0.062,0.122,0.034), vec3(0.096,0.160,0.048), 0.55*broad + 0.45*patch_);
+    // Where nobody cares much, some of it is dry.
+    c = mix(c, vec3(0.128,0.140,0.062), (0.42 - 0.34*kept)*smoothstep(0.52, 0.86, noise(p*0.31 + 4.4)));
+    c *= turf.colour*mix(vec3(1.), grass_from_afar(p), 0.62);
+    // The mower leaves a light row and a dark one.
+    let at = select(i.local.x, i.local.z, (code & 4u) != 0u);
+    let row = smoothstep(-0.4, 0.4, sin(at*5.7)) - 0.5;
+    c *= 1. + 0.15*row*kept*(1. - smoothstep(0.12, 0.40, scale));
+    // In the shade of walls it is dark and mossy, not bare.
+    c = mix(vec3(0.050,0.072,0.030), c, smoothstep(0.02, 0.34, open_sky));
+    let straw = vec3(dot(c, vec3(0.30,0.60,0.10)))*vec3(1.55,1.48,0.80);
+    c = mix(c, straw, (0.22 - 0.10*kept)*g.season.z);
+    var lean = turf.lean;
+
+    let sides = sides_in(i);
+    var edge = 9.;
+    if (beds & EAST) != 0u { edge = min(edge, sides.x); }
+    if (beds & WEST) != 0u { edge = min(edge, sides.y); }
+    if (beds & BEHIND) != 0u { edge = min(edge, i.local.z + i.size.z); }
+    if (beds & AHEAD) != 0u { edge = min(edge, i.size.z - i.local.z); }
+    if edge < 2. {
+        // Cut with a spade, so the edge is firm but never straight.
+        let wide = BEDS[care - 1u] + 0.26*(noise(p*0.62 + 1.7) - 0.5) + 0.05*(noise(p*4.1) - 0.5);
+        let over = edge - wide;
+        let near = 1. - smoothstep(0.02, 0.10, scale);
+        let crumbs = mix(1., 0.62 + 0.50*noise(p*13.) + 0.26*noise(p*37.), near);
+        var soil = mix(vec3(0.066,0.049,0.034), vec3(0.092,0.071,0.050), noise(p*1.7 + 6.))*crumbs;
+        soil *= mix(0.62, 1., smoothstep(0.05, 0.42, open_sky));
+        // It lies a little lower than the lawn.
+        soil *= 1. - 0.45*smoothstep(-0.09, 0., over)*near;
+        let blades = 0.05*noise(p*19.)*near;
+        var dug = 1. - smoothstep(-blur, blur, over + blades);
+        // A wall may stand a little within the lot. Outside of it weeds come back.
+        dug *= 1. - 0.85*(1. - smoothstep(0.12, 0.26, edge))*smoothstep(0.25, 0.50, noise(p*2.3));
+        c = mix(c, soil, dug);
+        lean *= 1. - dug;
+    }
+    return Course(snowed(c, 1., p, 1.)*(1. - 0.26*g.fall.x), lean*(1. - 0.7*g.fall.y));
 }
 
 // The colours that the player asks the map for, and the borders, over the lit
@@ -3703,8 +3792,10 @@ fn lot(i: VertexOut) -> vec4<f32> {
     var c: vec3<f32>;
     var n = base_n;
     var rough = 0.84;
-    if i.kind == 14u {
-        let turf = lawn_course(pos);
+    let green = i.kind == 14u || i.kind == GARDEN;
+    if green {
+        var turf: Course;
+        if i.kind == GARDEN { turf = garden(i, pos, scale); } else { turf = lawn_course(pos); }
         c = turf.colour;
         n = normalize(base_n + vec3(turf.lean.x, 0., turf.lean.y)*0.65);
     } else {
@@ -3714,6 +3805,7 @@ fn lot(i: VertexOut) -> vec4<f32> {
         c = own.colour;
         if f.wear == 0u {
             c = patched(c, f, mended(pos, vec2(9.), f.own, scale), pos);
+            c = overgrown(c, i, pos, scale);
         } else {
             let room = room_in(i);
             let blur = max(scale, 0.01);
@@ -3752,7 +3844,7 @@ fn lot(i: VertexOut) -> vec4<f32> {
     }
     let vis = visibility(i.world, n);
     var lit = c*(ambient(n) + sunshine(n, vis));
-    if i.kind != 14u {
+    if !green {
         let view = eye_direction(i.world);
         let facing = max(dot(n, view), 0.);
         let r = clamp(rough - 0.08*noise(pos*0.45), 0.55, 0.96);
@@ -3763,10 +3855,34 @@ fn lot(i: VertexOut) -> vec4<f32> {
     return vec4(air(lit, i.world), 1.);
 }
 
-// Metres from a point of flat ground to the nearer one of its two sides, and to its
-// front or its back. The sides of a lot along a bend lean: `contact` holds how far each
-// of them leads outward for a metre from the front to the back, as `render.rs` packs it.
-fn room_in(i: VertexOut) -> vec2<f32> {
+// A paved lot beside gardens ends in no line. Soil washes over its sides and grass
+// follows, here a hand wide and there a step.
+fn overgrown(c: vec3<f32>, i: VertexOut, pos: vec2<f32>, scale: f32) -> vec3<f32> {
+    let open = u32(i.color.x + 0.5) >> 10u;
+    if open == 0u { return c; }
+    let sides = sides_in(i);
+    var edge = 9.;
+    if (open & EAST) != 0u { edge = min(edge, sides.x); }
+    if (open & WEST) != 0u { edge = min(edge, sides.y); }
+    if (open & BEHIND) != 0u { edge = min(edge, i.local.z + i.size.z); }
+    if edge > 1.3 { return c; }
+    let garden = 1. - smoothstep(0.30, 0.50, town_at(pos).x);
+    if garden <= 0. { return c; }
+    let blur = max(scale, 0.02);
+    let damp = (1. - smoothstep(0.10, 1.25, edge))*(0.35 + 0.65*noise(pos*1.3 + 9.1));
+    var out = c*mix(vec3(1.), vec3(0.66,0.655,0.56), 0.62*damp*garden);
+    let over = edge - 0.46*smoothstep(0.30, 0.95, noise(pos*0.55 + 3.3)) - 0.15*noise(pos*2.9) - 0.09*noise(pos*11.) + 0.05;
+    let earth = 1. - smoothstep(-blur, blur + 0.05, over - 0.07);
+    out = mix(out, vec3(0.108,0.090,0.064)*(0.8 + 0.4*noise(pos*6.)), 0.75*earth*garden);
+    let grown = (1. - smoothstep(-blur, blur, over))*garden;
+    if grown > 0. { out = mix(out, lawn(pos)*0.94, grown); }
+    return out;
+}
+
+// Metres from a point of flat ground to its sides in the east and in the west. The sides
+// of a lot along a bend lean: `contact` holds how far each of them leads outward for a
+// metre from the front to the back, as `render.rs` packs it.
+fn sides_in(i: VertexOut) -> vec2<f32> {
     var edge = i.size.xx;
     if i.contact > 0. {
         let packed = u32(i.contact) - 1u;
@@ -3774,7 +3890,13 @@ fn room_in(i: VertexOut) -> vec2<f32> {
         // The box holds the whole of it, so each side touches it at one end.
         edge -= max(lean*(i.local.z + i.size.z), lean*(i.local.z - i.size.z));
     }
-    return vec2(min(edge.x - i.local.x, edge.y + i.local.x), i.size.z - abs(i.local.z));
+    return vec2(edge.x - i.local.x, edge.y + i.local.x);
+}
+
+// The same to the nearer one of both, and to its front or its back.
+fn room_in(i: VertexOut) -> vec2<f32> {
+    let sides = sides_in(i);
+    return vec2(min(sides.x, sides.y), i.size.z - abs(i.local.z));
 }
 
 // The outline of a lot covers part of the grid that it is drawn with.
@@ -3789,7 +3911,7 @@ fn fs_ground(i: VertexOut) -> @location(0) vec4<f32> {
     step_x = dpdx(i.world);
     step_y = dpdy(i.world);
     let across = fwidth(i.local.xz);
-    let ground = i.kind == 7u || i.kind == 14u;
+    let ground = i.kind == 7u || i.kind == 14u || i.kind == GARDEN;
     if (i.kind == 0u || ground) && any(room_in(i) < vec2(0.)) { discard; }
     if missing(i.color) { return i.color; }
     if (i.kind == 1u || i.kind == 2u) && i.local.x < -5. {

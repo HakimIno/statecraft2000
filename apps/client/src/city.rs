@@ -1,13 +1,15 @@
 //! Street-scale details. Only the underlying structure has a parcel identity.
 use crate::{
     crowd, flora,
-    models::{Catalog, Country},
+    homes::place::Home,
+    models::{Catalog, Country, Street},
     paving::Paving,
-    roads::{Furniture, Hop, Plot, Roads},
+    roads::{Furniture, Hop, Plot, Post, Roads},
     scene::{Detail, Drawing, Inputs, Instance, Layer, VisualKey as K, Walker, cell_at},
     street, terrain, woods,
 };
 use game_core::grid::Cell;
+use std::sync::Arc;
 
 fn block(out: &mut Vec<Instance>, center: [f32; 3], half: [f32; 3], key: K) {
     out.push(Instance {
@@ -100,14 +102,17 @@ pub fn building(out: &mut Vec<Instance>, cell: Cell, shell: Instance, detailed: 
 /// The ground of a built lot, up to the middle of the road before it. The road
 /// is drawn over it, so no strip of meadow shows between them.
 pub fn lot(out: &mut Vec<Instance>, plot: Plot, lawn: bool) {
-    let (key, y) = if lawn {
-        (K::Lawn, 0.012)
-    } else {
-        (K::Paving(Paving::lot(plot.at)), 0.02)
-    };
     let d = plot.size[1] / 2.0;
     let whole = plot.part([0.0, 1.0], [-d, d + 7.0]);
-    crate::scene::drape(out, &whole, [0.0, y], key);
+    if lawn {
+        crate::scene::drape(out, &whole, [0.0, 0.012], K::Lawn);
+        return;
+    }
+    let own = Paving::lot(plot.at);
+    for (open, piece) in crate::scene::pieces(&whole) {
+        let key = K::Paving(Paving { open, ..own });
+        out.push(crate::scene::flat(&piece, [0.0, 0.02], key));
+    }
 }
 
 /// A paved driveway or garden path running from a building on a lawn out to the
@@ -143,6 +148,72 @@ pub fn spacing(activity: usize) -> u8 {
     120usize.saturating_sub(activity).max(Hop::LONGEST as usize) as u8
 }
 
+/// The ground before houses that street furniture leaves free, so that people get in and
+/// out with their cars.
+struct Clear<'a> {
+    ways: Vec<Plot>,
+    posts: &'a [Post],
+}
+
+impl<'a> Clear<'a> {
+    fn of(homes: &[Home], posts: &'a [Post]) -> Self {
+        // Only what stands near a home has to move.
+        let near = |h: &&Home| {
+            let reach = h.lot.reach() + 12.0;
+            posts.iter().any(|p| {
+                Self::half(p.what).is_some()
+                    && (p.at[0] - h.lot.at[0]).hypot(p.at[1] - h.lot.at[1]) < reach
+            })
+        };
+        Self {
+            ways: homes.iter().filter(near).flat_map(Home::ways).collect(),
+            posts,
+        }
+    }
+
+    /// Half of the length along the road of what may stand elsewhere. Signs, signals and
+    /// what carries wires stay where they are.
+    fn half(what: Furniture) -> Option<f32> {
+        match what {
+            Furniture::Street(Street::Shelter) => Some(1.9),
+            Furniture::Street(Street::Bench | Street::Kiosk | Street::Rack) => Some(1.1),
+            Furniture::Street(Street::Bin | Street::Lamp | Street::LampTall | Street::Lantern)
+            | Furniture::Tree => Some(0.5),
+            // Nobody stops to talk where a car comes out.
+            Furniture::Group => Some(1.0),
+            Furniture::Sweeper => Some(1.2),
+            _ => None,
+        }
+    }
+
+    /// The same post, some metres along the road if it would stand before a drive or a
+    /// path. None if there is no room for it.
+    fn moved(&self, post: &Post) -> Option<Post> {
+        /// Metres that two things along a road stay apart.
+        const APART: f32 = 0.7;
+        let Some(half) = Self::half(post.what).filter(|_| !post.middle) else {
+            return Some(*post);
+        };
+        let (s, c) = post.turn.sin_cos();
+        let at = |by: f32| [post.at[0] + c * by, post.at[1] - s * by];
+        let steps = [0.0, 1.5, -1.5, 3.0, -3.0, 4.5, -4.5, 6.0, -6.0];
+        let by = steps.into_iter().find(|&by| {
+            let mut ends = [-half, 0.0, half].into_iter().map(|e| at(by + e));
+            let free = !ends.any(|p| self.ways.iter().any(|w| w.covers(p, 0.3)));
+            let [x, z] = at(by);
+            let alone = |o: &Post| {
+                let room = half + Self::half(o.what).unwrap_or(0.2) + APART;
+                o.at == post.at || (o.at[0] - x).hypot(o.at[1] - z) > room
+            };
+            free && (by == 0.0 || self.posts.iter().all(alone))
+        })?;
+        Some(Post {
+            at: at(by),
+            ..*post
+        })
+    }
+}
+
 /// Those who walk, lights and street trees along a chunk's roads. `country` tells who
 /// lives there.
 pub fn streets(
@@ -157,7 +228,13 @@ pub fn streets(
     let local = roads.local(place.view().index);
     let around = roads.around(place.view().index);
     let sites = place.sites();
-    let near = || around.iter().flatten().flat_map(|l| &l.posts);
+    let homes = place.homes_on(roads);
+    let clear = Clear::of(&homes, &local.posts);
+    let posts: Vec<Post> = local.posts.iter().filter_map(|p| clear.moved(p)).collect();
+    let near = || {
+        let others = around.iter().flatten().filter(|l| !Arc::ptr_eq(l, local));
+        others.flat_map(|l| &l.posts).chain(&posts)
+    };
     for &(cell, passage) in &local.passages {
         if passage.sidewalk {
             out.walkers.push(Walker {
@@ -168,7 +245,7 @@ pub fn streets(
             });
         }
     }
-    for post in &local.posts {
+    for post in &posts {
         let [x, z] = post.at;
         let Some(cell) = cell_at(x, z) else { continue };
         let country = country(cell);

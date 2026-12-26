@@ -11,7 +11,7 @@ use crate::{
     camera::{Vec3, cross, normalize, sub},
     flora::Grown,
     material_maps::MATERIALS,
-    models::{self, Block, Coat, Item, Mark, ModelMesh, ModelVertex, Part},
+    models::{self, Block, Coat, Country, Item, Mark, ModelMesh, ModelVertex, Part},
     plants::Plant,
 };
 
@@ -64,24 +64,14 @@ impl Mat {
 
     pub const SMOOTH: Self = Self::of(0, 2.0);
     pub const PLASTER: Self = Self::of(1, 3.0);
-    pub const BRICK: Self = Self::of(2, 2.0);
-    pub const STONE: Self = Self::of(3, 3.2);
-    pub const CONCRETE: Self = Self::of(4, 3.2);
     pub const WOOD: Self = Self::of(5, 2.4);
     pub const TILES: Self = Self::of(6, 2.4);
-    pub const SLATE: Self = Self::of(7, 2.4);
+    pub const SLATE: Self = Self::of(7, 2.0);
     pub const SEAM: Self = Self::of(8, 2.0);
     pub const CORRUGATED: Self = Self::of(9, 1.8);
-    pub const CERAMIC: Self = Self::of(15, 1.6);
-    pub const CAST: Self = Self::of(16, 3.0);
-    pub const PAINTED: Self = Self::of(20, 3.0);
-    pub const GRANITE: Self = Self::of(27, 3.2);
-    pub const TRAVERTINE: Self = Self::of(28, 3.2);
     pub const SHINGLE: Self = Self::of(41, 2.2);
-    /// Glazed squares of 20 cm.
-    pub const FACING: Self = Self::of(42, 1.6);
-    /// Sawn slabs of 80 by 40 cm.
-    pub const ASHLAR: Self = Self::of(43, 3.2);
+    /// Boards of a deck that sun and rain have worn.
+    pub const PLANKS: Self = Self::of(54, 1.7);
     /// Horizontal architectural timber/composite slats.
     pub const SLAT: Self = Self::of(44, 2.0);
     /// Brushed anodized architectural metal trim and frames.
@@ -222,8 +212,17 @@ pub struct Opening {
 pub enum OpeningKind {
     Window,
     SlidingGlass,
-    Door { panel: Mat, glazed_top: bool },
-    Garage { door: Mat },
+    Door {
+        panel: Mat,
+        glazed_top: bool,
+    },
+    Garage {
+        door: Mat,
+    },
+    /// A room as deep as the opening, for a car. The door is rolled up under its ceiling.
+    Bay {
+        door: Mat,
+    },
 }
 
 impl Opening {
@@ -235,7 +234,7 @@ impl Opening {
             w,
             h,
             frame,
-            trim: Some(Mat::STONE.rgb(0x9C968B)),
+            trim: Some(Mat::SMOOTH.rgb(0x9C968B)),
             cols: if w >= 2.2 {
                 3
             } else if w >= 1.25 {
@@ -304,6 +303,15 @@ impl Opening {
         }
     }
 
+    /// An open garage, so many metres deep.
+    pub fn bay(u: f32, v0: f32, [w, h]: [f32; 2], deep: f32, door: Mat, frame: Mat) -> Self {
+        Self {
+            kind: OpeningKind::Bay { door },
+            inset: deep,
+            ..Self::garage(u, v0, w, h, door, frame)
+        }
+    }
+
     pub const fn with_shutter(mut self, shutter: Mat) -> Self {
         self.shutter = Some(shutter);
         self
@@ -331,6 +339,8 @@ fn laid(p: Vec3, across: Vec3, normal: Vec3, metres: f32) -> [f32; 2] {
 /// Metres that what stands on the ground reaches below it, so that no slope shows
 /// a gap.
 pub const DEEP: f32 = 1.2;
+/// The [piece](Mark::piece) of what stands on a floor of the house instead of the ground.
+pub const INSIDE: u8 = 1;
 /// The height and the depth of a step.
 pub const RISER: f32 = 0.17;
 pub const TREAD: f32 = 0.30;
@@ -347,14 +357,74 @@ pub struct HomeKit {
     /// How high the roof hangs over the walls that are made now, by [`Side`]. Zero
     /// where none does, as at a gable.
     eaves: [f32; 4],
+    /// What stands out from the walls so far, for tests.
+    #[cfg(test)]
+    pub blocks: Vec<Built>,
+}
+
+/// What stands out from the walls of a house, or is let into them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Out {
+    /// Windows and doors, a hand deep.
+    Glass,
+    Room,
+    /// The roof of a room or of a garage.
+    Roof,
+    Canopy,
+    Balcony,
+    Oriel,
+    /// Where the roof of the house hangs over. Smaller roofs may run into it.
+    Eave,
+}
+
+/// The room that one of them takes. No two may meet.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub struct Built {
+    pub what: Out,
+    pub min: Vec3,
+    pub max: Vec3,
 }
 
 impl HomeKit {
+    /// Notes what stands on a wall: along it, upward and outward.
+    pub fn claim(
+        &mut self,
+        what: Out,
+        f: &WallFrame,
+        [u0, u1]: [f32; 2],
+        [v0, v1]: [f32; 2],
+        [n0, n1]: [f32; 2],
+    ) {
+        #[cfg(test)]
+        {
+            let (a, b) = (f.at(u0, v0, n0), f.at(u1, v1, n1));
+            let min = [0, 1, 2].map(|i| a[i].min(b[i]));
+            let max = [0, 1, 2].map(|i| a[i].max(b[i]));
+            self.blocks.push(Built { what, min, max });
+        }
+        #[cfg(not(test))]
+        let _ = (what, f, u0, u1, v0, v1, n0, n1);
+    }
+
+    /// The same of a gable roof whose ridge runs outward, in slices.
+    pub fn claim_gable(&mut self, f: &WallFrame, u: f32, w: f32, [y, rise]: [f32; 2], n: [f32; 2]) {
+        const SLICES: usize = 8;
+        for i in 0..SLICES {
+            let [a, b] = [i, i + 1].map(|k| k as f32 / SLICES as f32 * 2.0 - 1.0);
+            let high = y + rise * (1.0 - a.abs().min(b.abs())) + 0.16;
+            let along = [u + a * w * 0.5, u + b * w * 0.5];
+            self.claim(Out::Roof, f, along, [y, high], n);
+        }
+    }
+
     pub fn new(seed: u32, look: Look) -> Self {
         Self {
             look,
             grounds: Grounds::default(),
             eaves: [0.0; 4],
+            #[cfg(test)]
+            blocks: Vec::new(),
             vertices: Vec::with_capacity(4096),
             indices: Vec::with_capacity(6144),
             marks: Vec::new(),
@@ -368,7 +438,7 @@ impl HomeKit {
         self.room_seq & 0x0F
     }
 
-    fn push_vert(&mut self, position: Vec3, normal: Vec3, uv: [f32; 2], m: Mat) -> u16 {
+    pub(super) fn push_vert(&mut self, position: Vec3, normal: Vec3, uv: [f32; 2], m: Mat) -> u16 {
         let idx = self.vertices.len();
         debug_assert!(
             idx < u16::MAX as usize,
@@ -451,6 +521,11 @@ impl HomeKit {
             ]);
             emit_strip(self, b, u1, f.n_dir, nr);
         }
+    }
+
+    /// A triangle between corners that are there already.
+    pub(super) fn face(&mut self, corners: &[u16; 3]) {
+        self.indices.extend_from_slice(corners);
     }
 
     /// Counter-clockwise quad (`a -> b -> c -> d` as seen from outside).
@@ -658,41 +733,6 @@ impl HomeKit {
         );
     }
 
-    /// Chamfered vertical corner pilasters / quoins along all 4 corners of a volume
-    /// so buildings read with crisp architectural relief instead of razor-sharp 90° edges.
-    pub fn corner_pilasters(
-        &mut self,
-        cx: f32,
-        cz: f32,
-        w: f32,
-        d: f32,
-        y0: f32,
-        y1: f32,
-        mat: Mat,
-        size: f32,
-    ) {
-        const STEP: f32 = 0.42;
-        let out = 0.03 - size * 0.5;
-        for sx in [-1.0_f32, 1.0] {
-            for sz in [-1.0_f32, 1.0] {
-                let at = [cx + sx * (w * 0.5 + out), cz + sz * (d * 0.5 + out)];
-                for k in 0..((y1 - y0) / STEP) as u32 {
-                    let from = y0 + k as f32 * STEP;
-                    let to = from + STEP - 0.03;
-                    let size = if k % 2 == 0 {
-                        [size * 1.3, size]
-                    } else {
-                        [size, size * 1.3]
-                    };
-                    // Longer stones reach into the wall, not out of it.
-                    let x = at[0] - sx * (size[0] - size[0].min(size[1])) * 0.5;
-                    let z = at[1] - sz * (size[1] - size[0].min(size[1])) * 0.5;
-                    self.box_part(x, z, size[0], size[1], from, to, mat, Some(mat));
-                }
-            }
-        }
-    }
-
     /// Horizontal stone/timber belt course (molded stringcourse between storeys).
     pub fn belt(&mut self, cx: f32, cz: f32, w: f32, d: f32, y: f32, h: f32, out: f32, m: Mat) {
         self.box_part(
@@ -758,6 +798,10 @@ impl HomeKit {
             }
             clean.push(o);
         }
+        for o in &clean {
+            let along = [o.u - o.w * 0.5, o.u + o.w * 0.5];
+            self.claim(Out::Glass, f, along, [o.v0, o.v0 + o.h], [0.0, 0.10]);
+        }
 
         let side = match f.n_dir {
             [_, _, z] if z > 0.5 => Side::Front,
@@ -818,6 +862,79 @@ impl HomeKit {
         }
     }
 
+    /// The room of a garage: walls that darken toward the back, a floor, the door rolled
+    /// up under the ceiling, a lamp and a shelf.
+    fn bay(&mut self, f: &WallFrame, [u0, u1]: [f32; 2], [v0, v1]: [f32; 2], d: f32, door: Mat) {
+        let wall = Mat::PLASTER.rgb(0xB5B1A7);
+        let floor = Mat::SLAB.rgb(0x85827B);
+        const LIT: u8 = 190;
+        const DIM: u8 = 62;
+        let p = |u: f32, v: f32, n: f32| f.at(u, v, n);
+        let sides = [
+            [p(u0, v0, -d), p(u0, v0, 0.0), p(u0, v1, 0.0), p(u0, v1, -d)],
+            [p(u1, v0, 0.0), p(u1, v0, -d), p(u1, v1, -d), p(u1, v1, 0.0)],
+        ];
+        self.shaded(sides[0], wall, [DIM, LIT, LIT, DIM]);
+        self.shaded(sides[1], wall, [LIT, DIM, DIM, LIT]);
+        let above = [p(u0, v1, -d), p(u1, v1, -d), p(u1, v1, 0.0), p(u0, v1, 0.0)];
+        self.shaded(above, wall, [DIM - 20, DIM - 20, LIT - 60, LIT - 60]);
+        let low = v0 + 0.01;
+        let below = [
+            p(u0, low, 0.0),
+            p(u1, low, 0.0),
+            p(u1, low, -d),
+            p(u0, low, -d),
+        ];
+        self.shaded(below, floor, [LIT, LIT, DIM, DIM]);
+        let back = [p(u0, v0, -d), p(u1, v0, -d), p(u1, v1, -d), p(u0, v1, -d)];
+        self.shaded(back, wall, [DIM; 4]);
+        self.bar(f, u0, u1, v1 - 0.26, v1, -0.34, -0.10, door);
+        let middle = (u0 + u1) * 0.5;
+        let lamp = Mat::lamp(0xFFE2B0);
+        self.bar(
+            f,
+            middle - 0.35,
+            middle + 0.35,
+            v1 - 0.07,
+            v1 - 0.02,
+            -2.1,
+            -2.0,
+            lamp,
+        );
+        let shelf = Mat::WOOD.rgb(0x7A6248).open(90);
+        self.bar(
+            f,
+            u0 + 0.25,
+            u1 - 0.25,
+            v0 + 1.45,
+            v0 + 1.49,
+            -d,
+            0.38 - d,
+            shelf,
+        );
+        for (k, (wide, high, hex)) in [
+            (0.42, 0.26, 0x8A6A48),
+            (0.30, 0.34, 0x4E6272),
+            (0.46, 0.20, 0x9A9486),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let from = u0 + 0.40 + k as f32 * 0.62;
+            let thing = Mat::SMOOTH.rgb(hex).open(90);
+            self.bar(
+                f,
+                from,
+                from + wide,
+                v0 + 1.49,
+                v0 + 1.49 + high,
+                0.04 - d,
+                0.34 - d,
+                thing,
+            );
+        }
+    }
+
     fn carve_opening(
         &mut self,
         f: &WallFrame,
@@ -829,6 +946,12 @@ impl HomeKit {
         wall: Mat,
     ) {
         let d = o.inset.max(0.14);
+        if let OpeningKind::Bay { door } = o.kind {
+            if let Some(trim) = o.trim {
+                self.bar(f, u0 - 0.06, u1 + 0.06, v1, v1 + 0.08, -0.02, 0.05, trim);
+            }
+            return self.bay(f, [u0, u1], [v0, v1], d, door);
+        }
         let rev = wall.open(165);
         // Recessed jambs (left, right), soffit (top), sill bed (bottom)
         self.quad(
@@ -1069,6 +1192,7 @@ impl HomeKit {
                     );
                 }
             }
+            OpeningKind::Bay { .. } => {}
             OpeningKind::Garage { door } => {
                 // Recessed sectional garage door with horizontal panel grooves
                 self.quad(
@@ -1097,618 +1221,6 @@ impl HomeKit {
                 }
             }
         }
-    }
-
-    /// Pitched gable roof with overhanging soffits, thick fascia/bargeboards,
-    /// 3D ridge cap beam, and gable wall triangles.
-    /// `ridge_along_x`: true = ridge runs east-west (`X`), eaves face front/back (`±Z`).
-    #[allow(clippy::too_many_arguments)]
-    pub fn gable_roof(
-        &mut self,
-        cx: f32,
-        cz: f32,
-        w: f32,
-        d: f32,
-        eaves: f32,
-        rise: f32,
-        roof: Mat,
-        gable: Mat,
-        trim: Mat,
-        ridge_along_x: bool,
-        over_eave: f32,
-        over_verge: f32,
-    ) {
-        let thick = 0.16;
-        let peak = eaves + rise;
-        if ridge_along_x {
-            let (x0, x1) = (cx - w * 0.5 - over_verge, cx + w * 0.5 + over_verge);
-            let (wx0, wx1) = (cx - w * 0.5, cx + w * 0.5);
-            let (z0, z1) = (cz - d * 0.5 - over_eave, cz + d * 0.5 + over_eave);
-            let (wz0, wz1) = (cz - d * 0.5, cz + d * 0.5);
-            let drop = rise * (over_eave / (d * 0.5).max(0.5));
-            let ey = eaves - drop;
-            // Front (+Z) & Back (-Z) roof slopes (top + underside soffit)
-            self.quad(
-                [
-                    [x0, ey + thick, z1],
-                    [x1, ey + thick, z1],
-                    [x1, peak + thick, cz],
-                    [x0, peak + thick, cz],
-                ],
-                roof,
-            );
-            self.quad(
-                [
-                    [x1, ey + thick, z0],
-                    [x0, ey + thick, z0],
-                    [x0, peak + thick, cz],
-                    [x1, peak + thick, cz],
-                ],
-                roof,
-            );
-            let sof = trim.open(150);
-            self.quad(
-                [[x1, ey, z1], [x0, ey, z1], [x0, peak, cz], [x1, peak, cz]],
-                sof,
-            );
-            self.quad(
-                [[x0, ey, z0], [x1, ey, z0], [x1, peak, cz], [x0, peak, cz]],
-                sof,
-            );
-            // Front & back fascia strips
-            self.quad(
-                [
-                    [x0, ey, z1],
-                    [x1, ey, z1],
-                    [x1, ey + thick, z1],
-                    [x0, ey + thick, z1],
-                ],
-                trim,
-            );
-            self.quad(
-                [
-                    [x1, ey, z0],
-                    [x0, ey, z0],
-                    [x0, ey + thick, z0],
-                    [x1, ey + thick, z0],
-                ],
-                trim,
-            );
-            // Bargeboards at left & right verges
-            for (x, flip) in [(x0, false), (x1, true)] {
-                let mut a = [
-                    [x, ey, z1],
-                    [x, peak, cz],
-                    [x, peak + thick, cz],
-                    [x, ey + thick, z1],
-                ];
-                let mut b = [
-                    [x, peak, cz],
-                    [x, ey, z0],
-                    [x, ey + thick, z0],
-                    [x, peak + thick, cz],
-                ];
-                if flip {
-                    a.reverse();
-                    b.reverse();
-                }
-                self.quad(a, trim);
-                self.quad(b, trim);
-            }
-            // Gable end wall triangles (weathering below roof verges).
-            let gable_mat = if peak <= 12.5 && gable.class <= models::ACCENT {
-                gable.under(Ledge::Eave, peak)
-            } else {
-                gable
-            };
-            self.tri(
-                [[wx1, eaves, wz1], [wx1, eaves, wz0], [wx1, peak, cz]],
-                gable_mat,
-            );
-            self.tri(
-                [[wx0, eaves, wz0], [wx0, eaves, wz1], [wx0, peak, cz]],
-                gable_mat,
-            );
-            // 3D ridge cap beam along X
-            self.box_part(
-                cx,
-                cz,
-                x1 - x0 + 0.06,
-                0.24,
-                peak + thick - 0.02,
-                peak + thick + 0.14,
-                roof,
-                Some(roof),
-            );
-        } else {
-            // Ridge runs north-south (`Z`), gables face street (+Z) and back (-Z)!
-            let (x0, x1) = (cx - w * 0.5 - over_eave, cx + w * 0.5 + over_eave);
-            let (wx0, wx1) = (cx - w * 0.5, cx + w * 0.5);
-            let (z0, z1) = (cz - d * 0.5 - over_verge, cz + d * 0.5 + over_verge);
-            let (wz0, wz1) = (cz - d * 0.5, cz + d * 0.5);
-            let drop = rise * (over_eave / (w * 0.5).max(0.5));
-            let ey = eaves - drop;
-            // Right (+X) & Left (-X) roof slopes
-            self.quad(
-                [
-                    [x1, ey + thick, z1],
-                    [x1, ey + thick, z0],
-                    [cx, peak + thick, z0],
-                    [cx, peak + thick, z1],
-                ],
-                roof,
-            );
-            self.quad(
-                [
-                    [x0, ey + thick, z0],
-                    [x0, ey + thick, z1],
-                    [cx, peak + thick, z1],
-                    [cx, peak + thick, z0],
-                ],
-                roof,
-            );
-            let sof = trim.open(150);
-            self.quad(
-                [[x1, ey, z0], [x1, ey, z1], [cx, peak, z1], [cx, peak, z0]],
-                sof,
-            );
-            self.quad(
-                [[x0, ey, z1], [x0, ey, z0], [cx, peak, z0], [cx, peak, z1]],
-                sof,
-            );
-            // Side fascia boards
-            self.quad(
-                [
-                    [x1, ey, z1],
-                    [x1, ey, z0],
-                    [x1, ey + thick, z0],
-                    [x1, ey + thick, z1],
-                ],
-                trim,
-            );
-            self.quad(
-                [
-                    [x0, ey, z0],
-                    [x0, ey, z1],
-                    [x0, ey + thick, z1],
-                    [x0, ey + thick, z0],
-                ],
-                trim,
-            );
-            // Front & back bargeboards
-            for (z, flip) in [(z1, false), (z0, true)] {
-                let mut a = [
-                    [x0, ey, z],
-                    [cx, peak, z],
-                    [cx, peak + thick, z],
-                    [x0, ey + thick, z],
-                ];
-                let mut b = [
-                    [cx, peak, z],
-                    [x1, ey, z],
-                    [x1, ey + thick, z],
-                    [cx, peak + thick, z],
-                ];
-                if flip {
-                    a.reverse();
-                    b.reverse();
-                }
-                self.quad(a, trim);
-                self.quad(b, trim);
-            }
-            // Front & back gable wall triangles
-            let gable_mat = if peak <= 12.5 && gable.class <= models::ACCENT {
-                gable.under(Ledge::Eave, peak)
-            } else {
-                gable
-            };
-            self.tri(
-                [[wx0, eaves, wz1], [wx1, eaves, wz1], [cx, peak, wz1]],
-                gable_mat,
-            );
-            self.tri(
-                [[wx1, eaves, wz0], [wx0, eaves, wz0], [cx, peak, wz0]],
-                gable_mat,
-            );
-            // 3D ridge cap beam along Z
-            self.box_part(
-                cx,
-                cz,
-                0.24,
-                z1 - z0 + 0.06,
-                peak + thick - 0.02,
-                peak + thick + 0.14,
-                roof,
-                Some(roof),
-            );
-        }
-        self.far_block(
-            cx,
-            cz,
-            w * 0.96,
-            d * 0.96,
-            eaves,
-            peak,
-            Part::Roof,
-            Coat::Roof,
-        );
-    }
-
-    /// Four-sided hipped roof with overhanging soffits, fascia, and 3D ridge cap.
-    #[allow(clippy::too_many_arguments)]
-    pub fn hip_roof(
-        &mut self,
-        cx: f32,
-        cz: f32,
-        w: f32,
-        d: f32,
-        eaves: f32,
-        rise: f32,
-        roof: Mat,
-        trim: Mat,
-        over: f32,
-    ) {
-        let thick = 0.15;
-        let ow = w + over * 2.0;
-        let od = d + over * 2.0;
-        let (x0, x1) = (cx - ow * 0.5, cx + ow * 0.5);
-        let (z0, z1) = (cz - od * 0.5, cz + od * 0.5);
-        let peak = eaves + rise;
-        let y0 = eaves;
-        let y1 = eaves + thick;
-
-        // Fascia box around eaves & soffit underside
-        self.quad(
-            [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
-            trim,
-        );
-        self.quad(
-            [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
-            trim,
-        );
-        self.quad(
-            [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
-            trim,
-        );
-        self.quad(
-            [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]],
-            trim,
-        );
-        self.quad(
-            [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
-            trim.open(150),
-        );
-
-        if ow >= od {
-            let ridge_half = ((ow - od) * 0.5).max(0.25);
-            let rx0 = cx - ridge_half;
-            let rx1 = cx + ridge_half;
-            self.quad(
-                [[x0, y1, z1], [x1, y1, z1], [rx1, peak, cz], [rx0, peak, cz]],
-                roof,
-            );
-            self.quad(
-                [[x1, y1, z0], [x0, y1, z0], [rx0, peak, cz], [rx1, peak, cz]],
-                roof,
-            );
-            self.tri([[x1, y1, z1], [x1, y1, z0], [rx1, peak, cz]], roof);
-            self.tri([[x0, y1, z0], [x0, y1, z1], [rx0, peak, cz]], roof);
-            self.box_part(
-                cx,
-                cz,
-                ridge_half * 2.0 + 0.22,
-                0.22,
-                peak - 0.04,
-                peak + 0.12,
-                roof,
-                Some(roof),
-            );
-        } else {
-            let ridge_half = ((od - ow) * 0.5).max(0.25);
-            let rz0 = cz - ridge_half;
-            let rz1 = cz + ridge_half;
-            self.quad(
-                [[x1, y1, z1], [x1, y1, z0], [cx, peak, rz0], [cx, peak, rz1]],
-                roof,
-            );
-            self.quad(
-                [[x0, y1, z0], [x0, y1, z1], [cx, peak, rz1], [cx, peak, rz0]],
-                roof,
-            );
-            self.tri([[x0, y1, z1], [x1, y1, z1], [cx, peak, rz1]], roof);
-            self.tri([[x1, y1, z0], [x0, y1, z0], [cx, peak, rz0]], roof);
-            self.box_part(
-                cx,
-                cz,
-                0.22,
-                ridge_half * 2.0 + 0.22,
-                peak - 0.04,
-                peak + 0.12,
-                roof,
-                Some(roof),
-            );
-        }
-        self.far_block(
-            cx,
-            cz,
-            w * 0.96,
-            d * 0.96,
-            eaves,
-            peak,
-            Part::Roof,
-            Coat::Roof,
-        );
-    }
-
-    /// Curved East-Asian swept roof (two-segment concave eaves with upturned ridge
-    /// finials) for heritage China, Korea (Hanok), and Japan roofs.
-    #[allow(clippy::too_many_arguments)]
-    pub fn curved_roof(
-        &mut self,
-        cx: f32,
-        cz: f32,
-        w: f32,
-        d: f32,
-        eaves: f32,
-        rise: f32,
-        roof: Mat,
-        trim: Mat,
-        gable: Mat,
-        over: f32,
-    ) {
-        let thick = 0.14;
-        let (x0, x1) = (cx - w * 0.5 - over, cx + w * 0.5 + over);
-        let (wx0, wx1) = (cx - w * 0.5, cx + w * 0.5);
-        let (z0, z1) = (cz - d * 0.5 - over, cz + d * 0.5 + over);
-        let (wz0, wz1) = (cz - d * 0.5, cz + d * 0.5);
-        let mid_z_f = cz + d * 0.25 + over * 0.35;
-        let mid_z_b = cz - d * 0.25 - over * 0.35;
-        // Concave profile: lower section flatter (`0.36 * rise`), upper steeper to `peak`
-        let mid_y = eaves + rise * 0.34;
-        let peak = eaves + rise;
-        let sof = trim.open(150);
-
-        // Front lower + upper slope
-        self.quad(
-            [
-                [x0, eaves + thick, z1],
-                [x1, eaves + thick, z1],
-                [x1, mid_y + thick, mid_z_f],
-                [x0, mid_y + thick, mid_z_f],
-            ],
-            roof,
-        );
-        self.quad(
-            [
-                [x0, mid_y + thick, mid_z_f],
-                [x1, mid_y + thick, mid_z_f],
-                [x1, peak + thick, cz],
-                [x0, peak + thick, cz],
-            ],
-            roof,
-        );
-        // Back lower + upper slope
-        self.quad(
-            [
-                [x1, eaves + thick, z0],
-                [x0, eaves + thick, z0],
-                [x0, mid_y + thick, mid_z_b],
-                [x1, mid_y + thick, mid_z_b],
-            ],
-            roof,
-        );
-        self.quad(
-            [
-                [x1, mid_y + thick, mid_z_b],
-                [x0, mid_y + thick, mid_z_b],
-                [x0, peak + thick, cz],
-                [x1, peak + thick, cz],
-            ],
-            roof,
-        );
-        // Underside eaves soffit
-        self.quad(
-            [
-                [x1, eaves, z1],
-                [x0, eaves, z1],
-                [x0, mid_y, mid_z_f],
-                [x1, mid_y, mid_z_f],
-            ],
-            sof,
-        );
-        self.quad(
-            [
-                [x0, eaves, z0],
-                [x1, eaves, z0],
-                [x1, mid_y, mid_z_b],
-                [x0, mid_y, mid_z_b],
-            ],
-            sof,
-        );
-        // Eave fascia
-        self.quad(
-            [
-                [x0, eaves, z1],
-                [x1, eaves, z1],
-                [x1, eaves + thick, z1],
-                [x0, eaves + thick, z1],
-            ],
-            trim,
-        );
-        self.quad(
-            [
-                [x1, eaves, z0],
-                [x0, eaves, z0],
-                [x0, eaves + thick, z0],
-                [x1, eaves + thick, z0],
-            ],
-            trim,
-        );
-        // Gable triangles
-        self.tri(
-            [[wx1, eaves, wz1], [wx1, eaves, wz0], [wx1, peak, cz]],
-            gable,
-        );
-        self.tri(
-            [[wx0, eaves, wz0], [wx0, eaves, wz1], [wx0, peak, cz]],
-            gable,
-        );
-        // Bold curved ridge bar + upturned end finials (Chiwen / Onigawara)
-        self.box_part(
-            cx,
-            cz,
-            x1 - x0 + 0.10,
-            0.28,
-            peak + thick - 0.02,
-            peak + thick + 0.22,
-            roof,
-            Some(roof),
-        );
-        for sx in [-1.0_f32, 1.0] {
-            self.box_part(
-                cx + sx * ((x1 - x0) * 0.5 + 0.02),
-                cz,
-                0.24,
-                0.30,
-                peak + thick + 0.10,
-                peak + thick + 0.44,
-                roof,
-                Some(roof),
-            );
-        }
-        self.far_block(
-            cx,
-            cz,
-            w * 0.96,
-            d * 0.96,
-            eaves,
-            peak,
-            Part::Roof,
-            Coat::Roof,
-        );
-    }
-
-    /// Modern mono-pitch shed roof (sloping upward from front to back or back to front).
-    #[allow(clippy::too_many_arguments)]
-    pub fn shed_roof(
-        &mut self,
-        cx: f32,
-        cz: f32,
-        w: f32,
-        d: f32,
-        y_front: f32,
-        y_back: f32,
-        roof: Mat,
-        wall: Mat,
-        trim: Mat,
-        over: f32,
-    ) {
-        let thick = 0.16;
-        let (x0, x1) = (cx - w * 0.5 - over, cx + w * 0.5 + over);
-        let (z0, z1) = (cz - d * 0.5 - over, cz + d * 0.5 + over);
-        let (wx0, wx1) = (cx - w * 0.5, cx + w * 0.5);
-        let (wz0, wz1) = (cz - d * 0.5, cz + d * 0.5);
-        // Roof deck + underside soffit
-        self.quad(
-            [
-                [x0, y_front + thick, z1],
-                [x1, y_front + thick, z1],
-                [x1, y_back + thick, z0],
-                [x0, y_back + thick, z0],
-            ],
-            roof,
-        );
-        self.quad(
-            [
-                [x1, y_front, z1],
-                [x0, y_front, z1],
-                [x0, y_back, z0],
-                [x1, y_back, z0],
-            ],
-            trim.open(150),
-        );
-        // Fascia on all 4 sides
-        self.quad(
-            [
-                [x0, y_front, z1],
-                [x1, y_front, z1],
-                [x1, y_front + thick, z1],
-                [x0, y_front + thick, z1],
-            ],
-            trim,
-        );
-        self.quad(
-            [
-                [x1, y_back, z0],
-                [x0, y_back, z0],
-                [x0, y_back + thick, z0],
-                [x1, y_back + thick, z0],
-            ],
-            trim,
-        );
-        self.quad(
-            [
-                [x1, y_front, z1],
-                [x1, y_back, z0],
-                [x1, y_back + thick, z0],
-                [x1, y_front + thick, z1],
-            ],
-            trim,
-        );
-        self.quad(
-            [
-                [x0, y_back, z0],
-                [x0, y_front, z1],
-                [x0, y_front + thick, z1],
-                [x0, y_back + thick, z0],
-            ],
-            trim,
-        );
-        // Fill triangular side walls and high clerestory edge cleanly
-        let low = y_front.min(y_back);
-        if (y_back - y_front).abs() > 0.05 {
-            if y_back > y_front {
-                self.quad(
-                    [
-                        [wx1, low, wz0],
-                        [wx0, low, wz0],
-                        [wx0, y_back, wz0],
-                        [wx1, y_back, wz0],
-                    ],
-                    wall,
-                );
-                self.tri([[wx1, low, wz1], [wx1, low, wz0], [wx1, y_back, wz0]], wall);
-                self.tri([[wx0, low, wz0], [wx0, low, wz1], [wx0, y_back, wz0]], wall);
-            } else {
-                self.quad(
-                    [
-                        [wx0, low, wz1],
-                        [wx1, low, wz1],
-                        [wx1, y_front, wz1],
-                        [wx0, y_front, wz1],
-                    ],
-                    wall,
-                );
-                self.tri(
-                    [[wx1, low, wz1], [wx1, low, wz0], [wx1, y_front, wz1]],
-                    wall,
-                );
-                self.tri(
-                    [[wx0, low, wz0], [wx0, low, wz1], [wx0, y_front, wz1]],
-                    wall,
-                );
-            }
-        }
-        self.far_block(
-            cx,
-            cz,
-            w * 0.96,
-            d * 0.96,
-            low,
-            y_front.max(y_back) + thick,
-            Part::Roof,
-            Coat::Roof,
-        );
     }
 
     /// Contemporary cantilevered architectural flat roof with warm soffit, coping
@@ -1848,7 +1360,7 @@ impl HomeKit {
             0.28,
             y1 + 0.04,
             y1 + 0.34,
-            Mat::CERAMIC.rgb(0x9C553E),
+            Mat::SMOOTH.rgb(0x9C553E),
             Some(cap),
         );
     }
@@ -1919,30 +1431,35 @@ impl HomeKit {
             step_mat,
         );
         self.flight(f, u, y_floor, w * 0.72, depth, step_mat);
-        // Two front columns supporting a crisp porch canopy
+        // A small roof that falls away from the wall, on two posts. A door has to open below.
+        let door = if w > 2.3 { 2.48 } else { 2.28 };
+        let low = (h_canopy - 0.14).max(y_floor + door).min(h_canopy);
         for su in [-1.0_f32, 1.0] {
             let cu = u + su * (w * 0.5 - 0.14);
+            let posts = [depth - 0.22, depth - 0.04];
             self.bar(
                 f,
                 cu - 0.09,
                 cu + 0.09,
                 y_floor,
-                h_canopy,
-                depth - 0.22,
-                depth - 0.04,
+                low,
+                posts[0],
+                posts[1],
                 col_mat,
             );
         }
-        self.bar(
+        let half = w * 0.5 + 0.12;
+        let along = [u - half, u + half];
+        self.lean_to(
             f,
-            u - w * 0.5 - 0.12,
-            u + w * 0.5 + 0.12,
-            h_canopy,
-            h_canopy + 0.16,
-            0.0,
+            along,
             depth + 0.18,
-            roof_mat,
+            [low, h_canopy + 0.16],
+            [roof_mat, col_mat],
         );
+        let high = [low, h_canopy + 0.16];
+        self.claim(Out::Canopy, f, along, high, [0.0, depth + 0.18]);
+        self.claim(Out::Canopy, f, along, [0.0, low], [depth - 0.22, depth]);
         // Warm dusk porch wall sconce beside the door
         self.porch_lamp(f, u + w * 0.32, y_floor + 1.95, col_mat);
     }
@@ -1971,7 +1488,7 @@ impl HomeKit {
         );
     }
 
-    /// Cantilevered balcony with slab, railing (glass or vertical bars) & optional flower box.
+    /// Cantilevered balcony with slab and railing.
     #[allow(clippy::too_many_arguments)]
     pub fn balcony(
         &mut self,
@@ -1982,108 +1499,284 @@ impl HomeKit {
         depth: f32,
         slab: Mat,
         rail: Mat,
-        glass_panel: bool,
+        glass: bool,
     ) {
-        let u0 = u - w * 0.5;
-        let u1 = u + w * 0.5;
-        self.bar(f, u0, u1, v - 0.16, v, 0.0, depth, slab);
-        let rh = 1.02;
-        // Top handrail on front + sides
-        self.bar(f, u0, u1, v + rh - 0.05, v + rh, depth - 0.06, depth, rail);
-        self.bar(f, u0, u0 + 0.05, v + rh - 0.05, v + rh, 0.0, depth, rail);
-        self.bar(f, u1 - 0.05, u1, v + rh - 0.05, v + rh, 0.0, depth, rail);
-        // Corner & intermediate posts
-        let posts = ((w / 1.4).ceil() as u32).max(2);
+        let along = [u - w * 0.5, u + w * 0.5];
+        self.bar(f, along[0], along[1], v - 0.16, v, 0.0, depth, slab);
+        self.claim(Out::Balcony, f, along, [v - 0.16, v], [0.0, depth]);
+        self.railing(f, [u, v], [w, depth], rail, glass);
+    }
+
+    /// A railing around three sides of a floor before a wall, of glass or of bars.
+    pub fn railing(
+        &mut self,
+        f: &WallFrame,
+        [u, v]: [f32; 2],
+        [w, depth]: [f32; 2],
+        rail: Mat,
+        glass: bool,
+    ) {
+        const HIGH: f32 = 1.02;
+        const THICK: f32 = 0.05;
+        /// Metres from one bar to the next.
+        const GAP: f32 = 0.16;
+        let pane = Mat::SMOOTH.rgb(0x8FA3A6);
+        let (u0, u1) = (u - w * 0.5, u + w * 0.5);
+        let top = v + HIGH;
+        self.bar(f, u0, u1, top - THICK, top, depth - THICK, depth, rail);
+        for (a, b) in [(u0, u0 + THICK), (u1 - THICK, u1)] {
+            self.bar(f, a, b, top - THICK, top, 0.0, depth - THICK, rail);
+            self.claim(Out::Balcony, f, [a, b], [v, top], [0.0, depth]);
+        }
+        self.claim(Out::Balcony, f, [u0, u1], [v, top], [depth - THICK, depth]);
+
+        let steps = |long: f32, step: f32| (long / step).ceil().max(1.0) as u32;
+        let (across, out) = (w - THICK, depth - THICK);
+        let posts = steps(across, 1.4);
         for k in 0..=posts {
-            let pu = u0 + (u1 - u0) * (k as f32 / posts as f32);
+            let at = u0 + across * k as f32 / posts as f32;
+            self.bar(f, at, at + THICK, v, top - THICK, out, depth, rail);
+        }
+        let posts = steps(out, 1.4);
+        for (side, k) in [u0, u1 - THICK]
+            .into_iter()
+            .flat_map(|s| (0..posts).map(move |k| (s, k)))
+        {
+            let at = out * k as f32 / posts as f32;
+            self.bar(f, side, side + THICK, v, top - THICK, at, at + THICK, rail);
+        }
+        let (low, high) = (v + 0.07, top - THICK - 0.03);
+        if glass {
             self.bar(
                 f,
-                pu - 0.03,
-                pu + 0.03,
+                u0 + THICK,
+                u1 - THICK,
+                low,
+                high,
+                out + 0.015,
+                out + 0.03,
+                pane,
+            );
+            for side in [u0 + 0.015, u1 - 0.03] {
+                self.bar(f, side, side + 0.015, low, high, THICK, out, pane);
+            }
+            return;
+        }
+        let bars = steps(across, GAP);
+        for k in 1..bars {
+            let at = u0 + THICK * 0.5 + across * k as f32 / bars as f32;
+            self.bar(
+                f,
+                at - 0.012,
+                at + 0.012,
                 v,
-                v + rh,
-                depth - 0.06,
-                depth,
+                top - THICK,
+                out + 0.012,
+                out + 0.036,
                 rail,
             );
         }
-        if glass_panel {
-            // Smoked architectural balustrade glass panel
+        let bars = steps(out, GAP);
+        for (side, k) in [u0, u1 - THICK]
+            .into_iter()
+            .flat_map(|s| (1..bars).map(move |k| (s, k)))
+        {
+            let at = out * k as f32 / bars as f32;
             self.bar(
                 f,
-                u0 + 0.04,
-                u1 - 0.04,
-                v + 0.06,
-                v + rh - 0.06,
-                depth - 0.04,
-                depth - 0.01,
-                Mat::METAL.rgb(0x3B4B52),
+                side + 0.012,
+                side + 0.036,
+                v,
+                top - THICK,
+                at,
+                at + 0.024,
+                rail,
             );
-            self.bar(
-                f,
-                u0 + 0.01,
-                u0 + 0.04,
-                v + 0.06,
-                v + rh - 0.06,
-                0.04,
-                depth - 0.04,
-                Mat::METAL.rgb(0x3B4B52),
-            );
-            self.bar(
-                f,
-                u1 - 0.04,
-                u1 - 0.01,
-                v + 0.06,
-                v + rh - 0.06,
-                0.04,
-                depth - 0.04,
-                Mat::METAL.rgb(0x3B4B52),
-            );
-        } else {
-            let bars = ((w / 0.18).round() as u32).clamp(6, 26);
-            for k in 1..bars {
-                let bu = u0 + (u1 - u0) * (k as f32 / bars as f32);
-                self.bar(
-                    f,
-                    bu - 0.012,
-                    bu + 0.012,
-                    v,
-                    v + rh - 0.05,
-                    depth - 0.04,
-                    depth - 0.015,
-                    rail,
-                );
-            }
         }
     }
 
-    /// Wooden rear patio deck or wrap-around veranda with stone curb.
-    pub fn deck(&mut self, cx: f32, cz: f32, w: f32, d: f32, h: f32, wood: Mat, base: Mat) {
-        self.box_part(cx, cz, w, d, -DEEP, (h - 0.07).max(0.06), base, None);
-        self.box_part(
-            cx,
-            cz,
-            w + 0.08,
-            d + 0.08,
-            (h - 0.07).max(0.06),
-            h,
-            wood,
-            Some(wood),
+    /// Boards of a deck, across the wall or along it.
+    fn boards(&mut self, [x0, z0]: [f32; 2], [x1, z1]: [f32; 2], y: f32, m: Mat) {
+        // The picture has its boards upward.
+        self.quad([[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]], m);
+    }
+
+    /// The colours of a wooden deck in the sun and the rain: its boards and its frame.
+    pub fn deck_wood(&self) -> [Mat; 2] {
+        let [boards, frame] = match self.look.country {
+            Country::China => [0x8E7862, 0x5C4838],
+            Country::Japan => [0x978877, 0x64564A],
+            Country::Korea => [0x8B7C6C, 0x564A40],
+            Country::Singapore => [0x94806A, 0x5E4C3C],
+        };
+        [Mat::PLANKS.rgb(boards), Mat::SMOOTH.rgb(frame)]
+    }
+
+    /// A deck behind a house, as high as its floor: boards in a frame, which stand on a
+    /// dark base, with a step down to the garden before the door at `door`.
+    pub fn deck(&mut self, f: &WallFrame, [u0, u1]: [f32; 2], d: f32, h: f32, door: f32) {
+        /// The outer board, and how high its frame is.
+        const EDGE: f32 = 0.13;
+        const FRAME: f32 = 0.16;
+        const STEP: f32 = 0.36;
+        let [boards, frame] = self.deck_wood();
+        let dark = Mat::SMOOTH.rgb(0x2E2A26);
+        self.bar(
+            f,
+            u0 + 0.10,
+            u1 - 0.10,
+            -DEEP,
+            h - FRAME,
+            0.0,
+            d - 0.10,
+            dark,
         );
+        self.bar(f, u0, u1, h - FRAME, h - 0.004, 0.0, d, frame);
+        let (a, b) = (f.at(u0 + EDGE, 0.0, 0.0), f.at(u1 - EDGE, 0.0, d - EDGE));
+        let low = [a[0].min(b[0]), a[2].min(b[2])];
+        let high = [a[0].max(b[0]), a[2].max(b[2])];
+        self.boards(low, high, h, boards);
+        let mut reach = d;
+        if h > 0.24 {
+            let half = 0.80;
+            let at = door.clamp(u0 + half + 0.1, u1 - half - 0.1);
+            let own = [at - half, at + half];
+            self.bar(
+                f,
+                own[0],
+                own[1],
+                -DEEP,
+                h * 0.5 - 0.004,
+                d,
+                d + STEP,
+                frame,
+            );
+            let (a, b) = (
+                f.at(own[0] + 0.04, 0.0, d),
+                f.at(own[1] - 0.04, 0.0, d + STEP - 0.04),
+            );
+            let low = [a[0].min(b[0]), a[2].min(b[2])];
+            let high = [a[0].max(b[0]), a[2].max(b[2])];
+            self.boards(low, high, h * 0.5, boards);
+            reach += STEP;
+        }
+        let (a, b) = (f.at(u0, 0.0, 0.0), f.at(u1, 0.0, reach));
+        self.grounds.decks.push([
+            a[0].min(b[0]),
+            a[2].min(b[2]),
+            a[0].max(b[0]),
+            a[2].max(b[2]),
+        ]);
+    }
+
+    /// Beams over a deck that carry thin rafters, on two posts.
+    pub fn pergola(&mut self, f: &WallFrame, [u0, u1]: [f32; 2], d: f32, [y, high]: [f32; 2]) {
+        let [_, wood] = self.deck_wood();
+        for at in [u0 + 0.06, u1 - 0.18] {
+            self.bar(f, at, at + 0.12, y, high, d - 0.24, d - 0.12, wood);
+        }
+        self.bar(f, u0, u1, high - 0.02, high + 0.12, 0.0, 0.06, wood);
+        self.bar(
+            f,
+            u0 - 0.10,
+            u1 + 0.10,
+            high,
+            high + 0.14,
+            d - 0.22,
+            d - 0.14,
+            wood,
+        );
+        let count = ((u1 - u0) / 0.42).round().max(3.0);
+        for k in 0..=count as u32 {
+            let at = u0 + (u1 - u0 - 0.06) * k as f32 / count;
+            self.bar(
+                f,
+                at,
+                at + 0.06,
+                high + 0.14,
+                high + 0.25,
+                0.0,
+                d + 0.12,
+                wood,
+            );
+        }
+        self.claim(
+            Out::Canopy,
+            f,
+            [u0, u1],
+            [high - 0.02, high + 0.25],
+            [0.0, d],
+        );
+    }
+
+    /// Two chairs that look at the garden, and a low table between them.
+    pub fn lounge(&mut self, f: &WallFrame, u: f32, y: f32) {
+        let [_, wood] = self.deck_wood();
+        let cloth = Mat::SMOOTH.rgb(0xA8A296);
+        for at in [u - 0.68, u + 0.68] {
+            let (a, b) = (at - 0.33, at + 0.33);
+            self.bar(f, a, b, y + 0.10, y + 0.26, 0.24, 0.90, wood);
+            self.bar(f, a, b, y + 0.26, y + 0.78, 0.18, 0.28, wood);
+            for side in [a, b - 0.07] {
+                self.bar(f, side, side + 0.07, y, y + 0.54, 0.24, 0.90, wood);
+            }
+            self.bar(f, a + 0.08, b - 0.08, y + 0.26, y + 0.40, 0.30, 0.88, cloth);
+            self.bar(f, a + 0.08, b - 0.08, y + 0.40, y + 0.74, 0.28, 0.40, cloth);
+        }
+        self.bar(f, u - 0.24, u + 0.24, y + 0.30, y + 0.35, 0.36, 0.84, wood);
+        self.bar(f, u - 0.05, u + 0.05, y, y + 0.30, 0.55, 0.65, wood);
+    }
+
+    /// A plant in a pot that stands on a deck, so far above the level of the house.
+    pub fn pot_mark(&mut self, f: &WallFrame, [u, n]: [f32; 2], y: f32, second: bool) {
+        use Plant::*;
+        let [first, other] = match self.look.country {
+            Country::China => [KumquatPot, GeraniumPot],
+            Country::Japan => [BonsaiPot, HydrangeaPot],
+            Country::Korea => [BoxwoodPot, GeraniumPot],
+            Country::Singapore => [ArecaPot, SnakePot],
+        };
+        let [x, _, z] = f.at(u, 0.0, n);
+        self.plant_mark(if second { other } else { first }, x, z, 0.0, 0.0);
+        if let Some(last) = self.marks.last_mut() {
+            last.at[1] = y;
+            last.piece = INSIDE;
+        }
     }
 
     pub fn look(&self) -> Look {
         self.look
     }
 
-    /// A roof over a parked car, on posts along one side.
-    pub fn shelter(&mut self, [w, d]: [f32; 2], h: f32, post: Mat, roof: Mat, right: bool) {
-        let px = (w * 0.5 - 0.14) * if right { 1.0 } else { -1.0 };
-        for z in [-d * 0.34, 0.0, d * 0.34] {
-            self.box_part(px, z, 0.13, 0.13, -DEEP, h, post, Some(post));
-            self.box_part(0.0, z, w - 0.10, 0.10, h - 0.12, h, post, Some(post));
+    /// A roof over a car before a house in a row: on the wall behind, and on two posts at
+    /// the street.
+    pub fn car_porch(&mut self, x: f32, [z0, z1]: [f32; 2], w: f32, h: f32, post: Mat, roof: Mat) {
+        for side in [-1.0_f32, 1.0] {
+            let px = x + side * (w * 0.5 - 0.10);
+            self.box_part(px, z1 - 0.30, 0.12, 0.12, -DEEP, h, post, None);
+            self.box_part(px, (z0 + z1) * 0.5, 0.10, z1 - z0, h - 0.14, h, post, None);
         }
-        self.box_part(0.0, 0.0, w + 0.16, d + 0.14, h, h + 0.08, post, Some(roof));
+        let middle = (z0 + z1) * 0.5;
+        self.box_part(x, middle, w + 0.10, z1 - z0, h, h + 0.10, post, Some(roof));
+    }
+
+    /// The leaf of a gate: a frame with bars, and a sheet below that keeps dogs in.
+    pub fn gate(&mut self, long: f32, h: f32, m: Mat) {
+        const LOW: f32 = 0.08;
+        let half = long * 0.5;
+        for x in [-half + 0.03, half - 0.03] {
+            self.box_part(x, 0.0, 0.06, 0.05, LOW, h, m, Some(m));
+        }
+        let sheet = LOW + (h - LOW) * 0.42;
+        self.box_part(0.0, 0.0, long, 0.05, LOW, LOW + 0.07, m, Some(m));
+        self.box_part(0.0, 0.0, long, 0.05, h - 0.06, h, m, Some(m));
+        self.box_part(0.0, 0.0, long, 0.05, sheet, sheet + 0.05, m, Some(m));
+        self.box_part(0.0, 0.0, long - 0.1, 0.02, LOW + 0.05, sheet, m, None);
+        let bars = (long / 0.13).round().max(2.0);
+        for k in 1..bars as u32 {
+            let x = -half + long * k as f32 / bars;
+            self.box_part(x, 0.0, 0.022, 0.022, sheet, h - 0.05, m, None);
+        }
     }
 
     /// Steps from a door down to the level of the house. The client adds more where
@@ -2183,6 +1876,67 @@ impl HomeKit {
         self.box_part(cx, cz, w, d, 0.0, 0.20, water, Some(water));
     }
 
+    /// A table with a bench on both sides, and a sheet of cloth over it where the sun is
+    /// strong.
+    pub fn table(&mut self, wood: Mat, leg: Mat, cloth: Option<Mat>) {
+        let long = 1.6;
+        for row in [-0.27, 0.0, 0.27] {
+            self.box_part(0.0, row, long, 0.24, 0.70, 0.74, wood, Some(wood));
+        }
+        for x in [-0.62, 0.62] {
+            self.box_part(x, 0.0, 0.07, 0.62, 0.0, 0.70, leg, None);
+        }
+        for z in [-0.78, 0.78] {
+            self.box_part(0.0, z, long, 0.30, 0.40, 0.445, wood, Some(wood));
+            for x in [-0.62, 0.62] {
+                self.box_part(x, z, 0.06, 0.24, 0.0, 0.40, leg, None);
+            }
+        }
+        if let Some(cloth) = cloth {
+            self.box_part(0.0, 0.0, 0.05, 0.05, 0.0, 2.45, leg, None);
+            let (low, high, r) = (2.05, 2.48, 1.35);
+            let rim = [[-r, -r], [r, -r], [r, r], [-r, r]];
+            for i in 0..4 {
+                let ([a, b], [c, d]) = (rim[i], rim[(i + 1) % 4]);
+                let top = [0.0, high, 0.0];
+                self.tri([[c, low, d], [a, low, b], top], cloth);
+                self.tri([[a, low, b], [c, low, d], top], cloth.rgb(0x8A8378));
+            }
+        }
+    }
+
+    /// Two posts with rods between them, and the washing of the day.
+    pub fn airer(&mut self, post: Mat, seed: u32) {
+        const SHEETS: [u32; 6] = [0xB4B1A8, 0x6E8396, 0xA98178, 0xB8AF98, 0x82937D, 0xA9AEB2];
+        for x in [-1.25, 1.25] {
+            self.box_part(x, 0.0, 0.05, 0.05, 0.0, 1.72, post, Some(post));
+            self.box_part(x, 0.0, 0.05, 0.72, 1.66, 1.71, post, Some(post));
+        }
+        for (row, z) in [-0.31, 0.31].into_iter().enumerate() {
+            self.box_part(0.0, z, 2.5, 0.025, 1.68, 1.705, post, Some(post));
+            let mut x = -1.10_f32;
+            let mut own = seed as usize + 2 * row;
+            while x < 0.95 {
+                let wide = [0.42, 0.78, 0.34, 0.60][own % 4];
+                let long = [0.62, 1.05, 0.48, 0.80][(own / 2 + row) % 4];
+                let cloth = Mat::SMOOTH.rgb(SHEETS[own % 6]);
+                let right = (x + wide).min(1.12);
+                let middle = (x + right) * 0.5;
+                let sheet = right - x;
+                self.box_part(middle, z, sheet, 0.02, 1.70 - long, 1.70, cloth, None);
+                x = right + 0.10;
+                own += 1;
+            }
+        }
+    }
+
+    /// A frame of boards with soil for vegetables.
+    pub fn patch(&mut self, board: Mat) {
+        let soil = Mat::SMOOTH.rgb(0x4A3A2B);
+        self.box_part(0.0, 0.0, 2.4, 1.2, -DEEP, 0.24, board, Some(board));
+        self.box_part(0.0, 0.0, 2.28, 1.08, 0.0, 0.25, soil, Some(soil));
+    }
+
     /// AC outdoor condenser unit against a side/back wall with louvered metal grille.
     pub fn ac_unit(&mut self, f: &WallFrame, u: f32, v: f32) {
         self.bar(
@@ -2212,12 +1966,23 @@ impl HomeKit {
         self.bar(f, u - 0.04, u + 0.04, 0.06, v_top, 0.02, 0.10, mat);
     }
 
-    pub fn car_mark(&mut self, x: f32, z: f32, y: f32, compact: bool, turn: f32) {
+    /// A car on the ground of the yard.
+    pub fn car_mark(&mut self, [x, z]: [f32; 2], compact: bool) {
         self.marks.push(Mark {
             item: Item::Car { compact },
-            at: [x, y, z],
-            turn,
+            at: [x, 0.0, z],
+            turn: 0.0,
             piece: 0,
+        });
+    }
+
+    /// A car on the floor of a garage, so many metres above the level of the house.
+    pub fn car_inside(&mut self, [x, z]: [f32; 2], floor: f32, compact: bool) {
+        self.marks.push(Mark {
+            item: Item::Car { compact },
+            at: [x, floor, z],
+            turn: 0.0,
+            piece: INSIDE,
         });
     }
 
@@ -2228,6 +1993,14 @@ impl HomeKit {
             turn: 0.0,
             piece: 0,
         });
+    }
+
+    /// A clipped or a wild piece of a bed whose long side lies across `turn`.
+    pub fn bed_mark(&mut self, plant: Plant, [x, z]: [f32; 2], size: [f32; 2], turn: f32) {
+        self.plant_mark(plant, x, z, size[0], size[1]);
+        if let Some(last) = self.marks.last_mut() {
+            last.turn = turn;
+        }
     }
 
     pub fn plant_mark(&mut self, plant: Plant, x: f32, z: f32, height: f32, radius: f32) {
@@ -2295,6 +2068,7 @@ mod tests {
                     walls: (i % 4) as u8,
                     plan: (i / 4 % 4) as u8,
                     yard: (i / 40) as u8,
+                    car: (i % 4) as u8,
                 },
             };
             let shape = compose(b);

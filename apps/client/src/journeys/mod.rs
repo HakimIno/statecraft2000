@@ -372,6 +372,7 @@ impl City {
                 inward,
                 nose_in,
                 hides: false,
+                level: car.up[1] > 0.99999,
             });
             // Nobody changes their car on the way.
             if !matches!(owner.spot, Spot::Out(_)) {
@@ -391,6 +392,7 @@ impl City {
                 inward: own.inward(),
                 nose_in: !leaves,
                 hides: true,
+                level: false,
             }
         });
         let all = &self.accesses[place as usize];

@@ -11,9 +11,10 @@ use crate::{
     drafting::Marks,
     flora,
     harbour::{Footprint, Harbour, Lorries, Rounds},
+    homes::place::Home,
     land::{self, LandCache, Neighbourhood},
     models::{CATALOG, Catalog, Country, Item, Model, Part, Pose, Use},
-    paving::Paving,
+    paving::{Garden, Paving},
     plants::Plant,
     queues::Stream,
     roads::{self, Hop, Local, Patch, Plot, Shape, Span},
@@ -52,7 +53,11 @@ pub enum VisualKey {
     /// The ground of a lot. It reaches under the verge of the road beside it.
     Paving(Paving),
     Lawn,
+    /// The lawn and the beds within the walls of a garden.
+    Garden(Garden),
     Foundation,
+    /// The same under a building whose lot slopes, with the ground of the lot on it.
+    Terrace(Paving),
     Frame,
     Scaffold,
     Apartment,
@@ -171,6 +176,7 @@ pub struct Bend {
 pub enum Flat {
     Paving(Paving),
     Lawn,
+    Garden(Garden),
     Lot { zone: Zone, lit: bool },
     Preview,
     Razed,
@@ -201,6 +207,7 @@ impl VisualKey {
         let ground = match self {
             Self::Paving(own) => Flat::Paving(own),
             Self::Lawn => Flat::Lawn,
+            Self::Garden(own) => Flat::Garden(own),
             Self::Lot { zone, lit } => Flat::Lot { zone, lit },
             Self::Preview => Flat::Preview,
             Self::Razed => Flat::Razed,
@@ -217,6 +224,7 @@ impl VisualKey {
             Self::Wedge { ground, .. } => match ground {
                 Flat::Paving(own) => Self::Paving(own),
                 Flat::Lawn => Self::Lawn,
+                Flat::Garden(own) => Self::Garden(own),
                 Flat::Lot { zone, lit } => Self::Lot { zone, lit },
                 Flat::Preview => Self::Preview,
                 Flat::Razed => Self::Razed,
@@ -230,6 +238,8 @@ impl VisualKey {
         match self {
             Self::Wedge { .. } => self.upright().material(),
             Self::Paving(_) => Self::Paving(Paving::default()),
+            Self::Garden(_) => Self::Garden(Garden::default()),
+            Self::Terrace(_) => Self::Foundation,
             Self::Person { .. } => Self::Walker,
             Self::Building { .. } | Self::Made { .. } | Self::Bent { .. } => Self::Building {
                 model: Model::ALL[0],
@@ -555,7 +565,6 @@ pub struct Scene {
     pub plan_spans: Vec<Span>,
     pub shapes: Vec<Shape>,
     pub walkers: Vec<Walker>,
-    /// Where vehicles may be.
     /// The streams of all roads.
     pub streams: Arc<Vec<Stream>>,
     /// The places between which people drive, and the chunks drawn with all on their lots.
@@ -764,6 +773,20 @@ pub fn relief_within(plot: Plot, half: [f32; 2]) -> (f32, f32) {
         })
 }
 
+/// A lot that falls less than this, in metres, is level ground.
+const LEVEL: f32 = 0.03;
+
+/// The soft shade where walls meet the ground, around `[west, north, east, south]` of
+/// a middle.
+pub fn contact([x, z]: [f32; 2], [x0, z0, x1, z1]: [f32; 4]) -> Instance {
+    boxed(
+        [x + x0 - 1.5, 0.01, z + z0 - 1.5],
+        [x + x1 + 1.5, 0.03, z + z1 + 1.5],
+        VisualKey::ContactShadow,
+        Layer::Overlay,
+    )
+}
+
 /// Raise the parts of a lot to its level pad and fill the slope below it.
 /// Returns the height of the pad.
 pub fn settle(parts: &mut [Instance], plot: Plot) -> f32 {
@@ -924,9 +947,10 @@ fn structures(
         large(site, view, &mut out.instances, &mut out.pickables);
     }
     let held = |cell| sites.iter().any(|s| s.lots.iter().any(|l| l.0 == cell));
+    let homes = made_from.homes_on(roads);
     let mut yards: Vec<Yard> = sites.iter().filter_map(Yard::behind).collect();
     let standing = made_from.standing.iter().filter(|(s, _, _)| !held(s.cell));
-    for &(s, works, level) in standing {
+    for &(s, works, _) in standing {
         if let (Some(works), Some(catalog)) = (works, catalog) {
             construction::draw(out, catalog, roads, &s, works, view);
             continue;
@@ -939,11 +963,8 @@ fn structures(
         } = &mut *out;
         let lot = plot(roads, s.cell);
         // A house and its yard follow the size of the lot and its tier.
-        if let (StructureState::Completed { slots, .. }, Some(_)) = (s.state, catalog)
-            && slots <= 7
-        {
-            let own = (Country::of(s.owner), level, slots);
-            let depth = crate::homes::place::draw(out, lot, s.cell, own, view);
+        if let Some(home) = homes.iter().find(|h| h.cell == s.cell) {
+            let depth = crate::homes::place::draw(out, home, &homes, view);
             if trees != Trees::None {
                 yards.push(Yard::of(&s, lot, depth));
             }
@@ -1033,8 +1054,18 @@ fn structures(
                 finished(VisualKey::Workplace, opening_floors(s.cell) - 1)
             }
         }
-        let own = around(&instances[start..]);
-        let high = settle(&mut instances[start..], plot);
+        let (low, high) = relief(plot);
+        lift(&mut instances[start..], low, high);
+        // On level ground nothing but the ground of the lot lies around the walls.
+        let mut parts = instances.split_off(start);
+        parts.retain_mut(|part| {
+            let slab = part.key == VisualKey::Foundation;
+            if slab {
+                part.key = VisualKey::Terrace(Paving::lot(lot.at));
+            }
+            !slab || high - low > LEVEL
+        });
+        instances.append(&mut parts);
         turn(&mut instances[start..], plot);
         let bounds = around(&instances[start..]);
         pickables.push(Pickable {
@@ -1104,12 +1135,13 @@ fn structures(
             let start = instances.len();
             // The sun pass supplies the cast shadow. Only soften the joint
             // between the building footprint and the pavement here.
-            instances.push(boxed(
-                [own.min[0] - 1.5, 0.01, own.min[2] - 1.5],
-                [own.max[0] + 1.5, 0.03, own.max[2] + 1.5],
-                VisualKey::ContactShadow,
-                Layer::Overlay,
-            ));
+            if let Some((look, catalog)) = placed_look.zip(catalog) {
+                let walls = catalog.design(look.model).walls();
+                for k in 0..halls {
+                    let aside = (k as f32 - (halls - 1) as f32 / 2.0) * Plot::PAD;
+                    instances.push(contact([cx + aside, cz], walls));
+                }
+            }
             turn(&mut instances[start..], plot);
         }
     }
@@ -1118,6 +1150,14 @@ fn structures(
     }
     for yard in yards {
         yard.draw(view, roads, out);
+    }
+}
+
+/// How many homes are in a small house that is done.
+fn home_slots(s: &Structure) -> Option<u32> {
+    match s.state {
+        StructureState::Completed { slots, .. } if slots <= 7 => Some(slots),
+        _ => None,
     }
 }
 
@@ -1175,6 +1215,8 @@ pub struct Inputs {
     standing: Vec<(Structure, Option<Works>, u8)>,
     /// Built lots of other chunks that may reach into this one.
     beside: Vec<Cell>,
+    /// The small houses among them, with their level.
+    next: Vec<(Structure, u8)>,
     /// The large buildings.
     sites: Arc<[buildings::Placed]>,
     /// The harbours that reach into it.
@@ -1207,6 +1249,23 @@ impl Inputs {
         self.standing.iter().map(|(s, _, _)| s)
     }
 
+    /// The small houses here and on lots beside the chunk.
+    fn homes(&self) -> impl Iterator<Item = (Structure, u8)> + '_ {
+        let here = self.standing.iter().map(|&(s, _, level)| (s, level));
+        here.chain(self.next.iter().copied())
+            .filter(|(s, _)| home_slots(s).is_some())
+    }
+
+    /// The same with their lots. Empty without the models.
+    pub fn homes_on(&self, roads: &crate::roads::Roads) -> Vec<Home> {
+        let all = self.homes().filter(|_| self.models);
+        let home = |(s, level): (Structure, u8)| {
+            let own = (Country::of(s.owner), level, home_slots(&s)?);
+            Some(Home::new(plot(roads, s.cell), s.cell, own))
+        };
+        all.filter_map(home).collect()
+    }
+
     /// What every part depends on.
     fn same_place(&self, other: &Self) -> bool {
         // Grass changes nothing but the woods.
@@ -1235,11 +1294,15 @@ impl Inputs {
             && bustle(self) == bustle(other)
             // A square goes when something stands on its lot.
             && (!self.zones || self.standing.len() == other.standing.len())
+            // Nothing stands before the drive of a house.
+            && self.homes().eq(other.homes())
     }
 
     /// For [`Piece::buildings`], besides the place.
     fn same_buildings(&self, other: &Self) -> bool {
-        self.standing == other.standing && self.harbours == other.harbours
+        self.standing == other.standing
+            && self.next == other.next
+            && self.harbours == other.harbours
     }
 
     /// For [`Piece::open`] and the woods, besides the place. Lots do not care
@@ -1402,6 +1465,22 @@ fn listen(snapshot: &Snapshot, land: &mut LandCache) -> bool {
     true
 }
 
+/// The level of a house, from 1 to 5.
+fn home_level(snapshot: &Snapshot, s: &Structure) -> u8 {
+    match s.state {
+        StructureState::Completed {
+            completed_at,
+            level,
+            ..
+        } if completed_at.get() > 0 => level,
+        // Houses of a town that was there before follow their land.
+        _ => snapshot.land_value(s.cell).map_or(3, |lv| {
+            let steps = [840_000, 900_000, 980_000, 1_100_000];
+            1 + steps.iter().filter(|&&least| lv.value_ppm >= least).count() as u8
+        }),
+    }
+}
+
 /// Make the pieces in view that are missing or out of date. Returns whether
 /// there were any.
 pub fn gather(
@@ -1428,6 +1507,10 @@ pub fn gather(
             Some(_) => land.sites.of(snapshot, &land.roads, &roads, chunk),
             None => Default::default(),
         };
+        let beside: Vec<Structure> = {
+            let near = land.roads.beside(chunk).iter();
+            near.filter_map(|&c| world.parcel(c).occupant).collect()
+        };
         let inputs = Inputs {
             // It looks the same from the side.
             view: ChunkView {
@@ -1445,30 +1528,16 @@ pub fn gather(
             painted: land::neighbourhood(chunk, |i| snapshot.land_use().painted(i).cloned()),
             roads,
             selected: selected.filter(|c| c.chunk_address().0 == chunk),
-            beside: {
-                let near = land.roads.beside(chunk).iter().copied();
-                near.filter(|&c| world.parcel(c).occupant.is_some())
-                    .collect()
+            beside: beside.iter().map(|s| s.cell).collect(),
+            next: {
+                let homes = beside.iter().filter(|s| home_slots(s).is_some());
+                homes.map(|&s| (s, home_level(snapshot, &s))).collect()
             },
             harbours: Harbour::of(snapshot, chunk),
             paved: land.town.plan(chunk),
             standing: world
                 .structures_in_chunk(chunk)
-                .map(|s| {
-                    let level = match s.state {
-                        StructureState::Completed {
-                            completed_at,
-                            level,
-                            ..
-                        } if completed_at.get() > 0 => level,
-                        // Houses of a town that was there before follow their land.
-                        _ => snapshot.land_value(s.cell).map_or(3, |lv| {
-                            let steps = [840_000, 900_000, 980_000, 1_100_000];
-                            1 + steps.iter().filter(|&&least| lv.value_ppm >= least).count() as u8
-                        }),
-                    };
-                    (s, Works::of(snapshot, &s), level)
-                })
+                .map(|s| (s, Works::of(snapshot, &s), home_level(snapshot, &s)))
                 .collect(),
         };
         let held = land.pieces.get(&chunk);
@@ -1791,6 +1860,12 @@ fn cover(out: &mut Vec<Instance>, lot: Plot, key: VisualKey) {
 /// Lay some ground on the land. Each part of it fits the small corner of the shared
 /// grid however it is turned.
 pub fn drape(out: &mut Vec<Instance>, ground: &Plot, layer: [f32; 2], key: VisualKey) {
+    out.extend(pieces(ground).map(|(_, piece)| flat(&piece, layer, key)));
+}
+
+/// The pieces that ground is drawn in, and which sides of each are sides of the whole,
+/// as [`Paving::open`] counts them.
+pub fn pieces(ground: &Plot) -> impl Iterator<Item = (u8, Plot)> {
     let [wide, deep] = ground.size;
     let aside = ground.lean.map(f32::abs);
     // A part whose sides lean reaches aside as well.
@@ -1801,14 +1876,21 @@ pub fn drape(out: &mut Vec<Instance>, ground: &Plot, layer: [f32; 2], key: Visua
     };
     let count = [(wide + aside[0] + aside[1]) / most[0], deep / most[1]];
     let count = count.map(|parts| (parts - 0.01).ceil().max(1.0));
-    let share = |i: u32, a: usize| i as f32 / count[a];
-    for k in 0..count[1] as u32 {
-        for i in 0..count[0] as u32 {
-            let across = [i, i + 1].map(|i| share(i, 0));
-            let ahead = [k, k + 1].map(|k| (share(k, 1) - 0.5) * deep);
-            out.push(flat(&ground.part(across, ahead), layer, key));
-        }
-    }
+    let share = move |i: u32, a: usize| i as f32 / count[a];
+    let [columns, rows] = count.map(|n| n as u32);
+    let ground = *ground;
+    (0..rows * columns).map(move |n| {
+        let (k, i) = (n / columns, n % columns);
+        let across = [i, i + 1].map(|i| share(i, 0));
+        let ahead = [k, k + 1].map(|k| (share(k, 1) - 0.5) * deep);
+        let sides = [
+            (i + 1 == columns, Paving::EAST),
+            (i == 0, Paving::WEST),
+            (k == 0, Paving::BEHIND),
+        ];
+        let open = sides.iter().map(|&(on, side)| u8::from(on) * side).sum();
+        (open, ground.part(across, ahead))
+    })
 }
 
 /// One piece of flat ground. Its box holds all of it, however its sides lean.
@@ -1905,7 +1987,7 @@ pub fn pick(
 mod tests {
     use super::*;
     use crate::camera::Camera;
-    use crate::models::Country;
+    use crate::models::{Country, Street};
     use game_core::grid::CellUse;
 
     #[test]
@@ -1919,7 +2001,7 @@ mod tests {
         type Kept = (
             [*const Instance; 4],
             Vec<(Cell, (bool, bool))>,
-            (Vec<Cell>, u64),
+            (Vec<Cell>, u64, Vec<(Structure, u8)>),
             Vec<Instance>,
         );
         let kept = |land: &LandCache| -> Vec<Kept> {
@@ -1929,8 +2011,13 @@ mod tests {
                 (
                     p.parts().map(|part| part.instances.as_ptr()),
                     p.made_from.standing().map(uses).collect(),
-                    // A tower next door may pave the ground here.
-                    (p.made_from.beside.clone(), p.made_from.paved),
+                    // A tower next door may pave the ground here, and a house that gets
+                    // better may have its drive elsewhere.
+                    (
+                        p.made_from.beside.clone(),
+                        p.made_from.paved,
+                        p.made_from.homes().collect(),
+                    ),
                     p.buildings.instances.clone(),
                 )
             };
@@ -2366,6 +2453,57 @@ mod tests {
     }
 
     #[test]
+    fn ground_is_open_only_along_the_sides_of_the_whole() {
+        let all = Paving::EAST | Paving::WEST | Paving::BEHIND;
+        let ground = |size| Plot {
+            size,
+            ..Plot::pad([500.0; 2], 0.4)
+        };
+        let open = |size| pieces(&ground(size)).map(|p| p.0).collect::<Vec<_>>();
+        assert_eq!(open([16.0, 23.0]), [all]);
+        let west = Paving::WEST | Paving::BEHIND;
+        let east = Paving::EAST | Paving::BEHIND;
+        let front = [Paving::WEST, Paving::EAST];
+        assert_eq!(open([32.0, 31.0]), [west, east, front[0], front[1]]);
+    }
+
+    #[test]
+    fn the_ground_of_a_shop_is_one_piece_unless_its_lot_slopes() {
+        let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
+        let snapshot = sim.snapshot();
+        let catalog = crate::models::Catalog::load().unwrap();
+        // A village of each country with four shops.
+        for (x, z) in [(80, 128), (568, 140), (49, 613), (569, 559)] {
+            let (x, z) = cell_origin(Cell::new(x, z).unwrap());
+            let camera = Camera::new(terrain::point(x + 8.0, z + 8.0), 60.0, 1600, 900);
+            let near = ViewParams::from_camera(&camera);
+            let mut cache = LandCache::default();
+            let scene = build_with(&snapshot, &mut cache, &near, None, Some(&catalog));
+            let mut shops = 0;
+            for p in &scene.pickables {
+                let parts = &scene.instances[p.parts.clone()];
+                let stands = |i: &&Instance| matches!(i.key, VisualKey::Building { .. });
+                if parts.iter().find(stands).is_none() {
+                    continue;
+                }
+                shops += 1;
+                let lot = plot(&cache.roads, p.cell);
+                let (low, high) = relief(lot.front(1));
+                let slabs = parts.iter().filter(|i| match i.key {
+                    VisualKey::Terrace(own) => {
+                        assert_eq!(own, Paving::lot(lot.at));
+                        true
+                    }
+                    VisualKey::Foundation => panic!("{:?} stands on a mat", p.cell),
+                    _ => false,
+                });
+                assert_eq!(slabs.count() > 0, high - low > LEVEL, "{:?}", p.cell);
+            }
+            assert!(shops > 0, "no shop at {x} {z}");
+        }
+    }
+
+    #[test]
     fn finished_buildings_use_models_inside_their_lots_facing_the_street() {
         let sim = simulation::Simulation::from_toml(simulation::TERM_SCENARIO, None).unwrap();
         let snapshot = sim.snapshot();
@@ -2404,7 +2542,15 @@ mod tests {
                             "{model:?}"
                         );
                         let b = Aabb::of(i);
-                        assert!(floor > 0 || (b.min[1] - relief(own).1).abs() < 1e-3);
+                        // Walls that were drawn on a yard go on a little below the ground.
+                        let mesh = catalog.mesh(model, piece);
+                        let foot = mesh.rise - mesh.half[1];
+                        assert!(
+                            floor > 0 || (-0.18..1e-3).contains(&foot),
+                            "{model:?} {foot}"
+                        );
+                        let stands = b.min[1] - relief(own).1 - foot;
+                        assert!(floor > 0 || stands.abs() < 1e-3, "{model:?} {stands}");
                         assert!(p.bounds.max[1] >= b.max[1] && p.bounds.min[1] <= b.min[1]);
                         let free = |at: [f32; 2], room| {
                             let [x, z] = own.place(at);
@@ -2811,6 +2957,51 @@ mod tests {
             on_houses > 0,
             "expected real parked vehicles on house driveways near {house_cell:?}"
         );
+        // No tree grows through a car, on a lot or beside a road.
+        let trees: Vec<_> = scene
+            .instances
+            .iter()
+            .filter(|i| matches!(i.key, VisualKey::Plant { plant, .. } if plant.is_tree()))
+            .collect();
+        for car in &scene.parked {
+            let [x, _, z] = car.position;
+            for tree in &trees {
+                let [tx, _, tz] = tree.center;
+                let ahead = (tx - x) * car.forward[0] + (tz - z) * car.forward[2];
+                let aside = (tx - x) * car.forward[2] - (tz - z) * car.forward[0];
+                assert!(
+                    ahead.abs() > 2.4 || aside.abs() > 1.1,
+                    "a tree stands in the car at {:?}",
+                    car.position
+                );
+            }
+        }
+        // Nothing that may stand elsewhere is in the way of a drive.
+        let mut drives = 0;
+        for piece in cache.pieces.values() {
+            let homes = piece.made_from.homes_on(&cache.roads);
+            let ways: Vec<_> = homes.iter().flat_map(Home::ways).collect();
+            drives += ways.len();
+            for i in &piece.streets.instances {
+                let VisualKey::Building { model, .. } = i.key else {
+                    continue;
+                };
+                let movable = |c: Country| {
+                    [Street::Shelter, Street::Bench, Street::Kiosk].map(|what| c.street(what))
+                };
+                if Country::ALL
+                    .into_iter()
+                    .any(|c| movable(c).contains(&model))
+                {
+                    let at = [i.center[0], i.center[2]];
+                    assert!(
+                        !ways.iter().any(|w| w.covers(at, 0.0)),
+                        "{model:?} at {at:?} stands before a drive"
+                    );
+                }
+            }
+        }
+        assert!(drives > 0);
         // Lawn houses also drape paved approach aprons connecting their driveways
         // and front walkways across the front verge out to the street sidewalk.
         let approaches = scene
