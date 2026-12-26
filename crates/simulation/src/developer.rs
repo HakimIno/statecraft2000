@@ -1,4 +1,10 @@
-use crate::{Nation, Simulation, WorldMap, construction::HousingPlan, land_use::HOMES, town::Town};
+use crate::{
+    Nation, Simulation, WorldMap,
+    construction::HousingPlan,
+    households::{MOST_IN_A_HOUSE, TOP_LEVEL},
+    land_use::HOMES,
+    town::Town,
+};
 use game_core::grid::{CELLS_PER_SIDE, CellUse, Density};
 use game_core::{
     Tick,
@@ -29,35 +35,63 @@ pub(crate) struct HousingRules {
     /// any, every lot takes the standard building above.
     #[serde(default)]
     types: Vec<HousingType>,
-    /// Optional organic tier evolution (Lv.1..=3) and market redevelopment.
+    /// Optional levels of houses (1 to 5) and redevelopment of older buildings.
     #[serde(default)]
     pub evolution: Option<EvolutionRules>,
     pub developers: Vec<Developer>,
 }
 
-/// Organic residential growth (Lv.1 -> Lv.2 -> Lv.3) and market redevelopment
-/// of under-utilized developer lots as land value or zoning climbs.
+/// Houses that their households make better as they earn more, in five levels, and
+/// older buildings that make way for larger ones.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvolutionRules {
-    /// Minimum land value (ppm) for a Lv.1 residence to rise to Lv.2.
-    pub level2_value_ppm: u64,
-    /// Minimum land value (ppm) for a Lv.2 residence to rise to Lv.3.
-    pub level3_value_ppm: u64,
-    /// Minimum age in ticks per current tier before upgrading or redeveloping.
+    /// What a household puts aside for its home each month, in millionths of its pay.
+    pub saving_ppm: u64,
+    /// The part of the savings that buys material. The rest pays builders.
+    pub material_ppm: u64,
+    /// What it takes to reach levels 2 to 5, in this order.
+    pub steps: [LevelStep; TOP_LEVEL as usize - 1],
+    /// The least age in ticks of a building that a larger one replaces.
     pub min_age_ticks: u64,
-    /// Extra housing slots added on each organic level upgrade.
-    pub bonus_slots_per_level: u32,
-    /// Renovation labour cost (developer -> households) per level upgrade.
-    pub upgrade_cost_minor: u64,
-    /// Domestic construction material units consumed per level upgrade.
-    pub upgrade_material_units: u32,
-    /// Maximum residences one nation may upgrade in a single month.
-    pub max_upgrades_per_month: u32,
     /// Allow the developer to replace its own older building when the zone and
     /// land value now call for at least twice as many housing slots.
     #[serde(default)]
     pub allow_redevelopment: bool,
+}
+
+/// What a house needs for one level more. All three have to be there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LevelStep {
+    /// What a household earns in a month, after tax.
+    pub pay_minor: u64,
+    /// What the land is worth, in millionths of the scenario's price.
+    pub value_ppm: u64,
+    /// What each household has put aside. It is spent on the house.
+    pub savings_minor: u64,
+}
+
+impl EvolutionRules {
+    fn validate(&self) -> Result<(), String> {
+        let rise = |of: fn(&LevelStep) -> u64| self.steps.is_sorted_by_key(of);
+        let whole = 1..=1_000_000;
+        if !whole.contains(&self.saving_ppm)
+            || self.material_ppm > 1_000_000
+            || self.min_age_ticks == 0
+            || self.steps.iter().any(|s| s.savings_minor == 0)
+            || !rise(|s| s.pay_minor)
+            || !rise(|s| s.value_ppm)
+        {
+            return Err(
+                "housing.evolution: saving_ppm and material_ppm are shares of a \
+                 million, min_age_ticks and savings_minor must be positive, and pay_minor \
+                 and value_ppm never fall from one step to the next"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
 }
 
 /// One kind of housing. The permit fee, the site risk and the minimum margin
@@ -136,15 +170,6 @@ impl HousingRules {
     pub(crate) fn share(&self, amount_minor: u64, slots: u32) -> u64 {
         let scaled = u128::from(amount_minor) * u128::from(slots) / u128::from(self.slots);
         scaled.min(u64::MAX.into()) as u64
-    }
-
-    /// Starting architectural tier (1..=3) for a newly built low-density home.
-    pub(crate) fn level_for(&self, value_ppm: u64) -> u8 {
-        match self.evolution {
-            Some(ev) if value_ppm >= ev.level3_value_ppm => 3,
-            Some(ev) if value_ppm >= ev.level2_value_ppm => 2,
-            _ => 1,
-        }
     }
 
     pub(crate) fn lists_sites(&self) -> bool {
@@ -255,17 +280,8 @@ impl HousingRules {
         if !(1..=MAX_PROJECTS).contains(&self.max_projects) {
             return Err(format!("housing.max_projects must be 1 to {MAX_PROJECTS}"));
         }
-        if let Some(ev) = self.evolution
-            && (ev.level2_value_ppm == 0
-                || ev.level2_value_ppm >= ev.level3_value_ppm
-                || ev.min_age_ticks == 0
-                || ev.max_upgrades_per_month == 0)
-        {
-            return Err(
-                "housing.evolution: level2_value_ppm must be positive and below level3_value_ppm, \
-                 with positive min_age_ticks and max_upgrades_per_month"
-                    .into(),
-            );
+        if let Some(ev) = &self.evolution {
+            ev.validate()?;
         }
         if self.types.iter().any(|t| {
             t.slots == 0
@@ -365,6 +381,12 @@ pub enum DeveloperDecision {
     },
 }
 
+/// Whether a building may go for a new one: only for apartments, and only for at least
+/// twice as many homes. Nobody tears a house down for a row of them. It gets better.
+pub(crate) fn makes_way(old_slots: u32, new_slots: u32) -> bool {
+    new_slots > MOST_IN_A_HOUSE && new_slots >= old_slots.saturating_mul(2)
+}
+
 impl Simulation {
     /// The best lot for homes in one zone.
     pub(super) fn zoned_site(&self, i: usize, zone: CellUse) -> Option<Site> {
@@ -378,7 +400,7 @@ impl Simulation {
     }
 
     /// The best already-built developer lot in `zone` that can be redeveloped
-    /// into a building with at least twice as many homes.
+    /// into apartments with at least twice as many homes.
     pub(super) fn redevelop_site(&self, i: usize, zone: CellUse, at: Tick) -> Option<Site> {
         let rules = self.scenario.housing.as_ref()?;
         let ev = rules.evolution.filter(|e| e.allow_redevelopment)?;
@@ -397,7 +419,7 @@ impl Simulation {
             let Some(next) = rules.type_at(lv.value_ppm, density) else {
                 continue;
             };
-            if next.slots < b.slots.saturating_mul(2) {
+            if !makes_way(b.slots, next.slots) {
                 continue;
             }
             let (x, z) = b.cell.coordinates();

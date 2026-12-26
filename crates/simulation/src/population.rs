@@ -439,7 +439,6 @@ mod tests {
                 material_units: 0,
                 wages_minor: 0,
             },
-            level: 1,
         });
         nation.workers = 6805;
         let e = nation.employment();

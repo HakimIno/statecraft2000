@@ -47,7 +47,7 @@ pub fn fact_text(fact: &Fact) -> String {
         Fact::HousingUpgraded {
             cell,
             new_level,
-            added_slots,
+            pay_minor,
             ..
         } => {
             let (x, z) = cell.coordinates();
@@ -56,7 +56,7 @@ pub fn fact_text(fact: &Fact) -> String {
                 x = x,
                 z = z,
                 level = u32::from(new_level),
-                n = added_slots
+                pay = grouped(pay_minor)
             )
         }
         Fact::HousingRedeveloped {

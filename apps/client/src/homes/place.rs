@@ -336,6 +336,7 @@ mod tests {
         homes::{
             ground::{Kind, Look},
             kit::HomeKit,
+            style::Style,
         },
         roads,
         scene::cell_at,
@@ -364,10 +365,10 @@ mod tests {
             let country = Country::ALL[i % 4];
             let bp = HomeBlueprint {
                 country,
-                level: 1 + (i / 4 % 3) as u8,
-                row: i % 5 == 0,
+                level: 1 + (i / 4 % 5) as u8,
+                row: i % 7 == 0,
                 size: [16, 24],
-                variant: (i / 12 % 4) as u8,
+                style: Style::of(cell_at(plot.at[0], plot.at[1]).unwrap()),
             };
             let shape = buildings::shape(buildings::home_shape(bp));
             let (high, low) = level(plot, &shape.grounds);

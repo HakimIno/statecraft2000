@@ -457,7 +457,14 @@ suits = "Suits a building of {n} homes"
 building = "Under construction: {progress}"
 crew = { one = "{n} worker", other = "{n} workers" }
 homes = "Homes for {n} households"
-level = "Level {level}"
+level = "Level {level} of {top}"
+household_pay = "Each household earns {pay} a month after tax"
+at_work = "{employed} of {workers} workers have a job, {offices} of them in offices"
+nobody_home = "Nobody lives here yet"
+next_pay = "Level {level} needs {pay} a month. Bring offices nearby or lower the income tax."
+next_place = "Level {level} needs a land value of {percent}%. Bring jobs, a clinic or a park nearby."
+next_savings = "Saving for level {level}: {percent}%"
+next_ready = "Ready for level {level}, waiting for the month to end and for material"
 from_start = "Here since the start"
 built = "Built {date}"
 opened = "Opened {date}"
@@ -752,7 +759,7 @@ active = "{what} now {value}"
 founded = "The town is founded"
 homes_started = { one = "Homes started at ({x}, {z}) with {n} worker", other = "Homes started at ({x}, {z}) with {n} workers" }
 homes_completed = { one = "{n} home finished at ({x}, {z})", other = "{n} homes finished at ({x}, {z})" }
-homes_upgraded = { one = "Home at ({x}, {z}) upgraded to level {level} (+{n} home)", other = "Home at ({x}, {z}) upgraded to level {level} (+{n} homes)" }
+homes_upgraded = "House at ({x}, {z}) is now level {level}. A household there earns {pay} a month."
 homes_redeveloped = "Site at ({x}, {z}) redeveloped from {old} to {new} homes"
 homes_wanted = { one = "{homes}. {n} household still lacks one.", other = "{homes}. {n} households still lack one." }
 road_built = "{road}: {n} m built"

@@ -60,13 +60,12 @@ households may look for work at once.
 In `[housing]`, a developer may give a `site_area` of `min`, `end` and
 `risk_minor` instead of, or besides, `sites`. Optional `hires_from_jobs`
 lets construction draw workers from regular jobs. Optional `[housing.evolution]`
-enables organic Lv.1–Lv.3 upgrades and market redevelopment with positive
-`level2_value_ppm < level3_value_ppm`, positive `min_age_ticks` and
-`max_upgrades_per_month`, `bonus_slots_per_level`, `upgrade_cost_minor`,
-`upgrade_material_units`, and optional `allow_redevelopment` (false by default).
+gives houses [levels 1 to 5](../systems/construction.md#houses-that-get-better-and-redevelopment). Without
+`[budget]` nobody is paid and they stay at level 1. It has `saving_ppm` and `material_ppm`, positive `min_age_ticks` for redevelopment, optional
+`allow_redevelopment` (false by default) and four `steps` with `pay_minor`, `value_ppm` and `savings_minor`.
 
 The optional `[budget]` table enables the [monthly money cycle](../systems/budget.md).
-It gives `wage_minor`, `rent_per_slot_minor`, `consumption_ppm` (monthly),
+It gives `wage_minor`, optional `office_wage_minor` (at least `wage_minor`), `rent_per_slot_minor`, `consumption_ppm` (monthly),
 `road_upkeep_minor` for `lane`, `street` and `avenue`, optional
 `bridge_upkeep_minor` for the same, yearly `interest_ppm`, `debt_base_minor`,
 `debt_revenue_multiple`, a positive `crisis_months`, and `income_tax` and

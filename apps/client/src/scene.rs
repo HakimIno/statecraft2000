@@ -1455,13 +1455,12 @@ pub fn gather(
                             completed_at,
                             level,
                             ..
-                        } if completed_at.get() > 0 => level.clamp(1, 3),
-                        _ => match snapshot.land_value(s.cell) {
-                            Some(lv) if lv.value_ppm >= 960_000 => 3,
-                            Some(lv) if lv.value_ppm >= 860_000 => 2,
-                            Some(_) => 1,
-                            None => 2,
-                        },
+                        } if completed_at.get() > 0 => level,
+                        // Houses of a town that was there before follow their land.
+                        _ => snapshot.land_value(s.cell).map_or(3, |lv| {
+                            let steps = [840_000, 900_000, 980_000, 1_100_000];
+                            1 + steps.iter().filter(|&&least| lv.value_ppm >= least).count() as u8
+                        }),
                     };
                     (s, Works::of(snapshot, &s), level)
                 })

@@ -152,6 +152,8 @@ park has tar and paint that have been driven on. Awaiting review.
 as flyovers with two clicks. Saves are at ruleset 15. Awaiting review.
 [Most sidewalks, drives and courts are plain concrete or tar](adr/0079-ground-that-somebody-poured.md) with light wear, where every
 one had a pattern before. Awaiting review.
+[Houses have levels 1 to 5](adr/0081-houses-that-people-earn.md) that their households earn with their pay and savings, and roofs,
+walls, plans and fences that go together freely. Views are at protocol 19 and saves at ruleset 16. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

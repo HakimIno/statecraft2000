@@ -232,10 +232,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                     cell,
                     old_level,
                     new_level,
-                    added_slots,
+                    pay_minor,
                     cost_minor,
                 } => format!(
-                    "Nation {} upgraded home at {:?} | Lv.{old_level} -> Lv.{new_level} | +{added_slots} slots | cost {cost_minor}",
+                    "Nation {} upgraded home at {:?} | Lv.{old_level} -> Lv.{new_level} | pay {pay_minor} | cost {cost_minor}",
                     event.nation.get(),
                     cell.coordinates()
                 ),

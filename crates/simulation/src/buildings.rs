@@ -74,6 +74,18 @@ impl Buildings {
         self.len += 1;
     }
 
+    /// Change every building, each with its own of `with`, which are in the order
+    /// of [`Self::iter`].
+    pub(crate) fn update_each<T>(
+        &mut self,
+        with: impl IntoIterator<Item = T>,
+        mut change: impl FnMut(&mut Building, T),
+    ) {
+        let pages = Arc::make_mut(&mut self.pages).iter_mut();
+        let all = pages.flat_map(|page| Arc::make_mut(page).iter_mut());
+        all.zip(with).for_each(|(b, own)| change(b, own));
+    }
+
     /// Mutate one building in place while preserving completion order and
     /// sharing untouched pages with retained snapshots.
     pub(crate) fn update(&mut self, cell: Cell, f: impl FnOnce(&mut Building)) -> Option<Building> {
@@ -114,6 +126,7 @@ mod tests {
             materials_consumed: 16,
             output_minor: 32000,
             level: 1,
+            living: Default::default(),
         }
     }
 

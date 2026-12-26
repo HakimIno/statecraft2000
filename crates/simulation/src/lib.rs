@@ -15,6 +15,7 @@ mod developer;
 mod economy;
 mod export;
 mod founding;
+mod households;
 mod land_use;
 mod land_value;
 mod migration;
@@ -39,11 +40,12 @@ pub use checkpoint::{Checkpoint, MAX_SAVE_TICK};
 pub use commands::COMMAND_WINDOW;
 pub use construction::Project;
 pub use demolition::{Cleared, Razed};
-pub use developer::{DeveloperDecision, EvolutionRules, HousingType};
+pub use developer::{DeveloperDecision, EvolutionRules, HousingType, LevelStep};
 pub use economy::Escrow;
 pub use founding::{
     BERTH, Facing, Founding, FoundingRules, HALF_QUAY, Harbour, QUAY, Survey, YARD_GATE,
 };
+pub use households::{Lack, Living, MOST_IN_A_HOUSE, Outlook, TOP_LEVEL};
 pub use land_use::{LandChunk, LandUse, PaintChunk, Painted};
 pub use land_value::{LandValue, LandValueRules};
 pub use migration::MigrationRules;
@@ -194,7 +196,7 @@ impl Simulation {
         self.advance_population(next);
         self.advance_budget(next);
         if next.is_due(BUDGET_INTERVAL) {
-            self.advance_evolution(next);
+            self.advance_households(next);
             self.post_prices();
         }
         self.tick = next;
@@ -334,6 +336,11 @@ impl Snapshot {
         let value = value.value_ppm;
         let density = land_use::density_in(self.land_use.at(cell)).unwrap_or(Density::High);
         self.scenario.housing.as_ref()?.type_at(value, density)
+    }
+
+    /// What houses need for each level, when the scenario has levels.
+    pub fn evolution_rules(&self) -> Option<&EvolutionRules> {
+        self.scenario.housing.as_ref()?.evolution.as_ref()
     }
 
     /// Homes are built by the density of their zone, not on any zone.

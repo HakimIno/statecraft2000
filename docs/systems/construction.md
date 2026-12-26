@@ -76,34 +76,52 @@ The [scenario tests](../../crates/simulation/tests/housing.rs) compare two
 runs, reconcile every tick and verify that stale quotes, ineligible land,
 missing inputs and duplicate occupation cannot produce free buildings.
 
-## Organic evolution and redevelopment
+## Houses that get better, and redevelopment
 
-With an optional `[housing.evolution]` table
-([ADR 0065](../adr/0065-modular-homes-and-organic-evolution.md)), low-density
-homes (`slots <= 7`) carry an authoritative tier (`level` in `1..=3`), exposed
-read-only through `StructureState::Completed`.
+With an optional `[housing.evolution]` table a house (up to 7 homes) has a level from 1 to 5, and its own
+households make it better ([ADR 0081](../adr/0081-houses-that-people-earn.md)).
+[Households](../../crates/simulation/src/households.rs) is the sole writer of `Building::level` and `Building::living`.
 
-- **Starting tier:** New low-density projects start at Lv.1 below
-  `level2_value_ppm`, Lv.2 at `level2_value_ppm`, and Lv.3 at
-  `level3_value_ppm`.
-- **Monthly upgrades (`advance_evolution`):** At `BUDGET_INTERVAL` (after
-  `advance_budget`, before `post_prices`), each active nation outside fiscal
-  crisis upgrades up to `max_upgrades_per_month` aging homes (`level < 3`,
-  age at least `min_age_ticks * level`) whose land value reaches the next tier,
-  ordered deterministically by `(u64::MAX - value_ppm, z, x)`. Each upgrade
-  buys `upgrade_material_units` domestically (`developer_minor -> supplier_minor`
-  via `sell_material`), pays `upgrade_cost_minor` (`developer_minor ->
-  households_minor`), adds `bonus_slots_per_level` slots, raises `output_minor`
-  (increasing the property-tax base), and emits `Fact::HousingUpgraded`.
+| | |
+| --- | --- |
+| Reads | Homes and who fits in them, workers, jobs, workplaces with `offices`, wages and income tax that the budget posted, land value, price and stock of material |
+| Writes | `living` of every developer building, `level` of houses, and through the economy `households_minor`, `supplier_minor` and stock |
+| Cadence | Every 300 ticks, right after the budget |
+| Fact | `HousingUpgraded { cell, old_level, new_level, pay_minor, cost_minor }` |
+| View | `Snapshot::outlook(cell)`: level, people, pay, savings, and what the next level lacks |
+| Invariant | Pay adds up to wages that were paid, after tax. An upgrade adds no homes and creates no money or material. |
+| Failure | Without people, pay, land value, savings, money or material a house stays as it is and tries again next month. |
+
+Each month, for each nation:
+
+1. **Work.** Work in offices is given out first, then all other work, person by person. Who has lived there for
+   longer and closer to the offices comes first, and each household and person is better or worse at it for good.
+2. **Pay.** A home earns what the budget paid its workers, after income tax, shared by its households.
+3. **Savings.** `saving_ppm` of the pay is put aside, up to what the next level costs. Who earns less than the
+   present level asked for lives on the savings instead. Levels are never lost.
+4. **A better house.** Where pay, land value and savings all reach the next step, `material_ppm` of the savings
+   buys material and the rest pays builders, who are households too. None is built in a fiscal crisis or after the term.
+
+| Level in `new_city` | Monthly pay | Land value | Savings of each household | Who gets there |
+| --- | ---: | ---: | ---: | --- |
+| 2 | 900 | any | 1,200 | Somebody has work |
+| 3 | 1,400 | 95% | 2,500 | Most have work |
+| 4 | 2,000 | 110% | 6,000 | Some work in an office |
+| 5 | 2,600 | 125% | 15,000 | Most work in an office |
+
+- **Detached or in a row:** a lot gets a house for two households, and a row of six where land is worth at least
+  the average (`min_value_ppm = 1000000`). It stays what it is, whatever its level.
 - **Market redevelopment (`allow_redevelopment = true`):** When a residential
-  zone has no vacant lot—or its vacant lot is refused while an older built lot
-  is dearer—`redevelop_site` selects the highest-value aging developer building
-  where `type_at(value, density)` provides at least twice its current slots.
+  zone has no vacant lot, or its vacant lot is refused while an older built lot
+  is dearer, `redevelop_site` selects the highest-value aging developer building
+  that `makes_way`: only for apartments, and only for at least twice as many homes.
+  No house is torn down for a row of houses.
   Margins are quoted on net added slots (`new_slots - old_slots`), and
   unprofitable redevelopment never masks `Rejection::NoEligibleSite`. Starting
   redevelopment removes the developer's old building, deducts `old_slots`, and
   emits `Fact::HousingRedeveloped` before `Fact::HousingStarted`.
 
-[Evolution tests](../../crates/simulation/tests/evolution.rs) verify Lv.1→Lv.2→Lv.3
-upgrades, exact cash conservation, upzoned redevelopment, deterministic
+[Evolution tests](../../crates/simulation/tests/evolution.rs) verify that work in offices takes houses to the top
+and that without it they stop at level 3, that a high income tax keeps them small, how people and work are
+shared out, that money is conserved, redevelopment of upzoned land, deterministic
 checkpoint roundtrips, and invalid configuration rejection.

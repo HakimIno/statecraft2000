@@ -837,9 +837,22 @@ short description and kept in `buildings::Library` beside large buildings
 ([ADR 0065](../adr/0065-modular-homes-and-organic-evolution.md),
 [ADR 0067](../adr/0067-houses-that-stand-on-their-land.md)). Presentation only.
 
-- **Follows from:** country, tier (1 to 3), row or detached, size of the lot (`8×16`, `16×16`,
-  `16×24` or `24×24` m) and one of four variants by the cell. Built homes take the tier from
-  `StructureState::Completed { level, .. }`, and those of an opening town from the value of their land.
+- **Follows from:** country, level (1 to 5), row or detached, size of the lot (`8×16`, `16×16`,
+  `16×24` or `24×24` m) and a style by the cell. Up to four households have a house of their own, more live in a
+  row. Built homes take the level from `StructureState::Completed { level, .. }`, and those of an opening town
+  from the value of their land.
+- **A style is four choices of four each** ([style](../../apps/client/src/homes/style.rs),
+  [ADR 0081](../adr/0081-houses-that-people-earn.md)): roof, walls, plan (side of the drive, deep or broad) and yard
+  (fence, steps, planting). They do not depend on each other. Of lots beside or behind each other, fewer than one in
+  ten share a roof and none share roof, walls and colour. A house keeps its style through all levels.
+
+| Level | Detached | In a row |
+| --- | --- | --- |
+| 1 | Cottage of one storey, low wall | Two low storeys, plain fronts |
+| 2 | Front room and attic, or two small storeys | Balconies on every other house |
+| 3 | Two storeys, balcony, front room, carport | Rooms in the roof, or oriels |
+| 4 | Broader, fine materials, a wing as high as the house or a terrace | Three storeys |
+| 5 | Villa with a pool or pond, double drive on broad lots | Higher floors, dormers or a roof terrace |
 
 | Part | What it does |
 | --- | --- |
@@ -854,7 +867,8 @@ short description and kept in `buildings::Library` beside large buildings
   [paving](#streets) picks it. Joints run only across, and grass creeps over the sides.
 - **Holds always:** a paved way leads from each door to the street, no car stands on it, and nothing
   but the house is raised above the ground.
-- **Checks:** tests in `homes/mod.rs` make all 336 combinations. Tests in `homes/place.rs` put homes of
+- **Checks:** tests in `homes/mod.rs` make every level, style, country and lot, and check that each level is larger than the one before.
+  Tests in `homes/style.rs` compare neighbours. `--forms --capture DIR` draws all levels side by side. Tests in `homes/place.rs` put homes of
   all countries on flat land and on hills.
 
 ### Large buildings

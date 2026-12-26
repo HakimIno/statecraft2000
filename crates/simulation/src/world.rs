@@ -1,14 +1,10 @@
-use crate::{Ground, Nation, Project, Relief, relief::Coast};
+use crate::{Ground, Living, Nation, Project, Relief, relief::Coast};
 use game_core::{
     NationId, Tick,
     commands::{Rejection, RequestId},
     grid::{CELLS_PER_CHUNK, CELLS_PER_SIDE, CHUNK_COUNT, Cell},
 };
 use serde::Deserialize;
-
-pub(crate) fn default_level() -> u8 {
-    1
-}
 
 /// The originating request remains the stable ID after completion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -20,9 +16,10 @@ pub struct Building {
     pub slots: u32,
     pub materials_consumed: u32,
     pub output_minor: u64,
-    /// Architectural and living-standard tier (1..=3) for low-density homes.
-    #[serde(default = "default_level")]
+    /// How good a house it is, from 1 to 5. Apartments stay at 1.
     pub level: u8,
+    /// Its people. All zero without `[housing.evolution]`.
+    pub living: Living,
 }
 
 impl crate::Scenario {
@@ -54,7 +51,8 @@ impl Nation {
             slots: p.slots,
             materials_consumed: p.escrow.material_units,
             output_minor: p.materials_minor + p.escrow.wages_minor,
-            level: p.level,
+            level: 1,
+            living: Living::default(),
         });
         self.housing_slots += p.slots;
     }

@@ -183,6 +183,9 @@ pub struct WorkplaceProject {
     pub fee_minor: u64,
     pub materials_minor: u64,
     pub escrow: Escrow,
+    /// On land for offices, by the rules for offices.
+    #[serde(default)]
+    pub offices: bool,
 }
 
 /// A workplace a firm built. The opening ones belong to the town.
@@ -195,6 +198,9 @@ pub struct Workplace {
     pub completed_at: Tick,
     pub jobs: u32,
     pub output_minor: u64,
+    /// Its people work at desks, and earn the wage of an office.
+    #[serde(default)]
+    pub offices: bool,
 }
 
 impl Nation {
@@ -209,6 +215,12 @@ impl Nation {
             .filter(|w| w.sector == Sector::Industry)
             .map(|w| w.jobs)
             .sum()
+    }
+
+    /// Jobs in offices, which pay more than others.
+    pub fn office_jobs(&self) -> u32 {
+        let offices = self.workplaces.iter().filter(|w| w.offices);
+        offices.map(|w| w.jobs).sum()
     }
 
     /// The sector's account: employers for commerce, supplier for industry.
@@ -293,9 +305,14 @@ impl crate::Scenario {
             }
             Sector::Commerce => {
                 let m = &b.last_month;
-                let wage = u128::from(self.budget.as_ref().map_or(0, |r| r.wage_minor));
-                let committed =
-                    u128::from(m.wages_paid - m.industry_wages_paid) + u128::from(building) * wage;
+                let wages = self.budget.as_ref();
+                let wage = u128::from(wages.map_or(0, |r| r.wage_minor));
+                let office = u128::from(wages.map_or(0, |r| r.office_wage()));
+                let under_way = n.business_projects.iter();
+                let desks: u32 = under_way.filter(|p| p.offices).map(|p| p.jobs).sum();
+                let committed = u128::from(m.wages_paid - m.industry_wages_paid)
+                    + u128::from(building - desks) * wage
+                    + u128::from(desks) * office;
                 let sales = u128::from(m.consumption) * u128::from(PPM);
                 let room = sales
                     .checked_div(rules.sales_cover_ppm.into())
@@ -325,6 +342,7 @@ pub(super) struct WorkplacePlan {
     total: u64,
     escrow: Escrow,
     finish_at: Tick,
+    offices: bool,
 }
 
 impl Simulation {
@@ -488,6 +506,7 @@ impl Simulation {
                 wages_minor,
             },
             finish_at,
+            offices: rules.has_offices() && zone == CellUse::Offices,
         })
     }
 
@@ -512,6 +531,7 @@ impl Simulation {
             fee_minor: plan.fee,
             materials_minor: plan.materials,
             escrow: plan.escrow,
+            offices: plan.offices,
         };
         let n = &mut Arc::make_mut(&mut self.nations)[i];
         // The validated map total bounds every recipient.
@@ -571,6 +591,7 @@ impl Simulation {
                 completed_at: tick,
                 jobs: p.jobs,
                 output_minor: p.materials_minor + p.escrow.wages_minor,
+                offices: p.offices,
             });
             n.jobs += p.jobs;
             let nation = n.id;

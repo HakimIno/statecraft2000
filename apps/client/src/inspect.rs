@@ -1,6 +1,6 @@
 //! Parcel inspection text. Re-queried from each snapshot so a stale selection
 //! always reports current state.
-use crate::format::{date, progress};
+use crate::format::{date, grouped, progress};
 use crate::governor::{Kind, rejection_text, zone_status};
 use crate::lang::{self, Lang, t};
 use crate::models::Country;
@@ -12,7 +12,10 @@ use game_core::{
     commands::{Rejection, Sector, Service, Zone},
     grid::{Cell, CellUse},
 };
-use simulation::{DeveloperDecision, Ground, Snapshot, StructureId, StructureState, Wealth};
+use simulation::{
+    DeveloperDecision, Ground, Lack, MOST_IN_A_HOUSE, Snapshot, StructureId, StructureState,
+    TOP_LEVEL, Wealth,
+};
 
 /// What stands on a parcel. None where nothing does, and for the few old
 /// offices that have no building model.
@@ -46,7 +49,11 @@ pub fn lot(snapshot: &Snapshot, cell: Cell) -> Lot {
     let parcel = view.parcel(cell);
     let owner = parcel.land.owner;
     let mut facts = match parcel.occupant {
-        Some(s) => structure(&s, view.tick()),
+        Some(s) => {
+            let mut facts = structure(&s, view.tick());
+            facts.extend(people(snapshot, cell));
+            facts
+        }
         None if parcel.planned.is_paved() => Vec::new(),
         None if parcel.planned == CellUse::Square => harbour(snapshot, owner),
         None => vec![t!("lot.vacant").into()],
@@ -150,6 +157,45 @@ fn harbour(snapshot: &Snapshot, owner: NationId) -> Vec<String> {
     vec![t!("lot.harbour").into(), since, goals]
 }
 
+/// What the people of a home earn, and what keeps a house from its next level.
+fn people(snapshot: &Snapshot, cell: Cell) -> Vec<String> {
+    let Some(home) = snapshot.outlook(cell) else {
+        return Vec::new();
+    };
+    let l = home.living;
+    if l.households == 0 {
+        return vec![t!("lot.nobody_home").into()];
+    }
+    let mut out = vec![
+        t!("lot.household_pay", pay = grouped(l.pay_minor)),
+        t!(
+            "lot.at_work",
+            employed = l.employed,
+            workers = l.workers,
+            offices = l.in_offices
+        ),
+    ];
+    let Some(next) = home.next else {
+        return out;
+    };
+    let level = u32::from(home.level) + 1;
+    out.push(match home.lacks() {
+        Some(Lack::Pay | Lack::People) => {
+            t!("lot.next_pay", level = level, pay = grouped(next.pay_minor))
+        }
+        Some(Lack::Place) => {
+            let percent = next.value_ppm.div_ceil(10_000);
+            t!("lot.next_place", level = level, percent = percent)
+        }
+        Some(Lack::Savings) => {
+            let percent = l.savings_minor * 100 / next.savings_minor;
+            t!("lot.next_savings", level = level, percent = percent)
+        }
+        None => t!("lot.next_ready", level = level),
+    });
+    out
+}
+
 /// What a building is, then its crew or its age.
 fn structure(s: &simulation::Structure, now: Tick) -> Vec<String> {
     let opened = |at: Tick| t!("lot.opened", date = date(at));
@@ -172,8 +218,9 @@ fn structure(s: &simulation::Structure, now: Tick) -> Vec<String> {
             level,
         } => {
             let mut out = vec![t!("lot.homes", n = slots)];
-            if slots <= 7 && matches!(s.id, StructureId::Request(_)) {
-                out.push(t!("lot.level", level = u32::from(level)));
+            if slots <= MOST_IN_A_HOUSE && matches!(s.id, StructureId::Request(_)) {
+                let (level, top) = (u32::from(level), u32::from(TOP_LEVEL));
+                out.push(t!("lot.level", level = level, top = top));
             }
             out.push(match s.id {
                 StructureId::Opening(_) => t!("lot.from_start").into(),

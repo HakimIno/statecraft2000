@@ -1,7 +1,7 @@
 # 0065 • Modular procedural homes, 3D parallax interiors, and organic Lv.1–Lv.3 residential evolution
 
 - **Date:** 2026-12-25
-- **Status:** Accepted. [0067](0067-houses-that-stand-on-their-land.md) replaces how yards, slopes and approaches are drawn
+- **Status:** Accepted. [0067](0067-houses-that-stand-on-their-land.md) replaces how yards, slopes and approaches are drawn. [0081](0081-houses-that-people-earn.md) replaces tiers and variants
 
 ## Context
 

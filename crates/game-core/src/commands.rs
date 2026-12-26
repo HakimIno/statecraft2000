@@ -295,12 +295,13 @@ pub enum Fact {
         wages_paid_minor: u64,
         unmet_households: u32,
     },
-    /// An existing low-density home grew a tier as its neighbourhood gained value.
+    /// The households of a house earned enough to make it a better one.
     HousingUpgraded {
         cell: Cell,
         old_level: u8,
         new_level: u8,
-        added_slots: u32,
+        /// What each of them earned in the month.
+        pay_minor: u64,
         cost_minor: u64,
     },
     /// A developer cleared its own smaller building to raise a larger one on the lot.

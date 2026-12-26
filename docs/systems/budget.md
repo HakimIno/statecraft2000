@@ -23,13 +23,16 @@ lenders outside the map. With [firms](business.md) employers is the commerce
 sector's account and the supplier is industry's. Their opening
 balances are `employers_minor` and `creditors_minor` in the nation table.
 
+[Households](construction.md#houses-that-get-better-and-redevelopment) then share these wages out by home.
+
 ## The month
 
 For each nation in ID order:
 
 1. **Production and wages.** With [firms](business.md), employed industrial
    workers make material first and the supplier pays their wages. Employers
-   pay `wage_minor` per other regular employed worker. Each payer pays up to
+   pay `wage_minor` per other regular employed worker, and the optional
+   `office_wage_minor` for work in offices. Each payer pays up to
    its balance. Income tax at the active rate is withheld to the treasury.
 2. **Rent.** Opening homes are owner-occupied and fill first. Households in
    developer buildings pay `rent_per_slot_minor` per occupied slot.

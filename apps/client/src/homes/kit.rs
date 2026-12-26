@@ -2266,7 +2266,7 @@ impl HomeKit {
 mod tests {
     use super::*;
     use crate::{
-        homes::{HomeBlueprint, compose, ground},
+        homes::{HomeBlueprint, compose, ground, style::Style},
         models::Country,
     };
 
@@ -2284,13 +2284,18 @@ mod tests {
         }
         assert!(wgsl.contains(&format!("const BURIED: f32 = {DEEP:?};")));
 
-        for i in 0..4 * 3 * 2 * 4_usize {
+        for i in 0..4 * 5 * 2 * 4_usize {
             let b = HomeBlueprint {
                 country: Country::ALL[i % 4],
-                level: 1 + (i / 4 % 3) as u8,
-                row: i / 12 % 2 == 1,
+                level: 1 + (i / 4 % 5) as u8,
+                row: i / 20 % 2 == 1,
                 size: [16, 24],
-                variant: (i / 24) as u8,
+                style: Style {
+                    roof: (i / 40) as u8,
+                    walls: (i % 4) as u8,
+                    plan: (i / 4 % 4) as u8,
+                    yard: (i / 40) as u8,
+                },
             };
             let shape = compose(b);
             let mesh = &shape.mesh;

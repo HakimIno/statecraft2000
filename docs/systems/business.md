@@ -40,7 +40,7 @@ without land. Its site is the first indexed lot of the sector's zone:
 vacant, owned, buildable and reached by a road, nearest the town centre.
 
 Commerce builds on three zones, shops, offices and mixed ground. With an `offices` rule set it puts up a
-larger workplace on land for offices. It takes the zone with fewer projects under way, and the other one
+larger workplace on land for offices, whose work pays `office_wage_minor` ([budget](budget.md)). It takes the zone with fewer projects under way, and the other one
 if the first cannot be built on.
 
 Each sector funds its own building:

@@ -1,5 +1,6 @@
-//! Every kind of large building in rows, as pictures: `--forms --capture DIR`.
-//! A form can then be judged without looking for one in a town.
+//! Every kind of large building in rows, and houses of every level side by side, as
+//! pictures: `--forms --capture DIR`. A form can then be judged without looking for
+//! one in a town.
 use crate::{
     buildings::{
         self, Placed,
@@ -8,12 +9,14 @@ use crate::{
         style,
     },
     camera::Camera,
+    homes,
     land::LandCache,
     models::Country,
     palette::Palette,
     png,
     render::{self, Quality, Renderer},
-    scene::{self, Scene, ViewParams},
+    roads::Plot,
+    scene::{self, Drawing, Scene, ViewParams},
     terrain,
 };
 use simulation::Simulation;
@@ -65,6 +68,30 @@ fn placed(row: &[Choice]) -> Vec<Placed> {
     row.iter().zip(shapes).enumerate().map(place).collect()
 }
 
+/// Houses of one country: from level 1 on the left to 5 on the right, in rows of other
+/// styles. Those in front are houses in a row.
+fn houses(country: Country, params: &ViewParams, out: &mut Drawing) {
+    const LOT: [f32; 2] = [16.0, 24.0];
+    const PITCH: [f32; 2] = [19.0, 30.0];
+    let near = params.chunks.iter().max_by_key(|v| v.trees as u8);
+    let Some(&near) = near else { return };
+    for (line, slots) in [6, 2, 2, 2].into_iter().enumerate() {
+        for level in 1..=5_u8 {
+            let at = [
+                MIDDLE[0] + (f32::from(level) - 3.0) * PITCH[0],
+                MIDDLE[1] + 24.0 - line as f32 * PITCH[1],
+            ];
+            let lot = Plot {
+                size: LOT,
+                ..Plot::pad(at, 0.0)
+            };
+            let cell = scene::cell_at(at[0] + 480.0, at[1]).expect("the rows fit the map");
+            let own = (country, level, slots);
+            homes::place::draw(out, lot, cell, own, near);
+        }
+    }
+}
+
 /// Write the pictures. `turn` and `tilt` move the camera, in radians.
 pub fn run(
     dir: &Path,
@@ -78,44 +105,57 @@ pub fn run(
     let snapshot = Simulation::new(42).snapshot();
     let mut land = LandCache::default();
     std::fs::create_dir_all(dir)?;
+    let [x, z] = MIDDLE;
+    let camera = |back: f32, span: f32| {
+        let mut camera = Camera::new(terrain::point(x, z - back), span, width, height);
+        camera.orbit(turn, tilt);
+        camera.settle();
+        camera
+    };
+    let mut shoot = |name: String,
+                     camera: &Camera,
+                     draw: &dyn Fn(&ViewParams, &mut Drawing)|
+     -> Result<(), Box<dyn Error>> {
+        let params = ViewParams::from_camera(camera);
+        let mut out = Drawing::default();
+        for view in &params.chunks {
+            let ground = land.chunk(snapshot.map(), snapshot.nations(), view.index);
+            out.instances.extend_from_slice(ground);
+        }
+        draw(&params, &mut out);
+        let scene = Scene::of(out.instances, out.pickables);
+        renderer.upload(&device, &queue, &scene, &Palette::placeholder());
+        renderer.set_clocks(seconds, seconds);
+        let pixels = render::capture(&device, &queue, &mut renderer, camera, |_| {})?;
+        let path = dir.join(format!("{name}.png"));
+        std::fs::write(&path, png::encode_rgba(width, height, &pixels))?;
+        println!("{}", path.display());
+        Ok(())
+    };
     for (country, name) in [
         (Country::China, "china"),
         (Country::Japan, "japan"),
         (Country::Korea, "korea"),
         (Country::Singapore, "singapore"),
     ] {
+        let near = camera(20.0, 62.0);
+        shoot(format!("{name}-houses"), &near, &|params, out| {
+            houses(country, params, out)
+        })?;
         for (purpose, kind) in [(Purpose::Work, "work"), (Purpose::Homes, "homes")] {
             let all = samples(country, purpose);
             for (page, row) in all.chunks(ACROSS * ROWS).enumerate() {
-                let [x, z] = MIDDLE;
-                let mut camera =
-                    Camera::new(terrain::point(x, z - PITCH[1] * 0.4), 88.0, width, height);
-                camera.orbit(turn, tilt);
-                camera.settle();
-                let params = ViewParams::from_camera(&camera);
-                let mut instances = Vec::new();
-                for view in &params.chunks {
-                    let ground = land.chunk(snapshot.map(), snapshot.nations(), view.index);
-                    instances.extend_from_slice(ground);
-                }
-                let mut found = Vec::new();
-                for site in placed(row) {
-                    let near = params.chunks.iter().max_by_key(|v| v.trees as u8);
-                    let near = *near.ok_or("nothing is in view")?;
-                    scene::large(&site, near, &mut instances, &mut found);
-                }
-                let scene = Scene::of(instances, found);
-                renderer.upload(&device, &queue, &scene, &Palette::placeholder());
-                renderer.set_clocks(seconds, seconds);
-                let pixels = render::capture(&device, &queue, &mut renderer, &camera, |_| {})?;
-                let path = dir.join(format!("{name}-{kind}-{}.png", page + 1));
-                std::fs::write(&path, png::encode_rgba(width, height, &pixels))?;
                 let forms = row.iter().map(|c| format!("{:?}", c.blueprint.form));
-                println!(
-                    "{} | {}",
-                    path.display(),
-                    forms.collect::<Vec<_>>().join(", ")
-                );
+                println!("{}", forms.collect::<Vec<_>>().join(", "));
+                let name = format!("{name}-{kind}-{}", page + 1);
+                let far = camera(PITCH[1] * 0.4, 88.0);
+                shoot(name, &far, &|params, out| {
+                    let near = params.chunks.iter().max_by_key(|v| v.trees as u8);
+                    let Some(&near) = near else { return };
+                    for site in placed(row) {
+                        scene::large(&site, near, &mut out.instances, &mut out.pickables);
+                    }
+                })?;
             }
         }
     }

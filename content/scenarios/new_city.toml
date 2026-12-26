@@ -28,7 +28,7 @@ expected_per_slot_minor = 4400
 minimum_margin_minor = 5000
 hires_from_jobs = true
 
-[[housing.types]] # a pair of houses
+[[housing.types]] # a house with its own garden, for two households
 density = "low"
 min_value_ppm = 0
 slots = 2
@@ -37,9 +37,9 @@ workers = 2
 duration_ticks = 200
 expected_per_slot_minor = 5000
 
-[[housing.types]] # a row of houses
+[[housing.types]] # a row of houses, where land is dearer than the average
 density = "low"
-min_value_ppm = 900000
+min_value_ppm = 1000000
 slots = 6
 material_units = 7
 workers = 4
@@ -64,18 +64,22 @@ workers = 24
 duration_ticks = 900
 expected_per_slot_minor = 4200
 
-# Low-density homes start small on pioneer land (Lv.1) and evolve upward
-# (Lv.2 -> Lv.3) as local jobs, parks and clinics lift land value. Older
-# buildings in upzoned or dearer districts may also redevelop into larger ones.
+# Every house begins at level 1. Its households put part of their pay aside, and
+# make the house better once they earn enough for the next level, the land is worth
+# it and the savings are there. One worker brings home 900, or 1,620 from an
+# office, and most households have two. Older buildings on land that is zoned
+# denser or has grown dear make way for larger ones.
 [housing.evolution]
-level2_value_ppm = 890000
-level3_value_ppm = 1020000
+saving_ppm = 100000
+material_ppm = 500000
 min_age_ticks = 300
-bonus_slots_per_level = 1
-upgrade_cost_minor = 3000
-upgrade_material_units = 1
-max_upgrades_per_month = 4
 allow_redevelopment = true
+steps = [
+    { pay_minor = 900, value_ppm = 0, savings_minor = 1200 },        # level 2: somebody has work
+    { pay_minor = 1400, value_ppm = 950000, savings_minor = 2500 },  # level 3: most have
+    { pay_minor = 2000, value_ppm = 1100000, savings_minor = 6000 }, # level 4: some in an office
+    { pay_minor = 2600, value_ppm = 1250000, savings_minor = 15000 }, # level 5: most in an office
+]
 
 [[housing.developers]]
 nation_id = 1
@@ -137,6 +141,7 @@ park_ppm = 60000
 
 [budget]
 wage_minor = 1000
+office_wage_minor = 1800
 rent_per_slot_minor = 100
 consumption_ppm = 300000
 road_upkeep_minor = { lane = 40, street = 60, avenue = 140 }

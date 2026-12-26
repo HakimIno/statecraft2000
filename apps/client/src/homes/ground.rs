@@ -3,7 +3,7 @@
 //! itself, and drives and paths lie on it all the way from the door to the street.
 use super::{
     kit::{DEEP, HomeKit, Ledge, Mat},
-    mats_for,
+    style::mats_for,
 };
 use crate::{buildings::Shape, models::Country, plants::Plant};
 
@@ -11,7 +11,9 @@ use crate::{buildings::Shape, models::Country, plants::Plant};
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Look {
     pub country: Country,
+    /// Plain, good or fine, from 1 to 3.
     pub level: u8,
+    /// One of four ways to fence it.
     pub variant: u8,
 }
 
@@ -321,9 +323,9 @@ impl Grounds {
 impl HomeKit {
     /// Trees where there is most room, and shrubs along the walls of the garden and
     /// of the house. The better the house, the fuller its garden.
-    pub fn garden(&mut self, [w, d]: [f32; 2], seed: u32) {
+    pub fn garden(&mut self, [w, d]: [f32; 2], seed: u32, level: u8) {
         use Plant::*;
-        let Look { country, level, .. } = self.look();
+        let country = self.look().country;
         let shrubs = match country {
             Country::China => [Bush, Azalea, Boxwood, Bush],
             Country::Japan => [Azalea, Boxwood, Hydrangea, Fern],
@@ -363,7 +365,7 @@ impl HomeKit {
             }
         }
 
-        let most = grown.len() + 4 + 4 * usize::from(level);
+        let most = grown.len() + 4 + 3 * usize::from(level);
         for _ in 0..90 {
             if grown.len() >= most {
                 break;
@@ -401,7 +403,7 @@ pub fn compose(piece: Piece) -> Shape {
         level,
         variant,
     } = piece.look;
-    let m = mats_for(country, level, variant);
+    let m = mats_for(country, level, variant, Mat::TILES.roof());
     let mut k = HomeKit::new(0, piece.look);
     let metres = |cm: u8| f32::from(cm) * 0.01;
     match piece.kind {

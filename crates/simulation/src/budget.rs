@@ -25,6 +25,9 @@ pub const BUDGET_INTERVAL: std::num::NonZeroU64 = POPULATION_INTERVAL;
 pub struct BudgetRules {
     /// Monthly wage per regular employed worker, paid by employers.
     pub wage_minor: u64,
+    /// The same for work in offices, which is at least as much. As above without.
+    #[serde(default)]
+    pub office_wage_minor: Option<u64>,
     /// Monthly rent per occupied slot in a developer building.
     pub rent_per_slot_minor: u64,
     /// Share of the household balance spent at employers each month.
@@ -89,7 +92,14 @@ impl BudgetRules {
         if self.crisis_months == 0 {
             return Err("budget: crisis_months must be positive".into());
         }
+        if self.office_wage() < self.wage_minor {
+            return Err("budget: office_wage_minor must be at least wage_minor".into());
+        }
         Ok(())
+    }
+
+    pub fn office_wage(&self) -> u64 {
+        self.office_wage_minor.unwrap_or(self.wage_minor)
     }
 
     fn rate(&self, tax: Tax) -> &RateRules {
@@ -278,7 +288,11 @@ impl BudgetRules {
         m.industry_wages_due = u64::from(industrial).saturating_mul(self.wage_minor);
         m.industry_wages_paid = m.industry_wages_due.min(n.supplier_minor);
         n.supplier_minor -= m.industry_wages_paid;
-        let commerce_due = u64::from(regular - industrial).saturating_mul(self.wage_minor);
+        // Of the rest, people take work in offices before any other.
+        let offices = n.office_jobs().min(regular - industrial);
+        let other = u64::from(regular - industrial - offices).saturating_mul(self.wage_minor);
+        let commerce_due =
+            (u64::from(offices).saturating_mul(self.office_wage())).saturating_add(other);
         let commerce_paid = commerce_due.min(b.employers_minor);
         b.employers_minor -= commerce_paid;
         m.wages_due = commerce_due + m.industry_wages_due;
