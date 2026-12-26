@@ -29,13 +29,6 @@ impl Link {
         self.to_client.drain(..)
     }
 
-    /// Discard frames in flight to the client, as a lossy or stalled link would.
-    pub fn drop_to_client(&mut self) -> usize {
-        let n = self.to_client.len();
-        self.to_client.clear();
-        n
-    }
-
     pub fn bytes_to_client(&self) -> usize {
         self.bytes_to_client
     }

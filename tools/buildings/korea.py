@@ -1,10 +1,8 @@
 """South Korea: a hanok, red-brick villas, numbered towers, sign-clad blocks."""
 from details import *
 
-GIWA = Finish("tiles", 0x434A50)
 PINEWOOD = Finish("wood", 0x734B30)
 PAPER = Finish("plaster", 0xD2CEC2)
-DAZZLE = Finish("metal", 0x33554C)
 GREEN_ROOF = Finish("felt", 0x3D6250)
 VILLA_BRICK = Finish("brick", 0x8A503E)
 GRANITE = Finish("stone", 0xB8B3AA)

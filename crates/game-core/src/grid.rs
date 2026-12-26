@@ -149,21 +149,6 @@ impl Area {
         let (min, max) = (self.min, self.max);
         (min.z..=max.z).flat_map(move |z| (min.x..=max.x).map(move |x| Cell { x, z }))
     }
-
-    /// Cells outside the rectangle that share a side with it, inside the map.
-    pub fn ring(self) -> impl Iterator<Item = Cell> {
-        let (min, max) = (self.min, self.max);
-        let row = move |z: Option<u32>| {
-            (min.x..=max.x).filter_map(move |x| z.and_then(|z| Cell::new(x, z)))
-        };
-        let column = move |x: Option<u32>| {
-            (min.z..=max.z).filter_map(move |z| x.and_then(|x| Cell::new(x, z)))
-        };
-        row(min.z.checked_sub(1))
-            .chain(row(max.z.checked_add(1)))
-            .chain(column(min.x.checked_sub(1)))
-            .chain(column(max.x.checked_add(1)))
-    }
 }
 
 /// Validated simulation cell. Both coordinates are zero based.
@@ -312,17 +297,13 @@ mod tests {
     }
 
     #[test]
-    fn areas_list_cells_and_their_side_ring_inside_the_map() {
+    fn areas_list_their_cells_inside_the_map() {
         let c = |x, z| Cell::new(x, z).unwrap();
         let area = Area::spanning(c(3, 2), c(1, 1));
         assert_eq!((area.min(), area.max()), (c(1, 1), c(3, 2)));
         assert_eq!(area.cells_len(), 6);
         assert_eq!(area.cells().count(), 6);
         assert_eq!(area.cells().nth(3), Some(c(1, 2)));
-        assert_eq!(area.ring().count(), 3 + 3 + 2 + 2);
-        assert!(area.ring().all(|r| !area.cells().any(|a| a == r)));
-        let corner = Area::new(c(0, 0), c(0, 0)).unwrap();
-        assert_eq!(corner.ring().collect::<Vec<_>>(), [c(0, 1), c(1, 0)]);
         assert!(Area::new(c(2, 0), c(1, 0)).is_none());
         let edge = c(999, 999);
         assert_eq!(

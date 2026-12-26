@@ -39,8 +39,6 @@ ACCENT = Finish("painted.accent")
 RENDER = Finish("plaster.wall")
 PALE = Finish("plaster", 0xCFCBC0)
 RED_BRICK = Finish("brick", 0x99543F)
-BUFF_BRICK = Finish("brick", 0xB99A6B)
-BROWN_BRICK = Finish("brick", 0x6E4A3C)
 LIMESTONE = Finish("stone", 0xD5CAB2)
 GREY_STONE = Finish("stone", 0xA9A69C)
 CONCRETE = Finish("concrete", 0xB9B7AF)
@@ -49,9 +47,6 @@ OAK = Finish("wood", 0xA9743F)
 WALNUT = Finish("wood", 0x6E4A30)
 CLAY = Finish("tiles.roof")
 SLATE = Finish("slate", 0x59636C)
-SHINGLE = Finish("shingle.roof")
-CLAPBOARD = Finish("clapboard.wall")
-COPPER = Finish("seam", 0x5F9A86)
 ZINC = Finish("seam", 0x868F94)
 DECK = Finish("felt", 0xA29D93)
 # Flat roofs of a town are not all of one batch.
@@ -400,12 +395,6 @@ class Model:
 
     def band(self, footprint, z, finish, out=0.07, high=0.2):
         self.ring(footprint, [(0, z), (out, z), (out, z + high), (0, z + high)], finish)
-
-    def dentils(self, footprint, z, finish, gap=0.55, size=0.2, out=0.2):
-        for f in edges(footprint):
-            count = max(1, int(2 * f.half / gap))
-            for u in spread(count, f.half):
-                self.bar(f, u - size / 2, u + size / 2, z, z + size * 1.1, 0, out, finish)
 
     def lathe(self, x, y, profile, finish, steps=16, smooth=True, turn=0.0):
         """Spin `[(radius, z), ...]` around a vertical axis, bottom up."""

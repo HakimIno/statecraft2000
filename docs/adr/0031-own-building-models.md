@@ -53,5 +53,4 @@ a save.
 The scene uses about 126 MiB of GPU memory, 22 MiB more than before. Frame
 times did not get worse in the [profile](../systems/client.md#our-own-models).
 The GLBs and PNGs add 35 MB to the repository. The client no longer reads the
-Downtown City pack. Its files stay until the project owner decides to remove
-them.
+Downtown City pack, whose files were removed on 26 December 2026.

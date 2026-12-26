@@ -26,7 +26,6 @@ The client embeds them. Do not edit them by hand: the next build overwrites them
 | [skyline.py](../tools/buildings/skyline.py) | Towers of unusual shape and buildings with video walls |
 | [grounds.py](../tools/buildings/grounds.py) | Gardens, squares, markets, courts and car parks for empty lots |
 | [streets.py](../tools/buildings/streets.py) | What stands beside the roads of each country: lamps, traffic lights, signs, boards, bus stops, benches, bins, places to buy a drink, racks and poles for wires |
-| [homes.py](../tools/buildings/homes.py) | Spare designs that the game does not use |
 
 In towns the client now [makes](../docs/systems/client.md#large-buildings) homes for more
 than 7 households, and workplaces of more than 20 jobs. The designs here of that size show
@@ -240,53 +239,6 @@ tools/buildings/.venv/bin/python tools/ground/textures.py crag scree --preview g
 `CRAG_MEAN` and `MEADOW_MEAN` in [land.wgsl](../apps/client/src/render/land.wgsl) are the mean colours of two
 of them. Change them with the pictures.
 
-## Downtown City assets
-
-The client no longer uses this pack. Graphics owns the [Quaternius Downtown City MegaKit](https://quaternius.com/packs/downtowncitymegakit.html)
-Standard export. Its [original license](source/quaternius/downtown-city-megakit-standard/License_Standard.txt)
-is CC0 1.0. The [packaging decision](../docs/adr/0021-downtown-assets.md)
-covers the offline tools and the boundary with gameplay.
-
-- [source/quaternius/downtown-city-megakit-standard](source/quaternius/downtown-city-megakit-standard/)
-  contains the Standard glTF export, its BIN and PNG files, the license
-  and three reference images. Unity and Unreal exports and the vendor's
-  separate texture library are excluded. Keep all files referenced by the
-  glTF export together when updating the source.
-- [runtime/downtown-city](runtime/downtown-city/) is the generated distribution.
-  Copy the whole directory together. Each GLB contains its geometry and
-  references shared PNGs relative to its own directory. There are no external
-  BIN files or dependencies on the source directory.
-- [manifest.json](runtime/downtown-city/manifest.json) maps a visual ID to its
-  pack-relative path, original filename and triangle count. Resolve each GLB's
-  image paths relative to the GLB and cache by normalized path.
-
-| Folder | Contents | Models |
-| --- | --- | ---: |
-| buildings | Complete buildings | 3 |
-| modules | Facades, roofs, trim, doors, stairs and other parts | 106 |
-| roads | Streets and junctions | 14 |
-| sidewalks | Pavement sections | 8 |
-| decals | Road markings | 17 |
-| props | Street furniture and equipment | 5 |
-
-### Rebuild and verify
-
-Run from the repository root with Node.js 22 and npm.
-
-```sh
-npm ci --prefix tools/assets --ignore-scripts
-npm run build --prefix tools/assets
-npm test --prefix tools/assets
-```
-
-The [converter](../tools/assets/downtown.cjs) reads the single-mesh glTF
-exports in `Exports/glTF (Godot)`. It keeps the original coordinates, pivots,
-materials, UVs and vertex colors and generates tangents for normal maps.
-The build validates all models before writing changed files. The test
-regenerates the pack in memory, validates it with Khronos glTF Validator and
-checks all installed bytes. Unexpected GLBs or PNGs are reported for review.
-Make edits in the source workflow and rebuild. Runtime edits can be overwritten.
-
 ## Interface font
 
 The client embeds Google Sans from [runtime/fonts](runtime/fonts/), copied
@@ -299,25 +251,3 @@ It is under the [SIL Open Font License 1.1](runtime/fonts/OFL.txt).
 Keep that file beside the font. "Google Sans" is a trademark of Google: the
 [notice](runtime/fonts/TRADEMARKS.md) lets us name the font, but not use the
 name in a product name or suggest a link with Google.
-
-## Valley terrain
-
-**No longer used by the game** since [ADR 0038](../docs/adr/0038-a-world-with-seas.md).
-The world now comes from [content/maps](../docs/systems/world.md#ground).
-
-The [height grid](runtime/terrain/valley.r16) holds 1,001 × 1,001 unsigned
-little-endian 16-bit heights in decimetres. Rows run north to south and
-columns west to east, 16 m apart.
-
-The [offline baker](../tools/assets/terrain.cjs) reads a local 1,001 × 1,001
-grid in whole metres at `assets/source/heightmaps/chiang-mai/chiang-mai.r16`.
-Run `node tools/assets/terrain.cjs` from the repository root with that input.
-It adjusts height and grade, forms river valleys and levels the four town sites.
-The result represents a fictional region.
-
-The study interpolates [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
-accessed 21 December 2026, tiles [N18E098](https://s3.amazonaws.com/elevation-tiles-prod/skadi/N18/N18E098.hgt.gz)
-and [N18E099](https://s3.amazonaws.com/elevation-tiles-prod/skadi/N18/N18E099.hgt.gz)
-around 18.797° N, 98.946° E. SRTM and GMTED2010 data courtesy of the U.S.
-Geological Survey. ETOPO1 by NOAA. See [terrain attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)
-for the terrain data sources, separate from the Downtown City license.

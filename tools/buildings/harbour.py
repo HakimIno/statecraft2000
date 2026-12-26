@@ -22,7 +22,6 @@ BOARDS = Finish("driftwood", 0xAD9066)
 SETTS = Finish("setts", 0x918E85)
 RUBBER = Finish("smooth", 0x22262A)
 SAFETY = Finish("rusted", 0xD9A62F)
-SHIP_RED = Finish("smooth", 0x9E3428)
 SNOW = Finish("smooth", 0xE6E3DA)
 NAVY = Finish("smooth", 0x24405E)
 ORANGE = Finish("smooth", 0xD0693A)
@@ -253,11 +252,6 @@ def harbour_wharf(m):
     coil(m, -3.9, -2.2, 0.0, 0.36, 4, 0.032, HEMP)
 
 
-def bumps(m, x0, x1, y):
-    """A strip of yellow tiles that feet can feel, before an edge."""
-    m.box((x0 + x1) / 2, y, 0, x1 - x0, 0.3, 0.014, Finish("limewash", 0xB99140))
-
-
 def crane_rail(m, y):
     """A rail for the cranes, sunk into the ground."""
     m.box(0, y, 0, 16, 0.42, 0.012, Finish("asphalt", 0x4C4B48))
@@ -433,14 +427,6 @@ def harbour_drive(m):
         m.slab(rect(s * (LANE + STREET) / 2, 0, STREET - LANE, 8), 0, 0.12, GRANITE, COOL)
     for s in (-1, 1):
         lamp(m, s * 5.2, 0, 0.12, 4.6)
-
-
-def stadium(w, d, steps=14):
-    """A long shape with round ends, about zero."""
-    r = d / 2
-    ends = ((w / 2 - r, -90), (r - w / 2, 90))
-    turn = lambda x, a: (x + r * math.cos(math.radians(a)), r * math.sin(math.radians(a)))
-    return [turn(x, a + 180 * k / steps) for x, a in ends for k in range(steps + 1)]
 
 
 @sized(32, 24)

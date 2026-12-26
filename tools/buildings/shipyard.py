@@ -10,7 +10,6 @@ from weather import HEMP, OLD_IRON, TARRED, chain, coil, smooth, tone, tyre
 
 # Paint that is renewed every few years, and has been at sea since.
 WHITE_PLATE = Finish("plating", 0xE2E0D8)
-PALE_PLATE = Finish("plating", 0xCFCFC8)
 LINER = Finish("plating.accent")
 BOTTOM = Finish("plating", 0x86382D)
 BOOT = Finish("plating", 0x2B2F33)

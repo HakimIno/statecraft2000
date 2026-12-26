@@ -4,14 +4,12 @@
 /saves/
 
 .DS_Store
-/tools/assets/node_modules/
 /tools/buildings/.venv/
 __pycache__/
 
 # Local map downloads and their inventory
 /assets/source/polyhaven/
 /assets/source/ambientcg/
-/assets/source/heightmaps/chiang-mai/
 /assets/source/MAP_SOURCES.md
 /assets/source/map-sources.sha256
 

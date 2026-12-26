@@ -103,8 +103,7 @@ panel need. The protocol moves to version 8.
 ## As implemented
 
 - **Static data from any snapshot.** `Static::new` reads only the static parts
-  of a snapshot: opening land, town blocks and rules. `Static::from_scenario`
-  builds it from the document.
+  of a snapshot: opening land, town blocks and rules.
 - **Borrowing in a crisis.** The AI borrows whenever cover falls below two
   months, crisis or not, because borrowing is what ends a crisis.
 - **Tax thresholds use the opening treasury.** The tax rule reads the treasury

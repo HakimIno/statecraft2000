@@ -118,11 +118,6 @@ impl Plot {
         self.sides()[0] + self.flare.turn() / 2
     }
 
-    /// How many squares it takes.
-    pub fn squares(&self) -> u32 {
-        u32::from(self.size[0]) * u32::from(self.size[1])
-    }
-
     /// Centimetres from its middle to its corners.
     fn reach(&self) -> i64 {
         let [wide, deep] = self.sides();
@@ -408,12 +403,6 @@ impl Plots {
                 .map(move |(&offset, plot)| (Cell::from_address(chunk, offset), plot))
         })
         .filter(move |(_, plot)| inside(plot.at))
-    }
-
-    /// The lot that a point lies on.
-    pub fn over(&self, p: Point) -> Option<(Cell, &Plot)> {
-        let far = i64::from(DEEP) * SIDE;
-        self.near([p, p], far).find(|(_, plot)| plot.covers(p))
     }
 
     /// Every lot that `old` does not have or has elsewhere, and every one of its

@@ -397,11 +397,6 @@ impl Squares {
         self.held.iter().map(|(&id, blocks)| (id, &blocks[..]))
     }
 
-    /// Whether another copy holds the very same squares, without a look at them.
-    pub fn is_same(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.held, &other.held)
-    }
-
     /// Lay the squares again around roads that changed within these boxes.
     /// Returns the roads whose squares are others now.
     pub fn update(
@@ -948,7 +943,7 @@ mod tests {
         assert_eq!(all(&squares).len(), 2 * 20 * 6);
         let block = &squares.of(0)[0];
         let lot = block.lot(3, [2, 4]);
-        assert_eq!(lot.squares(), 8);
+        assert_eq!(lot.size, [2, 4]);
         let own: Vec<Point> = lot.middles().collect();
         for at in [lot.door(), own[0], own[1]] {
             assert!([3, 4].map(|c| block.middle(c, 0)).contains(&at));

@@ -11,7 +11,7 @@ no dependency edge between workspace packages. The simulation is unchanged.
 ## Context
 
 Finished homes are drawn as detailed boxes. The [Downtown City
-pack](../../assets/README.md) holds validated GLB buildings, but the client had
+pack](0021-downtown-assets.md) holds validated GLB buildings, but the client had
 no mesh loader. Two models fit a 16 m lot: `building_small_1` (12.3 × 14.5 m,
 17 m tall) and `building_medium_2_001` (15.1 × 13.1 m, 25 m tall). The large
 model is 20.6 m wide and does not fit.

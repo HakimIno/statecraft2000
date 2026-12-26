@@ -23,8 +23,6 @@ OLD_IRON, OLD_GREEN, OLD_BLUE, OLD_YELLOW, OLD_RED, OLD_WHITE = (
 TYRE = Finish("asphalt", 0x35363A)
 HEMP, TARRED, NYLON, ORANGE_LINE = (Finish("felt", c) for c in (0xB49C72, 0x51483D, 0x3F8790, 0xC2683C))
 CASTING = Finish("cast", 0xA9A59A)
-# How far the sea lies below a quay, mostly.
-SEA = -2.2
 
 
 def tone(m, finish, by=0.12, warm=0.05):

@@ -10,7 +10,7 @@ use crate::{
     world::WorldMap,
 };
 use game_core::{
-    NationId, ResourceId,
+    ResourceId,
     grid::{CELL_METRES, CELLS_PER_SIDE, Cell},
 };
 
@@ -579,13 +579,6 @@ impl Nature {
         let own = own.map_or(vec![0; self.nations], |(_, own)| own.clone());
         let all = own.iter().sum::<u64>().max(1);
         own.iter().map(|v| (v * 1_000_000 / all) as u32).collect()
-    }
-
-    /// The nation that has the most of it.
-    pub fn richest(&self, wealth: Wealth, ids: &[NationId]) -> Option<NationId> {
-        let shares = self.shares(wealth);
-        let best = (0..ids.len()).max_by_key(|&i| (shares[i], std::cmp::Reverse(i)))?;
-        (shares[best] > 0).then(|| ids[best])
     }
 }
 

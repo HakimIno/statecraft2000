@@ -1,7 +1,7 @@
 """Build the client's building models and textures with Blender's Python module.
 
     python build.py                    every model and texture
-    python build.py japan_row office   some models, also a spare one
+    python build.py japan_row office   some models
     python build.py --preview DIR      also render each one to DIR
     python build.py --blend DIR        also save editable .blend files
 
@@ -23,14 +23,13 @@ MAX_VERTICES = 65_535
 LOT = 16.0
 
 
-def designs(spare=False):
-    """The game's designs by name, or those that it does not use."""
+def designs():
+    """The game's designs by name."""
     import blocks
     import china
     import construction
     import grounds
     import harbour
-    import homes
     import japan
     import korea
     import quayside
@@ -41,8 +40,8 @@ def designs(spare=False):
     import viaduct
     import works
 
-    modules = (china, japan, korea, singapore, homes, blocks, skyline, works, grounds, harbour, quayside, ships, construction, streets, viaduct)
-    return {f.__name__: f for m in modules for f in (getattr(m, "SPARE", []) if spare else [*m.DESIGNS, *stacks(m)])}
+    modules = (china, japan, korea, singapore, blocks, skyline, works, grounds, harbour, quayside, ships, construction, streets, viaduct)
+    return {f.__name__: f for m in modules for f in [*m.DESIGNS, *stacks(m)]}
 
 
 def stacks(module):
@@ -193,7 +192,7 @@ def make(job):
         scene.world = bpy.data.worlds.new("sky")
         scene.render.threads_mode, scene.render.threads = "FIXED", options.threads
         kit.TEXTURES = OUT / "textures"
-        design = (designs() | designs(spare=True))[name]
+        design = designs()[name]
         flora = next((c for c in kit.SHRUBS if c in (design.__module__, name.split("_")[0])), "china")
         if is_stack(design):
             model = kit.Stack(name)
@@ -299,10 +298,9 @@ def main():
     from textures import METRES
 
     known = designs()
-    every = known | designs(spare=True)
-    unknown = [n for n in options.names if n not in every and n != "textures"]
+    unknown = [n for n in options.names if n not in known and n != "textures"]
     if unknown:
-        parser.error(f"unknown: {', '.join(unknown)}. Models: {', '.join(every)}")
+        parser.error(f"unknown: {', '.join(unknown)}. Models: {', '.join(known)}")
     for folder in filter(None, (options.preview, options.blend, OUT / "textures")):
         Path(folder).mkdir(parents=True, exist_ok=True)
     missing = [n for n in METRES if not (OUT / f"textures/{n}_color.png").exists()]

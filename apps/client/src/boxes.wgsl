@@ -76,7 +76,6 @@ const SEAM: u32 = 8u;
 const CORRUGATED: u32 = 9u;
 const GRAVEL: u32 = 10u;
 const PAVING: u32 = 11u;
-const LEAVES: u32 = 12u;
 const CAST: u32 = 16u;
 const GRASS: u32 = 17u;
 const ASPHALT: u32 = 18u;
@@ -94,7 +93,6 @@ const FLAGS: u32 = 36u;
 const CLAPBOARD: u32 = 40u;
 const SHINGLE: u32 = 41u;
 const FACING: u32 = 42u;
-const ASHLAR: u32 = 43u;
 const SLAT: u32 = 44u;
 const METAL: u32 = 45u;
 const GRILLE: u32 = 46u;
@@ -3088,7 +3086,6 @@ const NARROW: u32 = 2u;
 const GREEN: u32 = 5u;
 const MARKET: u32 = 6u;
 const BUSES: u32 = 9u;
-const PARK: u32 = 10u;
 const EXPRESSWAY: u32 = 12u;
 // Lanes one way and the other, half of what parts them and half of the tar, in
 // metres. Matches `RoadKind::spec`, which a test compares.

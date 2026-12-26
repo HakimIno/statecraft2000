@@ -187,11 +187,6 @@ impl Static {
         }
     }
 
-    /// From the scenario document every client receives.
-    pub fn from_scenario(text: &str) -> Result<Self, String> {
-        Ok(Self::new(&Simulation::from_toml(text, None)?.snapshot()))
-    }
-
     fn nation(&self, id: NationId) -> Option<&NationStatic> {
         self.nations.iter().find(|n| n.id == id)
     }

@@ -92,11 +92,6 @@ impl Client {
         (sequence, encode(&ToHost::Submit(request)))
     }
 
-    /// Resend an exact earlier request, as a retrying client would.
-    pub fn resend(&self, request: Request) -> Vec<u8> {
-        encode(&ToHost::Submit(request))
-    }
-
     fn resync(&self) -> Vec<u8> {
         encode(&ToHost::Resync {
             welcome: self.scenario.is_none(),

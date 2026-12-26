@@ -687,16 +687,6 @@ def shell(m, z, high, finish, thick=0.22, holes=True, door=True):
     return frames
 
 
-def props(m, z, high, gap=1.7, finish=SAFETY):
-    """Steel props under a slab that is still wet, and the boards below it."""
-    for x in np_range(HX - HW / 2 + 0.5, HX + HW / 2 - 0.5, gap):
-        for y in np_range(HY - HD / 2 + 0.5, HY + HD / 2 - 0.5, gap):
-            m.tube([(x, y, z), (x, y, z + high)], 0.035, finish, 5)
-    m.box(HX, HY, z + high, HW + 0.35, HD + 0.35, 0.05, PLY)
-    for y in np_range(HY - HD / 2, HY + HD / 2, gap):
-        m.box(HX, y, z + high - 0.12, HW + 0.2, 0.1, 0.12, PINE)
-
-
 def np_range(a, b, gap):
     count = max(1, math.ceil((b - a) / gap - 0.01))
     return [a + (b - a) * k / count for k in range(count + 1)]
