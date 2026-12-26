@@ -111,10 +111,16 @@ fn run() -> Result<(), Box<dyn Error>> {
     let recorded = options.capture.is_some() || options.profile;
     let stored = || lang::stored(&options.saves).filter(|_| !recorded);
     lang::set(options.lang.or_else(stored).unwrap_or_default());
-    if options.forms {
+    if options.forms || options.houses {
         let dir = options.capture.ok_or("--forms needs --capture DIR")?;
         let turned = [options.turn, options.tilt].map(f32::to_radians);
-        return parade::run(&dir, options.size, turned, options.clocks[0]);
+        return parade::run(
+            &dir,
+            options.size,
+            turned,
+            options.clocks[0],
+            options.houses,
+        );
     }
     if options.profile && options.pan {
         return profile::pan::run(options.size);

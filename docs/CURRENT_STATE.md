@@ -156,6 +156,16 @@ one had a pattern before. Awaiting review.
 walls, plans and fences that go together freely. Views are at protocol 19 and saves at ruleset 16. Awaiting review.
 [Seas and rivers](adr/0082-a-sea-of-many-waves.md) have thousands of waves, foam where they break, and the bank in their mirror.
 Awaiting review.
+[Each lot has one ground](adr/0083-one-ground-for-each-lot.md) up to its edges, where grass comes over them, in place of a mat under
+every shop, and a strip keeps the lawn off the walls of houses. Awaiting review.
+[Houses are rendered](adr/0084-rendered-houses-with-garages.md) without a pattern of bricks, share one wall between two gardens, and have a
+garage if their people have a car. Awaiting review.
+[Gardens are kept](adr/0085-gardens-that-people-keep.md): a green lawn, planted beds along the walls, and washing, vegetables or a table
+behind the house. Awaiting review.
+[Parts of a house keep clear of each other](adr/0087-parts-of-a-house-that-keep-clear.md), such as balconies, terraces and roofs, and decks are
+of weathered boards with a step, pots and chairs. Awaiting review.
+[Pitched roofs of houses](adr/0090-roofs-with-rolls-seams-and-gutters.md) have rolls of tiles or seams of metal that stand out, round caps,
+gutters and new pictures. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

@@ -14,7 +14,7 @@ use std::{error::Error, path::PathBuf};
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside | --game GAME] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--found X Z | --site X Z] [--order TOOL POINTS].. [--draw TOOL POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--sky HOUR:WEATHER,..] [--forms | --panel [--page NAME]]] [--layer NAME] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
+[--found X Z | --site X Z] [--order TOOL POINTS].. [--draw TOOL POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--sky HOUR:WEATHER,..] [--forms | --houses | --panel [--page NAME]]] [--layer NAME] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
 TOOL is a kind of road such as street, oneway or parkavenue, or remove, with POINTS along the road such as 70.5,119:75,126. \
 /SHAPE after it draws in another way: straight, curve, chain, over, grid, round or replace. @LEVEL raises the road by so many metres, or an over between its ramps. +twin after that lays a second road beside it. +guides after all that lets lines and round lengths hold the points. \
 It is also a zone, low, medium, high, mixed, shops, offices, industry, park or clear, with one square to fill from, two corners of a frame or more points of a stroke. \
@@ -74,6 +74,8 @@ pub struct Options {
     pub steady: bool,
     /// Capture every form of large building instead of a town.
     pub forms: bool,
+    /// Only the houses among them.
+    pub houses: bool,
     pub size: (u32, u32),
     /// Open the start screen for the term scenario instead of a review or live session.
     pub menu: bool,
@@ -112,6 +114,7 @@ pub fn parse() -> Result<Options, Box<dyn Error>> {
         pan: false,
         steady: false,
         forms: false,
+        houses: false,
         size: (1600, 900),
         menu: false,
         saves: PathBuf::from("saves"),
@@ -139,6 +142,7 @@ pub fn parse() -> Result<Options, Box<dyn Error>> {
                 | "--scenario"
                 | "--capture"
                 | "--forms"
+                | "--houses"
                 | "--profile"
         );
         match arg.as_str() {
@@ -221,6 +225,7 @@ pub fn parse() -> Result<Options, Box<dyn Error>> {
             "--pan" => options.pan = true,
             "--steady" => options.steady = true,
             "--forms" => options.forms = true,
+            "--houses" => options.houses = true,
             "--capture" => options.capture = Some(next("capture directory")?.into()),
             "--clock" => {
                 options.clocks = next("seconds of motion")?

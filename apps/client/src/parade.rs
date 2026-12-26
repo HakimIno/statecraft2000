@@ -1,5 +1,5 @@
 //! Every kind of large building in rows, and houses of every level side by side, as
-//! pictures: `--forms --capture DIR`. A form can then be judged without looking for
+//! pictures: `--forms --capture DIR`, or `--houses` for the houses alone. A form can then be judged without looking for
 //! one in a town.
 use crate::{
     buildings::{
@@ -9,7 +9,7 @@ use crate::{
         style,
     },
     camera::Camera,
-    homes,
+    homes::place::{self, Home},
     land::LandCache,
     models::Country,
     palette::Palette,
@@ -69,26 +69,37 @@ fn placed(row: &[Choice]) -> Vec<Placed> {
 }
 
 /// Houses of one country: from level 1 on the left to 5 on the right, in rows of other
-/// styles. Those in front are houses in a row.
+/// styles. Two rows stand back to back, as along two streets, and the gardens touch.
+/// Those in front are houses in a row.
 fn houses(country: Country, params: &ViewParams, out: &mut Drawing) {
     const LOT: [f32; 2] = [16.0, 24.0];
-    const PITCH: [f32; 2] = [19.0, 30.0];
+    /// How far each line is behind the first, and whether it looks away.
+    const LINES: [(f32, bool, u32); 4] = [
+        (0.0, false, 2),
+        (24.0, true, 2),
+        (60.0, false, 6),
+        (84.0, true, 2),
+    ];
     let near = params.chunks.iter().max_by_key(|v| v.trees as u8);
     let Some(&near) = near else { return };
-    for (line, slots) in [6, 2, 2, 2].into_iter().enumerate() {
+    let mut all = Vec::new();
+    for (behind, away, slots) in LINES {
         for level in 1..=5_u8 {
             let at = [
-                MIDDLE[0] + (f32::from(level) - 3.0) * PITCH[0],
-                MIDDLE[1] + 24.0 - line as f32 * PITCH[1],
+                MIDDLE[0] + (f32::from(level) - 3.0) * LOT[0],
+                MIDDLE[1] + 24.0 - behind,
             ];
+            let turn = if away { std::f32::consts::PI } else { 0.0 };
             let lot = Plot {
                 size: LOT,
-                ..Plot::pad(at, 0.0)
+                ..Plot::pad(at, turn)
             };
             let cell = scene::cell_at(at[0] + 480.0, at[1]).expect("the rows fit the map");
-            let own = (country, level, slots);
-            homes::place::draw(out, lot, cell, own, near);
+            all.push(Home::new(lot, cell, (country, level, slots)));
         }
+    }
+    for home in &all {
+        place::draw(out, home, &all, near);
     }
 }
 
@@ -98,6 +109,7 @@ pub fn run(
     (width, height): (u32, u32),
     [turn, tilt]: [f32; 2],
     seconds: f32,
+    only_houses: bool,
 ) -> Result<(), Box<dyn Error>> {
     let (adapter, device, queue) = render::headless_device()?;
     let quality = Quality::of(&adapter);
@@ -106,8 +118,9 @@ pub fn run(
     let mut land = LandCache::default();
     std::fs::create_dir_all(dir)?;
     let [x, z] = MIDDLE;
-    let camera = |back: f32, span: f32| {
-        let mut camera = Camera::new(terrain::point(x, z - back), span, width, height);
+    let camera = |[aside, back]: [f32; 2], span: f32| {
+        let middle = terrain::point(x + aside, z - back);
+        let mut camera = Camera::new(middle, span, width, height);
         camera.orbit(turn, tilt);
         camera.settle();
         camera
@@ -123,7 +136,8 @@ pub fn run(
             out.instances.extend_from_slice(ground);
         }
         draw(&params, &mut out);
-        let scene = Scene::of(out.instances, out.pickables);
+        let mut scene = Scene::of(out.instances, out.pickables);
+        scene.parked = out.parked;
         renderer.upload(&device, &queue, &scene, &Palette::placeholder());
         renderer.set_clocks(seconds, seconds);
         let pixels = render::capture(&device, &queue, &mut renderer, camera, |_| {})?;
@@ -138,17 +152,30 @@ pub fn run(
         (Country::Korea, "korea"),
         (Country::Singapore, "singapore"),
     ] {
-        let near = camera(20.0, 62.0);
-        shoot(format!("{name}-houses"), &near, &|params, out| {
-            houses(country, params, out)
-        })?;
+        for (k, (at, span)) in [
+            ([0.0, 12.0], 50.0),
+            ([-20.0, -22.0], 13.0),
+            ([18.0, -22.0], 13.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            shoot(
+                format!("{name}-houses-{}", k + 1),
+                &camera(at, span),
+                &|params, out| houses(country, params, out),
+            )?;
+        }
+        if only_houses {
+            continue;
+        }
         for (purpose, kind) in [(Purpose::Work, "work"), (Purpose::Homes, "homes")] {
             let all = samples(country, purpose);
             for (page, row) in all.chunks(ACROSS * ROWS).enumerate() {
                 let forms = row.iter().map(|c| format!("{:?}", c.blueprint.form));
                 println!("{}", forms.collect::<Vec<_>>().join(", "));
                 let name = format!("{name}-{kind}-{}", page + 1);
-                let far = camera(PITCH[1] * 0.4, 88.0);
+                let far = camera([0.0, PITCH[1] * 0.4], 88.0);
                 shoot(name, &far, &|params, out| {
                     let near = params.chunks.iter().max_by_key(|v| v.trees as u8);
                     let Some(&near) = near else { return };
