@@ -156,44 +156,59 @@ pub fn hands() -> usize {
 /// The numbers of the shapes of some blueprints. Missing ones are made by this
 /// many threads at once.
 pub fn shapes_of(wanted: &[Blueprint], hands: usize) -> Vec<u16> {
-    let missing: Vec<Blueprint> = {
-        let held = LIBRARY.read().expect("library");
-        let new: HashSet<_> = wanted
-            .iter()
-            .filter(|b| !held.numbers.contains_key(&Key::Large(**b)))
-            .copied()
-            .collect();
-        let mut new: Vec<_> = new.into_iter().collect();
-        new.sort();
-        new
-    };
-    if !missing.is_empty() {
-        let share = missing.len().div_ceil(hands);
-        let made: Vec<Shape> = std::thread::scope(|scope| {
-            let work: Vec<_> = missing
-                .chunks(share)
-                .map(|own| scope.spawn(|| own.iter().map(Shape::new).collect::<Vec<_>>()))
-                .collect();
-            let done = work.into_iter();
-            done.flat_map(|w| w.join().expect("shapes are made"))
-                .collect()
-        });
-        let mut held = LIBRARY.write().expect("library");
-        for (b, shape) in missing.into_iter().zip(made) {
-            let key = Key::Large(b);
-            if held.numbers.contains_key(&key) {
-                continue;
-            }
-            let number = u16::try_from(held.shapes.len()).expect("few kinds of building");
-            held.shapes.push(Arc::new(shape));
-            held.numbers.insert(key, number);
-        }
-    }
+    let mut missing = missing(wanted.iter().map(|&b| Key::Large(b)));
+    missing.sort();
+    make(&missing, hands);
     let held = LIBRARY.read().expect("library");
     wanted
         .iter()
         .map(|b| held.numbers[&Key::Large(*b)])
         .collect()
+}
+
+/// Make the shapes of these houses that are missing, by this many threads at once. They
+/// are numbered in this order, as if [`home_shape`] had been asked for one after another.
+pub fn make_homes(wanted: impl Iterator<Item = HomeBlueprint>, hands: usize) {
+    make(&missing(wanted.map(Key::Home)), hands);
+}
+
+/// Those without a shape, each once.
+fn missing(wanted: impl Iterator<Item = Key>) -> Vec<Key> {
+    let held = LIBRARY.read().expect("library");
+    let mut seen = HashSet::new();
+    wanted
+        .filter(|key| !held.numbers.contains_key(key) && seen.insert(*key))
+        .collect()
+}
+
+fn make(missing: &[Key], hands: usize) {
+    if missing.is_empty() {
+        return;
+    }
+    let shape = |key: &Key| match *key {
+        Key::Large(b) => Shape::new(&b),
+        Key::Home(b) => homes::compose(b),
+        Key::Piece(p) => homes::ground::compose(p),
+    };
+    let share = missing.len().div_ceil(hands);
+    let made: Vec<Shape> = std::thread::scope(|scope| {
+        let work: Vec<_> = missing
+            .chunks(share)
+            .map(|own| scope.spawn(move || own.iter().map(shape).collect::<Vec<_>>()))
+            .collect();
+        let done = work.into_iter();
+        done.flat_map(|w| w.join().expect("shapes are made"))
+            .collect()
+    });
+    let mut held = LIBRARY.write().expect("library");
+    for (&key, shape) in missing.iter().zip(made) {
+        if held.numbers.contains_key(&key) {
+            continue;
+        }
+        let number = u16::try_from(held.shapes.len()).expect("few kinds of building");
+        held.shapes.push(Arc::new(shape));
+        held.numbers.insert(key, number);
+    }
 }
 
 /// How many shapes there are. Their numbers count from zero.
@@ -541,6 +556,35 @@ mod tests {
         sites.ahead = None;
         sites.receive();
         assert_eq!(sites.held.iter().flatten().count(), CHUNK_COUNT);
+    }
+
+    #[test]
+    fn houses_made_side_by_side_are_those_made_one_by_one() {
+        let house = |i: u32| {
+            let cell = Cell::new(40 + i % 6, 60 + i / 6).unwrap();
+            let (level, slots) = (1 + (i % 5) as u8, 1 + i % 7);
+            HomeBlueprint::pick(Country::Japan, level, slots, [16.0, 24.0], cell)
+        };
+        let wanted: Vec<_> = (0..24).chain(0..24).map(house).collect();
+        make_homes(wanted.iter().copied(), 5);
+        for &b in &wanted {
+            assert!(missing([Key::Home(b)].into_iter()).is_empty());
+            let (made, alone) = (shape(home_shape(b)), homes::compose(b));
+            assert!(made.mesh.vertices == alone.mesh.vertices, "{b:?}");
+            assert_eq!(made.mesh.indices, alone.mesh.indices);
+            assert_eq!(made.marks, alone.marks);
+        }
+        // No lot has this size, so no other test makes them. Each is asked for once, in
+        // the order in which the frame would come upon them.
+        let new = |i| HomeBlueprint {
+            size: [i, 99],
+            ..wanted[0]
+        };
+        let keys = [3, 1, 3, 2, 1].map(|i| Key::Home(new(i)));
+        assert_eq!(
+            missing(keys.into_iter()),
+            [3, 1, 2].map(|i| Key::Home(new(i)))
+        );
     }
 
     #[test]

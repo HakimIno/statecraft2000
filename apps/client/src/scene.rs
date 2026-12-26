@@ -1338,6 +1338,11 @@ fn piece(
             (open, woods) = (Some(p.open), same.then_some(p.woods));
         }
     }
+    if streets.is_none() || buildings.is_none() {
+        // They take most of the time of a place that nobody has seen yet.
+        let homes = made_from.homes_on(&land.roads);
+        buildings::make_homes(homes.iter().map(|h| h.blueprint), buildings::hands());
+    }
     let streets = streets.unwrap_or_else(|| ground(snapshot, land, &made_from, catalog));
     let (roads, town) = (&land.roads, &land.town);
     let buildings = buildings.unwrap_or_else(|| {

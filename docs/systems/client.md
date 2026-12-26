@@ -906,6 +906,9 @@ short description and kept in `buildings::Library` beside large buildings
   [paving](#streets) picks it. Joints run only across, and grass creeps over the sides.
 - **Holds always:** a paved way leads from each door to the street, no car stands on it, and nothing
   but the house is raised above the ground.
+- **When:** as a chunk comes into view, all houses of it side by side on up to eight threads (`buildings::make_homes`), numbered as if one had
+  been made after another. Unlike large buildings they are not made [ahead of the view](#large-buildings): hardly two are alike, and the 1,212
+  shapes of the opening map would take 300 MiB. See the [measurements](#a-moving-camera).
 - **Checks:** tests in `homes/mod.rs` make every level, style, country and lot, and check that each level is larger than the one before.
   Tests in `homes/style.rs` compare neighbours. `--houses --capture DIR` draws all levels in rows whose lots touch, with
   their cars. Tests in `homes/place.rs` put homes of
@@ -1407,6 +1410,16 @@ Most of a frame is the cost of its pixels. The border view takes 3.9 ms at 400 Ã
 
 [Scenes made beside the frame](../adr/0072-scenes-made-beside-the-frame.md) came later. The last column of `--pan` counts frames in
 which a chunk at the edge of the view was not there yet.
+
+On 26 December 2026 the first flight to another town halted for 266 to 277 ms, three runs at 1600 Ã— 900 and `High` on an RTX 5060 Laptop.
+The scene took 223 to 236 ms of it, and 198 to 207 of those went into the [shapes of 206 houses](#modular-homes), one after another. Since
+all houses of a chunk are made side by side the halt is 82 to 102 ms, four runs: 46 to 61 ms for the scene and 21 to 24 for sending it. A pan
+over the town had no halt before or after.
+
+The way out to the map is over before the whole map has been made. With 300 frames instead of 60 its longest frame was 224 ms before, one
+run, and 79 and 80 after. Another client may have used the card during these three runs, which also gave the 277 ms before and 82 and 95 after,
+so they may be too high. Runs that were clearly disturbed are left out. While other programs keep all processors busy less is gained: a
+flight took 544 and 694 ms before, 469 and 195 after.
 
 ### A growing town
 
