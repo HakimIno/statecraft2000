@@ -53,7 +53,7 @@ and source link when a system acquires implementation details worth documenting.
 | Trees, shrubs, flowers and pots, and what grows where | [Graphics](agents/GRAPHICS.md) | [Build and add a plant](../assets/README.md#plants), [plants](systems/client.md#plants), [decision](adr/0045-plants-of-our-own.md), [woods, meadows and plants in the distance](adr/0069-woods-and-meadows-that-look-alive.md), [long grass](adr/0070-meadows-of-single-blades.md), [hedges and beds](adr/0073-shops-hedges-and-worn-edges.md) |
 | Client, UI, visuals, terrain and picking | [Graphics](agents/GRAPHICS.md) | [Phase 7 brief](PHASE_7.md), [review client](systems/client.md), [views](contracts/EVENTS.md), [world queries](systems/world.md), [architecture](ARCHITECTURE.md) |
 | Renderer: passes, light, shadows, culling | [Graphics](agents/GRAPHICS.md) | [Drawing a frame](systems/client.md#drawing-a-frame), decisions on [passes](adr/0034-frame-and-culling.md), [a still picture](adr/0048-a-picture-that-stays-still.md), [mirrors and light from walls](adr/0071-the-town-in-its-glass.md) and [the thread that makes scenes](adr/0072-scenes-made-beside-the-frame.md) |
-| Interface toolkit, screens, fonts and icons | [Graphics](agents/GRAPHICS.md) | [Interface](systems/client.md#interface), [icons](../assets/README.md#interface-icons), [0028](adr/0028-own-interface.md), [0080](adr/0080-colourful-svg-icons.md) |
+| Interface toolkit, screens, fonts and icons | [Graphics](agents/GRAPHICS.md) | [Interface](systems/client.md#interface), [icons](../assets/README.md#interface-icons), [0028](adr/0028-own-interface.md), [0080](adr/0080-colourful-svg-icons.md), [0091](adr/0091-obsidian-glass-interface-and-full-screen-menus.md) |
 | Player-facing wording, translations, a new language | [Graphics](agents/GRAPHICS.md) | [Languages](systems/client.md#languages), [decision and word list](adr/0030-languages.md) |
 | Website for players, points to improve, its pictures | [Graphics](agents/GRAPHICS.md) | [How to use it](../site/README.md), [decision](adr/0057-a-website-beside-the-game.md) |
 | Server, replication, session identity | [Network](agents/NETWORK.md) | [Network proof](systems/network.md), [commands](contracts/COMMANDS.md), [data](contracts/DATA_SCHEMA.md) |
@@ -153,3 +153,4 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0085 • Gardens that people keep](adr/0085-gardens-that-people-keep.md)
 - [0087 • Parts of a house that keep clear of each other](adr/0087-parts-of-a-house-that-keep-clear.md)
 - [0090 • Roofs with rolls, seams and gutters](adr/0090-roofs-with-rolls-seams-and-gutters.md)
+- [0091 • Etched obsidian glass interface and full-screen start and setup screens](adr/0091-obsidian-glass-interface-and-full-screen-menus.md)

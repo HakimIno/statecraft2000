@@ -9,6 +9,9 @@ use super::{
 };
 use wgpu::util::DeviceExt;
 
+const MENU_BG_PNG: &[u8] = include_bytes!("../../../../assets/runtime/ui/menu_bg.png");
+const MENU_BG_MIPS: u32 = 5;
+
 pub struct Painter {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
@@ -17,6 +20,7 @@ pub struct Painter {
     portraits: wgpu::TextureView,
     icons: wgpu::TextureView,
     icon_sampler: wgpu::Sampler,
+    menu_bg: wgpu::TextureView,
     blur: Blur,
     bind_group: wgpu::BindGroup,
     shapes: wgpu::Buffer,
@@ -57,6 +61,7 @@ fn bind(
     portraits: &wgpu::TextureView,
     icons: &wgpu::TextureView,
     icon_sampler: &wgpu::Sampler,
+    menu_bg: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     let atlas = atlas.create_view(&Default::default());
     let resources = [
@@ -67,6 +72,7 @@ fn bind(
         wgpu::BindingResource::TextureView(portraits),
         wgpu::BindingResource::TextureView(icons),
         wgpu::BindingResource::Sampler(icon_sampler),
+        wgpu::BindingResource::TextureView(menu_bg),
     ];
     let mut entries = Vec::new();
     for (binding, resource) in (0..).zip(resources) {
@@ -77,6 +83,81 @@ fn bind(
         layout,
         entries: &entries,
     })
+}
+
+fn downsample_rect(src: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {
+    let nw = (w / 2).max(1);
+    let nh = (h / 2).max(1);
+    let mut out = vec![0u8; (nw * nh * 4) as usize];
+    for y in 0..nh {
+        let sy0 = (y * 2).min(h - 1);
+        let sy1 = (y * 2 + 1).min(h - 1);
+        for x in 0..nw {
+            let sx0 = (x * 2).min(w - 1);
+            let sx1 = (x * 2 + 1).min(w - 1);
+            let idx = |px: u32, py: u32| ((py * w + px) * 4) as usize;
+            let p = [idx(sx0, sy0), idx(sx1, sy0), idx(sx0, sy1), idx(sx1, sy1)];
+            let dst = ((y * nw + x) * 4) as usize;
+            for c in 0..4 {
+                let sum = p.iter().map(|&i| u16::from(src[i + c])).sum::<u16>();
+                out[dst + c] = ((sum + 2) / 4) as u8;
+            }
+        }
+    }
+    (out, nw, nh)
+}
+
+fn upload_menu_bg(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(MENU_BG_PNG));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder
+        .read_info()
+        .expect("embedded menu background header");
+    let info = reader.info();
+    let (mut w, mut h) = (info.width, info.height);
+    let mut pixels = vec![0u8; reader.output_buffer_size().expect("menu bg size")];
+    let frame = reader.next_frame(&mut pixels).expect("decode menu bg");
+    pixels.truncate(frame.buffer_size());
+
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("menu background"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: MENU_BG_MIPS,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for mip in 0..MENU_BG_MIPS {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: mip,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        if mip + 1 < MENU_BG_MIPS {
+            (pixels, w, h) = downsample_rect(&pixels, w, h);
+        }
+    }
+    texture.create_view(&Default::default())
 }
 
 fn upload_icons(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
@@ -218,6 +299,12 @@ impl Painter {
                     ty: blur::SAMPLER,
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: blur::TEXTURE,
+                    count: None,
+                },
             ],
         });
         let blur = Blur::new(device, view_format(target));
@@ -227,6 +314,7 @@ impl Painter {
         let behind = empty.create_view(&Default::default());
         let portraits = portraits.create_view(&Default::default());
         let icons = upload_icons(device, queue);
+        let menu_bg = upload_menu_bg(device, queue);
         let icon_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("interface icons"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -244,6 +332,7 @@ impl Painter {
             &portraits,
             &icons,
             &icon_sampler,
+            &menu_bg,
         );
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("interface"),
@@ -294,6 +383,7 @@ impl Painter {
             portraits,
             icons,
             icon_sampler,
+            menu_bg,
             blur,
             bind_group,
             shapes: shape_buffer(device, capacity),
@@ -362,6 +452,7 @@ impl Painter {
                     &self.portraits,
                     &self.icons,
                     &self.icon_sampler,
+                    &self.menu_bg,
                 );
             }
             draws += self.blur.run(&mut encoder, target);

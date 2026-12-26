@@ -23,7 +23,7 @@ const BAR: f32 = 20.0;
 /// Space between a panel's edge and its content.
 pub const MARGIN: f32 = 12.0;
 /// Corners of every panel.
-pub const CORNER: f32 = 10.0;
+pub const CORNER: f32 = 14.0;
 /// Pictures in the head of a panel.
 const PICTURE: f32 = 58.0;
 
@@ -121,7 +121,7 @@ pub fn icon_button(
     hint: &str,
 ) -> bool {
     let hit = ui.hit(id(name), r, true);
-    ui.face(r, 5.0, hit, on);
+    ui.face(r, 7.0, hit, on);
     ui.icon(icon, r.cx(), r.cy(), r.h * 0.78);
     ui.hint(r, hint);
     hit.clicked
@@ -176,18 +176,18 @@ impl<'a> Column<'a> {
         self.y += 18.0;
     }
 
-    /// How things stand, on a ribbon across the panel.
+    /// How things stand, on a sleek tinted banner across the panel.
     pub fn ribbon(&mut self, paint: [Color; 2], text: &str) {
         let style = theme::LABEL;
-        let r = Rect::new(self.x - 7.0, self.y + 1.0, self.w + 14.0, 0.0);
-        let wide = r.w - 34.0;
+        let r = Rect::new(self.x, self.y + 1.0, self.w, 0.0);
+        let wide = r.w - 20.0;
         let lines = self.ui.wrap(style, wide, text).len() as f32;
-        let h = lines * style.size * style.leading + 8.0;
+        let h = lines * style.size * style.leading + 10.0;
         self.ui.ribbon(Rect { h, ..r }, paint);
-        let (cx, y) = (r.cx(), r.y + 4.0);
+        let (cx, y) = (r.cx() + 2.0, r.y + 5.0);
         self.ui
             .paragraph(Align::Centre, cx, y, wide, style, theme::WHITE, text);
-        self.y += h + 11.0;
+        self.y += h + 10.0;
     }
 
     pub fn note(&mut self, color: Color, text: &str) {
@@ -258,11 +258,10 @@ impl<'a> Column<'a> {
         mark: Option<f32>,
         color: Color,
     ) {
-        const PAD: f32 = 7.0;
-        const ROUND: f32 = 5.0;
+        const PAD: f32 = 8.0;
+        const ROUND: f32 = 6.0;
         let r = Rect::new(self.x, self.y + 1.0, self.w, BAR);
         self.ui.pill(r, ROUND, theme::WELL);
-        self.ui.pill(r, ROUND, theme::HOVER.fade(0.6));
         let w = r.w * fraction.clamp(0.0, 1.0);
         if w > 0.5 {
             let level = Rect {
@@ -334,7 +333,7 @@ impl<'a> Column<'a> {
             let r = Rect::new(x, y, w, HIGH);
             let hit = self.ui.hit(id((name, value)), r, true);
             let on = value == chosen;
-            self.ui.face(r, CORNER - 5.0, hit, on);
+            self.ui.face(r, CORNER - 6.0, hit, on);
             let ink = theme::on_face(on);
             self.ui.icon(icon, r.cx(), r.y + 13.5, 21.0);
             let y = r.bottom() - 10.0;

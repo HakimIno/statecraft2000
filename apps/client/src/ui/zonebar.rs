@@ -41,8 +41,12 @@ pub fn bar(ui: &mut Ui, now: Brush, cx: f32, bottom: f32, out: &mut Vec<Action>)
             let hit = ui.hit(id(("brush", brush)), r, true);
             let lit = f32::from(u8::from(brush == now));
             let lit = ui.ease(id(("brush", brush, "lit")), 0.0, lit, 18.0);
-            ui.pill(r, 5.0, theme::HOVER.fade(hit.warm));
-            ui.pill(r, 5.0, theme::MAIN.map(|p| p.fade(lit)));
+            if hit.warm > 0.01 {
+                ui.pill(r, 7.0, theme::HOVER.fade(hit.warm));
+            }
+            if lit > 0.01 {
+                ui.pill(r, 7.0, theme::MAIN.map(|p| p.fade(lit)));
+            }
             let ink = theme::MUTED
                 .mix(theme::WHITE, hit.warm)
                 .mix(theme::INK, lit);

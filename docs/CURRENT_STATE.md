@@ -166,6 +166,9 @@ behind the house. Awaiting review.
 of weathered boards with a step, pots and chairs. Awaiting review.
 [Pitched roofs of houses](adr/0090-roofs-with-rolls-seams-and-gutters.md) have rolls of tiles or seams of metal that stand out, round caps,
 gutters and new pictures. Awaiting review.
+[The interface](adr/0091-obsidian-glass-interface-and-full-screen-menus.md) uses borderless obsidian glass and platinum-white primary controls.
+**Eastopia** opens on a daylight city illustration with a menu at lower left. Settings and load use centred cards, and the new-game
+page shows map choices, country settings and the preview side by side. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

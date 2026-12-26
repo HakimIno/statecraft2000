@@ -228,6 +228,8 @@ impl App {
                 ui::Action::SetSpeed(speed) => self.set_speed(speed),
                 ui::Action::Save(slot) => self.save(slot),
                 ui::Action::Plan => self.set_up(|menu| menu.plan(any_seed())),
+                ui::Action::BrowseSaves => self.set_up(Menu::browse_saves),
+                ui::Action::Settings => self.set_up(Menu::settings),
                 ui::Action::Leave => self.set_up(Menu::leave),
                 ui::Action::Change(change) => self.set_up(|menu| menu.change(change)),
                 ui::Action::AnotherMap => {

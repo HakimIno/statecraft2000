@@ -77,7 +77,9 @@ pub enum Action {
     Save(usize),
     /// Open the page on which a new game is set up.
     Plan,
-    /// Leave it for the start screen.
+    BrowseSaves,
+    Settings,
+    /// Return from a title menu page.
     Leave,
     /// Another wish for the new game.
     Change(Change),
@@ -227,7 +229,7 @@ pub struct Site {
 pub struct MenuInput<'a> {
     /// The page of a new game, while it is open.
     pub setup: Option<SetupInput<'a>>,
-    pub chosen: NationId,
+    pub page: crate::menu::MenuPage,
     pub slots: &'a [Slot],
     /// The last refused load.
     pub message: Option<String>,
