@@ -422,6 +422,8 @@ Glass, wet ground, water and paint of cars mirror what a ray finds in the height
 ([ADR 0071](../adr/0071-the-town-in-its-glass.md)). `Light` keeps a made-up skyline and the light of the sky.
 
 Before the first frame, [afar.rs](../../apps/client/src/render/afar.rs) takes the [pictures of plants](#plants) for the distance.
+The pipelines of the scene are made side by side then, since the driver may have to
+[compile their shaders](#the-first-start).
 
 [Culling](../../apps/client/src/render/cull.rs) picks instances for the eye and for each shadow
 square, and for each how many of its parts to draw. Long grass is only drawn for the eye.
@@ -1449,6 +1451,28 @@ Most of a frame is the cost of its pixels. The border view takes 3.9 ms at 400 Ã
 
 [Scenes made beside the frame](../adr/0072-scenes-made-beside-the-frame.md) came later. The last column of `--pan` counts frames in
 which a chunk at the edge of the view was not there yet.
+
+### The first start
+
+The driver compiles the shaders of every pipeline and keeps the result on disk. After an update of the game that changes a
+shader, or of the driver, it compiles all of them again. On 26 December 2026 `378813c` and the same with its
+pipelines side by side each had a shader cache of its own, empty and then filled, on an RTX 5060 Laptop with other programs at work.
+Seconds from start until the game of `term_2000.toml` can be played, and until the term town is captured:
+
+| | Game, cache empty | Game, cache filled | Capture, cache empty | Capture, cache filled |
+| --- | ---: | ---: | ---: | ---: |
+| One pipeline after another | 22.1, 26.3, 39.1 | 3.4, 4.6, 5.7, 6.0 | 41.8, 62.9 | 6.9, 8.2 |
+| Side by side | 10.7, 12.2, 12.4, 17.8 | 3.3, 3.3, 4.2, 5.5 | 19.9, 24.9 | 6.4, 9.7 |
+
+Two versions of the ground's shader took 9.1 and 5.1 s, ships 5.8, buildings 4.2 and boxes 1.2. All others together took 5. The
+scene itself takes 1.5 s, 0.15 of them for the houses. So the longest shader sets the time now, and only a simpler one would
+shorten it. The processor has as much to do as before, and the client needs 2.0 GB at most in place of 1.7 while it compiles.
+
+Whoever compares the time of captures has to give each client a cache of its own and leave out its first run:
+
+```sh
+__GL_SHADER_DISK_CACHE_PATH=target/my-cache target/release/client --capture DIR
+```
 
 ### A growing town
 
