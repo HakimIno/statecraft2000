@@ -83,8 +83,8 @@ fn fs_grow(i: Out) -> @location(0) vec4<f32> {
 // stay realistic and filmic, and white walls in the sun keep their detail.
 fn film(x: vec3<f32>) -> vec3<f32> {
     let start = 0.18;     // where the straight part begins
-    let long = 0.36;      // how far it goes
-    let bend = 1.36;      // crisp filmic shadow toe
+    let long = 0.48;      // how far it goes
+    let bend = 1.46;      // crisp filmic shadow toe
     let end = start + (1. - start)*long;
     let toe = start*pow(max(x, vec3(0.))/start, vec3(bend));
     let shoulder = 1. - (1. - end)*exp(-(x - end)/(1. - end));
@@ -104,7 +104,7 @@ fn picture(light: vec3<f32>) -> vec3<f32> {
     let shot = film(mix(c, vec3(b), 0.55*smoothstep(1.2, 7., b)));
     // Shade leans to blue and sunlight to gold, as the eye expects them.
     let bright = dot(shot, vec3(0.2126, 0.7152, 0.0722));
-    return shot*mix(vec3(0.955, 1.0, 1.055), vec3(1.025, 1.0, 0.955), smoothstep(0.04, 0.55, bright));
+    return shot*mix(vec3(0.975, 1.0, 1.035), vec3(1.008, 1.0, 0.988), smoothstep(0.04, 0.55, bright));
 }
 
 fn hash(p: vec2<f32>) -> f32 {

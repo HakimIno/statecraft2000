@@ -14,6 +14,7 @@ use crate::{
 };
 use game_core::{
     NationId,
+    commands::Store,
     curve::{Curve, Point},
     grid::Cell,
     net::Segment,
@@ -32,6 +33,9 @@ pub enum Picture {
     /// The large building of the chosen lot, by the number of its shape. Only
     /// one such picture is held at a time.
     Made(u16, Paint),
+    /// A store that a governor may place, as its country builds it. Those of one country
+    /// are held at a time.
+    Store(Country, Store),
     /// A quarter of the map of a new game: the western two of the north, then of
     /// the south.
     Map(u8),
@@ -50,8 +54,10 @@ const PLACE: [f32; 2] = [1112.0, 1400.0];
 const TILT_DEGREES: f32 = 9.0;
 
 impl Picture {
-    /// The garden, the site, the large building and the map come after the roads.
-    pub const COUNT: u32 = (Model::BUILT.len() + RoadKind::ALL.len()) as u32 + 7;
+    /// The garden, the site, the large building, the map and the stores come after the
+    /// roads.
+    pub const COUNT: u32 = Self::GARDEN + 7 + Store::ALL.len() as u32;
+    const GARDEN: u32 = (Model::BUILT.len() + RoadKind::ALL.len()) as u32;
 
     /// Every picture that never changes.
     pub fn all() -> impl Iterator<Item = Picture> {
@@ -67,11 +73,17 @@ impl Picture {
         match self {
             Self::Building(m) => m as u32,
             Self::Road(kind) => Model::BUILT.len() as u32 + kind as u32,
-            Self::Garden => Self::COUNT - 7,
-            Self::Site => Self::COUNT - 6,
-            Self::Made(..) => Self::COUNT - 5,
-            Self::Map(part) => Self::COUNT - 4 + u32::from(part.min(3)),
+            Self::Garden => Self::GARDEN,
+            Self::Site => Self::GARDEN + 1,
+            Self::Made(..) => Self::GARDEN + 2,
+            Self::Map(part) => Self::GARDEN + 3 + u32::from(part.min(3)),
+            Self::Store(_, store) => Self::GARDEN + 7 + store as u32,
         }
+    }
+
+    /// Whether its layer shows other things at other times.
+    pub fn changes(self) -> bool {
+        matches!(self, Self::Made(..) | Self::Store(..))
     }
 
     /// The things to draw and the camera that frames them.
@@ -91,7 +103,12 @@ impl Picture {
                     i.center[1] += ground;
                 }
             }
-            Self::Made(shape, paint) => {
+            Self::Made(..) | Self::Store(..) => {
+                let (shape, paint) = match self {
+                    Self::Store(country, store) => buildings::showpiece(country, store),
+                    Self::Made(shape, paint) => (shape, paint),
+                    _ => unreachable!("one of the two"),
+                };
                 let mesh = &buildings::shape(shape).mesh;
                 instances.push(scene::Instance {
                     center: [x, ground + mesh.rise, z],
@@ -310,9 +327,13 @@ mod tests {
             let bare = scene.instances.is_empty();
             assert!(bare || reach > SIDE as f32 * 0.4, "{p:?} is a speck");
         }
-        // The large building of the moment, and the map in four parts.
-        assert_eq!(Picture::all().count() as u32 + 5, Picture::COUNT);
-        assert_eq!(Picture::Map(3).layer(), Picture::COUNT - 1);
+        // The large building of the moment, the map in four parts and the stores.
+        let first = Picture::all().count() as u32 + 5;
+        assert_eq!(Picture::Map(3).layer(), first - 1);
+        for (store, layer) in Store::ALL.into_iter().zip(first..) {
+            assert_eq!(Picture::Store(Country::Korea, store).layer(), layer);
+        }
+        assert_eq!(first + Store::ALL.len() as u32, Picture::COUNT);
     }
 
     #[test]

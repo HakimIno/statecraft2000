@@ -37,6 +37,8 @@ pub enum Skin {
     Stagger,
     /// Panes and closed panels in the second colour, mixed.
     Mosaic,
+    /// Floors of a store behind glass, without boards of their own.
+    Display,
 }
 
 /// Sizes in metres.
@@ -60,7 +62,7 @@ pub struct Layout {
 }
 
 impl Skin {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Curtain,
         Self::Ribbon,
         Self::Fins,
@@ -77,7 +79,19 @@ impl Skin {
         Self::Arch,
         Self::Stagger,
         Self::Mosaic,
+        Self::Display,
     ];
+
+    /// Its number as the corners of a wall carry it: four bits, then one that tells of
+    /// the second colour, then the fifth. `facade` in `boxes.wgsl` reads it.
+    pub const fn code(self) -> u8 {
+        let n = self as u8;
+        n & 15 | (n & 16) << 1
+    }
+
+    pub const fn coded(code: u8) -> Self {
+        Self::ALL[(code & 15 | code >> 1 & 16) as usize]
+    }
 
     /// Metres from floor to floor.
     pub const fn storey(self) -> f32 {
@@ -113,6 +127,7 @@ impl Skin {
             Self::Arch => ([3.6, 3.9, 0.70, 0.55, 0.45, 0.07], 2., 1., 0.50, false, 0.0),
             Self::Stagger => ([3.0, 3.6, 0.78, 0.25, 0.30, 0.05], 1., 1., 0.38, false, 0.0),
             Self::Mosaic => ([1.5, 3.6, 0.05, 0.08, 0.08, 0.0], 1., 1., 0.16, false, 0.0),
+            Self::Display => ([4.0, 5.0, 0.0, 0.10, 0.50, 0.06], 2., 1., 0.12, false, 0.30),
         };
         let [bay, storey, pier, sill, head, bar] = sizes;
         Layout {
@@ -172,6 +187,8 @@ mod tests {
     fn every_skin_has_its_place_and_leaves_room_for_glass() {
         for (i, skin) in Skin::ALL.into_iter().enumerate() {
             assert_eq!(skin as usize, i);
+            assert_eq!(Skin::coded(skin.code()), skin);
+            assert_eq!(skin.code() & 16, 0, "that bit tells of the second colour");
             let l = skin.layout();
             assert!(
                 l.bay - 2.0 * l.pier > 0.2 && l.storey - l.sill - l.head > 1.0,

@@ -197,7 +197,12 @@ fn find_bounced(world: vec3<f32>, n: vec3<f32>) {
     gridded = 1. - rest;
 }
 
-const SHADE_WHITE: vec3<f32> = vec3(1.20, 1.13, 1.02);
+// What light from everywhere is taken for. By day shade is cooler than sunlight, or white
+// walls turn to cream. While the sun is low its gold reaches into the shade as well.
+fn shade_white() -> vec3<f32> {
+    let day = smoothstep(0.30, 0.72, g.tone.b/max(g.tone.r, 1e-3));
+    return mix(vec3(1.05, 1.01, 0.97), vec3(0.89, 0.965, 1.09), day);
+}
 
 fn bounced_share() -> f32 {
     if !BOUNCES { return 0.; }
@@ -206,9 +211,7 @@ fn bounced_share() -> f32 {
 
 // What of it falls on a surface that faces `n`, or comes from there where `sharp` is one.
 fn from_air(n: vec3<f32>, sharp: f32) -> vec3<f32> {
-    // A camera sets its white by the shade as well as by the sun, so the blue of the
-    // sky counts less than it would.
-    let one = SHADE_WHITE/max(bounced.mean.a, 1e-3);
+    let one = shade_white()/max(bounced.mean.a, 1e-3);
     let mean = bounced.mean.rgb*one;
     return max(mean + (bounced.lean*n)*one*mix(2./3., 1., sharp), mean*0.12);
 }
@@ -227,14 +230,14 @@ fn ambient(n: vec3<f32>) -> vec3<f32> {
     let known = bounced_share();
     // Warm sunlit ground bounce catches soffits, eaves and shadowed facades.
     let bounce_dir = max(-n.y, 0.)*0.42 + (1. - abs(n.y))*0.14*(0.55 - 0.45*dot(n.xz, sun_dir));
-    var around = hemisphere(n) + g.tone.rgb*vec3(0.95, 0.86, 0.72)*g.sun.w*0.26*bounce_dir;
+    var around = hemisphere(n) + g.tone.rgb*vec3(0.92, 0.88, 0.80)*g.sun.w*0.26*bounce_dir;
     // Where the grids reach but found no open place, walls stand close on all sides.
     if BOUNCES { around *= 1. - 0.6*gridded*(1. - known); }
     if BOUNCES && known > 0. { around = mix(around, from_air(n, 0.), known); }
     // Deepened architectural crevice occlusion with warm multi-bounce tint. The grids
     // know of whole streets already, so less of it is left to do.
     let ao = pow(clamp(open_sky, 0., 1.), mix(1.24, 1.0, known));
-    let tinted = mix(vec3(1.14, 1.04, 0.90), vec3(1.), ao);
+    let tinted = mix(vec3(1.06, 1.02, 0.97), vec3(1.), ao);
     let cavity = 0.09*(1. - ao) + ao;
     return around*tinted*cavity + lamplit*(0.35 + 0.65*open_sky);
 }

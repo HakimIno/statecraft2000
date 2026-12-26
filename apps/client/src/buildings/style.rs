@@ -32,6 +32,7 @@ pub struct Offer {
 pub struct Style {
     pub work: &'static [Offer],
     pub homes: &'static [Offer],
+    pub shops: &'static [Offer],
 }
 
 const BLUE: u32 = 0x678194;
@@ -281,6 +282,95 @@ static TROPICAL: Scheme = Scheme {
     glass: &[GREEN, BLUE],
 };
 
+// Shops. Their walls are pale or dark and quiet, since the boards bring the colours.
+/// Closed walls behind ribs or blades.
+static BOX: Scheme = Scheme {
+    skin: Skin::Fins,
+    stuff: Stuff::Metal,
+    walls: &[0xC9CBCA, 0xDAD8D2, 0xB4B9BC, 0xE4E1DA, 0x8F979C, 0xCFC6B8],
+    trims: &[0x2B3034, 0x3A4248, 0x5A5147],
+    glass: &[SMOKE, BLUE, SILVER],
+};
+static BOX_DARK: Scheme = Scheme {
+    skin: Skin::Fins,
+    stuff: Stuff::Metal,
+    walls: &[0x3B4146, 0x4A4642, 0x2F3A44, 0x5C5148],
+    trims: &[0xC9C6BE, 0x9F8662, 0x1F2326],
+    glass: &[SMOKE, BLUE],
+};
+static SHELL: Scheme = Scheme {
+    skin: Skin::Ribbon,
+    stuff: Stuff::Metal,
+    walls: &[0xE2E0DA, 0xD3CDC1, 0xC3CACD, 0xEAE6DC],
+    trims: &[0x33393E, 0x6B5B49],
+    glass: &[SMOKE, BLUE, TEAL],
+};
+static VITRINE: Scheme = Scheme {
+    skin: Skin::Display,
+    stuff: Stuff::Metal,
+    walls: &[0xE6E4DE, 0xD0D3D3, 0x32383D, 0xBFA98B],
+    trims: &[0x2B3034, 0xC6C9C9, 0x7D6243],
+    glass: &[SILVER, SMOKE, BLUE],
+};
+static GALLERY: Scheme = Scheme {
+    skin: Skin::Arch,
+    stuff: Stuff::Travertine,
+    walls: &[0xDCD3C3, 0xCFC0A8, 0xE6E0D4],
+    trims: &[0x3B342D, 0x6B5638, 0x2F3A3C],
+    glass: &[SMOKE, BRONZE],
+};
+static ASHLAR: Scheme = Scheme {
+    skin: Skin::Stone,
+    stuff: Stuff::Stone,
+    walls: &[0xD5CEC0, 0xBDB5A7, 0xE0DBD0, 0x9C958A],
+    trims: &[0x2F2C29, 0x6A5842],
+    glass: &[SMOKE, BLUE],
+};
+static CLAY: Scheme = Scheme {
+    skin: Skin::Loft,
+    stuff: Stuff::Brick,
+    walls: &[0xA65E45, 0x8A4B3A, 0xB88A68, 0x5B5450, 0xC9B79D],
+    trims: &[0x26292C, 0x3E3A35],
+    glass: &[SMOKE, SILVER],
+};
+static PLASTER: Scheme = Scheme {
+    skin: Skin::Slots,
+    stuff: Stuff::Render,
+    walls: &[
+        0xE3DFD5, 0xD6CCBB, 0xC49A7C, 0xE0D3BD, 0x6B7074, 0x93A59C, 0x4B5A66,
+    ],
+    trims: &[0x2B2E31, 0x8A5F3E, 0x4A5B5A],
+    glass: &[SMOKE, BLUE],
+};
+static LATTICES: Scheme = Scheme {
+    skin: Skin::Stagger,
+    stuff: Stuff::Render,
+    walls: &[0xE8E5DD, 0xCFC8BB, 0x4D5357],
+    trims: &[0x2D3033, 0x94714B],
+    glass: &[SMOKE, BLUE],
+};
+static ENAMEL: Scheme = Scheme {
+    skin: Skin::Mosaic,
+    stuff: Stuff::Ribbed,
+    walls: &[0xC8D0D2, 0xB9A184, 0x7FA3AD, 0xD9D3C6, 0x556068],
+    trims: &[0x2B3034, 0xE0DDD6],
+    glass: &[SMOKE, AZURE, SILVER],
+};
+static TEMPLE: Scheme = Scheme {
+    skin: Skin::Slots,
+    stuff: Stuff::Granite,
+    walls: &[0x8C2F27, 0xB9B1A2, 0x6A5C50],
+    trims: &[0x2A2523, 0xA8823F],
+    glass: &[SMOKE, BRONZE],
+};
+static SHADE: Scheme = Scheme {
+    skin: Skin::Louvre,
+    stuff: Stuff::Metal,
+    walls: &[0xE2E0D8, 0xBFB49E, 0xA98B66],
+    trims: &[0x2E4644, 0x3A3F42, 0xD9D7D0],
+    glass: &[GREEN, SMOKE],
+};
+
 const fn offer(form: Form, weight: u32, from: u32, schemes: &'static [&'static Scheme]) -> Offer {
     Offer {
         form,
@@ -337,6 +427,16 @@ static STYLES: [Style; 4] = [
             offer(Form::Duo, 4, 0, &[&STONE_FLATS, &CHINA_STONE, &DARK_FLATS]),
             offer(Form::Cascade, 3, 0, &[&STONE_FLATS, &CORAL_FLATS]),
         ],
+        shops: &[
+            offer(Form::Store, 4, 0, &[&BOX, &ASHLAR, &BOX_DARK, &TEMPLE]),
+            offer(Form::Drum, 4, 0, &[&BOX, &SHELL]),
+            offer(Form::Atrium, 3, 0, &[&ASHLAR, &BOX, &ENAMEL]),
+            offer(Form::Boxes, 2, 0, &[&ENAMEL, &VITRINE]),
+            offer(Form::Mall, 2, 0, &[&SHELL, &BOX]),
+            offer(Form::Showroom, 3, 0, &[&VITRINE, &BOX_DARK]),
+            offer(Form::Parade, 4, 0, &[&PLASTER, &CLAY, &TEMPLE]),
+            offer(Form::Walkup, 3, 0, &[&PLASTER, &ENAMEL, &ASHLAR]),
+        ],
     },
     Style {
         work: &[
@@ -359,6 +459,17 @@ static STYLES: [Style; 4] = [
             offer(Form::Point, 2, 0, &[&JAPAN_TILE, &JAPAN_FLATS]),
             offer(Form::Shift, 3, 0, &[&JAPAN_FLATS, &JAPAN_TILE]),
             offer(Form::Duo, 2, 0, &[&JAPAN_TILE, &DARK_FLATS]),
+        ],
+        shops: &[
+            offer(Form::Store, 5, 0, &[&BOX, &BOX_DARK, &ENAMEL]),
+            offer(Form::Drum, 3, 0, &[&BOX, &SHELL]),
+            offer(Form::Atrium, 2, 0, &[&BOX, &GALLERY]),
+            offer(Form::Boxes, 2, 0, &[&VITRINE, &LATTICES]),
+            offer(Form::Mall, 2, 0, &[&SHELL, &GALLERY]),
+            offer(Form::Showroom, 3, 0, &[&VITRINE, &PLASTER]),
+            offer(Form::Parade, 3, 0, &[&CLAY, &PLASTER, &LATTICES]),
+            offer(Form::Walkup, 6, 0, &[&PLASTER, &VITRINE, &CLAY, &LATTICES]),
+            offer(Form::Pencil, 2, 0, &[&SLOTS, &KILN, &PIXELS]),
         ],
     },
     Style {
@@ -386,6 +497,16 @@ static STYLES: [Style; 4] = [
             offer(Form::Wave, 2, 0, &[&KOREA_BANDS]),
             offer(Form::Cascade, 2, 0, &[&BRICK_FLATS, &KOREA_FLATS]),
         ],
+        shops: &[
+            offer(Form::Store, 4, 0, &[&BOX, &ENAMEL, &ASHLAR]),
+            offer(Form::Drum, 3, 0, &[&SHELL, &BOX]),
+            offer(Form::Atrium, 3, 0, &[&GALLERY, &ASHLAR, &BOX]),
+            offer(Form::Boxes, 3, 0, &[&VITRINE, &ENAMEL]),
+            offer(Form::Mall, 2, 0, &[&SHELL, &ASHLAR]),
+            offer(Form::Showroom, 4, 0, &[&VITRINE, &BOX_DARK]),
+            offer(Form::Parade, 3, 0, &[&CLAY, &PLASTER, &ASHLAR]),
+            offer(Form::Walkup, 5, 0, &[&VITRINE, &ENAMEL, &PLASTER, &CLAY]),
+        ],
     },
     Style {
         work: &[
@@ -412,6 +533,16 @@ static STYLES: [Style; 4] = [
             offer(Form::Shift, 4, 0, &[&TROPICAL, &CORAL_FLATS]),
             offer(Form::Cascade, 4, 0, &[&TROPICAL]),
         ],
+        shops: &[
+            offer(Form::Store, 2, 0, &[&SHADE, &BOX, &GALLERY]),
+            offer(Form::Drum, 3, 0, &[&SHELL, &BOX]),
+            offer(Form::Atrium, 4, 0, &[&SHADE, &GALLERY, &ASHLAR]),
+            offer(Form::Boxes, 5, 0, &[&VITRINE, &SHADE, &LATTICES]),
+            offer(Form::Showroom, 4, 0, &[&VITRINE, &LATTICES]),
+            offer(Form::Parade, 5, 0, &[&PLASTER, &LATTICES, &CLAY]),
+            offer(Form::Mall, 1, 0, &[&SHELL, &GALLERY]),
+            offer(Form::Walkup, 2, 0, &[&LATTICES, &SHADE]),
+        ],
     },
 ];
 
@@ -424,6 +555,7 @@ impl Style {
         match purpose {
             Purpose::Work => self.work,
             Purpose::Homes => self.homes,
+            Purpose::Shops => self.shops,
         }
     }
 }

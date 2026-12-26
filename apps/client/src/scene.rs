@@ -1646,6 +1646,12 @@ pub enum Shown {
     },
     /// One lot, as it lies beside its road.
     Site(Cell),
+    /// A store on its lot, as it will stand there, and whether it can.
+    Store {
+        lot: Plot,
+        building: Option<buildings::Placed>,
+        fits: bool,
+    },
     Road(Marks),
     /// The harbour of a town and its road, and whether it can be there. The
     /// ground at the pointer alone where no harbour fits.
@@ -1694,6 +1700,26 @@ pub fn preview(scene: &mut Scene, roads: &crate::roads::Roads, params: &ViewPara
         Shown::Site(cell) => {
             let lot = plot(roads, *cell);
             cover(&mut scene.instances, lot, VisualKey::Preview);
+            return;
+        }
+        Shown::Store {
+            lot,
+            building,
+            fits,
+        } => {
+            let ground = [VisualKey::Razed, VisualKey::Preview][usize::from(*fits)];
+            if let Some(own) = building {
+                let view = ChunkView {
+                    index: 0,
+                    detail: params.detail,
+                    trees: Trees::All,
+                    grass: false,
+                    beside: false,
+                };
+                large(own, view, &mut scene.instances, &mut Vec::new());
+            }
+            // Over the paving that comes with the building.
+            cover(&mut scene.instances, *lot, ground);
             return;
         }
         Shown::Zone {

@@ -14,8 +14,8 @@ describes current state at a completed tick.
 | Migration | Relocation grant scheduled and activated | Old and new grant, effective tick |
 | Founding | Town founded | The cell before the gate of the town's harbour |
 | Trade | Material imported | Selling nation, units and amount, after the project's start fact |
-| Firms | Workplace started, workplace completed | Cell and sector; fee, materials, wages held, crew and due tick; jobs and wages paid |
-| Public works | Works started, works completed | Path, width and cells of a road, or the clinic or hospital cell; materials, wages held, crew and due tick; wages paid |
+| Firms | Shops replaced, workplace started, workplace completed | The cell of a store, and the shops and jobs that made way; cell and sector; fee, materials, wages held, crew and due tick; jobs and wages paid |
+| Public works | Works started, works completed | Path, width and cells of a road, the clinic or hospital cell, or the store and its cell; materials, wages held, crew and due tick; wages paid |
 
 The monthly budget emits no facts, because facts carry a request ID. Its
 lines are in each nation's `budget.last_month`. Moves between nations and

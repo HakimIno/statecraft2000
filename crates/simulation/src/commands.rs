@@ -86,6 +86,7 @@ impl Simulation {
             | Command::Borrow { nation, .. }
             | Command::Repay { nation, .. }
             | Command::BuildService { nation, .. }
+            | Command::BuildStore { nation, .. }
             | Command::SetRelocationGrant { nation, .. } => self.governor_slot(actor, nation)?,
             Command::ProposeHousing { nation, .. } => self.developer_slot(actor, nation)?,
             Command::ProposeWorkplace { nation, .. } => self.business_slot(actor, nation)?,
@@ -229,6 +230,9 @@ impl Simulation {
                     service,
                     cell,
                 } => self.build_service(tick, id, nation, service, cell),
+                Command::BuildStore { nation, store, at } => {
+                    self.build_store(tick, id, nation, store, at)
+                }
                 Command::SetRelocationGrant {
                     nation,
                     grant_minor,

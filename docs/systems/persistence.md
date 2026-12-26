@@ -36,7 +36,9 @@ submits a gameplay command or emits a gameplay event.
   ([ADR 0064](../adr/0064-land-that-looks-like-land.md)). Ruleset 13 has homes that move up
   ([ADR 0065](../adr/0065-modular-homes-and-organic-evolution.md)), and ruleset 14 lots that curve with the road
   ([ADR 0074](../adr/0074-lots-that-curve-with-the-road.md)). Ruleset 15 has raised roads that meet anywhere
-  ([ADR 0078](../adr/0078-raised-roads-that-look-built.md)). Older saves are refused.
+  ([ADR 0078](../adr/0078-raised-roads-that-look-built.md)), and ruleset 16 houses that people earn
+  ([ADR 0081](../adr/0081-houses-that-people-earn.md)). Ruleset 17 has large stores
+  ([ADR 0095](../adr/0095-large-stores-by-trade-and-by-choice.md)). Older saves are refused.
 - A made map is text of 1.4 to 1.6 MB: differences between neighbours, packed. One that is damaged or of the wrong size is
   refused.
 

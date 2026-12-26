@@ -47,7 +47,7 @@ fn demand(snapshot: &Snapshot, id: NationId) -> usize {
         return 0;
     };
     let sites =
-        nation.projects.len() + nation.business_projects.len() + nation.clinic_works().count();
+        nation.projects.len() + nation.business_projects.len() + nation.public_projects.len();
     let trade = nation.workplaces.len().div_ceil(4).min(3);
     if sites + trade >= FLEET {
         return FLEET;

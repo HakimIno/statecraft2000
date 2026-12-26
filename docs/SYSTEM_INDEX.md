@@ -23,6 +23,7 @@ and source link when a system acquires implementation details worth documenting.
 | Accounts, resource flows, activity | [Economy](agents/ECONOMY.md) | [Accounting](contracts/STATE_OWNERSHIP.md) |
 | Taxes, monthly money cycle, debt, fiscal crisis | [Economy](agents/ECONOMY.md), [Policy](agents/POLICY.md) | [Budget](systems/budget.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
 | Firms, workplaces, commercial and industrial zones, material production | [Economy](agents/ECONOMY.md), [Construction](agents/CONSTRUCTION.md) | [Firms](systems/business.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
+| Shops, large stores, stores that a governor places, their boards and screens | [Economy](agents/ECONOMY.md), [Construction](agents/CONSTRUCTION.md), [Graphics](agents/GRAPHICS.md) | [Stores of trade](systems/business.md#large-stores) and [of governors](systems/public-works.md#stores-that-a-governor-places), [the tool](systems/client.md#placing-a-store), [their forms](systems/client.md#shops-and-stores), [paint a poster](../assets/README.md#posters), decisions on [rules](adr/0095-large-stores-by-trade-and-by-choice.md) and [looks](adr/0093-shopping-streets-in-order.md) |
 | Road projects, clinics, hospitals, health coverage | [Economy](agents/ECONOMY.md), [Policy](agents/POLICY.md) | [Public works](systems/public-works.md), [commands](contracts/COMMANDS.md) |
 | Cohorts, employment, housing demand, calendar | [Population](agents/POPULATION.md) | [Population](systems/population.md), [owners](contracts/STATE_OWNERSHIP.md) |
 | Government permissions and policy timing | [Policy](agents/POLICY.md) | [Permit fee](systems/policy.md), [commands](contracts/COMMANDS.md), [order](contracts/SIMULATION_ORDER.md) |
@@ -148,3 +149,6 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0080 • Colourful tritone bordered SVG icons](adr/0080-colourful-svg-icons.md)
 - [0081 • Houses that people earn](adr/0081-houses-that-people-earn.md)
 - [0082 • A sea of many waves](adr/0082-a-sea-of-many-waves.md)
+- [0093 • Shopping streets in order](adr/0093-shopping-streets-in-order.md)
+- [0095 • Large stores, by trade and by choice](adr/0095-large-stores-by-trade-and-by-choice.md)
+- [0097 • Clean light, and roofs at work](adr/0097-clean-light-and-roofs-at-work.md)

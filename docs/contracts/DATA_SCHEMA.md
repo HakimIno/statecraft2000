@@ -88,9 +88,12 @@ gives:
   1,000,000
 
 - optional `hospital` with the clinic's keys except `death_reduction_ppm`
+- optional `stores`, a table for any of `walkup`, `showroom`, `parade`, `terraces`, `department`, `rotunda`, `arcade` and `mall`:
+  `lot` as `[wide, deep]` in squares of 8 m, `jobs`, `material_units`, `wage_minor`, `duration_ticks`, and `milestones`, zero by default,
+  the number that a nation has to reach first, or all of them where there are fewer. They need `[business]`
 
 All quantities are positive. The largest road's cost and duration, and a
-clinic's or hospital's cost, must not overflow at the material price. See
+clinic's, hospital's or store's cost, must not overflow at the material price. See
 [public works](../systems/public-works.md).
 
 The optional `[migration]` table needs `[population]` and `[budget]`. It gives
@@ -114,7 +117,8 @@ and `industry` rules. Each set of rules has positive `jobs`, `material_units`,
 `workers`, `wage_per_worker_minor`, `duration_ticks`,
 `expected_per_job_minor` and `minimum_margin_minor`, whose products must not
 overflow. Optional `offices` rules of the same form apply to land for offices. `vacancy_jobs`, zero by
-default, is the least that `vacancy_ppm` allows. `[[business.developers]]` lists one `nation_id` and `actor` per
+default, is the least that `vacancy_ppm` allows. Optional `stores` has `lots`, sizes as in `[zoning.lots]`, a positive
+`residents_per_job`, optional `shops_stay_ticks`, without which no shop makes way, and `terms` of the same form as `commerce` with more jobs. `[[business.developers]]` lists one `nation_id` and `actor` per
 nation in nation order. Actors must differ from governors and housing
 developers. `[[zoning.commercial]]` and `[[zoning.industrial]]` rectangles
 follow the residential form. See [firms](../systems/business.md).

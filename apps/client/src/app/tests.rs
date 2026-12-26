@@ -12,12 +12,12 @@ use crate::{
     terrain, tools,
 };
 use game_core::{
-    commands::{Rejection, Zone},
+    commands::{Rejection, Store, Zone},
     curve::Point,
     grid::{Area, Cell, CellUse},
     road::RoadKind::{self, Avenue, Street},
 };
-use simulation::Simulation;
+use simulation::{Simulation, StructureState};
 
 fn middle(x: u32, z: u32) -> Point {
     game_core::net::middle(Cell::new(x, z).unwrap())
@@ -603,6 +603,67 @@ fn a_zone_in_hand_is_a_brush_that_paints_while_the_button_is_held() {
     for square in &last {
         assert_eq!(s.land_use().zone_at(square.at), Zone::Commercial);
     }
+}
+
+#[test]
+fn a_store_is_built_where_and_as_it_was_shown() {
+    let scenario = simulation::NEW_CITY_SCENARIO;
+    let mut app = app_on(scenario, (28, 85), 90.0, AiSeats::Off);
+    app.click(24, 85);
+    assert_eq!(app.statuses(), [Status::Applied], "a town");
+    let made = |app: &App| -> Vec<scene::Instance> {
+        let own = |i: &&scene::Instance| matches!(i.key, scene::VisualKey::Made { .. });
+        app.review
+            .scene()
+            .instances
+            .iter()
+            .filter(own)
+            .copied()
+            .collect()
+    };
+    let red = |app: &App| {
+        let own = |i: &scene::Instance| i.key.upright() == scene::VisualKey::Razed;
+        app.review.scene().instances.iter().any(own)
+    };
+    assert_eq!(made(&app), []);
+    app.live.as_mut().unwrap().set_paused(true);
+    app.take(Some(Tool::Store(Store::Showroom)));
+    // In the sea it says why not, and a click there orders nothing.
+    app.hover(15, 85);
+    let placing = app.review.placing().unwrap();
+    assert_eq!(placing.outcome, Err(Rejection::NoEligibleSite));
+    assert!(made(&app).is_empty() && red(&app), "the ground it wants");
+    app.click(15, 85);
+    assert_eq!(app.statuses(), [Status::Applied]);
+    // Beside the road stands the building itself, before anything is ordered.
+    app.hover(29, 86);
+    let placing = app.review.placing().unwrap();
+    assert_eq!(placing.outcome, Ok(()));
+    assert!(placing.price_minor > 0);
+    let (cell, _) = placing.site.unwrap();
+    let shown = made(&app);
+    assert!(!shown.is_empty() && !red(&app));
+    app.click(29, 86);
+    assert_eq!(app.statuses(), [Status::Applied; 2]);
+    app.take(None);
+    let until = |app: &mut App, tick: u64| {
+        let live = app.live.as_mut().unwrap();
+        live.set_paused(false);
+        while live.snapshot().tick().get() < tick {
+            live.frame(std::time::Duration::from_millis(50)).unwrap();
+        }
+        app.review.replace_current(live.snapshot());
+    };
+    until(&mut app, 100);
+    assert_eq!(made(&app), [], "there is only its site");
+    until(&mut app, 450);
+    assert_eq!(made(&app), shown, "it looks as it was shown");
+    let built = app.review.snapshot().world_view().parcel(cell).occupant;
+    let store = built.and_then(|b| match b.state {
+        StructureState::Firm { store, .. } => store,
+        _ => None,
+    });
+    assert_eq!(store, Some(Store::Showroom));
 }
 
 #[test]

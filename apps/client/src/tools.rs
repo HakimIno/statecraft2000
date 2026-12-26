@@ -1,8 +1,8 @@
 //! Map tools. The player gives points for a road, squares beside a road for a
-//! zone, or one lot for a service, and each becomes one governor command. The
-//! simulation validates every command; the panel shows the receipt.
+//! zone, one lot for a service or a place for a store, and each becomes one governor
+//! command. The simulation validates every command; the panel shows the receipt.
 use game_core::{
-    commands::{Service, Zone},
+    commands::{Service, Store, Zone},
     grid::Density,
     road::RoadKind,
 };
@@ -46,6 +46,8 @@ pub enum Tool {
     Zone(Zone),
     /// One lot: the treasury builds it there.
     Service(Service),
+    /// A building for trade on free ground beside a road.
+    Store(Store),
 }
 
 /// Roads that belong together: one tab over the tiles.
@@ -79,11 +81,12 @@ pub enum Section {
     #[default]
     Roads,
     Zones,
+    Stores,
     Services,
 }
 
 impl Section {
-    pub const ALL: [Self; 3] = [Self::Roads, Self::Zones, Self::Services];
+    pub const ALL: [Self; 4] = [Self::Roads, Self::Zones, Self::Stores, Self::Services];
 
     pub fn tools(self) -> Vec<Tool> {
         match self {
@@ -102,6 +105,7 @@ impl Section {
                 let all = homes.chain(work).chain([Zone::Park, Zone::Unzoned]);
                 all.map(Tool::Zone).collect()
             }
+            Self::Stores => Store::ALL.map(Tool::Store).to_vec(),
             Self::Services => [Service::Clinic, Service::Hospital]
                 .map(Tool::Service)
                 .to_vec(),
@@ -119,6 +123,7 @@ impl Tool {
         match self {
             Tool::Road(_) | Tool::Bulldoze => Section::Roads,
             Tool::Zone(_) => Section::Zones,
+            Tool::Store(_) => Section::Stores,
             Tool::Service(_) => Section::Services,
         }
     }

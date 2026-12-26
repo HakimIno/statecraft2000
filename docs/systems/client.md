@@ -180,8 +180,8 @@ right. What stays on screen lies along the edges.
 | Top centre | Figures in groups: treasury with last month's result; residents, households without a home and workers without a job; material in stock; health coverage. A click on a group opens its page, another closes it |
 | Top right | The hour, the weather and the degrees in town, and the menu button. A click on the weather opens the choice of both. Below it the selected lot |
 | Bottom left | Pause, speed, and the date over the progress through the term. Above it the goals, which make room for an open page in a low window |
-| Bottom centre | The dock, a row of small buttons: three levels of demand, Select, Roads, Zones, Services, the [map layers](#map-layers), and the pages Treasury, Housing, Economy, People, Works, Rivals and Records. Works and Rivals need their scenario tables and Records a live session. An amber dot marks a page that a warning is about |
-| Above the dock | The tray of the section in hand: roads of three widths, zones, or services. Its button or B opens and closes it. Each zone tile stands on its map colour and shows a level of demand. A second click on the tool in hand puts it away |
+| Bottom centre | The dock, a row of small buttons: three levels of demand, Select, Roads, Zones, Stores, Services, the [map layers](#map-layers), and the pages Treasury, Housing, Economy, People, Works, Rivals and Records. Works and Rivals need their scenario tables and Records a live session. An amber dot marks a page that a warning is about |
+| Above the dock | The tray of the section in hand: roads of three widths, zones, [stores](#placing-a-store), or services. Its button or B opens and closes it. Each zone tile stands on its map colour and shows a level of demand. A second click on the tool in hand puts it away |
 | Beside the tray | A card with the cost, terms and demand of the tool in hand or under the pointer. In a narrow window it lies over the tile instead. While a road is drawn, a label beside the pointer gives length, bridge, time and price, or why the road cannot be |
 | Bottom right | What needs attention. A click on a line opens the page that deals with it |
 
@@ -197,7 +197,7 @@ beside a slider can be typed.
 | --- | --- |
 | [kit](../../apps/client/src/ui/kit.rs) | Drawing calls, pointer layers, focus, easing, buttons, sliders, fields, scrolling |
 | [gpu](../../apps/client/src/ui/gpu.rs), [ui.wgsl](../../apps/client/src/ui/ui.wgsl), [blur](../../apps/client/src/ui/blur.rs) | The single instanced draw and its shapes, and the blurred scene behind panels |
-| [portraits](../../apps/client/src/portraits.rs) | Pictures of buildings, a road and a building site, rendered once at startup |
+| [portraits](../../apps/client/src/portraits.rs) | Pictures of buildings, a road and a building site, rendered once at startup. Those of stores and of the selected house change with the country, and are rendered when they do |
 | [text](../../apps/client/src/ui/text.rs), [icons](../../apps/client/src/ui/icons.rs) | Shaping, glyph atlas, colourful SVG icon layers ([ADR 0080](../adr/0080-colourful-svg-icons.md)) |
 | [lang](../../apps/client/src/lang.rs) | The language files, the current language and the stored choice |
 | [theme](../../apps/client/src/ui/theme.rs), [words](../../apps/client/src/ui/words.rs) | Colours and type styles, wording of facts and requests |
@@ -382,7 +382,7 @@ each side ([ADR 0066](../adr/0066-the-look-of-a-city.md)). Presentation only.
 | Around a place | The ground |
 | --- | --- |
 | Towers: homes of more than 7 households, work of more than 20 jobs | Plain concrete of many years with closed trenches (`court_course`), up to a line of stones |
-| Houses | Mown lawn, pale straw in winter. Its picture lies there once more, larger the farther one looks (`grass_from_afar`) |
+| Houses | Mown lawn that is dry in places, pale straw in winter. Its picture lies there once more, larger the farther one looks (`grass_from_afar`) |
 | Neither | Wild, as [natural land](#natural-land) says |
 
 A chunk is worked out again when something is finished or torn down in it or next to it. The shader reads all cells
@@ -450,6 +450,7 @@ country in the middle of the view, and hands the renderer one `Look` per frame.
 | Degrees | The country, the month and the hour. Below 1.5 °C it snows |
 | Wet ground and lying snow | What has fallen. Streets dry and snow thaws in time |
 | Lamps, windows, headlights | How dark it is, also under a black sky by day |
+| Colour of the light | The height of the sun, in `TONES`. High up it is nearly white and `shade_white` in [light.wgsl](../../apps/client/src/render/light.wgsl) makes shade a little cooler, so white walls are white. Low down both turn to gold ([ADR 0097](../adr/0097-clean-light-and-roofs-at-work.md)) |
 
 A card beside the menu button shows hour, weather and degrees. In it the player may hold one of four
 hours and one of six kinds of weather, which come within seconds, also on pause. The start screen
@@ -755,8 +756,26 @@ Neighbours of the same zone share a draped rectangle of 3 by 2 squares, or three
 draws the lines between them.
 From afar the lines fade and the colour stays.
 
-**Drawing roads** ([drafting](../../apps/client/src/drafting.rs), [guides](../../apps/client/src/guides.rs),
-[ADR 0050](../adr/0050-free-roads.md)):
+### Placing a store
+
+The Stores section holds one tile for each [store that a governor may place](public-works.md#stores-that-a-governor-places),
+with a picture of the building as the country builds it. One that waits for a milestone is locked, and its card says how many residents
+open it. The section is there only if the scenario lists stores.
+
+- **In hand:** the building stands at the pointer as it will be built, on the ground that `Snapshot::plan_store` finds, turned to its
+  road. The label beside the pointer gives the price.
+- **Where it cannot be:** the ground that it wants shows red, and the label says why. A click orders nothing and says it again.
+- **After a click** the order goes to the public crew, and the tool stays in hand for the next one.
+- **The same building:** its look follows from the country, the store and the block of 6 by 6 cells that its lot lies in
+  (`store_of` in [choice](../../apps/client/src/buildings/choice.rs)). So it stays as it is while one looks for a place, and is finished
+  as it was shown. A test orders one and compares.
+- **On the command line:** `--draw rotunda 456,214` holds one in a capture and `--order` builds it. `--after TICK` runs the game to a
+  tick before the order. The names are those of the scenario.
+
+### Drawing roads
+
+By [drafting](../../apps/client/src/drafting.rs) and [guides](../../apps/client/src/guides.rs)
+([ADR 0050](../adr/0050-free-roads.md)):
 
 | Way | Points |
 | --- | --- |
@@ -882,13 +901,13 @@ short description and kept in `buildings::Library` beside large buildings
 
 ### Large buildings
 
-[Buildings](../../apps/client/src/buildings/mod.rs) makes offices, malls and blocks of
+[Buildings](../../apps/client/src/buildings/mod.rs) makes offices, shops, stores and blocks of
 flats from a short description ([ADR 0042](../adr/0042-buildings-made-by-the-client.md)).
 It is presentation only.
 
 | Step | What it decides | Follows from |
 | --- | --- | --- |
-| [Site](../../apps/client/src/buildings/site.rs) | Which lots stand together, and how wide and deep the ground is | Opening town, roads, ground, open land in the chunk |
+| [Site](../../apps/client/src/buildings/site.rs) | Which lots stand together, and how wide and deep the ground is. Shops fill their lot in steps of 8 m | Opening town, roads, ground, open land in the chunk |
 | [Choice](../../apps/client/src/buildings/choice.rs) | Form, walls, colours, storeys | Country's [list](../../apps/client/src/buildings/style.rs), jobs and homes around, neighbours |
 | [Form](../../apps/client/src/buildings/form.rs) | The mesh, and plain blocks for afar | The blueprint alone |
 | [Skin](../../apps/client/src/buildings/skin.rs) | Bays, storeys, frames and depth of windows | The wall. The shader reads the same table |
@@ -898,9 +917,17 @@ It is presentation only.
 | Slab, tower on a base, stepped, L-shaped, around a court, twin towers, folded crystal, sky gardens on columns, tapering, twisting, stacked boxes, lattice, slim house of shops, mall with a round corner | Long house with several stairs, tower with four wings, flats with terraces all around |
 | Tower that is one screen, globe that is a screen, tiers with a spire, gate of two legs, three towers under a garden, capsules, sail, slim waist in a net of tubes, round tower with a winding garden | Balconies in waves, blocks that slide over each other, two slim houses with a glass stair, terraces that step down |
 
-[Roofs](../../apps/client/src/buildings/form/roof.rs) carry what each country keeps there, such
-as solar water heaters in China, tanks in Japan, green paint and pergolas in South Korea and
-planted beds in Singapore ([ADR 0046](../adr/0046-whole-screen-towers-and-richer-buildings.md)).
+[Roofs](../../apps/client/src/buildings/form/roof.rs) carry the [machines](../../apps/client/src/buildings/form/gear.rs) that a
+building of that size and use needs, made for the view from above ([ADR 0097](../adr/0097-clean-light-and-roofs-at-work.md)):
+
+- A plain house over the lifts, with a door and slats, and slabs that lead away from it.
+- Rows of upright coolers on one frame. Long casings on stores, round or square cooling towers on offices.
+- Ducts, pipes, vents, aerials, solar panels, and roofs of glass between white bars.
+- What each country keeps there: solar panels in China, tanks of panels in Japan, green paint and pergolas in South Korea and
+  planted beds in Singapore ([ADR 0046](../adr/0046-whole-screen-towers-and-richer-buildings.md)).
+
+Large ones stand side by side in rows with the house, small ones wherever they are needed. A building that has spent nearly all of its
+16,000 corners gets fewer.
 
 China builds the widest mix, Japan slim houses and stepped offices, South Korea towers on a
 base and malls, and Singapore sky gardens and planted terraces. Tapering, twin and crystal
@@ -917,8 +944,8 @@ cargo run --release -p client -- --forms --capture forms
   goes through the map from the nearest chunk ([ADR 0043](../adr/0043-buildings-made-ahead.md)). A frame
   that needs a chunk sooner makes it itself. Again only if a road near it changes,
   or someone zones or builds in it. Then a building on claimed open land shrinks to its own lots.
-- **On a lot of its own:** a block of flats that is built during the game fits its lot, and so do offices and shops
-  of more than 20 jobs on a lot wider than 16 m. A tall one leaves the rest of the ground as a yard.
+- **On a lot of its own:** a block of flats that is built during the game fits its lot, and so do all [shops and stores](#shops-and-stores),
+  and offices on a lot wider than 16 m. A tall one leaves the rest of the ground as a yard.
 - **To the graphics card:** about 256 KiB of new meshes in a frame before the scene shows them, and all
   that are missing when it does.
 - **Always:** the same town gives the same buildings. Ground of two sites never overlaps by more
@@ -926,8 +953,8 @@ cargo run --release -p client -- --forms --capture forms
 - **If it fails:** without the catalog of designs there are no sites, and detailed boxes stand
   on the lots. Without the thread each frame makes what it shows, and halts for it.
 
-- **Before the walls:** [canvas and flat canopies over shops, upright boards, closed balconies, bedding over rails, timber-slat and framed metal balconies with planters, ground plinths, floor ledges, roof coping caps, equipment pads and air
-  conditioners](../../apps/client/src/buildings/form.rs), each by the habits of the country ([ADR 0068](../adr/0068-archviz-buildings-and-materials.md)).
+- **Before the walls:** [canvas and flat canopies over shops, upright boards, closed balconies, bedding over rails, timber-slat and framed metal balconies with planters, ground plinths, floor ledges, caps of metal in the tone of the wall on every
+  parapet, and air conditioners](../../apps/client/src/buildings/form.rs), each by the habits of the country ([ADR 0068](../adr/0068-archviz-buildings-and-materials.md)).
 - **Edges:** belts, blocks and upright corners are worn, not sharp, and the building stands on a forecourt, mostly of plain concrete, with a kerb and
   a drain ([ADR 0073](../adr/0073-shops-hedges-and-worn-edges.md)). Beds are rows of the plants `hedgerow` and `border`. A building
   that would pass 16,000 corners with worn edges is built with sharp ones.
@@ -939,6 +966,32 @@ cargo run --release -p client -- --forms --capture forms
 - **Signs of shops:** one sheet of 32 boards for each country, painted by [a script](../../assets/README.md#signs-of-shops). The
   shader picks by the bay, so neighbours never sell the same.
 
+### Shops and stores
+
+[Store](../../apps/client/src/buildings/form/store.rs) holds the forms of everything that commerce builds during the game on land for
+shops, and of the stores that a governor places ([ADR 0093](../adr/0093-shopping-streets-in-order.md)).
+
+| Form | Store that a governor places | Lot from | Looks |
+| --- | --- | --- | --- |
+| `Walkup` | Slim house | 14 × 14 m | A shop on every floor, boards up one side |
+| `Showroom` | Showroom | 14 × 14 m | Glass in one deep frame |
+| `Parade` | Parade | 14 × 14 m | Houses side by side over one line of shops, more of them the wider the lot |
+| `Boxes` | Terraces | 22 × 22 m | Boxes that slide over each other, gardens between them, a tower of marks |
+| `Store` | Department store | 30 × 22 m | Closed walls with ribs, a black field of boards |
+| `Drum` | Round corner | 30 × 22 m | A round corner, a drum with marks on the roof |
+| `Atrium` | Arcade | 30 × 22 m | Two wings, a hall of glass and a glass roof between them |
+| `Mall` | Mall | 30 × 22 m | Long floors with round corners, a high way in, a garden on the roof |
+
+- **Boards** hang on a black field in columns that begin and end at the same heights. `Column` tells what a column holds. `loud` tells how
+  many there are in a country.
+- **Screens:** of these only `Store`, `Drum`, `Atrium`, `Mall` and `Boxes` from about 30 m wide on have a place for one, two at most.
+  `Mason::show` hangs a screen there if the site is lively, and a printed poster in the same frame if not. A site is lively in the
+  busiest quarter of an opening town, in one quarter of three of a town that grows, and always for a store that a governor placed.
+- **What they show** comes from the [sheet of posters](../../assets/README.md#posters) of the country. `Piece` names a part of it, and
+  `piece_at` in [boxes.wgsl](../../apps/client/src/boxes.wgsl) reads it. A screen goes through all pictures of its kind, every `TURN`
+  seconds, together with all others and by the clock of the traffic.
+- **Backs** have pipes, a steel stair and doors for deliveries, since a camera sees all sides.
+
 To add a form, extend `Form` with its `least` size and a function that builds it, then name it
 in a country's list. The tests build every form in every wall that a list names and check that
 it stays on its ground. A new wall needs only a row in `Skin::layout`, but all 16 numbers that a
@@ -946,8 +999,8 @@ vertex can hold are taken.
 
 ### Video walls
 
-Some offices, malls and towers in the busiest quarter of a town, or in one quarter of three where no jobs are counted, carry screens
-([ADR 0041](../adr/0041-video-walls-and-unusual-towers.md)).
+Some offices and towers in the busiest quarter of a town, or in one quarter of three where no jobs are counted, carry screens
+that play clips ([ADR 0041](../adr/0041-video-walls-and-unusual-towers.md)). Those of [stores](#shops-and-stores) show posters instead.
 [screens](../../apps/client/src/render/screens.rs) plays short clips in a loop on
 them, and thin lines of light run along edges and grooves. A clip follows the
 [clock](#ambient-life) of people and traffic, so it stops while the game is paused. The cell of a
@@ -1260,6 +1313,27 @@ machine at `High`. p50 / p95 frame in ms with the interface:
 
 The other views changed by less than one run differs from the next. GPU memory rose by 13 MiB. `--profile --pan` had no halt over 50 ms.
 `Light` was not measured.
+
+On 26 December 2026 two runs each of `bdb039e` and of the same with [stores](#shops-and-stores), in turn, on the same machine at
+2560 × 1440 and `High`. The opening towns of `--profile` have no new shops, so a change that was not kept drew the towns of `new_city`
+after 62,000 ticks with AI mayors. p50 frame in ms with the interface:
+
+| View | Draws before / after | Before | After |
+| --- | ---: | ---: | ---: |
+| China, street | 775 / 936 | 18.3, 16.4 | 15.4, 15.3 |
+| China, town | 1,374 / 1,722 | 21.1, 24.6 | 23.4, 25.7 |
+| Japan, street | 1,284 / 1,462 | 17.8, 15.3 | 15.6, 19.4 |
+| Japan, town | 1,544 / 1,756 | 25.0, 23.4 | 21.3, 23.7 |
+| South Korea, street | 1,358 / 1,510 | 18.0, 18.5 | 16.5, 20.6 |
+| South Korea, town | 1,549 / 1,822 | 20.8, 22.1 | 22.3, 20.1 |
+| Singapore, street | 773 / 718 | 19.2, 21.1 | 16.6, 17.0 |
+| Singapore, town | 1,115 / 1,193 | 24.8, 24.4 | 21.4, 25.4 |
+
+Other programs kept the machine busy, and the two versions differ no more than two runs of one. GPU memory rose by 40 to 61 MiB.
+`Light` and `--profile --pan` were not measured.
+
+[Clean light and the machines on roofs](../adr/0097-clean-light-and-roofs-at-work.md#results) came later the same day and cost the card
+nothing that shows: 13.4 ms in the mean of eight views of such towns, where it was 13.9.
 
 ### How still the picture is
 

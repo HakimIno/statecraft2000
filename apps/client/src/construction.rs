@@ -79,15 +79,28 @@ impl Works {
                 sector: p.sector,
                 completed_at: finish_at,
                 jobs: p.jobs,
+                offices: p.offices,
+                store: None,
             })
         };
         let public = || {
-            let (p, _) = nation.clinic_works().find(|(p, _)| p.id == id)?;
-            let Work::Service { service, .. } = p.work;
-            Some(StructureState::Clinic {
-                service,
-                completed_at: finish_at,
-                capacity: 0,
+            let p = nation.public_projects.iter().find(|p| p.id == id)?;
+            Some(match p.work {
+                Work::Service { service, .. } => StructureState::Clinic {
+                    service,
+                    completed_at: finish_at,
+                    capacity: 0,
+                },
+                Work::Store { store, .. } => {
+                    let rules = snapshot.public_works_rules();
+                    StructureState::Firm {
+                        sector: Sector::Commerce,
+                        completed_at: finish_at,
+                        jobs: rules.and_then(|r| r.store(store)).map_or(0, |t| t.jobs),
+                        offices: false,
+                        store: Some(store),
+                    }
+                }
             })
         };
         let total = finish_at.get().saturating_sub(started_at.get()).max(1);

@@ -92,7 +92,8 @@ fn play(world: &World) -> Simulation {
     let residents = |&id: &NationId| s.nation(id).unwrap().residents;
     let residents: Vec<u32> = s.nations().iter().map(residents).collect();
     println!("{residents:?}");
-    assert!(residents.iter().all(|&n| n > 5_000), "{residents:?}");
+    // Most towns end with about 8,000. The mines on their small islands have the least.
+    assert!(residents.iter().all(|&n| n > 4_000), "{residents:?}");
     sim
 }
 

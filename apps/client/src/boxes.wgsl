@@ -1044,7 +1044,7 @@ fn coated(v: ModelIn, stands: Placed, seed: f32, above: f32) -> ModelOut {
     } else if v.finish.y == FACADE {
         // The wall or the second colour. The tone of the glass takes the place
         // of a roof's.
-        tint = vec4(painted(v.color[select(0u, 2u, v.finish.z >= 16u)]), 1.);
+        tint = vec4(painted(v.color[select(0u, 2u, (v.finish.z & 16u) != 0u)]), 1.);
         pane = painted(v.color[1]);
     }
     // Houses reach into the ground, and count from where it is.
@@ -1561,8 +1561,15 @@ const SHOPS: u32 = 7u;
 const ARCH: u32 = 13u;
 const STAGGER: u32 = 14u;
 const MOSAIC: u32 = 15u;
+const DISPLAY: u32 = 16u;
 // Marks a screen that is a whole wall. Matches `buildings/mason.rs`.
 const WHOLE: u32 = 1u;
+// A printed board under lamps, and a screen that shows one print after another. Their
+// `finish.w` names the piece. Both match `buildings/mason.rs`.
+const PRINT: u32 = 2u;
+const REEL: u32 = 3u;
+// How long a screen shows a print, in seconds. All of them change at once.
+const TURN: f32 = 7.;
 
 // How much of a pixel as wide as `w` lies between two lines that come back
 // every `step` metres. Where a pixel spans whole steps it is their mean share.
@@ -1628,6 +1635,47 @@ fn sign_at(nation: u32, upright: bool, pick: f32, p: vec2<f32>, w: vec2<f32>) ->
     return textureSampleGrad(signs, material_filter, at, nation, vec2(reach.x, 0.), vec2(0., reach.y)).rgb;
 }
 
+// A place on a sheet of prints: posters, wide pictures, marks of brands and a line of
+// words. `p` runs from the upper left corner of the piece, and `gx` and `gy` tell how it
+// moves from pixel to pixel. Matches `Piece` in `buildings/mason.rs` and
+// `tools/signs/posters.py`.
+fn piece_at(nation: u32, kind: u32, number: u32, p: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec3<f32> {
+    var corner = vec2(0., 928.);
+    var size = vec2(2048., 96.);
+    switch kind {
+        case 0u: { size = vec2(256., 384.); corner = vec2(f32(number % 8u)*256., 0.); }
+        case 1u: { size = vec2(512., 288.); corner = vec2(f32(number % 4u)*512., 384.); }
+        case 2u: { size = vec2(128., 128.); corner = vec2(f32(number % 16u), f32((number/16u) % 2u))*128. + vec2(0., 672.); }
+        default: {}
+    }
+    // The smallest pictures would mix it with its neighbours.
+    let most = max(max(length(gx*size), length(gy*size))/16., 1.);
+    let dx = gx*size/most;
+    let dy = gy*size/most;
+    let rim = min(0.6*max(abs(dx) + abs(dy), vec2(1.)), size*0.5);
+    let at = clamp(p*size, rim, size - rim);
+    return textureSampleGrad(signs, material_filter, (corner + at)/vec2(2048.,1024.), nation + 4u,
+                             dx/vec2(2048.,1024.), dy/vec2(2048.,1024.)).rgb;
+}
+
+// What a screen shows that goes through the prints of its kind. The next one pushes the
+// last one out.
+fn reel_at(nation: u32, piece: u32, show: u32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec3<f32> {
+    let clock = g.forward.w/TURN;
+    let moved = smoothstep(0.93, 1., fract(clock));
+    let along = uv.x + moved;
+    let number = (piece & 63u) + show + u32(floor(clock)) + u32(floor(along));
+    var c = piece_at(nation, piece >> 6u, number, vec2(fract(along), uv.y), gx, gy);
+    // Up close it falls apart into its lamps.
+    let lamps = select(vec2(512., 288.), vec2(256., 384.), (piece >> 6u) == 0u);
+    let close = 1. - smoothstep(0.16, 0.42, max(length(gx*lamps), length(gy*lamps)));
+    if close > 0. {
+        let lamp = 1. - smoothstep(0.24, 0.52, length(fract(uv*lamps) - 0.5));
+        c *= mix(1., 0.22 + 1.35*lamp, close);
+    }
+    return c*screenlight();
+}
+
 // The wall of a building that is one screen: rows of lamps on the frames before
 // its glass, with a joint at every floor. Up close the glass shows between them.
 fn media_wall(i: ModelOut, n: vec3<f32>, step_u: vec2<f32>, step_v: vec2<f32>) -> vec3<f32> {
@@ -1655,10 +1703,11 @@ struct Wall {
     behind: vec3<f32>,   // light that comes from the glass
     reveal_n: vec3<f32>, // analytical inner normal of the recessed window reveal
     reveal_mix: f32,     // blend from wall relief normal toward reveal_n
+    cut: f32,            // share of the pixel within an opening, where no brick lies
 };
 
 fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) -> Wall {
-    let which = i.finish.z & 15u;
+    let which = (i.finish.z & 15u) | ((i.finish.z >> 1u) & 16u);
     let s = SKINS[which];
     let step = vec2(s.bay, s.storey);
     var place = i.uv;
@@ -1740,7 +1789,7 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
                  smoothstep(0.35, 1.1, max(w.x/step.x, w.y/step.y)))*f32(which != SIGNS);
     var shine = on*0.44;
     var inside = vec3(0.020,0.026,0.030)*daylight();
-    let sells = which == SHOPS;
+    let sells = which == SHOPS || which == DISPLAY;
     if visible && far < 1. && which != SIGNS && !sells {
         let size = vec2(high.x - low.x, high.y - low.y);
         let deep = room(pick, size, inner, n, view);
@@ -1772,6 +1821,7 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     var out: Wall;
     out.behind = inside*(1. - fresnel*0.86) + shine*(1. - 0.52*edge) + around*coat*(fresnel*1.08 + 0.03) + glare;
     out.glass = opening*clear*bare;
+    out.cut = opening;
     // Frames take a deeper anodized tone of the wall for sharp architectural contrast.
     let frame = opening*clear*(1. - bare);
     let reveal = opening*(1. - clear);
@@ -1792,7 +1842,7 @@ fn facade(i: ModelOut, n: vec3<f32>, wall: vec3<f32>, vis: f32, w: vec2<f32>) ->
     if which == MOSAIC {
         let tone = mix(0.55 + 0.95*fract(field*7.3), 1., far*0.6);
         out.albedo = mix(out.albedo, wall*tone, step2(0.40 - field)*(1. - opening));
-    } else if s.glassy < 0.5 && which != SHOPS && which != SIGNS {
+    } else if s.glassy < 0.5 && !sells && which != SIGNS {
         // A pale sill, rain-drip streaks from sill ends, lintel shade and storey line AO.
         let bare_wall = 1. - opening;
         let sill = between(at.y, low.y - 0.11, low.y, w.y, step.y)*between(at.x, low.x - 0.10, high.x + 0.10, w.x, step.x);
@@ -1920,17 +1970,17 @@ const BURIED: f32 = 1.2;
 fn blocks(layer: u32) -> vec4<f32> {
     switch layer {
         case 2u: { return vec4(8., 28., 0.5, 0.34); }
-        case 3u: { return vec4(4., 8., 0.5, 0.26); }
+        case 3u: { return vec4(4., 8., 0.5, 0.12); }
         case 4u: { return vec4(2., 3., 0., 0.16); }
-        case 15u: { return vec4(16., 32., 0.5, 0.18); }
+        case 15u: { return vec4(16., 32., 0.5, 0.11); }
         case 20u: { return vec4(1., 2., 0., 0.11); }
-        case 21u: { return vec4(2., 4., 0., 0.15); }
-        case 27u: { return vec4(2., 4., 0.5, 0.20); }
-        case 28u: { return vec4(3., 6., 0.5, 0.22); }
-        case 29u: { return vec4(16., 4., 0., 0.20); }
+        case 21u: { return vec4(2., 4., 0., 0.06); }
+        case 27u: { return vec4(2., 4., 0.5, 0.09); }
+        case 28u: { return vec4(3., 6., 0.5, 0.08); }
+        case 29u: { return vec4(16., 4., 0., 0.12); }
         case 30u: { return vec4(8., 1., 0., 0.14); }
         case 42u: { return vec4(8., 8., 0., 0.13); }
-        case 43u: { return vec4(4., 8., 0.5, 0.17); }
+        case 43u: { return vec4(4., 8., 0.5, 0.10); }
         case 44u: { return vec4(2., 16., 0.5, 0.24); }
         case 45u: { return vec4(2., 4., 0., 0.10); }
         case 49u: { return vec4(2., 2., 0., 0.15); }
@@ -1950,6 +2000,16 @@ fn block_variation(layer: u32, uv: vec2<f32>, seed: f32, spread: f32, coat: f32)
     let hue = select(select(0.10, 0.22, layer == SLAT), 0.40, layer == 2u);
     let warm = (hash(block + 41.3) - 0.5)*vec3(hue, 0., -hue);
     return vec3(1.) + b.w*clear*(hash(block) - 0.5 + warm);
+}
+
+// How much of its own pattern a wall keeps. The slabs and panels of one building come
+// from one quarry and one works: from across the street they are a calm surface.
+fn figured(layer: u32) -> f32 {
+    switch layer {
+        case 3u, 28u: { return 0.42; }
+        case 21u, 27u: { return 0.50; }
+        default: { return 1.; }
+    }
 }
 
 struct Worn {
@@ -2156,6 +2216,21 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
         // Halves: a wide clip, a tall one, running light.
         let what = u32(i.shade.r*2. + 0.5);
         if i.finish.z == WHOLE { return vec4(air(media_wall(i,geometric,step_u,step_v),i.world),VIDEO); }
+        if i.finish.z == PRINT {
+            // Those of a building count on together, so none hangs twice side by side.
+            let wide = i.finish.w >= 192u;
+            let p = vec2(select(i.uv.x, fract(i.uv.x), wide), i.uv.y);
+            let paint = piece_at(nation_at(i.world.xz), i.finish.w >> 6u, (i.finish.w & 63u) + show, p, step_u, step_v)*0.86;
+            let sun = visibility(i.world, geometric);
+            // Lamps along the upper edge light a large print, and a small one shines evenly.
+            let lamps = select(0.62, mix(0.74, 0.30, sqrt(p.y)), i.finish.w < 128u);
+            let c = paint*(ambient(geometric)*mix(0.7, 1., open_sky) + sunshine(geometric, sun) + mix(0.02, lamps, g.lamps.x));
+            return vec4(air(c,i.world),1.);
+        }
+        if i.finish.z == REEL {
+            let c = ambient(geometric)*0.03 + reel_at(nation_at(i.world.xz), i.finish.w, show, i.uv, step_u, step_v);
+            return vec4(air(c,i.world),VIDEO);
+        }
         // The dark front still catches a little of the sky.
         var c = ambient(geometric)*0.03;
         if what == 2u { c += running(1. - i.uv.y, show); }
@@ -2200,7 +2275,8 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
     let paint = i.shade.rgb*i.tint.rgb;
     let scale = scale_at(i.world);
     // Tinted texels average one half, and the mask spares mortar and the like.
-    var c = base.rgb*mix(vec3(1.),paint*2.,detail.a);
+    let own = mix(vec3(0.5), base.rgb, select(figured(layer), 1., house));
+    var c = own*mix(vec3(1.),paint*2.,detail.a);
     // Universal per-block tonal variation for houses, large towers and GLB models.
     c *= block_variation(layer, uv, i.seed, max(length(du), length(dv)), detail.a);
     var rough = clamp(detail.b, 0.14, 1.);
@@ -2225,8 +2301,8 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
         let age = mix(0.48, 1.48, age_h*0.65 + age_h*age_h*0.35);
         let way = normalize(vec2(geometric.z, -geometric.x) + vec2(1e-5, 0.));
         let wall_u = dot(lies, way) + i.seed*61.;
-        let macro_var = 0.85 + 0.28*noise(vec2(wall_u*0.16, i.world.y*0.13 + i.seed*40.));
-        let streak = 0.88 + 0.20*noise(vec2(wall_u*1.55 + i.seed*19., i.world.y*0.07));
+        let macro_var = 0.90 + 0.18*noise(vec2(wall_u*0.16, i.world.y*0.13 + i.seed*40.));
+        let streak = 0.92 + 0.13*noise(vec2(wall_u*1.55 + i.seed*19., i.world.y*0.07));
         let grime_streaks = mix(1., streak, fine_near);
         c *= mix(vec3(1.), vec3(macro_var*grime_streaks), macro_near*clamp(0.65 + 0.35*age, 0.5, 1.25));
         // Subtle crevice/ledge drip darkening where baked AO drops below overhangs.
@@ -2281,7 +2357,7 @@ fn built(i: ModelOut, front: bool, lies: vec2<f32>) -> vec4<f32> {
         hollow *= own.openness;
         front_glass = own.glass;
         behind = own.behind*mix(0.7, 1., open);
-        surf_n = normalize(mix(relief, own.reveal_n, own.reveal_mix));
+        surf_n = normalize(mix(mix(relief, geometric, own.cut), own.reveal_n, own.reveal_mix));
     }
     c = snowed(c, geometric.y, lies, 1.);
     c *= 1. - 0.30*g.fall.x*max(geometric.y, 0.15);
@@ -2997,10 +3073,11 @@ fn court_course(p: vec2<f32>, scale: f32) -> Course {
 fn lawn_course(p: vec2<f32>) -> Course {
     let broad = noise(p*0.068);
     let patch_ = noise(p*0.23 + 5.7);
-    let wear = smoothstep(0.58, 0.90, noise(p*0.14 + 11.3));
+    // Some of it dries out first, where the soil is thin and where people cut across.
+    let wear = smoothstep(0.50, 0.86, 0.62*noise(p*0.047 + 11.3) + 0.38*noise(p*0.31 + 2.9));
     let turf = turf_course(p);
-    var c = mix(vec3(0.072,0.118,0.044), vec3(0.114,0.150,0.058), broad*0.62 + patch_*0.38);
-    c = mix(c, vec3(0.118,0.120,0.062), 0.28*wear);
+    var c = mix(vec3(0.062,0.108,0.036), vec3(0.128,0.160,0.062), smoothstep(0.12, 0.88, broad*0.60 + patch_*0.40));
+    c = mix(c, vec3(0.158,0.146,0.078), 0.46*wear);
     c *= turf.colour*grass_from_afar(p);
     c = mix(vec3(0.105,0.088,0.064), c, smoothstep(0.10, 0.62, open_sky));
     // What is mown turns to pale straw in winter, and stays greener in the lee.

@@ -1,11 +1,13 @@
 //! The window, the graphics card and what draws on it.
 use crate::{
     palette::Palette,
+    panel_data::pictures,
     render::{self, Quality, Renderer},
     review::Review,
     ui::{self, Painter, Ui},
     workshop,
 };
+use game_core::NationId;
 use std::{error::Error, sync::Arc};
 use winit::{
     dpi::{LogicalSize, PhysicalSize},
@@ -70,14 +72,20 @@ impl Gfx {
         })
     }
 
-    /// Show the scene of the review, once it is ready.
-    pub fn deliver(&mut self, review: &mut Review, palette: &Palette) {
+    /// Show the scene of the review, once it is ready, and take the pictures that the
+    /// interface of the player's nation needs.
+    pub fn deliver(&mut self, review: &mut Review, player: Option<NationId>, palette: &Palette) {
         let card = (&self.device, &self.queue);
-        if workshop::deliver(review, &mut self.renderer, card, palette, &mut self.sent)
-            && let Some(picture) = review.picture()
-        {
-            self.renderer.portray(card.0, card.1, picture);
+        let packed = review.packed();
+        // A picture uses the buffers of the scene, which has to follow at once.
+        if packed.is_none_or(|p| self.renderer.approach(card.0, card.1, p)) {
+            for picture in pictures(review, player) {
+                if self.renderer.portray(card.0, card.1, picture) {
+                    self.sent = None;
+                }
+            }
         }
+        workshop::deliver(review, &mut self.renderer, card, palette, &mut self.sent);
     }
 
     pub fn resize(&mut self, size: PhysicalSize<u32>) {

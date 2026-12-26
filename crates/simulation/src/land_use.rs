@@ -103,6 +103,16 @@ pub struct LotSizes {
     mixed: Sizes,
 }
 
+/// Whether a building may take so many squares along the road and away from it.
+pub(crate) fn is_lot([wide, deep]: [u8; 2]) -> bool {
+    (2..=WIDE).contains(&wide) && (2..=DEEP).contains(&deep)
+}
+
+/// Squares along the road that one building takes, at most.
+pub(crate) const WIDE: u8 = 8;
+/// Centimetres between a lot and a store that takes some of it, from middle to middle.
+const BESIDE: i64 = 3_200;
+
 impl LotSizes {
     fn of(&self, zone: Zone) -> &[[u8; 2]] {
         let own = match zone {
@@ -120,10 +130,10 @@ impl LotSizes {
     }
 
     fn validate(&self) -> Result<(), String> {
-        let fits = |&[wide, deep]: &[u8; 2]| (2..=8).contains(&wide) && (2..=DEEP).contains(&deep);
+        let fits = |&size: &[u8; 2]| is_lot(size);
         if Zone::ALL.iter().any(|&z| !self.of(z).iter().all(fits)) {
             return Err(format!(
-                "zoning.lots: a lot is 2 to 8 squares wide and 2 to {DEEP} deep"
+                "zoning.lots: a lot is 2 to {WIDE} squares wide and 2 to {DEEP} deep"
             ));
         }
         Ok(())
@@ -330,6 +340,47 @@ impl LandUse {
             built,
         };
         self.plots.recut(&self.net, &self.squares, roads, &rules)
+    }
+
+    /// The ground for a building of some size, on zones that `on` allows, that is nearest
+    /// to the first of some points with room near it, and the cell that it goes by.
+    /// `built` tells where something stands that stays.
+    pub(crate) fn room(
+        &self,
+        (map, nation): (&WorldMap, NationId),
+        near: (&[Point], i64),
+        size: [u8; 2],
+        on: impl Fn(Zone) -> bool,
+        built: impl Fn(Cell) -> bool,
+    ) -> Option<(Cell, Plot)> {
+        let rules = self.rules(map, built);
+        (self.plots).room((&self.net, &self.squares), nation, near, size, (on, &rules))
+    }
+
+    /// Give a building the ground that [`Self::room`] found for it, and cut what is left
+    /// around it into lots again. Returns the cells whose lots changed.
+    pub(crate) fn take(
+        &mut self,
+        map: &WorldMap,
+        site: (Cell, Plot),
+        built: impl Fn(Cell) -> bool,
+    ) -> Vec<Cell> {
+        let mut plots = self.plots.clone();
+        let rules = self.rules(map, built);
+        let cells = plots.take((&self.net, &self.squares), site, &rules);
+        self.plots = plots;
+        cells
+    }
+
+    fn rules<'a, F: Fn(Cell) -> bool>(&'a self, map: &'a WorldMap, built: F) -> LotRules<'a, F> {
+        LotRules {
+            map,
+            chunks: &self.chunks,
+            paint: &self.paint,
+            cut_off: &self.cut_off,
+            sizes: &self.sizes,
+            built,
+        }
     }
 
     /// Cut the ground of a lot again that nothing stands on any more. Returns
@@ -873,6 +924,48 @@ impl Simulation {
     pub(super) fn first_work(&self, i: usize, zone: CellUse) -> Option<Cell> {
         let k = WORK.iter().position(|&own| own == zone)?;
         self.first(i, HOMES.len() + k)
+    }
+
+    /// Ground on land for shops for a store of the first of some sizes that there is room
+    /// for, as near the centre as it goes. Empty lots make way, and so do shops that
+    /// `may_go` tells.
+    pub(super) fn ground_for_store(
+        &self,
+        i: usize,
+        mut sizes: impl Iterator<Item = [u8; 2]>,
+        may_go: impl Fn(Cell) -> bool,
+    ) -> Option<(Cell, Plot)> {
+        let rules = self.scenario.zoning.as_ref()?;
+        let (map, n) = (&self.scenario.map, &self.nations[i]);
+        let shops = WORK.iter().position(|&own| own == CellUse::Commercial)?;
+        let empty = self.candidates[i][HOMES.len() + shops].iter();
+        let empty = empty.map(|&(_, d, z, x)| (d, z, x));
+        let old = n.workplaces.iter().filter(|w| may_go(w.cell));
+        let mut near: Vec<_> = old.map(|w| rules.key(i, n, w.cell)).chain(empty).collect();
+        near.sort_unstable();
+        let plots = self.land_use.plots();
+        let lots = near
+            .iter()
+            .filter_map(|&(_, z, x)| plots.at(Cell::new(x, z)?));
+        let near: Vec<Point> = lots.map(|plot| plot.at).collect();
+        let stays = |cell| self.scenario.stands(i, n, cell) && !may_go(cell);
+        let on = |zone| zone == Zone::Commercial;
+        sizes.find_map(|size| {
+            let near = (&near[..], BESIDE);
+            self.land_use.room((map, n.id), near, size, on, stays)
+        })
+    }
+
+    /// A building that is on its way takes the ground that was found for it. What is left
+    /// around it is cut into lots again.
+    pub(super) fn take_lot(&mut self, i: usize, site: (Cell, Plot)) {
+        let (scenario, n) = (&self.scenario, &self.nations[i]);
+        let built = |cell| scenario.stands(i, n, cell);
+        let mut cells = self.land_use.take(&scenario.map, site, built);
+        cells.push(site.0);
+        for cell in cells {
+            self.refresh_candidate(cell);
+        }
     }
 
     fn first(&self, i: usize, set: usize) -> Option<Cell> {

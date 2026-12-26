@@ -117,7 +117,8 @@ impl Snapshot {
             let paid = p.materials_minor + p.escrow.wages_minor;
             return Some(gone(0, 0, paid, Owner::Firm(p.sector)));
         }
-        let own = n.clinic_at(cell).is_some() || n.clinic_works().any(|(_, c)| c == cell);
+        let ordered = || n.public_projects.iter().any(|p| p.work.cell() == cell);
+        let own = n.clinic_at(cell).is_some() || ordered();
         own.then(|| gone(0, 0, 0, Owner::Treasury))
     }
 }
@@ -164,9 +165,9 @@ impl Simulation {
             !takes(p.cell)
         });
         n.public_projects.retain(|p| {
-            let game_core::commands::Work::Service { cell, .. } = p.work;
-            wages += u64::from(takes(cell)) * p.escrow.wages_minor;
-            !takes(cell)
+            let gone = takes(p.work.cell());
+            wages += u64::from(gone) * p.escrow.wages_minor;
+            !gone
         });
         n.households_minor += wages;
         let nation = n.id;

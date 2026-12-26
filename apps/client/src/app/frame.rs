@@ -2,6 +2,7 @@
 use super::App;
 use crate::{
     focus::{focus_cell, focus_point},
+    host::Live,
     panel_data::{PanelData, brush_rim, map_overlay, menu_input},
     scene::{self, ViewParams},
     sky::Place,
@@ -53,7 +54,8 @@ impl App {
         let rebuilt = self.review.set_view(ViewParams::from_camera(&self.camera)) || tinted;
         let Some(gfx) = &mut self.gfx else { return };
         if scene || rebuilt {
-            gfx.deliver(&mut self.review, &self.palette);
+            let player = self.live.as_ref().map(Live::player);
+            gfx.deliver(&mut self.review, player, &self.palette);
             let text = self.review.describe().unwrap_or_else(|| {
                 format!(
                     "Tick {} | no selection",
@@ -103,7 +105,7 @@ impl App {
         } = self;
         let Some(gfx) = gfx else { return Vec::new() };
         review.receive();
-        gfx.deliver(review, palette);
+        gfx.deliver(review, live.as_ref().map(Live::player), palette);
         let frame = match gfx.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,

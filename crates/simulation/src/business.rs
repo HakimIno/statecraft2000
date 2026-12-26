@@ -1,11 +1,12 @@
 //! Firms: commerce and industry build workplaces through the housing
 //! lifecycle, and industry produces construction material. Runs only when the
 //! scenario has a `[business]` table.
-use crate::{DeveloperDecision, Escrow, Nation, Simulation};
+use crate::{DeveloperDecision, Escrow, Nation, Simulation, land_use::is_lot};
 use game_core::{
     NationId, Tick,
-    commands::{ActorId, Fact, Rejection, RequestId, Sector},
+    commands::{ActorId, Fact, Rejection, RequestId, Sector, Store},
     grid::{Cell, CellUse},
+    plot::Plot,
 };
 use serde::{Deserialize, Serialize};
 use std::{num::NonZeroU32, sync::Arc};
@@ -38,6 +39,9 @@ pub struct BusinessRules {
     pub vacancy_jobs: u32,
     /// What commerce builds on land for shops.
     pub commerce: WorkplaceRules,
+    /// Large stores, which take the ground of several shops. None by default.
+    #[serde(default)]
+    stores: Option<StoreRules>,
     /// What it builds on land for offices. The same as shops by default.
     #[serde(default)]
     offices: Option<WorkplaceRules>,
@@ -55,6 +59,21 @@ pub struct WorkplaceRules {
     pub duration_ticks: u64,
     pub expected_per_job_minor: u64,
     pub minimum_margin_minor: u64,
+}
+
+/// Large stores. A town keeps only so many of them.
+#[derive(Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoreRules {
+    /// Squares that they take, along the road and away from it: each the next of these
+    /// that there is room for.
+    lots: Vec<[u8; 2]>,
+    /// Residents that keep one of their jobs.
+    residents_per_job: u32,
+    /// How long a shop stands before it makes way for a store. Forever by default.
+    #[serde(default)]
+    shops_stay_ticks: Option<u64>,
+    terms: WorkplaceRules,
 }
 
 #[derive(Debug, Eq, PartialEq, Deserialize)]
@@ -112,6 +131,18 @@ impl BusinessRules {
         if let Some(offices) = &self.offices {
             offices.validate("offices", price)?;
         }
+        if let Some(stores) = &self.stores {
+            stores.terms.validate("stores", price)?;
+            if stores.lots.is_empty() || !stores.lots.iter().all(|&size| is_lot(size)) {
+                return Err("business.stores: expected sizes of lots".into());
+            }
+            if stores.residents_per_job == 0 {
+                return Err("business.stores: every value must be positive".into());
+            }
+            if stores.terms.jobs <= self.commerce.jobs {
+                return Err("business.stores: a store has more jobs than a shop".into());
+            }
+        }
         if self.units_per_worker == 0 || self.target_cover_months == 0 || self.cooldown_ticks == 0 {
             return Err(
                 "business: units_per_worker, target_cover_months and cooldown_ticks must be positive"
@@ -160,6 +191,17 @@ impl BusinessRules {
         }
     }
 
+    /// Whether firms build large stores.
+    pub fn has_stores(&self) -> bool {
+        self.stores.is_some()
+    }
+
+    /// Whatever sells and has more jobs than a shop is a store, also one that a governor
+    /// chose.
+    fn is_store(&self, sector: Sector, offices: bool, jobs: u32) -> bool {
+        sector == Sector::Commerce && !offices && jobs > self.commerce.jobs
+    }
+
     /// The workplace that a sector builds in one of its zones.
     pub fn in_zone(&self, sector: Sector, zone: CellUse) -> &WorkplaceRules {
         match (&self.offices, zone) {
@@ -201,6 +243,9 @@ pub struct Workplace {
     /// Its people work at desks, and earn the wage of an office.
     #[serde(default)]
     pub offices: bool,
+    /// The building that a governor chose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<Store>,
 }
 
 impl Nation {
@@ -274,6 +319,40 @@ pub struct SectorDemand {
 }
 
 impl crate::Scenario {
+    /// Jobs that a sector's projects will open, with those in stores that the governor
+    /// ordered.
+    fn jobs_under_way(&self, n: &Nation, sector: Sector) -> u32 {
+        let own = n.business_projects.iter().filter(|p| p.sector == sector);
+        let own: u32 = own.map(|p| p.jobs).sum();
+        match sector {
+            Sector::Industry => own,
+            Sector::Commerce => own + self.jobs_ordered(n).sum::<u32>(),
+        }
+    }
+
+    /// The jobs of each store that the governor ordered and the crew has yet to finish.
+    fn jobs_ordered(&self, n: &Nation) -> impl Iterator<Item = u32> {
+        let works = self.public_works.as_ref();
+        let terms = move |(_, store, _)| works?.store(store);
+        n.store_works().filter_map(terms).map(|t| t.jobs)
+    }
+
+    /// Whether the residents keep one more large store.
+    fn wants_store(&self, n: &Nation, rules: &BusinessRules, stores: &StoreRules) -> bool {
+        let built = n.workplaces.iter();
+        let built = built.filter(|w| rules.is_store(w.sector, w.offices, w.jobs));
+        let going_up = n.business_projects.iter();
+        let mut going_up = going_up.filter(|p| rules.is_store(p.sector, p.offices, p.jobs));
+        // They go up one at a time, and shops between them.
+        if going_up.next().is_some() {
+            return false;
+        }
+        let ordered = (self.jobs_ordered(n)).filter(|&jobs| jobs > rules.commerce.jobs);
+        let jobs: u64 = built.map(|w| w.jobs).chain(ordered).map(u64::from).sum();
+        let kept = u64::from(stores.residents_per_job);
+        (jobs + u64::from(stores.terms.jobs)).saturating_mul(kept) <= n.residents.into()
+    }
+
     /// Industry builds while stock is short and output, counting workplaces
     /// under way, falls short of use. Commerce builds while last month's
     /// sales covered its share of wages, counting the wages of jobs under way.
@@ -281,12 +360,7 @@ impl crate::Scenario {
         let (Some(rules), Some(b)) = (&self.business, &n.budget) else {
             return SectorDemand::default();
         };
-        let building: u32 = n
-            .business_projects
-            .iter()
-            .filter(|p| p.sector == sector)
-            .map(|p| p.jobs)
-            .sum();
+        let building = self.jobs_under_way(n, sector);
         let jobs = |n: u128| n.min(u32::MAX.into()) as u32;
         match sector {
             Sector::Industry => {
@@ -332,9 +406,17 @@ impl crate::Scenario {
 }
 
 pub(super) struct WorkplacePlan {
-    quote: crate::trade::MaterialQuote,
     pub cell: Cell,
-    pub margin_minor: u64,
+    /// The ground that a large store takes, where it is not one of the lots there are.
+    ground: Option<Plot>,
+    offices: bool,
+    bill: WorkplaceBill,
+}
+
+/// What a workplace takes and brings, wherever it stands.
+struct WorkplaceBill {
+    quote: crate::trade::MaterialQuote,
+    margin_minor: u64,
     jobs: u32,
     workers: u32,
     fee: u64,
@@ -342,7 +424,6 @@ pub(super) struct WorkplacePlan {
     total: u64,
     escrow: Escrow,
     finish_at: Tick,
-    offices: bool,
 }
 
 impl Simulation {
@@ -406,6 +487,11 @@ impl Simulation {
         if !demand {
             return Err(Rejection::NoDemand);
         }
+        if sector == Sector::Commerce
+            && let Some(plan) = self.store_plan(i, start, rules, named)
+        {
+            return Ok(plan);
+        }
         // Demand comes first, so a missing site means demand without land.
         let live = |zone| {
             let projects = n.business_projects.iter();
@@ -430,6 +516,49 @@ impl Simulation {
         Err(refused)
     }
 
+    /// A large store, where the town keeps one more and there is room for it. It takes
+    /// the ground of empty lots and of shops that stood long enough.
+    fn store_plan(
+        &self,
+        i: usize,
+        start: Tick,
+        rules: &BusinessRules,
+        named: Option<Cell>,
+    ) -> Option<WorkplacePlan> {
+        let (stores, n) = (rules.stores.as_ref()?, &self.nations[i]);
+        if !self.scenario.wants_store(n, rules, stores) {
+            return None;
+        }
+        // Most are refused for want of people or money, which takes no search.
+        let bill = self.workplace_bill(i, start, Sector::Commerce, &stores.terms);
+        let bill = bill.ok()?;
+        let long = stores.shops_stay_ticks;
+        let may_go = |cell| {
+            let shop = n.workplace_at(cell).zip(long);
+            shop.is_some_and(|(w, long)| {
+                self.land_use.at(cell) == CellUse::Commercial
+                    && w.store.is_none()
+                    && !rules.is_store(w.sector, w.offices, w.jobs)
+                    && start.get().saturating_sub(w.completed_at.get()) >= long
+            })
+        };
+        let built = n.workplaces.iter();
+        let built = built.filter(|w| rules.is_store(w.sector, w.offices, w.jobs));
+        let sizes = stores
+            .lots
+            .iter()
+            .cycle()
+            .skip(built.count() % stores.lots.len());
+        let sizes = sizes.take(stores.lots.len()).copied();
+        let (cell, ground) = self.ground_for_store(i, sizes, may_go)?;
+        named.is_none_or(|n| n == cell).then_some(WorkplacePlan {
+            cell,
+            ground: Some(ground),
+            offices: false,
+            bill,
+        })
+    }
+
     fn workplace_on(
         &self,
         i: usize,
@@ -439,9 +568,25 @@ impl Simulation {
         cell: Cell,
     ) -> Result<WorkplacePlan, Rejection> {
         let rules = self.scenario.business.as_ref().expect("checked");
-        let w = rules.in_zone(sector, zone);
+        self.scenario.check_site(i, &self.nations[i], cell)?;
+        Ok(WorkplacePlan {
+            cell,
+            ground: None,
+            offices: rules.has_offices() && zone == CellUse::Offices,
+            bill: self.workplace_bill(i, start, sector, rules.in_zone(sector, zone))?,
+        })
+    }
+
+    /// Against the people, the stock and the money there are now.
+    fn workplace_bill(
+        &self,
+        i: usize,
+        start: Tick,
+        sector: Sector,
+        w: &WorkplaceRules,
+    ) -> Result<WorkplaceBill, Rejection> {
+        let rules = self.scenario.business.as_ref().expect("checked");
         let n = &self.nations[i];
-        self.scenario.check_site(i, n, cell)?;
         let construction = n.employment().construction;
         if n.workers - construction < w.workers {
             return Err(Rejection::InsufficientWorkers);
@@ -452,12 +597,7 @@ impl Simulation {
         let fillable = match sector {
             Sector::Industry => (n.workers - construction).saturating_sub(n.industry_jobs()),
             Sector::Commerce => {
-                let building: u32 = n
-                    .business_projects
-                    .iter()
-                    .filter(|p| p.sector == Sector::Commerce)
-                    .map(|p| p.jobs)
-                    .sum();
+                let building = self.scenario.jobs_under_way(n, sector);
                 let allowance = (u64::from(n.workers) * rules.vacancy_ppm / PPM) as u32;
                 let allowance = allowance.max(rules.vacancy_jobs);
                 n.employment().available.saturating_add(
@@ -492,9 +632,8 @@ impl Simulation {
         finish_at
             .checked_add(rules.cooldown_ticks)
             .ok_or(Rejection::Overflow)?;
-        Ok(WorkplacePlan {
+        Ok(WorkplaceBill {
             quote,
-            cell,
             margin_minor,
             jobs: w.jobs,
             workers: w.workers,
@@ -506,7 +645,6 @@ impl Simulation {
                 wages_minor,
             },
             finish_at,
-            offices: rules.has_offices() && zone == CellUse::Offices,
         })
     }
 
@@ -519,7 +657,12 @@ impl Simulation {
         sector: Sector,
     ) -> Result<(), Rejection> {
         let i = self.business_slot(id.actor, nation)?;
-        let plan = self.workplace_plan(i, tick, sector, Some(cell))?;
+        let WorkplacePlan {
+            ground,
+            offices,
+            bill: plan,
+            ..
+        } = self.workplace_plan(i, tick, sector, Some(cell))?;
         let project = WorkplaceProject {
             id,
             cell,
@@ -531,15 +674,21 @@ impl Simulation {
             fee_minor: plan.fee,
             materials_minor: plan.materials,
             escrow: plan.escrow,
-            offices: plan.offices,
+            offices,
         };
+        if let Some(ground) = ground {
+            self.clear_shops(tick, id, i, (cell, &ground));
+        }
         let n = &mut Arc::make_mut(&mut self.nations)[i];
         // The validated map total bounds every recipient.
         *n.sector_minor_mut(sector) -= plan.total;
         n.treasury_minor += plan.fee;
         n.business_projects.push(project);
         self.commit_material(i, &plan.quote);
-        self.refresh_candidate(cell);
+        match ground {
+            Some(ground) => self.take_lot(i, (cell, ground)),
+            None => self.refresh_candidate(cell),
+        }
         self.emit(
             tick,
             id,
@@ -556,6 +705,31 @@ impl Simulation {
         );
         self.emit_imports(tick, id, nation, &plan.quote);
         Ok(())
+    }
+
+    /// Shops make way for a store on their ground. Trade owns both, so nobody is paid.
+    fn clear_shops(&mut self, tick: Tick, id: RequestId, i: usize, (store, ground): (Cell, &Plot)) {
+        let under: Vec<Cell> = self.land_use.plots().under(ground).collect();
+        let n = &self.nations[i];
+        let gone = n.workplaces.iter().filter(|w| under.contains(&w.cell));
+        let gone: Vec<(Cell, u32)> = gone.map(|w| (w.cell, w.jobs)).collect();
+        if gone.is_empty() {
+            return;
+        }
+        let n = &mut Arc::make_mut(&mut self.nations)[i];
+        Arc::make_mut(&mut n.workplaces).retain(|w| !under.contains(&w.cell));
+        let jobs = gone.iter().map(|&(_, jobs)| jobs).sum();
+        n.jobs -= jobs;
+        let nation = n.id;
+        for &(cell, _) in &gone {
+            self.revalue_near(i, cell);
+        }
+        let fact = Fact::ShopsReplaced {
+            cell: store,
+            shops: gone.len() as u32,
+            jobs,
+        };
+        self.emit(tick, id, nation, fact);
     }
 
     /// Due workplaces open in request ID order, after housing.
@@ -592,6 +766,7 @@ impl Simulation {
                 jobs: p.jobs,
                 output_minor: p.materials_minor + p.escrow.wages_minor,
                 offices: p.offices,
+                store: None,
             });
             n.jobs += p.jobs;
             let nation = n.id;
@@ -637,7 +812,7 @@ impl Simulation {
                             proposed = true;
                             DeveloperDecision::Propose {
                                 cell: plan.cell,
-                                margin_minor: plan.margin_minor,
+                                margin_minor: plan.bill.margin_minor,
                                 execute_at: at,
                             }
                         }),

@@ -24,6 +24,10 @@ pub const SECOND: u8 = 16;
 const LIP: f32 = 0.015;
 /// Marks a screen that is a whole wall, in the place of a skin.
 pub const WHOLE: u8 = 1;
+/// Marks a printed board under lamps, and a screen that shows one print after another.
+/// Both name their [`Piece`] where others tell how large their texture is.
+const PRINT: u8 = 2;
+const REEL: u8 = 3;
 /// No edge of a building is as sharp as a knife. Light turns round an upright one
 /// over this many metres, and the upper edge of a belt or a block is cut as deep.
 const WORN: [f32; 2] = [0.06, 0.035];
@@ -68,7 +72,6 @@ impl Cover {
     pub const PAINTED: Self = Self::of(20, 3.0);
     pub const PANEL: Self = Self::of(21, 3.0);
     pub const TILES: Self = Self::of(6, 2.4);
-    pub const SEAM: Self = Self::of(8, 2.0);
     pub const FELT: Self = Self::of(22, 4.0);
     pub const GRANITE: Self = Self::of(27, 3.2);
     pub const TRAVERTINE: Self = Self::of(28, 3.2);
@@ -107,7 +110,7 @@ impl Cover {
         };
         Self {
             class: FACADE,
-            skin: skin as u8 | second,
+            skin: skin.code() | second,
             ..self
         }
     }
@@ -131,6 +134,85 @@ impl Cover {
         } else {
             self.metres
         }
+    }
+}
+
+/// A part of the sheet that `tools/signs/posters.py` paints for each country. The
+/// number tells which one of its kind it is, and counts on from the last to the first.
+#[derive(Clone, Copy, Debug)]
+pub enum Piece {
+    /// An upright picture, two by three.
+    Poster(u32),
+    /// A wide one, 16 by 9.
+    Wide(u32),
+    /// The square mark of a brand.
+    Mark(u32),
+    /// A line of words that runs on along a wall.
+    Ribbon,
+}
+
+impl Piece {
+    /// Width over height.
+    pub const fn shape(self) -> f32 {
+        match self {
+            Self::Poster(_) => 2.0 / 3.0,
+            Self::Wide(_) => 16.0 / 9.0,
+            Self::Mark(_) => 1.0,
+            Self::Ribbon => 2048.0 / 96.0,
+        }
+    }
+
+    /// Its kind in two bits and its number in six. `piece_at` in `boxes.wgsl` reads it.
+    const fn code(self) -> u8 {
+        let [kind, number, count] = match self {
+            Self::Poster(k) => [0, k, 8],
+            Self::Wide(k) => [1, k, 4],
+            Self::Mark(k) => [2, k, 32],
+            Self::Ribbon => [3, 0, 1],
+        };
+        ((kind << 6) | (number % count)) as u8
+    }
+}
+
+/// A flat side of an outline. Places on it count in metres: from its left end along
+/// it, up from the ground, and out of the wall.
+#[derive(Clone, Copy, Debug)]
+pub struct Side {
+    from: Point,
+    along: Point,
+    pub out: Point,
+    pub long: f32,
+}
+
+impl Side {
+    /// The one that starts at a corner.
+    pub fn of(o: &[Point], i: usize) -> Self {
+        let (from, to) = (o[i], o[(i + 1) % o.len()]);
+        let long = outline::length(from, to).max(1e-6);
+        Self {
+            from,
+            along: [0, 1].map(|a| (to[a] - from[a]) / long),
+            out: outline::outward(o, i),
+            long,
+        }
+    }
+
+    pub fn all(o: &[Point]) -> impl Iterator<Item = Self> + '_ {
+        (0..o.len()).map(|i| Self::of(o, i))
+    }
+
+    pub fn at(&self, u: f32, y: f32, out: f32) -> Vec3 {
+        let [x, z] = [0, 1].map(|a| self.from[a] + self.along[a] * u + self.out[a] * out);
+        [x, y, z]
+    }
+
+    /// The corners of an upright plate, from its lower left one on.
+    fn plate(&self, [u0, u1]: Point, [y0, y1]: Point, out: f32) -> [Vec3; 4] {
+        [(u0, y0), (u1, y0), (u1, y1), (u0, y1)].map(|(u, y)| self.at(u, y, out))
+    }
+
+    fn normal(&self) -> Vec3 {
+        [self.out[0], 0.0, self.out[1]]
     }
 }
 
@@ -199,6 +281,18 @@ fn rise(low: &[Vec3], high: &[Vec3]) -> f32 {
     rise.fold(0.0_f32, f32::max).max(0.01)
 }
 
+/// The cover of a print or of a screen that shows prints. What tells others the size of
+/// their texture tells them which one it is.
+fn shown(how: u8, piece: Piece) -> Cover {
+    Cover {
+        class: models::SCREEN,
+        skin: how,
+        // Exact in the 40ths of a metre that a corner holds.
+        metres: f32::from(piece.code()) / 40.0,
+        ..Cover::SMOOTH
+    }
+}
+
 /// Fit whole parts of about the wanted size into a length.
 fn fitted(length: f32, part: f32) -> f32 {
     (length / part).round().max(1.0)
@@ -249,7 +343,7 @@ impl Mason {
     /// Walls between two rings that belong to the same outline. Bays and storeys
     /// of a skin fit whole into every stretch between two corners.
     pub fn loft(&mut self, o: &[Point], low: &[Vec3], high: &[Vec3], c: Cover) {
-        let skin = (c.class == FACADE).then(|| Skin::ALL[usize::from(c.skin & 15)].layout());
+        let skin = (c.class == FACADE).then(|| Skin::coded(c.skin).layout());
         let rise = rise(low, high);
         // Storeys follow the tallest side. A sloping top cuts through them.
         let tall = match &skin {
@@ -259,7 +353,7 @@ impl Mason {
         // Shops count their bays on around the building. By that number the shader
         // finds the board of each, which on a round wall no direction could tell.
         let starts: Vec<(usize, f32)> = match &skin {
-            Some(s) if usize::from(c.skin & 15) == Skin::Shops as usize => runs(o)
+            Some(s) if Skin::coded(c.skin) == Skin::Shops => runs(o)
                 .iter()
                 .scan(0.0, |at, run| {
                     let start = *at;
@@ -544,7 +638,7 @@ impl Mason {
             corners[3][1] - corners[0][1],
         );
         let [u, v] = if c.class == FACADE {
-            let s = Skin::ALL[usize::from(c.skin & 15)].layout();
+            let s = Skin::coded(c.skin).layout();
             [
                 fitted(wide, s.bay) * s.bay,
                 fitted(tall, s.storey) * s.storey,
@@ -625,7 +719,7 @@ impl Mason {
         }
     }
 
-    /// A roof with a low parapet wall and an anodized dark metal coping cap.
+    /// A roof with a low parapet wall under a cap of metal.
     /// Returns the height of its coping.
     pub fn roof(&mut self, o: &[Point], y: f32, rail: f32, floor: Cover, edge: Cover) -> f32 {
         let inner = outline::grown(o, -0.35);
@@ -635,7 +729,12 @@ impl Mason {
         self.wall(o, y, wall_top, edge);
         let back: Outline = inner.iter().rev().copied().collect();
         self.wall(&back, y, wall_top, edge.open(155));
-        let cap = Cover::METAL.colour(0x3B4045);
+        // Folded metal in the tone of the wall that it covers, a little darker.
+        let cap = Cover {
+            class: edge.class,
+            shade: edge.shade.map(|v| (f32::from(v) * 0.86) as u8),
+            ..Cover::METAL
+        };
         self.wall(o, wall_top, y + rail, cap);
         self.wall(&back, wall_top, y + rail, cap.open(175));
         self.ledge(&inner, o, y + rail, true, cap);
@@ -1065,6 +1164,66 @@ impl Mason {
         }
     }
 
+    /// A box on a side, `out` metres from its back to its front, without a back.
+    pub fn case(&mut self, side: Side, u: Point, y: Point, out: Point, c: Cover) {
+        self.quad(side.plate(u, y, out[1]), c);
+        let [[u0, u1], [y0, y1], [e0, e1]] = [u, y, out];
+        let at = |u: f32, y: f32, e: f32| side.at(u, y, e);
+        let rims = [
+            [
+                at(u0, y0, e0),
+                at(u0, y0, e1),
+                at(u0, y1, e1),
+                at(u0, y1, e0),
+            ],
+            [
+                at(u1, y0, e1),
+                at(u1, y0, e0),
+                at(u1, y1, e0),
+                at(u1, y1, e1),
+            ],
+            [
+                at(u0, y1, e1),
+                at(u1, y1, e1),
+                at(u1, y1, e0),
+                at(u0, y1, e0),
+            ],
+            [
+                at(u0, y0, e0),
+                at(u1, y0, e0),
+                at(u1, y0, e1),
+                at(u0, y0, e1),
+            ],
+        ];
+        for (k, rim) in rims.into_iter().enumerate() {
+            // Nobody looks up at much light below it.
+            self.quad(rim, if k == 3 { c.open(c.open / 2) } else { c });
+        }
+    }
+
+    /// A printed board under lamps that lies on a plate `out` metres before a side.
+    pub fn print(&mut self, side: Side, u: Point, y: Point, out: f32, piece: Piece) {
+        let runs = match piece {
+            Piece::Ribbon => (u[1] - u[0]) / ((y[1] - y[0]) * piece.shape()),
+            _ => 1.0,
+        };
+        let uv = [[0.0, 1.0], [runs, 1.0], [runs, 0.0], [0.0, 0.0]];
+        self.pane(
+            side.plate(u, y, out),
+            side.normal(),
+            uv,
+            shown(PRINT, piece),
+        );
+    }
+
+    /// An upright board with words, three times as high as it is wide.
+    pub fn words(&mut self, side: Side, u: Point, y: Point, out: f32, word: u32) {
+        let k = (word % 64) as f32;
+        let uv = [[k, 0.0], [k + 1.0, 0.0], [k + 1.0, 3.0], [k, 3.0]];
+        let signs = Cover::SMOOTH.skin(Skin::Signs);
+        self.pane(side.plate(u, y, out), side.normal(), uv, signs);
+    }
+
     /// Canvas over a shop window from `a` to `b`, in one colour or in two by turns.
     /// It hangs from `y` and falls by `drop` metres on its way out.
     pub fn awning(&mut self, [a, b]: [Point; 2], y: f32, [deep, drop]: Point, tones: [u32; 2]) {
@@ -1117,7 +1276,46 @@ impl Mason {
 
     /// A video wall that follows the outline from `from` to `to` metres along
     /// it, on a dark frame some metres before the wall.
-    pub fn screen(&mut self, o: &[Point], [from, to]: [f32; 2], [y0, y1]: [f32; 2], out: f32) {
+    pub fn screen(&mut self, o: &[Point], reach: Point, y: Point, out: f32) {
+        let (long, high) = (reach[1] - reach[0], y[1] - y[0]);
+        let tall = long < high;
+        // Show the middle of the clip where the wall has another shape.
+        let shape = long / high * if tall { 16.0 / 9.0 } else { 9.0 / 16.0 };
+        let show = Cover {
+            class: models::SCREEN,
+            shade: [if tall { 128 } else { 0 }, 0, 0],
+            ..Cover::SMOOTH
+        };
+        let part = [shape.min(1.0), (1.0 / shape).min(1.0)];
+        self.lit(o, reach, y, out, show, part);
+    }
+
+    /// A print in the same frame, also around a corner. One that `shines` is a screen
+    /// that goes through all prints of its kind, from this one on.
+    pub fn show(
+        &mut self,
+        o: &[Point],
+        reach: Point,
+        y: Point,
+        out: f32,
+        piece: Piece,
+        shines: bool,
+    ) {
+        let how = if shines { REEL } else { PRINT };
+        self.lit(o, reach, y, out, shown(how, piece), [1.0; 2]);
+    }
+
+    /// A picture that shines, on a dark frame. `part` is how much of it shows, about
+    /// its middle.
+    fn lit(
+        &mut self,
+        o: &[Point],
+        [from, to]: Point,
+        [y0, y1]: Point,
+        out: f32,
+        show: Cover,
+        [wide, high]: Point,
+    ) {
         let outer = outline::grown(o, out);
         // Lengths differ a little on the outer line, so go by the inner one.
         let place = |s: f32, out: f32| {
@@ -1145,16 +1343,7 @@ impl Mason {
         }
         stops.push(to);
         let long = to - from;
-        let tall = long < y1 - y0;
-        // Show the middle of the clip where the wall has another shape.
-        let shape = long / (y1 - y0) * if tall { 16.0 / 9.0 } else { 9.0 / 16.0 };
-        let (u, v) = (shape.min(1.0), (1.0 / shape).min(1.0));
         let dark = Cover::SMOOTH.colour(0x15171A);
-        let show = Cover {
-            class: models::SCREEN,
-            shade: [if tall { 128 } else { 0 }, 0, 0],
-            ..Cover::SMOOTH
-        };
         for pair in stops.windows(2) {
             let share = |s: f32| (s - from) / long;
             let upright = |s: [f32; 2], out: f32, y: [f32; 2]| {
@@ -1168,8 +1357,8 @@ impl Mason {
             };
             let [a, b, c, d] = upright([pair[0], pair[1]], 1.0, [y0, y1]);
             let normal = normalize(cross(sub(b, a), sub(d, a)));
-            let [l, r] = [pair[0], pair[1]].map(|s| 0.5 + (share(s) - 0.5) * u);
-            let [top, foot] = [0.5 - v * 0.5, 0.5 + v * 0.5];
+            let [l, r] = [pair[0], pair[1]].map(|s| 0.5 + (share(s) - 0.5) * wide);
+            let [top, foot] = [0.5 - high * 0.5, 0.5 + high * 0.5];
             self.pane(
                 [a, b, c, d],
                 normal,
@@ -1412,7 +1601,6 @@ mod tests {
             (Cover::PAINTED, "painted"),
             (Cover::PANEL, "panel"),
             (Cover::TILES, "tiles"),
-            (Cover::SEAM, "seam"),
             (Cover::FELT, "felt"),
             (Cover::GRANITE, "granite"),
             (Cover::TRAVERTINE, "travertine"),

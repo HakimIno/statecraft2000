@@ -8,7 +8,7 @@ use crate::{
 };
 use game_core::{
     NationId,
-    commands::Zone,
+    commands::{Store, Zone},
     grid::Density,
     road::{HEADROOM, RoadKind},
 };
@@ -69,6 +69,14 @@ pub fn course(tool: &str, points: &str) -> Result<Course, Box<dyn Error>> {
         "offices" => Tool::Zone(Zone::Offices),
         "industry" => Tool::Zone(Zone::Industrial),
         "clear" => Tool::Zone(Zone::Unzoned),
+        "walkup" => Tool::Store(Store::Walkup),
+        "showroom" => Tool::Store(Store::Showroom),
+        "parade" => Tool::Store(Store::Parade),
+        "terraces" => Tool::Store(Store::Terraces),
+        "department" => Tool::Store(Store::Department),
+        "rotunda" => Tool::Store(Store::Rotunda),
+        "arcade" => Tool::Store(Store::Arcade),
+        "mall" => Tool::Store(Store::Mall),
         _ => return Err(format!("no tool {tool}").into()),
     };
     let point = |text: &str| -> Result<[f32; 2], Box<dyn Error>> {
@@ -116,6 +124,9 @@ pub fn drawn(review: &Review, nation: NationId, (tool, drawing, points): &Course
             (None, &[from, to]) => zones::within(snapshot, nation, zone, from, to),
             (None, _) => zones::along(snapshot, nation, zone, points[0]),
         });
+    }
+    if let Tool::Store(store) = *tool {
+        return Some(Plan::store(nation, store, *points.last()?));
     }
     let mut draft = Draft::default();
     let (&last, first) = points.split_last()?;

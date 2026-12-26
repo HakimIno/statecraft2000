@@ -588,11 +588,7 @@ impl Plots {
     /// Take away empty lots in the way of a building that moves. False where
     /// another building is.
     fn make_room(&mut self, plot: &Plot, rules: &impl Rules) -> bool {
-        let near = self.near([plot.at, plot.at], 2 * OUT);
-        let others: Vec<Cell> = near
-            .filter(|(_, o)| o.overlaps(plot))
-            .map(|(c, _)| c)
-            .collect();
+        let others: Vec<Cell> = self.under(plot).collect();
         if others.iter().any(|&c| rules.keeps(c)) {
             return false;
         }
@@ -610,30 +606,64 @@ impl Plots {
         rules: &impl Rules,
     ) -> Option<(u32, Plot)> {
         let (from, size) = was.map_or((middle(cell), USUAL), |p| (p.at, p.size));
-        let owner = rules.owner(cell);
-        let mut offers = Vec::new();
-        for id in net.near([from, from], OUT) {
-            let road = net.get(id).filter(|r| Some(r.owner) == owner);
-            let blocks = squares.of(id).iter().enumerate().filter(|_| road.is_some());
-            for (k, block) in blocks {
-                for column in 0..(block.columns() + 1).saturating_sub(size[0].into()) {
-                    let own = column..column + usize::from(size[0]);
-                    let plot = block.lot(column, size);
-                    let far = plot.at.square(from);
-                    let holds = |mut own: std::ops::Range<usize>| {
-                        own.all(|c| block.deep(c) >= size[1]) && suits(block, column, size[0])
-                    };
-                    if far < most * most && holds(own) {
-                        offers.push((far, road.map(|r| r.laid), id, k, column, plot));
-                    }
-                }
-            }
-        }
-        offers.sort_unstable_by_key(|&(far, laid, id, k, column, _)| (far, laid, id, k, column));
-        let found = offers.into_iter().map(|o| (o.2, o.5));
-        found
-            .into_iter()
+        let mut offers = Offers::new((net, squares), rules.owner(cell)?, size, |_| true);
+        let near = offers.near(from, most).into_iter();
+        near.map(|(road, _, plot)| (road, plot))
             .find(|(_, plot)| self.make_room(plot, rules))
+    }
+
+    /// The lots that some ground takes something of.
+    pub fn under(&self, plot: &Plot) -> impl Iterator<Item = Cell> + '_ {
+        let plot = *plot;
+        let near = self.near([plot.at, plot.at], 2 * OUT);
+        near.filter(move |(_, o)| o.overlaps(&plot)).map(|(c, _)| c)
+    }
+
+    /// The place for a building of some size, on squares of one owner and of zones that
+    /// `on` allows, where only empty lots are in the way, and its address. It is the
+    /// nearest to the first of some points that has one, and its middle lies less than so
+    /// many centimetres from that point.
+    pub fn room(
+        &self,
+        land: (&RoadNet, &Squares),
+        owner: NationId,
+        (points, most): (&[Point], i64),
+        size: [u8; 2],
+        (on, rules): (impl Fn(Zone) -> bool, &impl Rules),
+    ) -> Option<(Cell, Plot)> {
+        let mut offers = Offers::new(land, owner, size, |at| on(rules.zone(at)));
+        // Points lie close together, so many of them come upon the same lot.
+        let mut known = BTreeMap::new();
+        points.iter().find_map(|&from| {
+            let mut near = offers.near(from, most).into_iter();
+            near.find_map(|(road, k, plot)| {
+                let cell = known.entry((road, k)).or_insert_with(|| {
+                    let mut own = self.clone();
+                    let free = own.make_room(&plot, rules);
+                    free.then(|| own.address(&plot, owner, rules)).flatten()
+                });
+                Some(((*cell)?, plot))
+            })
+        })
+    }
+
+    /// Give a building the lot that [`Self::room`] found for it, and cut the free ground
+    /// around it again. `rules` know already that something stands there. Returns the
+    /// cells whose lots changed.
+    pub fn take(
+        &mut self,
+        (net, squares): (&RoadNet, &Squares),
+        (cell, plot): (Cell, Plot),
+        rules: &impl Rules,
+    ) -> Vec<Cell> {
+        let before = self.clone();
+        self.make_room(&plot, rules);
+        self.put(cell, Some(plot));
+        let ground = around(plot.corners()).expect("four corners");
+        let roads: BTreeSet<u32> = net.near(ground, OUT).into_iter().collect();
+        self.clear(net, &roads, &[], rules);
+        self.cut(net, squares, &roads, rules);
+        self.other_lots(&before)
     }
 
     /// Give some roads their empty lots, the oldest road first.
@@ -710,6 +740,75 @@ impl Plots {
                 && !rules.keeps(c)
         })
     }
+}
+
+/// Every lot of some size beside the roads of one owner. A road is worked out once, when
+/// a search first comes near it.
+struct Offers<'a, F> {
+    net: &'a RoadNet,
+    squares: &'a Squares,
+    owner: NationId,
+    size: [u8; 2],
+    /// Which squares a lot may lie on.
+    open: F,
+    roads: BTreeMap<u32, Vec<Plot>>,
+}
+
+impl<'a, F: Fn(Point) -> bool> Offers<'a, F> {
+    fn new(
+        (net, squares): (&'a RoadNet, &'a Squares),
+        owner: NationId,
+        size: [u8; 2],
+        open: F,
+    ) -> Self {
+        Self {
+            net,
+            squares,
+            owner,
+            size,
+            open,
+            roads: BTreeMap::new(),
+        }
+    }
+
+    /// The lots whose middle lies less than so many centimetres from a point, the nearest
+    /// first, each with its road and its number there.
+    fn near(&mut self, from: Point, most: i64) -> Vec<(u32, usize, Plot)> {
+        let mut near = Vec::new();
+        for id in self.net.near([from, from], OUT.max(most)) {
+            let Some(road) = self.net.get(id).filter(|r| r.owner == self.owner) else {
+                continue;
+            };
+            let (squares, size, open) = (self.squares, self.size, &self.open);
+            let lots = self.roads.entry(id);
+            let lots = lots.or_insert_with(|| beside(squares.of(id), size, open));
+            for (k, plot) in lots.iter().enumerate() {
+                let far = plot.at.square(from);
+                if far < most * most {
+                    near.push((far, road.laid, id, k, *plot));
+                }
+            }
+        }
+        near.sort_unstable_by_key(|&(far, laid, id, k, _)| (far, laid, id, k));
+        near.into_iter().map(|o| (o.2, o.3, o.4)).collect()
+    }
+}
+
+/// Every lot of some size beside a road.
+fn beside(blocks: &[Block], size: [u8; 2], open: impl Fn(Point) -> bool) -> Vec<Plot> {
+    let mut lots = Vec::new();
+    for block in blocks {
+        for column in 0..(block.columns() + 1).saturating_sub(size[0].into()) {
+            let mut own = column..column + usize::from(size[0]);
+            let holds = own.all(|c| {
+                block.deep(c) >= size[1] && (0..size[1]).all(|row| open(block.middle(c, row)))
+            });
+            if holds && suits(block, column, size[0]) {
+                lots.push(block.lot(column, size));
+            }
+        }
+    }
+    lots
 }
 
 /// Whether a road runs straight enough before some columns for a building as wide
@@ -1162,6 +1261,57 @@ mod tests {
         assert_eq!(wide.iter().count(), 0);
         assert_eq!(changes.lost.len(), full.iter().count());
         assert!(changes.lost.iter().all(|(_, why)| *why == Loss::NoRoad));
+    }
+
+    #[test]
+    fn a_large_building_takes_the_nearest_ground_that_is_free() {
+        // Along a straight road and along a bend.
+        for course in [bend(0, 160.0), bend(60, 150.0)] {
+            let mut net = RoadNet::default();
+            let own = lay(&mut net, course, RoadKind::Street);
+            let mut squares = Squares::default();
+            let mut plots = Plots::default();
+            plots.update(&net, &mut squares, &[own], &OPEN);
+            let mut standing = Plots::default();
+            let (from, far) = (p(100.0, 30.0), 6_000);
+            let mut gaps = Vec::new();
+            for size in [[5, 4], [2, 3], [6, 5], [4, 4]] {
+                let rules = Full(&standing);
+                let land = (&net, &squares);
+                let any = |_: Zone| true;
+                let site = plots.room(land, home(), (&[from], far), size, (any, &rules));
+                let (cell, plot) = site.expect("free ground");
+                assert_eq!(plot.size, size);
+                assert!(standing.under(&plot).next().is_none(), "{size:?}");
+                let before = plots.clone();
+                standing.put(cell, Some(plot));
+                let changed = plots.take(land, (cell, plot), &Full(&standing));
+                assert_eq!(plots.at(cell), Some(&plot));
+                assert_apart(&plots, &net);
+                assert_eq!(changed, plots.other_lots(&before));
+                for (cell, own) in standing.iter() {
+                    assert_eq!(plots.at(cell), Some(own), "what stands stays");
+                }
+                gaps.push(plot.at.distance(from));
+            }
+            // The first is as near as it gets, and the others go beside it.
+            assert!(
+                gaps[0] < 1_600 && gaps[1..].iter().all(|&gap| gap > gaps[0]),
+                "{gaps:?}"
+            );
+            let (rules, land) = (Full(&standing), (&net, &squares));
+            let near = |at: &[Point], on: fn(Zone) -> bool| {
+                plots.room(land, home(), (at, far), [3, 3], (on, &rules))
+            };
+            let first = near(&[from], |_| true);
+            assert!(first.is_some());
+            assert_eq!(near(&[from], |zone| zone == Zone::Park), None);
+            // Of several points the first with room near it counts.
+            let (away, along) = (p(100.0, 400.0), p(20.0, 30.0));
+            assert_eq!(near(&[away], |_| true), None, "no road near it");
+            assert_eq!(near(&[away, from, along], |_| true), first);
+            assert_ne!(near(&[along, from], |_| true), first);
+        }
     }
 
     #[test]

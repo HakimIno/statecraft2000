@@ -26,13 +26,17 @@ const fn mip_bytes(side: u32, levels: u32, count: usize) -> u64 {
 
 const LAND_LEVELS: u32 = ground::SIDE.ilog2() + 1;
 
-/// The boards of shops, a sheet for each country in the order of `Country`.
-/// `tools/signs/build.py` paints them.
-const SIGNS: [&[u8]; 4] = [
+/// The boards of shops, a sheet for each country in the order of `Country`, and then
+/// the posters. `tools/signs` paints them.
+const SIGNS: [&[u8]; 8] = [
     include_bytes!("../../../../assets/runtime/signs/china.png"),
     include_bytes!("../../../../assets/runtime/signs/japan.png"),
     include_bytes!("../../../../assets/runtime/signs/korea.png"),
     include_bytes!("../../../../assets/runtime/signs/singapore.png"),
+    include_bytes!("../../../../assets/runtime/signs/china_posters.png"),
+    include_bytes!("../../../../assets/runtime/signs/japan_posters.png"),
+    include_bytes!("../../../../assets/runtime/signs/korea_posters.png"),
+    include_bytes!("../../../../assets/runtime/signs/singapore_posters.png"),
 ];
 /// How wide a sheet is, and twice as high as it is.
 const SIGNS_WIDE: u32 = 2048;

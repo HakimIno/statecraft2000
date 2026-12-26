@@ -7,6 +7,8 @@ use crate::{
     guides::{degrees, turned},
     host::Live,
     menu::Menu,
+    models::Country,
+    portraits::Picture,
     review::{Plan, Review},
     sky, terrain,
     tools::{Brush, Tool},
@@ -34,6 +36,17 @@ pub fn menu_input(menu: &Menu) -> ui::MenuInput<'_> {
         slots: menu.slots(),
         message: menu.message(),
     }
+}
+
+/// Pictures that the interface shows and that change: what stands on the chosen lot, and
+/// the stores that the player may place.
+pub fn pictures(review: &Review, player: Option<NationId>) -> Vec<Picture> {
+    let rules = review.snapshot().public_works_rules();
+    let stores = player.zip(rules).into_iter().flat_map(|(player, rules)| {
+        let own = Country::of(player);
+        rules.stores.keys().map(move |&s| Picture::Store(own, s))
+    });
+    review.picture().into_iter().chain(stores).collect()
 }
 
 /// Summaries computed once per frame so the panel can borrow them.
@@ -91,6 +104,11 @@ impl PanelData {
                 brush,
                 sketch: sketch(review, pointer, overlay),
                 painted: painted(review, pointer),
+                placing: review.placing().map(|plan| ui::Placing {
+                    at: pointer.into(),
+                    cost_minor: plan.price_minor,
+                    refused: plan.outcome.err(),
+                }),
                 founding: founding(review, l, pointer),
                 zoning_costs: review.snapshot().zoning_costs(),
                 map: Some(ui::ShownMap {

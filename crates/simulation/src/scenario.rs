@@ -304,6 +304,9 @@ impl Scenario {
                     "public_works.bridges and budget.bridge_upkeep_minor go together".into(),
                 );
             }
+            if !works.stores.is_empty() && def.business.is_none() {
+                return Err("public_works.stores requires [business]".into());
+            }
             works.validate(price)?;
         }
         if let Some(business) = &def.business {

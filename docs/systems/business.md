@@ -12,7 +12,7 @@ An optional `[trade]` table adds posted prices and cross-border purchases.
 | Reads | Commercial and industrial candidates, workers and employment, jobs, stock and its trailing use, last month's sales and wages, the permit fee, sector balances. |
 | Writes | Business projects, workplaces, jobs, sector accounts, treasury (permit fee), stock and the business developer's decisions. |
 | Commands | `ProposeWorkplace { nation, cell, sector }`, only from the nation's business developer. |
-| Facts | `WorkplaceStarted`, then `WorkplaceCompleted` at the due tick. |
+| Facts | `WorkplaceStarted`, then `WorkplaceCompleted` at the due tick. `ShopsReplaced` before the start where shops make way for a store. |
 | Cadence | Decisions every 20 ticks after the housing developer. Completion every tick after housing. Production in the monthly budget. |
 | Invariant | At most `max_projects` business projects per nation, one by default. The map's money total never changes. |
 | Failure | A refused proposal changes nothing. The developer records the reason and tries again later. |
@@ -42,6 +42,23 @@ vacant, owned, buildable and reached by a road, nearest the town centre.
 Commerce builds on three zones, shops, offices and mixed ground. With an `offices` rule set it puts up a
 larger workplace on land for offices, whose work pays `office_wage_minor` ([budget](budget.md)). It takes the zone with fewer projects under way, and the other one
 if the first cannot be built on.
+
+### Large stores
+
+With `stores` in the rules, commerce also builds stores, which take the ground of several lots
+([ADR 0095](../adr/0095-large-stores-by-trade-and-by-choice.md)). `new_city.toml` has them.
+
+- **How many:** a town keeps one job in a store for every `residents_per_job`. It counts whatever sells and has more jobs than a
+  shop, so stores that the [governor placed](public-works.md#stores-that-a-governor-places) count too. Commerce builds one when the
+  jobs of one more are kept as well, the demand below allows it and no other store of its own is going up.
+- **Where:** on squares for shops with a road before them, as near the centre as there is room. It takes empty lots and those of
+  its own small shops that opened `shops_stay_ticks` ago. Offices, homes and other stores stay. The rest of the
+  ground is [cut into lots](land-use.md#squares-and-lots) again.
+- **How large:** `lots` lists the sizes. Each store takes the next one, or the one after it where there is no room.
+- **What it replaces:** those shops close at the start, and their people look for other work. Nobody is paid, since commerce owns both.
+- **Otherwise** commerce builds a shop or an office as before.
+
+### Costs
 
 Each sector funds its own building:
 
@@ -105,7 +122,8 @@ report's price column shows every nation's price falling from 1,500 to the
 
 ## Tests
 
-[Business tests](../../crates/simulation/tests/business.rs) cover:
+[Store tests](../../crates/simulation/tests/stores.rs) cover stores that rise on the ground of several lots and of shops, those
+that a governor places, their refusals, replay and definitions. [Business tests](../../crates/simulation/tests/business.rs) cover:
 
 - commerce building on the nearest commercial lot until idle workers run out,
   with money conserved every tick

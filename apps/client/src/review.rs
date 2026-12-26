@@ -1,7 +1,7 @@
 //! Held snapshots, current selection and the scene derived from them.
 use crate::{
     atlas::{Atlas, MapLayer},
-    buildings::site::Ground,
+    buildings::{self, site::Ground},
     drafting::{Answer, Order},
     harbour::Harbour,
     inspect,
@@ -18,11 +18,13 @@ use crate::{
 };
 use game_core::{
     NationId,
-    commands::{Command, Service, Zone},
+    commands::{Command, Service, Store, Zone},
+    curve::Point,
     grid::Cell,
     plot::Plot as Lot,
+    squares::SIDE,
 };
-use simulation::{Snapshot, Survey};
+use simulation::{Snapshot, StorePlan, Survey};
 use std::sync::Arc;
 
 /// What the player is about to do with a map tool.
@@ -37,12 +39,25 @@ pub enum Plan {
     },
     /// One lot for a building of the treasury.
     Site(Service, Cell),
+    /// A store on the free ground that is nearest to a point.
+    Store {
+        nation: NationId,
+        store: Store,
+        at: Point,
+    },
     /// The harbour of a town that is to be founded.
     Town(NationId, Cell),
     Road(Box<Order>),
 }
 
 impl Plan {
+    /// A store near a place on the ground, in metres.
+    pub fn store(nation: NationId, store: Store, at: [f32; 2]) -> Self {
+        let [x, z] = at.map(|metres| (metres * 100.0).round() as i32);
+        let at = Point::new(x, z);
+        Self::Store { nation, store, at }
+    }
+
     /// The orders that carry it out, one after another. None where there is
     /// nothing to paint.
     pub fn commands(self, nation: NationId, snapshot: &Snapshot) -> Vec<Command> {
@@ -53,6 +68,7 @@ impl Plan {
                 service,
                 cell,
             }),
+            Plan::Store { nation, store, at } => Some(Command::BuildStore { nation, store, at }),
             Plan::Town(nation, at) => Some(Command::FoundTown { nation, at }),
             Plan::Road(order) => return order.commands(snapshot),
         };
@@ -79,6 +95,8 @@ pub struct Review {
     answer: Option<Answer>,
     /// What a planned town would find there.
     survey: Option<Survey>,
+    /// Where a planned store would stand, and its price.
+    placing: Option<StorePlan>,
     scene: Scene,
     /// What the scene was joined for, and how often it was.
     drawn: Option<(ViewParams, Option<Cell>, Option<Shown>)>,
@@ -116,6 +134,7 @@ impl Review {
             plan: None,
             answer: None,
             survey: None,
+            placing: None,
             scene,
             drawn: None,
             revision: 0,
@@ -252,6 +271,7 @@ impl Review {
         };
         self.answer = None;
         self.survey = None;
+        self.placing = None;
         let drawn = self.drawn.as_ref();
         let anyway = !drawn.is_some_and(|(params, selected, _)| {
             *params == self.params && *selected == self.selected
@@ -286,33 +306,54 @@ impl Review {
         let changed = scene::gather(snapshot, land, &self.params, self.selected, catalog);
         self.answer = None;
         self.survey = None;
-        let shown = self.plan.clone().map(|plan| match plan {
+        self.placing = None;
+        let shown = self.plan.clone().and_then(|plan| match plan {
             Plan::Zone {
                 zone,
                 squares,
                 frame,
-            } => Shown::Zone {
+            } => Some(Shown::Zone {
                 zone,
                 squares: squares.iter().map(Plot::from).collect(),
                 frame,
-            },
-            Plan::Site(_, cell) => Shown::Site(cell),
+            }),
+            Plan::Site(_, cell) => Some(Shown::Site(cell)),
+            Plan::Store { nation, store, at } => {
+                let plan = snapshot.plan_store(nation, store, at);
+                let shown = match &plan.site {
+                    // Without building models there is only its ground to show.
+                    Some((cell, lot)) => Some(Shown::Store {
+                        lot: Plot::from(lot),
+                        building: catalog
+                            .map(|_| buildings::planned(nation, store, *cell, Plot::from(lot))),
+                        fits: plan.outcome.is_ok(),
+                    }),
+                    // How much ground it wants, where the pointer is.
+                    None => wanted_ground(snapshot, store, at).map(|lot| Shown::Store {
+                        lot,
+                        building: None,
+                        fits: false,
+                    }),
+                };
+                self.placing = Some(plan);
+                shown
+            }
             Plan::Town(nation, at) => {
                 self.survey = snapshot.survey(nation, at);
                 let survey = self.survey.as_ref();
                 let harbour = survey.and_then(|s| s.harbour);
-                Shown::Town {
+                Some(Shown::Town {
                     at,
                     harbour: harbour.map(|h| Harbour::new(nation, at, h)),
                     roads: survey.map_or(Vec::new(), |s| s.roads.clone()),
                     fits: survey.is_some_and(|s| s.outcome.is_ok()),
-                }
+                })
             }
             Plan::Road(order) => {
                 let mut answer = order.answer(snapshot);
                 let shown = std::mem::take(&mut answer.shown);
                 self.answer = (!order.is_start()).then_some(answer);
-                Shown::Road(shown)
+                Some(Shown::Road(shown))
             }
         });
         let wanted = (self.params.clone(), self.selected, shown);
@@ -422,6 +463,11 @@ impl Review {
         self.survey.as_ref()
     }
 
+    /// What the planned store would take, and whether it can be there.
+    pub fn placing(&self) -> Option<&StorePlan> {
+        self.placing.as_ref()
+    }
+
     pub fn len(&self) -> usize {
         self.snapshots.len()
     }
@@ -504,6 +550,29 @@ impl Review {
         self.selected
             .map(|cell| inspect::lot(self.snapshot(), cell))
     }
+}
+
+/// The ground that a store wants, with its middle at a point. It lies along the road that
+/// is nearest, as it would beside it.
+fn wanted_ground(snapshot: &Snapshot, store: Store, at: Point) -> Option<Plot> {
+    /// Centimetres to the farthest road that turns it.
+    const NEAR: i64 = 10_000;
+    let terms = snapshot.public_works_rules()?.store(store)?;
+    let road = snapshot.land_use().net().nearest(at, NEAR);
+    let [x, z] = [at.x, at.z].map(|v| v as f32 / 100.0);
+    // Its front looks at the road.
+    let turn = road.map_or(0.0, |(_, foot)| {
+        let to = |a: i32, b: i32| (a - b) as f32;
+        to(foot.at.x, at.x).atan2(to(foot.at.z, at.z))
+    });
+    Some(Plot {
+        at: [x, z],
+        turn,
+        size: terms
+            .lot
+            .map(|squares| f32::from(squares) * SIDE as f32 / 100.0),
+        lean: [0.0; 2],
+    })
 }
 
 #[cfg(test)]

@@ -25,7 +25,7 @@ pub use kit::{Size, Ui};
 pub use layerbar::wealth_name;
 pub use pages::Page;
 pub use screens::{start_cover, start_screen};
-pub use words::{road_name, work_name, zone_name};
+pub use words::{road_name, store_name, work_name, zone_name};
 
 use crate::{
     atlas::{Atlas, MapLayer},
@@ -145,6 +145,8 @@ pub struct LiveState<'a> {
     pub sketch: Option<Sketch>,
     /// The squares that a zone tool would paint.
     pub painted: Option<Painted>,
+    /// The store that the player is about to place.
+    pub placing: Option<Placing>,
     /// The player has no town yet and looks for a place.
     pub founding: Option<Founding>,
     /// Per new road cell and per zoning command. None without zoning rules.
@@ -202,6 +204,15 @@ pub struct Painted {
     pub zone: Zone,
     /// None where a drag finds none beside a road.
     pub squares: u32,
+}
+
+/// What the store in hand would take where the pointer is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placing {
+    /// The pointer in window pixels.
+    pub at: [f32; 2],
+    pub cost_minor: u64,
+    pub refused: Option<Rejection>,
 }
 
 /// The search for a place to found a town.

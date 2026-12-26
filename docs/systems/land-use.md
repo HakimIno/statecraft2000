@@ -54,6 +54,8 @@ which is public land that no command here changes, and the first two roads.
 - A building whose road is taken away looks for squares of its size within 21 m, the nearest first. If there are
   none, the order is refused or tells what would go.
 - Only the building type decides capacity, cost and time. The size of the lot does not.
+- A store takes a lot of its own size across the lots that are there (`Plots::room` and `Plots::take`), if only empty ones are in the
+  way, or [small shops of the same trade](business.md#large-stores).
 
 Without `[zoning]`, every cell stays unzoned, map commands are rejected as
 `Unauthorized`, and developers use listed sites or site areas.

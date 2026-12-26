@@ -7,6 +7,7 @@ use super::{
     style::{self, Offer, Scheme},
 };
 use crate::{companies::Paint, models::Country};
+use game_core::commands::Store;
 
 /// A building on its site, ready to be drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,6 +18,8 @@ pub struct Choice {
 
 /// Cells along each side of an area that one builder of homes plans whole.
 const ESTATE: u32 = 4;
+/// Cells along each side of an area where a store of one kind looks the same.
+const BLOCK: u32 = 6;
 /// How far away two buildings can be seen together, in metres.
 const NEAR: f32 = 110.0;
 /// Neighbours may be this much alike.
@@ -80,6 +83,9 @@ fn weighted(offers: &[&'static Offer], hash: u32) -> &'static Offer {
 /// How high a building is. Its storeys follow how many people a lot holds and
 /// how busy the place is, but no tower is a needle.
 fn storeys(site: &Site, form: Form, skin_storey: f32, h: u32) -> u8 {
+    if site.purpose == Purpose::Shops {
+        return floors_of_shops(form, site.ground.size, h);
+    }
     let each = site.people as f32 / site.cells.len() as f32;
     let busy = site.around[0] as f32 + 0.5 * site.around[1] as f32;
     let spread = (h % 100) as f32 / 100.0;
@@ -88,7 +94,7 @@ fn storeys(site: &Site, form: Form, skin_storey: f32, h: u32) -> u8 {
         Purpose::Work if each >= 100.0 => 10.0 + (busy / 130.0).min(12.0) + 11.0 * spread * spread,
         Purpose::Work => 4.0 + (busy / 260.0).min(5.0) + 8.0 * spread * spread,
         Purpose::Homes if each > 14.0 => 8.0 + 12.0 * spread * spread,
-        Purpose::Homes => 4.0 + 4.0 * spread,
+        Purpose::Homes | Purpose::Shops => 4.0 + 4.0 * spread,
     };
     let wanted = match form {
         Form::Crystal | Form::Taper | Form::Twins | Form::Lattice => wanted + 4.0,
@@ -124,6 +130,21 @@ fn storeys(site: &Site, form: Form, skin_storey: f32, h: u32) -> u8 {
         .expect("a step")
 }
 
+/// The floors of a shop or a store. People climb a few of them, and more where a
+/// store is large enough for escalators.
+fn floors_of_shops(form: Form, [w, d]: [f32; 2], h: u32) -> u8 {
+    let large = u32::from(w * d > 1_000.0) + u32::from(w * d > 1_900.0);
+    let [least, most] = match form {
+        Form::Walkup => [4, 8],
+        Form::Pencil => [5, 9],
+        Form::Showroom => [2, 4],
+        Form::Parade => [2, 3],
+        Form::Atrium | Form::Mall => [4 + large, 5 + large],
+        _ => [4 + large, 6 + large],
+    };
+    (least + (h >> 4) % (most - least + 1)) as u8
+}
+
 fn colours(scheme: &Scheme, h: u32) -> Paint {
     Paint {
         wall: *one(scheme.walls, h),
@@ -134,9 +155,45 @@ fn colours(scheme: &Scheme, h: u32) -> Paint {
     }
 }
 
+/// One of the shops that an offer can lead to, from a small one to a large one.
+fn shop(country: Country, offer: &Offer, k: usize) -> Choice {
+    const SIZES: [[u8; 2]; 7] = [
+        [14, 14],
+        [22, 22],
+        [30, 22],
+        [38, 30],
+        [46, 38],
+        [54, 38],
+        [62, 46],
+    ];
+    let form = offer.form;
+    let [w, d] = form.least();
+    let fits = |s: &&[u8; 2]| s[0] >= w && s[1] >= d && s[0] <= form.most();
+    let fits: Vec<_> = SIZES.iter().filter(fits).collect();
+    let size = *fits[(2 * k + form as usize) % fits.len()];
+    let h = hash(form as u32, k as u32, 91 + country as u32);
+    let scheme = offer.schemes[k % offer.schemes.len()];
+    Choice {
+        blueprint: Blueprint {
+            country,
+            form,
+            skin: scheme.skin,
+            stuff: scheme.stuff,
+            size,
+            floors: floors_of_shops(form, size.map(f32::from), h),
+            version: (k % 4) as u8,
+            lively: k == 0,
+        },
+        paint: colours(scheme, h),
+    }
+}
+
 /// One of the buildings that an offer can lead to, on a site of a size that
 /// suits it. For pictures of every form.
-pub fn sample(country: Country, offer: &Offer, k: usize) -> Choice {
+pub fn sample(country: Country, purpose: Purpose, offer: &Offer, k: usize) -> Choice {
+    if purpose == Purpose::Shops {
+        return shop(country, offer, k);
+    }
     let scheme = offer.schemes[k % offer.schemes.len()];
     let [w, d] = offer.form.least();
     let large = [(w + 9).clamp(21, 45), (d + 7).clamp(21, 28)];
@@ -167,7 +224,8 @@ pub fn sample(country: Country, offer: &Offer, k: usize) -> Choice {
 fn lively(site: &Site) -> bool {
     let (x, z) = site.cells[0].coordinates();
     let chosen = || hash(x / QUARTER, z / QUARTER, 31).is_multiple_of(3);
-    site.purpose == Purpose::Work && (site.around[0] >= LIVELY || site.around == [0; 2] && chosen())
+    site.purpose != Purpose::Homes
+        && (site.around[0] >= LIVELY || site.around == [0; 2] && chosen())
 }
 
 /// One building for a site. `salt` asks for another one.
@@ -188,8 +246,7 @@ fn propose(site: &Site, country: Country, salt: u32) -> Choice {
         .filter(|o| {
             let [a, b] = o.form.least().map(f32::from);
             // Slim houses stand on slim lots only.
-            let slim = o.form != Form::Pencil || w <= 21.0;
-            a <= w && b <= d && o.from <= busy && slim
+            a <= w && b <= d && o.from <= busy && w <= f32::from(o.form.most())
         })
         .collect();
     let offer = weighted(&fits, shared(1));
@@ -202,7 +259,7 @@ fn propose(site: &Site, country: Country, salt: u32) -> Choice {
             stuff: scheme.stuff,
             size: [w as u8, d as u8],
             floors: storeys(site, offer.form, scheme.skin.storey(), own(3)),
-            version: (shared(4) % 2) as u8,
+            version: (shared(4) % if site.purpose == Purpose::Shops { 4 } else { 2 }) as u8,
             lively,
         },
         paint: Paint {
@@ -262,7 +319,11 @@ pub fn all(sites: &[Site]) -> Vec<Choice> {
 
 /// A building that keeps to its lot, whatever stands around it.
 pub fn alone(site: &Site) -> Choice {
-    propose(site, Country::of(site.owner), 0)
+    let country = Country::of(site.owner);
+    match site.store {
+        Some(store) => chosen(site, country, store),
+        None => propose(site, country, 0),
+    }
 }
 
 /// The estate that a house belongs to.
@@ -285,6 +346,59 @@ pub fn crowding(at: usize, choice: &Choice, sites: &[Site], placed: &[Option<Cho
             Some(likeness(choice, other) * (0.55 + 0.45 * near))
         })
         .fold(0.0, f32::max)
+}
+
+/// The building that a governor chose, on its ground. It looks the same all over a
+/// block of the town, so that it stays as it is while they look for a place.
+fn chosen(site: &Site, country: Country, store: Store) -> Choice {
+    let (x, z) = site.cells[0].coordinates();
+    store_of(country, store, site.ground.size, [x / BLOCK, z / BLOCK])
+}
+
+/// A store as its picture on a tile shows it, on a lot of its usual size.
+pub fn showpiece(country: Country, store: Store) -> Choice {
+    let size = match store {
+        Store::Walkup => [14.0, 22.0],
+        Store::Showroom => [22.0, 22.0],
+        Store::Parade => [38.0, 22.0],
+        Store::Terraces => [30.0, 30.0],
+        Store::Department => [38.0, 30.0],
+        Store::Rotunda => [38.0, 38.0],
+        Store::Arcade => [54.0, 38.0],
+        Store::Mall => [62.0, 46.0],
+    };
+    store_of(country, store, size, [7, 3])
+}
+
+/// One of the looks of a store. It has its screens wherever it stands, as its picture
+/// shows them.
+fn store_of(country: Country, store: Store, [w, d]: [f32; 2], [x, z]: [u32; 2]) -> Choice {
+    let own = |k: u32| hash(x, z, 70 + 10 * store as u32 + k);
+    let offers = style::of(country).offers(Purpose::Shops).iter();
+    let least = |o: &&Offer| o.form.least().map(f32::from);
+    // A sharp bend may leave less ground than the form wants, so it gets the largest one
+    // that has room.
+    let fits = offers.filter(|o| least(o)[0] <= w && least(o)[1] <= d);
+    let offer = fits.max_by(|a, b| {
+        let rank = |o: &&Offer| (o.form == Form::of(store), least(o)[0] * least(o)[1]);
+        rank(a).partial_cmp(&rank(b)).expect("finite sizes")
+    });
+    let offer = offer.expect("a slim house has room on every lot");
+    let form = offer.form;
+    let scheme = *one(offer.schemes, own(1));
+    Choice {
+        blueprint: Blueprint {
+            country,
+            form,
+            skin: scheme.skin,
+            stuff: scheme.stuff,
+            size: [w as u8, d as u8],
+            floors: floors_of_shops(form, [w, d], own(2)),
+            version: (own(3) % 4) as u8,
+            lively: true,
+        },
+        paint: colours(scheme, own(4)),
+    }
 }
 
 /// The same building on less ground, once others have built around it.
@@ -322,6 +436,30 @@ mod tests {
         roads.refresh(&snapshot);
         let chunks = (0..CHUNK_COUNT).map(|c| site::of(&snapshot, &roads, c, roads.beside(c)));
         chunks.filter(|sites| !sites.is_empty()).collect()
+    }
+
+    #[test]
+    fn every_country_builds_every_store_and_never_beyond_its_ground() {
+        for number in 1..=4 {
+            let country = Country::of(game_core::NationId::new(number).unwrap());
+            for store in Store::ALL {
+                let own = Form::of(store);
+                assert_eq!(showpiece(country, store).blueprint.form, own);
+                let sides = [62.0, 54.0, 46.0, 38.0, 30.0, 22.0, 14.0];
+                for size in sides.iter().flat_map(|&w| sides.map(|d| [w, d])) {
+                    let fits = |form: Form| {
+                        let [w, d] = form.least().map(f32::from);
+                        w <= size[0] && d <= size[1]
+                    };
+                    for place in [[0, 0], [71, 35], [4, 135]] {
+                        let b = store_of(country, store, size, place).blueprint;
+                        assert!(fits(b.form), "{b:?}");
+                        assert_eq!(b.form == own, fits(own), "{store:?} {b:?}");
+                        assert!(b.lively, "it has the screens of its picture");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

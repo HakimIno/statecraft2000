@@ -54,7 +54,7 @@ FORM and RICHES are numbers from 0 to 3, and COUNTRIES has a letter for each str
 ## Tests
 
 [Whole games](../../crates/worldgen/tests/games.rs) play terms with AI governors on a continent, islands, an inland sea and a
-peninsula, with one to four countries, and expect more than 5,000 residents in each at the end. They also check strengths, that
+peninsula, with one to four countries, and expect more than 4,000 residents in each at the end. They also check strengths, that
 islands lie apart, saves in the middle of a term, damaged maps, that a number gives the same map again, that a map can be
 stopped, and which scenarios count as its own.
 

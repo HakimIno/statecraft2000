@@ -93,10 +93,10 @@ impl Snapshot {
                         capacity: c.capacity,
                     },
                 });
-                let works = n.clinic_works().map(|(p, cell)| BuiltView {
+                let works = n.public_projects.iter().map(|p| BuiltView {
                     id: p.id,
                     owner: n.id,
-                    cell,
+                    cell: p.work.cell(),
                     state: BuiltState::UnderConstruction {
                         started_at: p.started_at,
                         finish_at: p.finish_at,
@@ -111,6 +111,8 @@ impl Snapshot {
                         sector: w.sector,
                         completed_at: w.completed_at,
                         jobs: w.jobs,
+                        offices: w.offices,
+                        store: w.store,
                     },
                 });
                 let firm_works = n.business_projects.iter().map(|p| BuiltView {

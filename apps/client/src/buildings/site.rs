@@ -8,7 +8,11 @@ use crate::{
     scene::{self, cell_at},
     terrain,
 };
-use game_core::{NationId, commands::Sector, grid::Cell};
+use game_core::{
+    NationId,
+    commands::{Sector, Store},
+    grid::Cell,
+};
 use simulation::{Snapshot, Structure, StructureId, StructureState};
 
 /// A turned rectangle on the map.
@@ -60,14 +64,24 @@ impl Ground {
 
     /// What a tall building takes of a lot that is its own: the most that fits.
     pub fn standing(lot: Plot) -> Self {
-        let shallow = DEPTHS.iter().map(|deep| deep + RIM + 0.01);
-        let depths = shallow.filter(|&deep| deep < lot.size[1]);
-        let all = depths.chain([lot.size[1]]);
+        Self::most(lot, &WIDTHS, &DEPTHS)
+    }
+
+    /// The same for shops, which fill their lots from side to side.
+    pub fn trading(lot: Plot) -> Self {
+        Self::most(lot, &FRONTS, &FRONTS)
+    }
+
+    fn most(lot: Plot, widths: &[f32], depths: &[f32]) -> Self {
+        let shallow = depths.iter().map(|deep| deep + RIM + 0.01);
+        let shallow = shallow.filter(|&deep| deep < lot.size[1]);
+        let all = shallow.chain([lot.size[1]]);
         let fits = all.map(|deep| Self::first(lot, deep));
-        let fits = fits.filter(|own| own.size[0] >= WIDTHS[WIDTHS.len() - 1]);
+        let fits = fits.filter(|own| own.size[0] >= widths[widths.len() - 1]);
         let area = |own: &Self| own.size[0] * own.size[1];
-        let best = fits.map(stepped).max_by(|a, b| area(a).total_cmp(&area(b)));
-        best.unwrap_or_else(|| stepped(Self::first(lot, Plot::PAD)))
+        let step = |own| in_steps(own, widths, depths);
+        let best = fits.map(step).max_by(|a, b| area(a).total_cmp(&area(b)));
+        best.unwrap_or_else(|| step(Self::first(lot, Plot::PAD)))
     }
 
     /// Whether a point lies on it or within some metres of it.
@@ -127,6 +141,8 @@ impl Ground {
 pub enum Purpose {
     Work,
     Homes,
+    /// Shops and stores that were built during the game.
+    Shops,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -142,6 +158,8 @@ pub struct Site {
     pub ground: Ground,
     /// What is left if others build on the open land behind and beside it.
     pub lots: Ground,
+    /// The building that a governor chose.
+    pub store: Option<Store>,
 }
 
 /// Metres along each side of a lot of the opening town that a building may
@@ -158,6 +176,8 @@ const STEEPEST: f32 = 4.0;
 /// Sizes come in steps, so that buildings can share their meshes.
 const WIDTHS: [f32; 5] = [45.0, 30.0, 21.0, 17.0, 14.0];
 const DEPTHS: [f32; 3] = [28.0, 21.0, 14.0];
+/// The same for shops, a step for every square of a lot.
+const FRONTS: [f32; 7] = [62.0, 54.0, 46.0, 38.0, 30.0, 22.0, 14.0];
 
 /// How a kind of building likes to stand.
 struct Wish {
@@ -201,15 +221,24 @@ pub fn single(s: &Structure, roads: &Roads) -> Option<Site> {
     let lot = scene::plot(roads, s.cell);
     let (purpose, people) = match s.state {
         StructureState::Completed { slots, .. } if slots > 7 => (Purpose::Homes, slots),
+        StructureState::Firm {
+            sector: Sector::Commerce,
+            jobs,
+            offices: false,
+            ..
+        } => (Purpose::Shops, jobs),
         // On a small lot a model of our own does better.
         StructureState::Firm {
             sector: Sector::Commerce,
             jobs,
             ..
-        } if jobs > 20 && lot.size[0] > Plot::PAD => (Purpose::Work, jobs),
+        } if lot.size[0] > Plot::PAD => (Purpose::Work, jobs),
         _ => return None,
     };
-    let ground = Ground::standing(lot);
+    let ground = match purpose {
+        Purpose::Shops => Ground::trading(lot),
+        _ => Ground::standing(lot),
+    };
     Some(Site {
         cells: vec![s.cell],
         owner: s.owner,
@@ -218,7 +247,26 @@ pub fn single(s: &Structure, roads: &Roads) -> Option<Site> {
         around: [0; 2],
         ground,
         lots: ground,
+        store: match s.state {
+            StructureState::Firm { store, .. } => store,
+            _ => None,
+        },
     })
+}
+
+/// Where a store would stand that a governor is about to place.
+pub fn planned(owner: NationId, store: Store, cell: Cell, lot: Plot) -> Site {
+    let ground = Ground::trading(lot);
+    Site {
+        cells: vec![cell],
+        owner,
+        purpose: Purpose::Shops,
+        people: 0,
+        around: [0; 2],
+        ground,
+        lots: ground,
+        store: Some(store),
+    }
 }
 
 struct Lot {
@@ -302,6 +350,7 @@ pub fn of(snapshot: &Snapshot, roads: &Roads, chunk: usize, beside: &[Cell]) -> 
             ground,
             lots: stepped(base),
             cells,
+            store: None,
         });
     }
     out
@@ -399,8 +448,12 @@ fn grown(base: Ground, most: [f32; 2], clear: impl Fn(&Ground) -> bool) -> Groun
 
 /// The same ground with sides in steps.
 fn stepped(g: Ground) -> Ground {
+    in_steps(g, &WIDTHS, &DEPTHS)
+}
+
+fn in_steps(g: Ground, widths: &[f32], depths: &[f32]) -> Ground {
     let fit = |all: &[f32], s: f32| all.iter().copied().find(|&v| v <= s).unwrap_or(14.0);
-    let size = [fit(&WIDTHS, g.size[0]), fit(&DEPTHS, g.size[1])];
+    let size = [fit(widths, g.size[0]), fit(depths, g.size[1])];
     let z = (g.size[1] - size[1]) * 0.5;
     Ground {
         at: g.plot().place([0.0, z]),

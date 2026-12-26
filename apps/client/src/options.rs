@@ -14,11 +14,12 @@ use std::{error::Error, path::PathBuf};
 
 const USAGE: &str = "usage: client [--menu] [--saves DIR] [--lang en|th] \
 [--scenario FILE | --riverside | --game GAME] [--permit-fee NATION AMOUNT] [--live [--spectate | --no-ai] | --hold T1,T2,..] \
-[--found X Z | --site X Z] [--order TOOL POINTS].. [--draw TOOL POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--sky HOUR:WEATHER,..] [--forms | --panel [--page NAME]]] [--layer NAME] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
+[--found X Z | --site X Z] [--order TOOL POINTS].. [--after TICK] [--draw TOOL POINTS] [--focus X Z] [--zoom METRES] [--turn DEGREES] [--tilt DEGREES] [--capture DIR [--clock S1,S2,..] [--sky HOUR:WEATHER,..] [--forms | --panel [--page NAME]]] [--layer NAME] [--size WxH] [--no-assets] [--profile [--buildings | --pan | --steady]]\n\
 TOOL is a kind of road such as street, oneway or parkavenue, or remove, with POINTS along the road such as 70.5,119:75,126. \
 /SHAPE after it draws in another way: straight, curve, chain, over, grid, round or replace. @LEVEL raises the road by so many metres, or an over between its ramps. +twin after that lays a second road beside it. +guides after all that lets lines and round lengths hold the points. \
 It is also a zone, low, medium, high, mixed, shops, offices, industry, park or clear, with one square to fill from, two corners of a frame or more points of a stroke. \
---order gives the order at the start of a live capture, --draw shows it being drawn. \
+Or it is a store, walkup, showroom, parade, terraces, department, rotunda, arcade or mall, near one point. \
+--order gives the order at the start of a live capture, or at the tick of --after, and --draw shows it being drawn. \
 --found founds the town there before that, --site points there while the player looks for a place.\n\
 --game sets up a new game and makes its map, such as islands:plenty:you-fishing,ai,off,ai-mines:42: \
 the map is continent, islands, inland, peninsulas or drawn, what it holds is balanced, uneven, scarce or plenty, \
@@ -60,6 +61,8 @@ pub struct Options {
     /// Roads that the player orders before a live capture, and one that shows
     /// as it is being drawn.
     pub orders: Vec<Course>,
+    /// The tick at which the orders are given.
+    pub after: u64,
     pub draw: Option<Course>,
     /// Where the player founds the town before a live capture, or only points.
     pub found: Option<Cell>,
@@ -103,6 +106,7 @@ pub fn parse() -> Result<Options, Box<dyn Error>> {
         sky_open: false,
         layer: None,
         orders: Vec::new(),
+        after: 0,
         draw: None,
         found: None,
         site: None,
@@ -206,6 +210,7 @@ pub fn parse() -> Result<Options, Box<dyn Error>> {
                 let order = course(&next("road")?, &next("points")?)?;
                 options.orders.push(order);
             }
+            "--after" => options.after = next("tick")?.parse()?,
             "--found" | "--site" => {
                 let (x, z) = (next("town X")?.parse()?, next("town Z")?.parse()?);
                 let at = Cell::new(x, z).ok_or("town outside map")?;

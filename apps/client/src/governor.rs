@@ -2,7 +2,7 @@
 use crate::{format::grouped, lang::t};
 use game_core::{
     NationId, Tick,
-    commands::{Rejection, Sector, Service, Tax, Zone},
+    commands::{Rejection, Sector, Service, Store, Tax, Zone},
     grid::Density,
 };
 use simulation::{DeveloperDecision, Snapshot, Unlock};
@@ -229,6 +229,8 @@ pub struct NationSummary {
     pub first_steps: Option<FirstSteps>,
     /// Which zones it may lay out.
     pub zones: Vec<(Zone, Access)>,
+    /// Which buildings for trade it may place, as far as the scenario has them.
+    pub stores: Vec<(Store, Access)>,
     pub hospital: Access,
     pub grant_access: Access,
     pub grant: Option<GrantSummary>,
@@ -300,6 +302,7 @@ pub fn summarize(snapshot: &Snapshot, nation: NationId) -> Option<NationSummary>
                 shop: n.workplaces.iter().any(|w| w.sector == Sector::Commerce),
             }),
         zones: zones(snapshot, nation),
+        stores: stores(snapshot, nation),
         hospital: access(
             snapshot,
             nation,
@@ -393,6 +396,18 @@ fn zones(snapshot: &Snapshot, nation: NationId) -> Vec<(Zone, Access)> {
             (zone, access)
         })
         .collect()
+}
+
+fn stores(snapshot: &Snapshot, nation: NationId) -> Vec<(Store, Access)> {
+    let Some(rules) = snapshot.public_works_rules() else {
+        return Vec::new();
+    };
+    let access = |store| match snapshot.store_goal(nation, store) {
+        Some(goal) => Access::Locked(goal.name.to_owned(), goal.residents),
+        None => Access::Open,
+    };
+    let there = Store::ALL.into_iter().filter(|&s| rules.store(s).is_some());
+    there.map(|store| (store, access(store))).collect()
 }
 
 fn rivals(snapshot: &Snapshot) -> Vec<RivalSummary> {

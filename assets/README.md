@@ -93,6 +93,24 @@ python tools/signs/build.py
 To change a board, edit `WORDS` there. The numbers of boards are also in `sign_at` in
 [boxes.wgsl](../apps/client/src/boxes.wgsl). It needs Pillow.
 
+### Posters
+
+[posters.py](../tools/signs/posters.py) paints a second sheet for each country, `*_posters.png` of 2048 × 1024 px, for the
+[boards and screens of stores](../docs/systems/client.md#shops-and-stores): 8 upright posters, 4 wide ones, 32 marks of brands and a line
+of words. The things on them are models that [still.py](../tools/signs/still.py) makes and photographs with Blender's Python module, in the
+environment of [the buildings](#buildings). None of them is the product of a company, and all names are made up.
+
+```sh
+cd tools/signs
+../buildings/.venv/bin/python still.py STILLS
+python posters.py STILLS
+```
+
+- **To change a poster**, edit `POSTERS` and run the last line.
+- **To add a thing**, write a function in `still.py` that builds it, name it in `POSTERS`, and run both.
+- `Piece` in [mason.rs](../apps/client/src/buildings/mason.rs) and `piece_at` in [boxes.wgsl](../apps/client/src/boxes.wgsl) read the
+  sheet by the same places, so change them together.
+
 ## Video walls
 
 Graphics owns the clips in [runtime/screens](runtime/screens/)

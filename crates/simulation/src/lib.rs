@@ -35,7 +35,7 @@ mod world;
 mod world_view;
 pub use budget::{BUDGET_INTERVAL, Budget, BudgetRules, Month, RateRules};
 pub use buildings::Buildings;
-pub use business::{BusinessRules, Workplace, WorkplaceProject, WorkplaceRules};
+pub use business::{BusinessRules, StoreRules, Workplace, WorkplaceProject, WorkplaceRules};
 pub use checkpoint::{Checkpoint, MAX_SAVE_TICK};
 pub use commands::COMMAND_WINDOW;
 pub use construction::Project;
@@ -55,6 +55,7 @@ pub use policy::{PendingFee, PermitFee, PermitRules};
 pub use population::{Carries, Demography, Employment, POPULATION_INTERVAL, Vital};
 pub use public_works::{
     Bill, Clinic, ClinicRules, LONGEST_QUEUE, PublicProject, PublicWorksRules, ServiceTerms,
+    StorePlan, StoreTerms,
 };
 pub use relief::{FOUR_SEAS, Ground, Relief, distances};
 pub use resources::{Category, RESOURCES, Registry, Resource, Unit};

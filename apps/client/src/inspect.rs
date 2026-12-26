@@ -5,7 +5,7 @@ use crate::governor::{Kind, rejection_text, zone_status};
 use crate::lang::{self, Lang, t};
 use crate::models::Country;
 use crate::portraits::Picture;
-use crate::ui::{road_name, wealth_name, zone_name};
+use crate::ui::{road_name, store_name, wealth_name, zone_name};
 use crate::zones;
 use game_core::{
     NationId, Tick,
@@ -235,10 +235,14 @@ fn structure(s: &simulation::Structure, now: Tick) -> Vec<String> {
             sector,
             completed_at,
             jobs,
+            offices,
+            store,
         } => vec![
-            match sector {
-                Sector::Commerce => t!("lot.shops", n = jobs),
-                Sector::Industry => t!("lot.industry", n = jobs),
+            match (sector, store) {
+                (Sector::Industry, _) => t!("lot.industry", n = jobs),
+                (_, Some(store)) => t!("lot.store", store = store_name(store), n = jobs),
+                _ if offices => t!("lot.offices", n = jobs),
+                _ => t!("lot.shops", n = jobs),
             },
             opened(completed_at),
         ],
@@ -321,13 +325,17 @@ fn technical(snapshot: &Snapshot, cell: Cell) -> String {
                     sector,
                     completed_at,
                     jobs,
+                    offices,
+                    store,
                 } => format!(
-                    " | {} workplace opened at tick {} | {jobs} jobs | {id}",
+                    " | {} workplace opened at tick {} | {jobs} jobs{} | {id}",
                     match sector {
+                        Sector::Commerce if offices => "office",
                         Sector::Commerce => "commerce",
                         Sector::Industry => "industry",
                     },
-                    completed_at.get()
+                    completed_at.get(),
+                    store.map_or(String::new(), |s| format!(" | {s:?}")),
                 ),
                 StructureState::Clinic {
                     service,

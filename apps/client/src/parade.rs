@@ -25,8 +25,14 @@ use std::{error::Error, path::Path};
 /// Buildings side by side in a picture, and rows behind each other.
 const ACROSS: usize = 4;
 const ROWS: usize = 2;
-/// Metres from the middle of one building to the next.
-const PITCH: [f32; 2] = [54.0, 84.0];
+/// Metres from the middle of one building to the next, and how much of the land a
+/// picture shows. Stores fill whole blocks.
+const fn pitch(purpose: Purpose) -> ([f32; 2], f32) {
+    match purpose {
+        Purpose::Shops => ([66.0, 92.0], 96.0),
+        _ => ([54.0, 84.0], 88.0),
+    }
+}
 /// Flat ground where the first town stands, in metres. The town is not drawn.
 const MIDDLE: [f32; 2] = [1_270.0, 1_600.0];
 
@@ -35,18 +41,18 @@ fn samples(country: Country, purpose: Purpose) -> Vec<Choice> {
     let offers = style::of(country).offers(purpose);
     offers
         .iter()
-        .flat_map(|o| [0, 1].map(|k| choice::sample(country, o, k)))
+        .flat_map(|o| [0, 1].map(|k| choice::sample(country, purpose, o, k)))
         .collect()
 }
 
-fn placed(row: &[Choice]) -> Vec<Placed> {
+fn placed(row: &[Choice], pitch: [f32; 2]) -> Vec<Placed> {
     let blueprints: Vec<_> = row.iter().map(|c| c.blueprint).collect();
     let shapes = buildings::shapes_of(&blueprints, buildings::hands());
     let place = |(i, (choice, shape)): (usize, (&Choice, u16))| {
         let (column, line) = (i % ACROSS, i / ACROSS);
         let at = [
-            MIDDLE[0] + (column as f32 - (ACROSS - 1) as f32 * 0.5) * PITCH[0],
-            MIDDLE[1] - line as f32 * PITCH[1],
+            MIDDLE[0] + (column as f32 - (ACROSS - 1) as f32 * 0.5) * pitch[0],
+            MIDDLE[1] - line as f32 * pitch[1],
         ];
         let ground = Ground {
             at,
@@ -142,17 +148,22 @@ pub fn run(
         shoot(format!("{name}-houses"), &near, &|params, out| {
             houses(country, params, out)
         })?;
-        for (purpose, kind) in [(Purpose::Work, "work"), (Purpose::Homes, "homes")] {
+        for (purpose, kind) in [
+            (Purpose::Work, "work"),
+            (Purpose::Homes, "homes"),
+            (Purpose::Shops, "shops"),
+        ] {
             let all = samples(country, purpose);
             for (page, row) in all.chunks(ACROSS * ROWS).enumerate() {
                 let forms = row.iter().map(|c| format!("{:?}", c.blueprint.form));
                 println!("{}", forms.collect::<Vec<_>>().join(", "));
                 let name = format!("{name}-{kind}-{}", page + 1);
-                let far = camera(PITCH[1] * 0.4, 88.0);
+                let (pitch, span) = pitch(purpose);
+                let far = camera(pitch[1] * 0.4, span);
                 shoot(name, &far, &|params, out| {
                     let near = params.chunks.iter().max_by_key(|v| v.trees as u8);
                     let Some(&near) = near else { return };
-                    for site in placed(row) {
+                    for site in placed(row, pitch) {
                         scene::large(&site, near, &mut out.instances, &mut out.pickables);
                     }
                 })?;

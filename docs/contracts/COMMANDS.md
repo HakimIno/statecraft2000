@@ -44,12 +44,13 @@ Use [shared contracts](../../crates/game-core/src/commands.rs) and the
 | Build road | Governor of the target nation and `[zoning]` rules. A path of at most 256 cells that share sides, and a width. New cells owned, vacant and buildable, or a bridge from shore to shore. At least one cell new or wider, touches a road of the nation, keeps its distance from other roads, treasury covers the cost. | New cells become road. The cost moves from the treasury to administration spending. With `[public_works]` there is no administration cost. The road crew takes the order instead, and new cells are reserved as road works until it finishes. |
 | Remove road | Governor of the target nation and `[zoning]` rules. A path with at least one road of the nation. No building, site or other road loses its way to the town, no bridge its landing or a part, no crew is at work there, treasury covers the fixed cost. | The roads along the path are gone at once. |
 | Set zone | Governor of the target nation and `[zoning]` rules. Cells or tiles of 4 m within a square of 32 by 32, all owned and buildable, at least one tile that is neither road nor built changes, the zone's [milestone](../systems/goals.md) is reached, treasury covers the fixed cost. | The tiles become homes of one density, mixed, shops, offices, industry, park or unzoned, and the free [squares](../systems/land-use.md#squares-and-lots) there are cut into lots again. Buildings and live projects stay. |
-| Propose workplace | The nation's business developer under `[business]` rules. The cell is the first candidate of a zone of that sector. Check demand, margin, fee, materials, crew and the sector's account. | Reserve the parcel and crew, pay the fee and materials from the sector, and hold wages in escrow until the workplace opens. |
+| Propose workplace | The nation's business developer under `[business]` rules. The cell is the first candidate of a zone of that sector, or the address of the [large store](../systems/business.md#large-stores) that is due. Check demand, margin, fee, materials, crew and the sector's account. | Reserve the parcel and crew, pay the fee and materials from the sector, and hold wages in escrow until the workplace opens. Shops on the ground of a store are gone. |
 
 | Set tax rate | Governor of the target nation and `[budget]` rules. Rate within bounds, no pending change for that tax, cooldown met, treasury covers administration. | Pay administration and schedule the rate after the delay. |
 | Borrow | Governor, `[budget]` rules, no crisis, positive amount, debt within the ceiling, creditors can lend. | Creditors pay the treasury and debt rises. |
 | Repay | Governor, `[budget]` rules, amount clamped to the debt and positive, treasury covers it. | Treasury pays creditors and debt falls. |
 | Build service | Governor and `[public_works]` rules. A clinic, or a hospital once its [milestone](../systems/goals.md) is reached. Owned, buildable, vacant cell that a road reaches. Room in the crew's queue. Crew, materials and treasury cover it. | Queue the project. It opens at its due tick. |
+| Build store | Governor and `[public_works.stores]` rules, once the store's milestone is reached. Free ground beside a road of the nation for a [lot of its size](../systems/public-works.md#stores-that-a-governor-places), no park, its middle within 60 m of the point. Room in the crew's queue. Crew, materials and treasury cover it. | Take the lot, cut the ground around it into lots again and queue the project. At its due tick it opens as a workplace of commerce. |
 | Set relocation grant | Governor and `[migration]` rules, after the milestone that unlocks it. Amount within bounds, no pending change, cooldown met, treasury covers administration. | Pay administration and schedule the grant after the delay. |
 
 [Roads and zones](../systems/land-use.md) describes the map commands and
@@ -58,7 +59,7 @@ Use [shared contracts](../../crates/game-core/src/commands.rs) and the
 and [firms](../systems/business.md) the workplace proposals. With
 `[trade]`, any purchase of material may import from other nations. Their
 stock is checked and taken in the same commit. After a nation's term ends,
-its governor's commands are refused as `TermEnded`. A hospital, grant or zone before
+its governor's commands are refused as `TermEnded`. A hospital, store, grant or zone before
 its milestone is refused as `Locked`. A town without the sea near it is refused as `NoCoast`, and
 one without room for its harbour and roads as `Cramped`.
 

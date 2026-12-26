@@ -7,7 +7,7 @@ use crate::{
     host::Live,
     menu::Menu,
     palette,
-    panel_data::{PanelData, brush_rim, home_nation, map_overlay, menu_input},
+    panel_data::{PanelData, brush_rim, home_nation, map_overlay, menu_input, pictures},
     png,
     render::{self, Quality, Renderer},
     review::{Plan, Review},
@@ -142,7 +142,7 @@ pub fn capture_all(
             review.set_plan(Some(Plan::Town(live.player(), at)));
             pointer = camera.project(focus_point(at));
         }
-        if let Some(picture) = review.picture() {
+        for picture in pictures(&review, live.as_ref().map(Live::player)) {
             renderer.portray(&device, &queue, picture);
         }
         renderer.upload(&device, &queue, review.scene(), &palette);

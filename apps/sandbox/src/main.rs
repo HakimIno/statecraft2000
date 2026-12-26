@@ -248,6 +248,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                     event.nation.get(),
                     cell.coordinates()
                 ),
+                Fact::ShopsReplaced { cell, shops, jobs } => format!(
+                    "Nation {} cleared {shops} shops with {jobs} jobs for a store at {:?}",
+                    event.nation.get(),
+                    cell.coordinates()
+                ),
                 Fact::WorkplaceStarted {
                     cell,
                     sector,

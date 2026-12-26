@@ -1,12 +1,14 @@
 //! The kinds of building and how each is put together. A form keeps to one main
 //! wall and one second material, so every building reads as one design.
 mod dwelling;
+mod gear;
 mod landmark;
 mod roof;
+mod store;
 
 use super::{
     Blueprint,
-    mason::{Cover, Mason, level},
+    mason::{Cover, Mason, Piece, level},
     outline::{self, Outline, Point, centre},
     skin::Skin,
 };
@@ -14,6 +16,7 @@ use crate::{
     camera::Vec3,
     models::{Country, Mark, ModelMesh},
 };
+use game_core::commands::Store;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Form {
@@ -77,6 +80,20 @@ pub enum Form {
     Duo,
     /// Flats in terraces that step down to one side.
     Cascade,
+    /// A store that fills its block, with a field of boards toward the street.
+    Store,
+    /// A store with a round corner and a drum on its roof.
+    Drum,
+    /// Two wings of a store around a hall of glass.
+    Atrium,
+    /// Boxes that slide over each other, with gardens between them.
+    Boxes,
+    /// A front of glass in a deep frame.
+    Showroom,
+    /// Low houses in a row over one line of shops.
+    Parade,
+    /// A slim house with a shop on every floor.
+    Walkup,
 }
 
 impl Form {
@@ -95,8 +112,49 @@ impl Form {
             Self::Orb | Self::Swirl => [21, 21],
             Self::Sail | Self::Duo | Self::Cascade => [21, 14],
             Self::Wave => [17, 14],
+            Self::Mall | Self::Store | Self::Drum | Self::Atrium => [30, 22],
+            Self::Boxes => [22, 22],
             _ => [14, 14],
         }
+    }
+
+    /// What a store looks like that a governor chose.
+    pub const fn of(store: Store) -> Self {
+        match store {
+            Store::Walkup => Self::Walkup,
+            Store::Showroom => Self::Showroom,
+            Store::Parade => Self::Parade,
+            Store::Terraces => Self::Boxes,
+            Store::Department => Self::Store,
+            Store::Rotunda => Self::Drum,
+            Store::Arcade => Self::Atrium,
+            Store::Mall => Self::Mall,
+        }
+    }
+
+    /// The most width in metres that still suits it.
+    pub const fn most(self) -> u8 {
+        match self {
+            Self::Pencil | Self::Walkup => 22,
+            Self::Showroom => 30,
+            Self::Parade => 46,
+            _ => u8::MAX,
+        }
+    }
+
+    /// Whether it was made to be a store.
+    const fn sells(self) -> bool {
+        matches!(
+            self,
+            Self::Store
+                | Self::Drum
+                | Self::Atrium
+                | Self::Boxes
+                | Self::Mall
+                | Self::Showroom
+                | Self::Parade
+                | Self::Walkup
+        )
     }
 
     pub const fn homes(self) -> bool {
@@ -188,22 +246,7 @@ pub fn build(b: &Blueprint) -> (ModelMesh, Vec<Mark>) {
 }
 
 fn drawn(b: &Blueprint, m: Mason) -> Mason {
-    let [w, d] = b.size.map(f32::from);
-    let wall = b.stuff.cover();
-    let trim = match b.stuff {
-        Stuff::Metal | Stuff::Ribbed | Stuff::Glazed => Cover::METAL.accent(),
-        _ => Cover::CAST.accent(),
-    };
-    let mut work = Work {
-        m,
-        b,
-        w,
-        d,
-        face: wall.skin(b.skin),
-        wall,
-        trim,
-        seed: b.seed(),
-    };
+    let mut work = Work::new(b, m);
     match b.form {
         Form::Slab => work.slab(),
         Form::Podium => work.podium(),
@@ -235,8 +278,36 @@ fn drawn(b: &Blueprint, m: Mason) -> Mason {
         Form::Shift => work.shift(),
         Form::Duo => work.duo(),
         Form::Cascade => work.cascade(),
+        Form::Store => work.store(),
+        Form::Drum => work.drum(),
+        Form::Atrium => work.atrium(),
+        Form::Boxes => work.boxes(),
+        Form::Showroom => work.showroom(),
+        Form::Parade => work.parade(),
+        Form::Walkup => work.walkup(),
     }
     work.m
+}
+
+impl<'a> Work<'a> {
+    fn new(b: &'a Blueprint, m: Mason) -> Self {
+        let [w, d] = b.size.map(f32::from);
+        let wall = b.stuff.cover();
+        let trim = match b.stuff {
+            Stuff::Metal | Stuff::Ribbed | Stuff::Glazed => Cover::METAL.accent(),
+            _ => Cover::CAST.accent(),
+        };
+        Self {
+            m,
+            b,
+            w,
+            d,
+            face: wall.skin(b.skin),
+            wall,
+            trim,
+            seed: b.seed(),
+        }
+    }
 }
 
 impl Work<'_> {
@@ -412,13 +483,15 @@ impl Work<'_> {
             y = top;
         }
         if show && self.b.lively && y > 9.0 {
-            // Along the front from its middle and around the right corner.
-            let (front, whole) = front(o);
-            let long = (y - 6.5) * 16.0 / 9.0;
-            let end = (front[1] + 0.35 * long).min(whole - 1.0);
-            let start = (end - long).max(front[0] + 0.6);
-            // It covers the ribbons behind it.
-            self.m.screen(o, [start, end], [6.0, y - 0.6], 1.05);
+            // One screen in a frame, at the right end of the front. It covers the ribbons
+            // behind it.
+            let ([from, to], _) = front(o);
+            let wide = ((y - 7.0).min(9.0) * 16.0 / 9.0).min((to - from) * 0.6);
+            let end = to - 1.0;
+            let top = y - 0.9;
+            let y = [top - wide * 9.0 / 16.0, top];
+            self.m
+                .show(o, [end - wide, end], y, 1.05, Piece::Wide(4), true);
         }
         y
     }
@@ -877,16 +950,13 @@ impl Work<'_> {
         }
         self.shopfront(&o, 4.6);
         if self.b.lively && w > 13.0 {
-            // A board over the roof, held up from behind.
+            // A printed board over the roof, held up from behind.
             let foot = top + 1.8;
             let board = outline::moved(&outline::rect(w * 0.8, 0.6), 0.0, d * 0.5 - 1.6);
-            self.m.wall(&board, foot, foot + w * 0.4, DARK);
-            self.m.screen(
-                &board,
-                [0.1, w * 0.8 - 0.1],
-                [foot + 0.3, foot + w * 0.4 - 0.3],
-                0.3,
-            );
+            self.m.wall(&board, foot, foot + w * 0.45, DARK);
+            let y = [foot + 0.35, foot + 0.35 + (w * 0.8 - 0.2) * 9.0 / 16.0];
+            let reach = [0.1, w * 0.8 - 0.1];
+            self.m.show(&board, reach, y, 0.3, Piece::Wide(5), false);
             for k in [-0.3, 0.0, 0.3] {
                 let at = [k * w, d * 0.5 - 2.6];
                 self.m.column(at, top, foot + w * 0.35, 0.25, GREY);
@@ -897,20 +967,6 @@ impl Work<'_> {
             &outline::moved(&outline::rect(w * 0.7, d * 0.5), 0.0, -d * 0.16),
             top,
         );
-    }
-
-    fn mall(&mut self) {
-        let floors = u32::from(self.b.floors).clamp(3, 7);
-        let radius = self.w.min(self.d) * [0.16, 0.3, 0.42][self.pick(17, 3) as usize];
-        let corners = [[radius; 4], [0.4, radius, 0.4, 0.4]][self.pick(18, 2) as usize];
-        let o = outline::soft(self.w - 3.0, self.d - 3.0, corners, 7);
-        let y = self.base(&o, floors, true);
-        let hut = outline::round(self.w * 0.5, self.d * 0.42, 1.5);
-        let hut = outline::moved(&hut, -self.w * 0.08, -self.d * 0.14);
-        self.terrace_on(&o, y, std::slice::from_ref(&hut));
-        self.m.wall(&hut, y, y + 5.0, self.trim.skin(Skin::Lobby));
-        self.m.roof(&hut, y + 5.0, 0.8, GRAVEL, self.trim);
-        self.machines(&outline::grown(&hut, -1.0), y + 5.0);
     }
 
     /// Balconies on one side of an outline, one for every flat, floor by floor.
@@ -1310,7 +1366,7 @@ mod tests {
             Country::Singapore,
         ] {
             let style = style::of(country);
-            let offers = [Purpose::Work, Purpose::Homes].map(|p| style.offers(p));
+            let offers = [Purpose::Work, Purpose::Shops, Purpose::Homes].map(|p| style.offers(p));
             for offer in offers.into_iter().flatten() {
                 let form = offer.form;
                 let large = if form == Form::Pencil {
@@ -1372,7 +1428,7 @@ mod tests {
                 assert!(top <= mesh.half[1] * 2.0 + 0.5, "{b:?} {block:?}");
             }
         }
-        assert_eq!(forms.len(), 30, "some form is never built");
+        assert_eq!(forms.len(), 37, "some form is never built");
     }
 
     /// Two faces in one place blink as the camera moves.

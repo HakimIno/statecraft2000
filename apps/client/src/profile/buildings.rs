@@ -56,6 +56,7 @@ fn city(count: u32) -> BTreeMap<usize, Vec<Site>> {
         let people = match (purpose, busy > 0.6, h >> 8 & 1) {
             (Purpose::Work, true, _) => 100,
             (Purpose::Work, ..) => 50,
+            (Purpose::Shops, ..) => 10,
             (Purpose::Homes, _, 0) => 10,
             (Purpose::Homes, ..) => 20,
         };
@@ -75,6 +76,7 @@ fn city(count: u32) -> BTreeMap<usize, Vec<Site>> {
             around: [busy, 1.0 - busy].map(|v| (v * 2200.0) as u32),
             ground,
             lots: ground,
+            store: None,
         });
     }
     out

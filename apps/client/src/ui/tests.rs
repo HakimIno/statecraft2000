@@ -39,15 +39,15 @@ const LAYERS: [&str; 9] = [
     "coal",
 ];
 
-/// Every tool that the scenarios of these tests offer.
+/// Every tool that the older term offers.
 fn tools() -> Vec<Tool> {
-    let homes = |tool: &Tool| match tool {
+    let there = |tool: &Tool| match tool {
         Tool::Zone(Zone::Residential(density)) => *density == Density::Low,
-        Tool::Zone(Zone::Offices | Zone::Mixed) => false,
+        Tool::Zone(Zone::Offices | Zone::Mixed) | Tool::Store(_) => false,
         _ => true,
     };
     let all = Section::ALL.into_iter().flat_map(Section::tools);
-    all.filter(homes).collect()
+    all.filter(there).collect()
 }
 
 /// A played term with the interface over it.
@@ -466,6 +466,64 @@ fn a_new_game_asks_for_a_place_and_then_shows_the_first_steps() {
         assert_tidy(&g, &format!("{} {size:?} first steps", lang.code()));
     }
     assert!(g.ui.find(id("show site")).is_none());
+}
+
+#[test]
+fn stores_lie_in_a_tray_and_say_what_they_cost_and_want() {
+    use crate::review::Plan;
+    use game_core::commands::{Command, Store};
+    let mut g = Game::of(simulation::NEW_CITY_SCENARIO);
+    let nation = g.live.player();
+    let at = g.review.snapshot().promising_site(nation).unwrap();
+    g.live.submit(Command::FoundTown { nation, at }).unwrap();
+    g.run_to(20);
+    g.settle();
+    assert_eq!(g.click(id(("section", Section::Stores))), []);
+    g.settle();
+    for store in Store::ALL {
+        let tool = Some(Tool::Store(store));
+        let tile = id(("tool", tool));
+        if matches!(store, Store::Walkup | Store::Showroom) {
+            assert_eq!(g.click(tile), [Action::SetTool(tool)]);
+        } else {
+            assert_eq!(g.ui.find(tile), None, "{store:?} wants a larger town");
+        }
+    }
+    // Off every sheet, where the map takes the clicks.
+    g.ui.aim([450.0, 200.0]);
+    let middle = |cell: Cell| {
+        let (x, z) = cell.origin().centimetres();
+        [x, z].map(|v| v as f32 / 100.0 + 8.0)
+    };
+    let abroad = Cell::new(900, 900).unwrap();
+    let sizes = [[1280, 720], [900, 600], [1600, 900], [2560, 1440]];
+    for (lang, size) in Lang::ALL.into_iter().flat_map(|l| sizes.map(|s| (l, s))) {
+        lang::set(lang);
+        g.size = size;
+        let corner = (size[0] as f32 - 1.0, 1.0);
+        for (store, cell, pointer, lines) in [
+            (Store::Walkup, at, (500.0, 300.0), 1),
+            (Store::Walkup, abroad, corner, 2),
+            (Store::Mall, at, corner, 2),
+        ] {
+            g.tool = Some(Tool::Store(store));
+            g.review
+                .set_plan(Some(Plan::store(nation, store, middle(cell))));
+            g.pointer = pointer;
+            g.settle();
+            let what = format!("{} {size:?} {store:?} {cell:?}", lang.code());
+            assert_tidy(&g, &what);
+            // The price, and below it why not.
+            let label = g.ui.loose();
+            assert!(label.len() >= lines, "{what}: {label:?}");
+            assert_eq!(label.len() > 1, lines > 1, "{what}: {label:?}");
+            let window = g.ui.window();
+            for (r, text) in &label {
+                assert!(r.x >= 0.0 && r.right() <= window.w, "{what}: {text:?}");
+                assert!(r.y >= 0.0 && r.bottom() <= window.h, "{what}: {text:?}");
+            }
+        }
+    }
 }
 
 #[test]

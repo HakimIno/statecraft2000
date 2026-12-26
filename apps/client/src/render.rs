@@ -867,7 +867,7 @@ pub struct Renderer {
     models: Models,
     made: Made,
     /// The pictures of the interface, and the large building among them.
-    portraits: Option<(wgpu::Texture, Option<Picture>)>,
+    portraits: Option<(wgpu::Texture, Vec<Picture>)>,
     cube: Mesh,
     grid: Mesh,
     /// All plants in one pair of buffers.
@@ -1548,7 +1548,7 @@ impl Renderer {
     /// A picture of each subject, in the layers of one texture. What a picture
     /// does not cover stays transparent. Call it before the first upload: it
     /// uses the same buffers. Without building models the pictures stay empty.
-    /// The last layer waits for [`Self::portray`].
+    /// Layers that change wait for [`Self::portray`].
     pub fn portraits(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("portraits"),
@@ -1566,7 +1566,7 @@ impl Renderer {
                 | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        self.portraits = Some((texture.clone(), None));
+        self.portraits = Some((texture.clone(), Vec::new()));
         for picture in Picture::all() {
             self.take(device, queue, &texture, picture);
         }
@@ -1615,18 +1615,25 @@ impl Renderer {
         }
     }
 
-    /// Take the picture of a large building, if it is another one than before.
-    /// Upload the scene after it.
-    pub fn portray(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, picture: Picture) {
+    /// Take a picture that changes, if its layer shows another one. Returns whether it
+    /// did. Upload the scene after it.
+    pub fn portray(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        picture: Picture,
+    ) -> bool {
         let Some((texture, held)) = &mut self.portraits else {
-            return;
+            return false;
         };
-        if !matches!(picture, Picture::Made(..)) || *held == Some(picture) {
-            return;
+        if !picture.changes() || held.contains(&picture) {
+            return false;
         }
-        *held = Some(picture);
+        held.retain(|p| p.layer() != picture.layer());
+        held.push(picture);
         let texture = texture.clone();
         self.take(device, queue, &texture, picture);
+        true
     }
 
     fn take(

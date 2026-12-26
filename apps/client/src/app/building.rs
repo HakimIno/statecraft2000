@@ -95,6 +95,7 @@ impl App {
                 let lot = self.review.roads().cell_at(at[0], at[1])?;
                 Some(Plan::Site(service, lot))
             }
+            Tool::Store(store) => Some(Plan::store(nation, store, at)),
             Tool::Road(_) | Tool::Bulldoze => None,
         }
     }
@@ -219,9 +220,23 @@ impl App {
         }
     }
 
+    /// Give the orders of a plan. One that would only be refused is not given: the player
+    /// reads why.
     pub(super) fn carry_out(&mut self, plan: Plan) {
-        if let Some(nation) = self.live.as_ref().map(Live::player) {
-            self.submit_plan(plan.commands(nation, self.review.snapshot()));
+        let Some(nation) = self.live.as_ref().map(Live::player) else {
+            return;
+        };
+        let snapshot = self.review.snapshot();
+        let refused = match plan {
+            Plan::Store { nation, store, at } => {
+                snapshot.plan_store(nation, store, at).outcome.err()
+            }
+            _ => None,
+        };
+        let commands = plan.commands(nation, snapshot);
+        match (refused, commands.first()) {
+            (Some(reason), Some(command)) => self.panel.refuse(command, reason),
+            _ => self.submit_plan(commands),
         }
     }
 

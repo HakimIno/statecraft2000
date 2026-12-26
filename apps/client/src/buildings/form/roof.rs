@@ -1,6 +1,7 @@
-//! What stands on a roof. The camera looks down on the city, so roofs count as
-//! much as walls: huts, coolers, ducts, tanks, solar racks, gardens and crowns.
-use super::{DARK, DECK, GRAVEL, GREY, PALE, TURF, WHITE, Work, centre, perimeter};
+//! How a building ends against the sky: what its roof is laid with, which machines
+//! stand there and in what order, and the crowns of towers. `gear.rs` makes the
+//! machines themselves.
+use super::{DARK, DECK, GRAVEL, PALE, TURF, WHITE, Work, centre, gear::Thing, perimeter};
 use crate::{
     buildings::{
         mason::{Cover, Mason, level},
@@ -11,270 +12,21 @@ use crate::{
     models::Country,
 };
 
-/// Something on a roof that needs a free place.
-#[derive(Clone, Copy)]
-pub(super) enum Thing {
-    /// The top of a stair, with its door.
-    Hut,
-    /// A box with one fan, and a large one with two.
-    Cooler,
-    Tower,
-    /// An air duct on feet.
-    Duct,
-    Vent,
-    Tank,
-    Dish,
-    Solar,
-    Skylight,
-    /// A frame over a few seats, with plants.
-    Pergola,
-    Bed,
-    /// Lines for washing.
-    Lines,
-}
-
-impl Thing {
-    /// Half its width and depth, with room to walk around it.
-    const fn reach(self) -> Point {
-        match self {
-            Self::Hut => [2.0, 1.9],
-            Self::Cooler => [1.1, 1.0],
-            Self::Tower => [2.5, 1.6],
-            Self::Duct => [2.9, 0.7],
-            Self::Vent => [0.5, 0.5],
-            Self::Tank => [1.4, 1.4],
-            Self::Dish => [1.1, 1.1],
-            Self::Solar => [2.5, 1.3],
-            Self::Skylight => [1.8, 1.3],
-            Self::Pergola => [2.4, 1.8],
-            Self::Bed => [1.9, 0.8],
-            Self::Lines => [2.2, 1.3],
-        }
-    }
-}
-
-const STEEL: Cover = Cover::METAL.colour(0x989EA2);
-const ZINC: Cover = Cover::SEAM.colour(0x888F93);
-const PAD: Cover = Cover::SLAB.colour(0x6E7172).open(165);
-
 impl Work<'_> {
     /// What a flat roof is laid with.
     pub(super) fn floor(&self) -> Cover {
         let tones: &[u32] = match self.b.country {
             // Waterproof paint in green is the sign of a Korean roof.
-            Country::Korea => &[0x4C6A5D, 0x5B7165, 0x767975],
-            Country::Japan => &[0x757A79, 0x5E6E74, 0x8A857C],
-            Country::China => &[0x7C6052, 0x767977, 0x8D8273],
-            Country::Singapore => &[0xA4A7A2, 0x8E9493, 0x9C8F7D],
+            Country::Korea => &[0x5F7469, 0x9A9E9C, 0x858A8A, 0xA5A59F],
+            Country::Japan => &[0x8D9292, 0x7E878B, 0x9C988F, 0xA6A8A5],
+            Country::China => &[0x8E8B85, 0x9C9F9D, 0x8A7566, 0xA7A49B],
+            Country::Singapore => &[0xB2B5B1, 0x9A9F9E, 0xA59D8F, 0x8E9493],
         };
         let tone = tones[self.pick(35, tones.len() as u32) as usize];
         match self.pick(36, 4) {
             0 => GRAVEL,
             1 => Cover::SLAB.colour(tone),
             _ => Cover::FELT.colour(tone),
-        }
-    }
-
-    /// Put things where there is room, in rows along the roof. `taken` holds
-    /// what stands there already, as middles and half sizes.
-    pub(super) fn furnish(
-        &mut self,
-        o: &[Point],
-        y: f32,
-        things: &[Thing],
-        taken: &mut Vec<[Point; 2]>,
-    ) {
-        let inner = outline::grown(o, -0.7);
-        let (mut low, mut high) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
-        for p in &inner {
-            for a in 0..2 {
-                low[a] = low[a].min(p[a]);
-                high[a] = high[a].max(p[a]);
-            }
-        }
-        for (n, &thing) in things.iter().enumerate() {
-            let half = thing.reach();
-            let spot = (0..14).find_map(|k| {
-                let part =
-                    |salt: u32| self.pick(1000 + 40 * n as u32 + 2 * k + salt, 97) as f32 / 96.0;
-                // Rows of a metre and a half keep the roof tidy.
-                let at = [0, 1].map(|a| {
-                    let room = (high[a] - low[a] - 2.0 * half[a]).max(0.0);
-                    let at = low[a] + half[a] + part(a as u32) * room;
-                    (at / 1.5).round() * 1.5
-                });
-                let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
-                let inside = corners.iter().all(|c| {
-                    outline::holds(&inner, [at[0] + c[0] * half[0], at[1] + c[1] * half[1]])
-                });
-                let free = taken
-                    .iter()
-                    .all(|[p, q]| (0..2).any(|a| (p[a] - at[a]).abs() > q[a] + half[a] + 0.25));
-                (inside && free).then_some(at)
-            });
-            if let Some(at) = spot {
-                taken.push([at, half]);
-                self.thing(thing, at, y);
-            }
-        }
-    }
-
-    fn thing(&mut self, thing: Thing, [x, z]: Point, y: f32) {
-        match thing {
-            Thing::Hut => {
-                let plan = outline::moved(&outline::rect(3.2, 3.0), x, z);
-                self.m.wall(&plan, y, y + 2.7, self.wall);
-                self.m.belt(&plan, 0.3, y + 2.7, y + 2.9, self.trim);
-                self.m
-                    .sheet(&outline::grown(&plan, 0.3), y + 2.9, true, self.floor());
-                self.m.quad(
-                    [
-                        [x - 0.5, y + 0.1, z + 1.53],
-                        [x + 0.5, y + 0.1, z + 1.53],
-                        [x + 0.5, y + 2.2, z + 1.53],
-                        [x - 0.5, y + 2.2, z + 1.53],
-                    ],
-                    DARK,
-                );
-            }
-            Thing::Cooler => self.fan([x, z], y, [0.9, 1.5, 0.8], 0.62),
-            Thing::Tower => {
-                self.m
-                    .block([x, y + 0.25, z], [2.4, 0.25, 1.5], 0.0, false, PAD);
-                let louvre = Cover::PANEL.colour(0xB4B9B8).skin(Skin::Louvre);
-                let plan = outline::moved(&outline::rect(4.4, 2.6), x, z);
-                self.m.wall(&plan, y + 0.5, y + 2.7, louvre);
-                self.m.sheet(&plan, y + 2.7, true, STEEL);
-                for side in [-1.0, 1.0] {
-                    self.rotor([x + side * 1.1, z], y + 2.7, 0.92);
-                }
-            }
-            Thing::Duct => {
-                self.m
-                    .block([x, y + 0.95, z], [2.7, 0.38, 0.42], 0.0, true, ZINC);
-                self.m
-                    .block([x + 2.35, y + 0.4, z], [0.4, 0.4, 0.39], 0.0, false, ZINC);
-                for side in [-1.6, 0.2] {
-                    self.m
-                        .block([x + side, y + 0.3, z], [0.06, 0.3, 0.4], 0.0, false, GREY);
-                }
-            }
-            Thing::Vent => {
-                self.m.column([x, z], y, y + 0.9, 0.36, STEEL);
-                let cap = [[0.42, y + 0.9], [0.4, y + 1.02], [0.02, y + 1.25]];
-                self.m.lathe([x, z], &cap, 8, STEEL);
-            }
-            Thing::Tank => {
-                self.m
-                    .block([x, y + 0.08, z], [1.25, 0.08, 1.25], 0.0, false, PAD);
-                for (dx, dz) in [(-0.7, -0.7), (0.7, -0.7), (0.7, 0.7), (-0.7, 0.7)] {
-                    self.m
-                        .column([x + dx, z + dz], y + 0.16, y + 0.9, 0.14, DARK);
-                }
-                let r = 1.15;
-                let body = [
-                    [0.0, y + 0.85],
-                    [r, y + 0.9],
-                    [r, y + 2.7],
-                    [r * 0.6, y + 3.0],
-                    [0.02, y + 3.1],
-                ];
-                let steel = if self.pick(37, 2) == 0 { STEEL } else { ZINC };
-                self.m.lathe([x, z], &body, 12, steel);
-            }
-            Thing::Dish => {
-                self.m.column([x, z], y, y + 1.1, 0.16, GREY);
-                // A bowl that leans toward the south.
-                let bowl = [[0.05, y + 1.1], [0.55, y + 1.22], [0.95, y + 1.55]];
-                self.m.lathe([x, z], &bowl, 10, PALE);
-                let tip = [x, y + 1.85, z];
-                self.m
-                    .beam([x, y + 1.12, z], tip, 0.06, [0.0, 0.0, 1.0], GREY);
-            }
-            Thing::Solar => self.m.solar([x, y, z], [2.3, 1.0], 0.0),
-            Thing::Skylight => {
-                let plan = outline::moved(&outline::rect(3.2, 2.2), x, z);
-                self.m.wall(&plan, y, y + 0.45, PAD);
-                self.m.belt(&plan, 0.06, y + 0.42, y + 0.50, DARK);
-                let ridge = outline::moved(&outline::rect(1.8, 0.1), x, z);
-                let glass = Cover::METAL.colour(0x2E434E);
-                self.m.loft(
-                    &plan,
-                    &level(&plan, y + 0.50),
-                    &level(&ridge, y + 1.18),
-                    glass,
-                );
-            }
-            Thing::Pergola => {
-                let wood = Cover::WOOD.colour(0x825A3B);
-                for (dx, dz) in [(-2.0, -1.4), (2.0, -1.4), (2.0, 1.4), (-2.0, 1.4)] {
-                    self.m.column([x + dx, z + dz], y, y + 2.5, 0.16, wood);
-                }
-                for k in 0..7 {
-                    let at = [x - 2.1 + 0.7 * k as f32, y + 2.55, z];
-                    self.m.block(at, [0.05, 0.08, 1.7], 0.0, false, wood);
-                }
-                self.m
-                    .block([x, y + 0.25, z - 1.0], [1.5, 0.22, 0.25], 0.0, false, wood);
-                self.m
-                    .hedge([x, y, z + 1.0], [1.4, 0.32, 0.35], 0.0, self.seed >> 3);
-            }
-            Thing::Bed => {
-                let edge = Cover::CAST.colour(0x9E9990);
-                self.m
-                    .block([x, y + 0.22, z], [1.7, 0.22, 0.6], 0.0, false, edge);
-                self.m.hedge(
-                    [x, y + 0.3, z],
-                    [1.5, 0.34, 0.45],
-                    0.0,
-                    self.seed >> 2 ^ (x as i32) as u32,
-                );
-            }
-            Thing::Lines => {
-                for side in [-1.0, 1.0] {
-                    self.m.column([x + side * 1.8, z], y, y + 1.9, 0.09, STEEL);
-                }
-                for k in 0..5 {
-                    let tone = [0xD4CFC5, 0x6F8BA0, 0xC2A394, 0xDCDAD4, 0x95A387][k];
-                    let at = [x - 1.3 + 0.65 * k as f32, y + 1.35, z];
-                    let sheet = Cover::SMOOTH.colour(tone);
-                    self.m.block(at, [0.26, 0.42, 0.02], 0.0, false, sheet);
-                }
-            }
-        }
-    }
-
-    /// A cooler with a round fan on top. `size` holds half its width, its height
-    /// and half its depth.
-    fn fan(&mut self, [x, z]: Point, y: f32, [w, h, d]: Vec3, radius: f32) {
-        self.m.block(
-            [x, y + 0.10, z],
-            [w + 0.12, 0.10, d + 0.12],
-            0.0,
-            false,
-            PAD,
-        );
-        self.m.block(
-            [x, y + 0.2 + h * 0.5, z],
-            [w, h * 0.5, d],
-            0.0,
-            false,
-            Cover::METAL.colour(0xB4B8B9),
-        );
-        let grille = Cover::PANEL.colour(0x7E8588).skin(Skin::Louvre);
-        let front = outline::moved(&outline::rect(w * 1.7, d * 2.06), x, z);
-        self.m.wall(&front, y + 0.4, y + h, grille);
-        self.rotor([x, z], y + 0.2 + h, radius);
-    }
-
-    fn rotor(&mut self, [x, z]: Point, y: f32, radius: f32) {
-        let drum = [[radius, y], [radius, y + 0.28], [radius * 0.86, y + 0.28]];
-        self.m.lathe([x, z], &drum, 12, DARK);
-        let plate = outline::moved(&outline::oval(radius * 1.8, radius * 1.8, 1.0, 12), x, z);
-        self.m.sheet(&plate, y + 0.12, true, DARK.open(110));
-        for turn in [0.4, 0.4 + std::f32::consts::FRAC_PI_2] {
-            let blade = [radius * 0.8, 0.02, 0.13];
-            self.m.block([x, y + 0.2, z], blade, turn, false, STEEL);
         }
     }
 
@@ -296,60 +48,58 @@ impl Work<'_> {
         self.m.column([x, z], y + high, y + high + 0.35, 0.3, lamp);
     }
 
-    /// The machines on a roof: a house for the lifts, and what offices need.
+    /// A roof with a house over the lifts, and the machines around it.
     pub(super) fn machines(&mut self, o: &[Point], y: f32) {
         let [x, z] = centre(o);
         let size = outline::area(o).sqrt();
-        let half = [
-            (size * 0.17).max(1.6),
-            1.4 + self.pick(31, 3) as f32 * 0.45,
-            (size * 0.12).max(1.4),
-        ];
-        let z = z - size * 0.10;
-        let louvre = self.wall.skin(Skin::Louvre);
-        let plan = outline::moved(&outline::rect(half[0] * 2.0, half[2] * 2.0), x, z);
-        let top = y + half[1] * 2.0;
-        self.m.wall(&plan, y, top, louvre);
-        self.m.belt(&plan, 0.25, top - 0.1, top + 0.22, self.trim);
-        self.m.sheet(&plan, top + 0.2, true, self.floor());
-        if self.pick(38, 3) == 0 {
-            self.rotor([x - half[0] * 0.45, z], top + 0.2, half[2] * 0.55);
-            self.rotor([x + half[0] * 0.45, z], top + 0.2, half[2] * 0.55);
+        let half = [(size * 0.15).clamp(1.5, 4.4), (size * 0.10).clamp(1.3, 2.6)];
+        let high = 2.7 + 0.35 * self.pick(31, 3) as f32;
+        let at = [x, z - size * 0.10];
+        self.house(at, y, [half[0], half[1], high]);
+        // Whoever comes out of the door walks on slabs, and keeps off the skin of the roof.
+        let clear = outline::grown(o, -0.9);
+        let door = at[0] - half[0] + 0.95;
+        let path = outline::moved(&outline::rect(0.9, 2.6), door, at[1] + half[1] + 1.75);
+        if path.iter().all(|&p| outline::holds(&clear, p)) {
+            self.m
+                .sheet(&path, y + 0.07, true, Cover::SLAB.colour(0xB4B5B0));
         }
-        // A path of slabs around it.
-        let path = outline::grown(&plan, 0.9);
-        self.m.sheet(&path, y + 0.07, true, DECK);
-        let mut taken = vec![[[x, z], [half[0] + 0.9, half[2] + 0.9]]];
+        let mut taken = vec![[at, [half[0] + 0.7, half[1] + 0.9]]];
+        self.gear(o, y, &mut taken);
+    }
+
+    /// What a building of this size and use needs on its roof, around what stands there.
+    pub(super) fn gear(&mut self, o: &[Point], y: f32, taken: &mut Vec<[Point; 2]>) {
+        let size = outline::area(o).sqrt();
         let own = match self.b.country {
             Country::Japan => Thing::Tank,
             Country::China => Thing::Solar,
-            Country::Korea => Thing::Tower,
+            Country::Korea => Thing::Aerials,
             Country::Singapore => Thing::Bed,
         };
-        let mut things = vec![
-            Thing::Tower,
-            Thing::Cooler,
-            Thing::Cooler,
-            own,
-            Thing::Duct,
-            Thing::Vent,
-            Thing::Cooler,
-            own,
-            Thing::Skylight,
-            Thing::Dish,
-            Thing::Vent,
-        ];
-        if size > 18.0 {
+        // The heat of a store leaves through long casings, that of offices through towers.
+        let shops = self.b.form.sells();
+        let main = if shops { Thing::Plant } else { Thing::Tower };
+        let mut things = Vec::new();
+        if size > 15.0 {
+            things.extend([main, main, Thing::Bank, Thing::Duct]);
+        }
+        things.extend([Thing::Bank, own, Thing::Cooler, Thing::Duct, Thing::Vent]);
+        if size > 15.0 {
+            let more = [Thing::Cage, Thing::Skylight, Thing::Pipes][self.pick(38, 3) as usize];
+            things.extend([more, Thing::Plant, Thing::Pipes, Thing::Vent]);
+        }
+        things.extend([Thing::Cooler, Thing::Vent, Thing::Aerials]);
+        if size > 22.0 {
             things.extend([
-                Thing::Tower,
+                Thing::Solar,
+                Thing::Bank,
                 Thing::Duct,
-                Thing::Solar,
-                Thing::Solar,
-                Thing::Cooler,
                 Thing::Vent,
+                Thing::Solar,
             ]);
         }
-        self.furnish(o, y, &things, &mut taken);
+        self.furnish(o, y, &things, taken);
     }
 
     /// The end of a tower against the sky.
@@ -486,7 +236,10 @@ impl Work<'_> {
     /// on their roof. Some end in a tiled roof or a light frame.
     pub(super) fn attic(&mut self, o: &[Point], y: f32) {
         let [x, z] = centre(o);
-        let kind = self.pick(34, 5);
+        // Few still end in a pavilion or a frame, and only where they are high enough for it.
+        let kind = self.pick(34, 9);
+        let hipped = kind == 0 && self.b.floors > 8 && self.b.country == Country::China;
+        let framed = kind == 1 && self.b.floors > 11;
         let floor = self.floor();
         self.m.roof(o, y, 1.2, floor, self.wall);
         let mut taken = Vec::new();
@@ -495,7 +248,7 @@ impl Work<'_> {
         let count = ((wide - 2.0) / 15.0).round().max(1.0);
         for k in 0..count as u32 {
             let at = [x + ((k as f32 + 0.5) / count - 0.5) * wide * 0.96, z];
-            if kind == 0 && self.b.country != Country::Singapore {
+            if hipped {
                 // A pavilion under a hipped roof of tiles.
                 let plan = outline::moved(&outline::rect(6.4, 5.6), at[0], at[1]);
                 self.m
@@ -503,8 +256,8 @@ impl Work<'_> {
                 let eaves = outline::grown(&plan, 0.9);
                 self.m.sheet(&eaves, y + 3.2, false, PALE.open(130));
                 let ridge = outline::moved(&outline::rect(2.6, 0.1), at[0], at[1]);
-                let tile =
-                    Cover::TILES.colour([0x54595C, 0x6E4A3E, 0x4E5F63][self.pick(41, 3) as usize]);
+                let tile = [0x54595C, 0x5E4A42, 0x474D50][self.pick(41, 3) as usize];
+                let tile = Cover::TILES.colour(tile);
                 self.m.loft(
                     &eaves,
                     &level(&eaves, y + 3.2),
@@ -557,18 +310,18 @@ impl Work<'_> {
             things.extend(own);
         }
         self.furnish(o, y + 0.05, &things, &mut taken);
-        if kind == 1 {
+        if framed {
             // A light frame ends the building against the sky.
             let ring = outline::grown(o, -0.6);
             let whole = perimeter(&ring);
             for k in 0..(whole / 6.0) as u32 {
                 let (at, _) = Mason::spot(&ring, k as f32 * 6.0);
-                self.m.column(at, y, y + 4.6, 0.45, self.wall);
+                self.m.column(at, y, y + 4.6, 0.34, self.wall);
             }
             self.m
-                .belt(&outline::grown(o, -0.9), 0.7, y + 4.6, y + 5.1, self.wall);
+                .belt(&outline::grown(o, -0.9), 0.7, y + 4.6, y + 4.9, self.wall);
         }
-        if kind == 2 {
+        if (2..5).contains(&kind) {
             // A cornice in the second colour, cleanly below the roof coping cap.
             self.m.belt(o, 0.52, y + 0.52, y + 1.08, self.trim);
             self.m.belt(o, 0.28, y + 0.10, y + 0.48, self.wall);

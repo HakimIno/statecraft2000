@@ -353,6 +353,7 @@ impl From<Tool> for Icon {
             Tool::Zone(Zone::Offices) => Icon::Work,
             Tool::Zone(Zone::Industrial) => Icon::Industry,
             Tool::Zone(Zone::Unzoned) => Icon::Unzone,
+            Tool::Store(_) => Icon::Shops,
             Tool::Service(Service::Clinic) => Icon::Clinic,
             Tool::Service(Service::Hospital) => Icon::Hospital,
         }
@@ -378,6 +379,7 @@ impl From<Section> for Icon {
         match section {
             Section::Roads => Icon::Road,
             Section::Zones => Icon::Zones,
+            Section::Stores => Icon::Shops,
             Section::Services => Icon::Clinic,
         }
     }

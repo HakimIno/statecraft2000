@@ -28,7 +28,11 @@ use crate::{
 use ahead::Ahead;
 use choice::Choice;
 use form::{Form, Stuff};
-use game_core::grid::{CHUNK_COUNT, Cell, CellUse};
+use game_core::{
+    NationId,
+    commands::Store,
+    grid::{CHUNK_COUNT, Cell, CellUse},
+};
 use simulation::{Snapshot, Structure, StructureId, StructureState};
 use site::{Ground, Site};
 use skin::Skin;
@@ -222,6 +226,20 @@ pub struct Placed {
     pub lot: Option<Plot>,
 }
 
+/// A store where a governor is about to place it, on a lot that is still free.
+pub fn planned(owner: NationId, store: Store, cell: Cell, lot: Plot) -> Placed {
+    let site = site::planned(owner, store, cell, lot);
+    let choice = choice::alone(&site);
+    let shape = shapes_of(&[choice.blueprint], 1)[0];
+    stand(&site, site.ground, choice, shape, Some(lot), |_| lot.at)
+}
+
+/// The picture of a store on its tile: the number of its shape, and its colours.
+pub fn showpiece(country: Country, store: Store) -> (u16, Paint) {
+    let choice = choice::showpiece(country, store);
+    (shapes_of(&[choice.blueprint], 1)[0], choice.paint)
+}
+
 /// What the sites of a chunk follow from, besides the opening town.
 type Roadside = Around<Local>;
 
@@ -406,21 +424,33 @@ fn place(
         .zip(fitted)
         .zip(shapes)
         .enumerate()
-        .map(|(i, ((site, (ground, choice)), shape))| Placed {
-            lot: (i >= kept).then(|| scene::plot(roads, site.cells[0])),
-            lots: site
-                .cells
-                .iter()
-                .map(|&c| (c, scene::plot(roads, c).at))
-                .collect(),
-            relief: ground.relief(),
-            plaza: if site.around[0] > 450 { 9.0 } else { 1.0 },
-            ground,
-            shape,
-            blueprint: choice.blueprint,
-            paint: choice.paint,
+        .map(|(i, ((site, (ground, choice)), shape))| {
+            let lot = (i >= kept).then(|| scene::plot(roads, site.cells[0]));
+            let middle = |c| scene::plot(roads, c).at;
+            stand(site, ground, choice, shape, lot, middle)
         })
         .collect()
+}
+
+/// A building on the ground of its site. `middle` tells where a lot lies.
+fn stand(
+    site: &Site,
+    ground: Ground,
+    choice: Choice,
+    shape: u16,
+    lot: Option<Plot>,
+    middle: impl Fn(Cell) -> [f32; 2],
+) -> Placed {
+    Placed {
+        lot,
+        lots: site.cells.iter().map(|&c| (c, middle(c))).collect(),
+        relief: ground.relief(),
+        plaza: if site.around[0] > 450 { 9.0 } else { 1.0 },
+        ground,
+        shape,
+        blueprint: choice.blueprint,
+        paint: choice.paint,
+    }
 }
 
 #[cfg(test)]

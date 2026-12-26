@@ -14,7 +14,7 @@ use game_core::{
     NationId,
     grid::{Area, CELL_METRES, CHUNK_COUNT, CHUNK_SIDE, CHUNKS_PER_SIDE, Cell},
 };
-use simulation::{Ground, LandChunk, LandValueRules, Snapshot, WorldMap};
+use simulation::{Ground, LandChunk, LandValueRules, Snapshot, Workplace, WorldMap};
 use std::{collections::HashMap, sync::Arc};
 
 /// Metres of the land value map above the ground.
@@ -211,8 +211,17 @@ fn value_instances(snapshot: &Snapshot, chunk: usize) -> Arc<[Instance]> {
 }
 
 /// Workplaces and clinics per nation: the only state a value depends on that
-/// changes during a term.
-type Sources = Vec<(usize, usize)>;
+/// changes during a term. The last number stands for where the workplaces lie, since
+/// some may go in the tick in which others open.
+type Sources = Vec<(usize, usize, u64)>;
+
+/// One number for the places of some workplaces in their order.
+fn places(works: &[Workplace]) -> u64 {
+    works.iter().fold(0, |all, w| {
+        let (x, z) = w.cell.coordinates();
+        (all ^ u64::from(z << 16 | x)).wrapping_mul(0x0100_0000_01B3)
+    })
+}
 
 fn sources(snapshot: &Snapshot) -> Sources {
     snapshot
@@ -220,7 +229,7 @@ fn sources(snapshot: &Snapshot) -> Sources {
         .iter()
         .map(|&id| {
             let n = snapshot.nation(id).expect("listed nation");
-            (n.workplaces.len(), n.clinics.len())
+            (n.workplaces.len(), n.clinics.len(), places(&n.workplaces))
         })
         .collect()
 }
@@ -242,15 +251,13 @@ fn reached(snapshot: &Snapshot, held: &Sources, now: &Sources, chunk: usize) -> 
         let (x, z) = c.coordinates();
         x + reach > x0 && x < x1 + reach && z + reach > z0 && z < z1 + reach
     };
-    snapshot
-        .nations()
-        .iter()
-        .zip(held.iter().zip(now))
-        .any(|(&id, (&(w0, c0), &(w1, c1)))| {
+    snapshot.nations().iter().zip(held.iter().zip(now)).any(
+        |(&id, (&(w0, c0, held), &(w1, c1, _)))| {
             let n = snapshot.nation(id).expect("listed nation");
             let town = snapshot.town(id).into_iter().flat_map(|t| t.iter());
             w1 < w0
                 || c1 < c0
+                || places(&n.workplaces[..w0]) != held
                 || r.jobs_full_ppm > 0
                     && w1 > w0
                     && town
@@ -260,7 +267,8 @@ fn reached(snapshot: &Snapshot, held: &Sources, now: &Sources, chunk: usize) -> 
                         .any(near)
                 || n.workplaces[w0..w1].iter().any(|w| near(w.cell))
                 || n.clinics[c0..c1].iter().any(|c| near(c.cell))
-        })
+        },
+    )
 }
 
 /// Something of a chunk and of those around it, which decide with it what is
@@ -379,6 +387,10 @@ impl LandCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_core::{
+        Tick,
+        commands::{ActorId, RequestId, Sector},
+    };
     use simulation::Simulation;
     use std::collections::BTreeSet;
 
@@ -411,6 +423,35 @@ mod tests {
         }
         // About one rectangle per chunk, not one tile per cell.
         assert!(total < 2 * CHUNK_COUNT, "{total} rectangles");
+    }
+
+    #[test]
+    fn a_store_in_place_of_shops_changes_the_value_of_land() {
+        let snapshot = Simulation::from_toml(simulation::TERM_SCENARIO, None)
+            .unwrap()
+            .snapshot();
+        let work = |x, z| Workplace {
+            id: RequestId {
+                actor: ActorId(1.try_into().unwrap()),
+                sequence: 0,
+            },
+            cell: Cell::new(x, z).unwrap(),
+            sector: Sector::Commerce,
+            completed_at: Tick::ZERO,
+            jobs: 10,
+            output_minor: 0,
+            offices: false,
+            store: None,
+        };
+        // As many as before, but one of them went and another came.
+        let (before, after) = ([work(3, 4), work(5, 6)], [work(3, 4), work(7, 8)]);
+        assert_ne!(places(&before), places(&after));
+        assert_eq!(places(&before[..1]), places(&after[..1]));
+        let now = sources(&snapshot);
+        assert!(!reached(&snapshot, &now, &now, 0));
+        let mut held = now.clone();
+        held[0].2 ^= 1;
+        assert!(reached(&snapshot, &held, &now, 0));
     }
 
     #[test]

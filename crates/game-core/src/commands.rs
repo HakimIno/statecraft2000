@@ -1,6 +1,7 @@
 //! Local command and fact contracts. The host supplies the authenticated actor.
 use crate::{
     NationId, Tick,
+    curve::Point,
     grid::{Cell, CellUse, Density},
     lots::Lots,
     road::{Course, Picked, RoadKind},
@@ -24,10 +25,57 @@ pub enum Service {
     Hospital,
 }
 
+/// Buildings for trade that a governor places by choice. Each has a look of its own.
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Store {
+    /// A slim house with a shop on every floor.
+    Walkup,
+    /// Glass in one deep frame.
+    Showroom,
+    /// Houses of shops in a row.
+    Parade,
+    /// Boxes that slide over each other, with gardens on them.
+    Terraces,
+    /// A closed box behind a wall of boards.
+    Department,
+    /// A round corner below a drum.
+    Rotunda,
+    /// Two wings with a hall of glass between them.
+    Arcade,
+    /// Long floors with round corners.
+    Mall,
+}
+
+impl Store {
+    pub const ALL: [Self; 8] = [
+        Self::Walkup,
+        Self::Showroom,
+        Self::Parade,
+        Self::Terraces,
+        Self::Department,
+        Self::Rotunda,
+        Self::Arcade,
+        Self::Mall,
+    ];
+}
+
 /// Public works that a crew of the treasury takes time for. Roads open at once.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Work {
     Service { service: Service, cell: Cell },
+    Store { store: Store, cell: Cell },
+}
+
+impl Work {
+    /// The address of the lot that it takes.
+    pub const fn cell(self) -> Cell {
+        match self {
+            Self::Service { cell, .. } | Self::Store { cell, .. } => cell,
+        }
+    }
 }
 
 /// Zones a governor may set. Roads are built, not zoned.
@@ -183,6 +231,13 @@ pub enum Command {
         service: Service,
         cell: Cell,
     },
+    /// A building for trade on the free ground beside a road that is nearest to a point.
+    /// The treasury pays for it, and traders run it.
+    BuildStore {
+        nation: NationId,
+        store: Store,
+        at: Point,
+    },
     /// What the treasury pays each household that moves in from another nation.
     SetRelocationGrant {
         nation: NationId,
@@ -309,6 +364,12 @@ pub enum Fact {
         cell: Cell,
         old_slots: u32,
         new_slots: u32,
+    },
+    /// A large store takes the ground of some shops, which are gone.
+    ShopsReplaced {
+        cell: Cell,
+        shops: u32,
+        jobs: u32,
     },
     WorkplaceStarted {
         cell: Cell,

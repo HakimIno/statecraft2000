@@ -156,6 +156,11 @@ one had a pattern before. Awaiting review.
 walls, plans and fences that go together freely. Views are at protocol 19 and saves at ruleset 16. Awaiting review.
 [Seas and rivers](adr/0082-a-sea-of-many-waves.md) have thousands of waves, foam where they break, and the bank in their mirror.
 Awaiting review.
+[Large stores](adr/0095-large-stores-by-trade-and-by-choice.md) go up by themselves on the ground of several lots, and governors place
+eight kinds of them by hand. [Shops have forms of their own](adr/0093-shopping-streets-in-order.md) that fill their lots, with boards in
+columns and few screens that change together. Views are at protocol 20 and saves at ruleset 17. AI mayors place no stores yet. Awaiting review.
+[White walls are white by day](adr/0097-clean-light-and-roofs-at-work.md), walls are calmer, and every roof carries the machines that its
+building needs. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

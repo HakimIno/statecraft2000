@@ -8,7 +8,7 @@ use crate::{
     tools,
 };
 use game_core::{
-    commands::{Command, Fact, Rejection, Sector, Service, Tax, Work, Zone},
+    commands::{Command, Fact, Rejection, Sector, Service, Store, Tax, Work, Zone},
     grid::{Cell, Density},
     road::RoadKind,
     view::Component,
@@ -96,6 +96,7 @@ pub fn fact_text(fact: &Fact) -> String {
             Sector::Commerce => t!("event.shops_opened", n = jobs),
             Sector::Industry => t!("event.industry_opened", n = jobs),
         },
+        Fact::ShopsReplaced { shops, .. } => t!("event.shops_replaced", n = shops),
         Fact::MaterialImported {
             from,
             units,
@@ -185,6 +186,7 @@ pub fn command_text(command: &Command) -> String {
             }
         }
         Command::BuildService { service, cell, .. } => work_name(Work::Service { service, cell }),
+        Command::BuildStore { store, .. } => t!("order.store", store = store_name(store)),
         Command::SetRelocationGrant { grant_minor, .. } => {
             t!("order.grant", amount = grant_minor)
         }
@@ -268,6 +270,50 @@ pub fn work_name(work: Work) -> String {
                 Service::Hospital => t!("works.hospital", x = x, z = z),
             }
         }
+        Work::Store { store, cell } => {
+            let (x, z) = cell.coordinates();
+            t!("works.store", store = store_name(store), x = x, z = z)
+        }
+    }
+}
+
+pub fn store_name(store: Store) -> &'static str {
+    match store {
+        Store::Walkup => t!("store.walkup"),
+        Store::Showroom => t!("store.showroom"),
+        Store::Parade => t!("store.parade"),
+        Store::Terraces => t!("store.terraces"),
+        Store::Department => t!("store.department"),
+        Store::Rotunda => t!("store.rotunda"),
+        Store::Arcade => t!("store.arcade"),
+        Store::Mall => t!("store.mall"),
+    }
+}
+
+/// Shorter, for a tile.
+pub fn store_tile(store: Store) -> &'static str {
+    match store {
+        Store::Walkup => t!("store.walkup_tile"),
+        Store::Showroom => t!("store.showroom_tile"),
+        Store::Parade => t!("store.parade_tile"),
+        Store::Terraces => t!("store.terraces_tile"),
+        Store::Department => t!("store.department_tile"),
+        Store::Rotunda => t!("store.rotunda_tile"),
+        Store::Arcade => t!("store.arcade_tile"),
+        Store::Mall => t!("store.mall_tile"),
+    }
+}
+
+pub fn store_note(store: Store) -> &'static str {
+    match store {
+        Store::Walkup => t!("store.walkup_note"),
+        Store::Showroom => t!("store.showroom_note"),
+        Store::Parade => t!("store.parade_note"),
+        Store::Terraces => t!("store.terraces_note"),
+        Store::Department => t!("store.department_note"),
+        Store::Rotunda => t!("store.rotunda_note"),
+        Store::Arcade => t!("store.arcade_note"),
+        Store::Mall => t!("store.mall_note"),
     }
 }
 
@@ -312,6 +358,7 @@ pub fn tool_name(tool: tools::Tool) -> &'static str {
         Tool::Road(kind) => road_name(kind),
         Tool::Bulldoze => t!("tool.bulldoze"),
         Tool::Zone(zone) => zone_name(zone),
+        Tool::Store(store) => store_name(store),
         Tool::Service(Service::Clinic) => t!("tool.clinic"),
         Tool::Service(Service::Hospital) => t!("tool.hospital"),
     }

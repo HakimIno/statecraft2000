@@ -84,7 +84,7 @@ use panel_data::home_nation;
 use review::Review;
 use scene::ViewParams;
 use simulation::Simulation;
-use std::{error::Error, process::ExitCode};
+use std::{error::Error, process::ExitCode, time::Duration};
 use winit::event_loop::{ControlFlow, EventLoop};
 
 fn palette(no_assets: bool) -> Palette {
@@ -188,6 +188,12 @@ fn run() -> Result<(), Box<dyn Error>> {
                 if review.snapshot().town_centre(nation) != Some(at) {
                     return Err("--found: no town can be there".into());
                 }
+            }
+            if let Some(live) = live.as_mut().filter(|_| options.after > 0) {
+                while live.snapshot().tick().get() < options.after && !live.finished() {
+                    live.frame(Duration::from_millis(50))?;
+                }
+                review.replace_current(live.snapshot());
             }
             for order in &options.orders {
                 let live = live.as_mut().ok_or("--order needs --live")?;

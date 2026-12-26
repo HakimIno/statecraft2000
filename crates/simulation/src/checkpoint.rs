@@ -31,7 +31,8 @@ use std::sync::Arc;
 /// 15: raised roads that meet and cross each other anywhere.
 /// 16: houses of five levels that follow the pay of their households, and offices
 ///     that pay more.
-const RULESET: u32 = 16;
+/// 17: large stores on large lots, and stores that governors place.
+const RULESET: u32 = 17;
 /// Bound work induced by a file's tick counter in the replay-validated v1 format.
 pub const MAX_SAVE_TICK: u64 = 24 * 60 * 60 * TICKS_PER_SECOND;
 

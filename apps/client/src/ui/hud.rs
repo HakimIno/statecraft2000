@@ -5,7 +5,7 @@
 //! to build of the section that is open.
 use super::{
     Action, Aids, DebugStats, Founding, LiveState, MapFlow, MapLabel, MapOverlay, Notice, Painted,
-    Panel, PanelInput, ShownMap, Site, Sketch,
+    Panel, PanelInput, Placing, ShownMap, Site, Sketch,
     icons::Icon,
     kit::{Align, CORNER, Rect, Ui, id},
     layerbar,
@@ -13,7 +13,9 @@ use super::{
     roadbar,
     sheet::{self, Column, Head, MARGIN, icon_button},
     theme::{self, Color, Style},
-    words::{goal_name, locked_text, place, request_text, tool_name, unlock_name},
+    words::{
+        goal_name, locked_text, place, request_text, store_note, store_tile, tool_name, unlock_name,
+    },
     zonebar,
 };
 use crate::{
@@ -32,6 +34,7 @@ use game_core::{
     commands::{Command, Rejection, Service, Zone},
     grid::Density,
     road::RoadKind,
+    squares,
 };
 use simulation::points;
 
@@ -162,6 +165,9 @@ impl Panel {
             }
             if let Some(painted) = playing.and_then(|l| l.painted.as_ref()) {
                 painted_label(ui, painted);
+            }
+            if let Some(placing) = playing.and_then(|l| l.placing.as_ref()) {
+                placing_label(ui, placing);
             }
             let goals = self.goals_place(ui, input, s);
             let clock_top = ui.window().h - EDGE - BAR;
@@ -1110,6 +1116,7 @@ fn tool_note(tool: Tool) -> &'static str {
             Zone::Park => t!("tool.park_note"),
             Zone::Unzoned => t!("tool.none_note"),
         },
+        Tool::Store(store) => store_note(store),
         Tool::Service(Service::Clinic) => t!("tool.clinic_note"),
         Tool::Service(Service::Hospital) => t!("tool.hospital_note"),
     }
@@ -1119,6 +1126,7 @@ fn section_name(section: Section) -> &'static str {
     match section {
         Section::Roads => t!("tool.roads"),
         Section::Zones => t!("tool.zones"),
+        Section::Stores => t!("tool.stores"),
         Section::Services => t!("tool.services"),
     }
 }
@@ -1127,6 +1135,7 @@ fn section_note(section: Section) -> &'static str {
     match section {
         Section::Roads => t!("tool.roads_note"),
         Section::Zones => t!("tool.zones_note"),
+        Section::Stores => t!("tool.stores_note"),
         Section::Services => t!("tool.services_note"),
     }
 }
@@ -1167,6 +1176,19 @@ pub fn tool_cost(tool: Tool, live: &LiveState) -> Option<String> {
         }
         // What is free needs no price.
         Tool::Bulldoze | Tool::Zone(_) => (zone > 0).then(|| t!("tool.zone_cost", cost = zone)),
+        Tool::Store(store) => {
+            let (w, price) = live.works?;
+            let c = w.store(store)?;
+            let [wide, deep] = c.lot.map(|n| u32::from(n) * squares::SIDE as u32 / 100);
+            Some(t!(
+                "tool.store_cost",
+                cost = price * u64::from(c.material_units) + c.wage_minor,
+                time = days(c.duration_ticks),
+                wide = wide,
+                deep = deep,
+                jobs = c.jobs
+            ))
+        }
         Tool::Service(kind) => service(kind),
     }
 }
@@ -1255,6 +1277,10 @@ fn access(tool: Tool, s: &NationSummary, live: &LiveState) -> Access {
         Tool::Zone(zone) => {
             let own = s.zones.iter().find(|z| z.0 == zone);
             own.map_or(Access::Absent, |z| z.1.clone())
+        }
+        Tool::Store(store) => {
+            let own = s.stores.iter().find(|a| a.0 == store);
+            own.map_or(Access::Absent, |a| a.1.clone())
         }
         Tool::Service(Service::Hospital) => s.hospital.clone(),
         Tool::Service(Service::Clinic) if live.works.is_none() => Access::Absent,
@@ -1389,6 +1415,7 @@ fn tile_name(tool: Tool) -> &'static str {
     match tool {
         Tool::Road(kind) => roadbar::road_tile(kind),
         Tool::Zone(Zone::Unzoned) => t!("tool.unzone_tile"),
+        Tool::Store(store) => store_tile(store),
         tool => tool_name(tool),
     }
 }
@@ -1409,6 +1436,7 @@ fn tile_picture(tool: Tool, country: Country) -> Option<Picture> {
             Zone::Industrial => Model::Factory,
             Zone::Park | Zone::Unzoned => return None,
         })),
+        Tool::Store(store) => Some(Picture::Store(country, store)),
         Tool::Service(Service::Clinic) => Some(Picture::Building(Model::Clinic)),
         Tool::Service(Service::Hospital) => Some(Picture::Building(Model::Hospital)),
         Tool::Bulldoze => None,
@@ -1625,6 +1653,47 @@ fn site_label(ui: &mut Ui, site: &Site) {
     for (i, (text, ink)) in lines.into_iter().enumerate() {
         let y = r.y + 15.0 + 18.0 * i as f32;
         ui.line(Align::Left, r.x + PAD, y, theme::BODY, ink, text);
+    }
+}
+
+/// The price of the store in hand, and why it cannot be where the pointer is.
+fn placing_label(ui: &mut Ui, placing: &Placing) {
+    if ui.covers_pointer() {
+        return;
+    }
+    const PAD: f32 = 12.0;
+    let figure = theme::FIGURE;
+    let cost = grouped(placing.cost_minor);
+    let why = match placing.refused {
+        None => Vec::new(),
+        Some(Rejection::NoEligibleSite) => vec![t!("tool.store_nowhere").to_owned()],
+        Some(reason) => ui.wrap(theme::BODY, 220.0, rejection_text(reason)),
+    };
+    let priced = placing.cost_minor > 0;
+    let mut w = 0.0_f32;
+    if priced {
+        w = ui.width(figure, &cost) + 23.0;
+    }
+    for line in &why {
+        w = w.max(ui.width(theme::BODY, line));
+    }
+    let w = w + 2.0 * PAD;
+    let h = 12.0 + 20.0 * f32::from(u8::from(priced)) + 18.0 * why.len() as f32;
+    let window = ui.window();
+    let [x, y] = ui.point(placing.at);
+    let x = (x + 18.0).min(window.w - w - EDGE).max(EDGE);
+    let y = (y - h - 16.0).min(window.h - h - EDGE).max(TOP);
+    let r = Rect::new(x, y, w, h);
+    ui.panel(r, CORNER);
+    let (x, mut y) = (r.x + PAD, r.y - 3.0);
+    if priced {
+        y += 20.0;
+        ui.icon(Icon::Coins, x + 7.5, y, 16.5);
+        ui.line(Align::Left, x + 22.0, y, figure, theme::FIGURES, &cost);
+    }
+    for line in &why {
+        y += 18.0;
+        ui.line(Align::Left, x, y, theme::BODY, theme::BAD, line);
     }
 }
 

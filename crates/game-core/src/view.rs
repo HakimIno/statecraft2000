@@ -286,5 +286,9 @@ pub enum BuiltState {
         sector: crate::commands::Sector,
         completed_at: Tick,
         jobs: u32,
+        /// Its people work at desks.
+        offices: bool,
+        /// The building that a governor chose.
+        store: Option<crate::commands::Store>,
     },
 }
