@@ -44,8 +44,8 @@ and source link when a system acquires implementation details worth documenting.
 | Drawing, widening and removing roads with the mouse | [Graphics](agents/GRAPHICS.md) | [Map tools](systems/client.md#map-tools), decisions on [courses](adr/0039-roads-of-any-course.md) and [flyovers](adr/0078-raised-roads-that-look-built.md) |
 | Ships that call at the harbours, their routes, hours and wakes | [Graphics](agents/GRAPHICS.md) | [Ships](systems/client.md#ships), [models](../assets/README.md#buildings), decisions on [routes](adr/0056-ships-that-sail.md) and [looks](adr/0076-a-harbour-that-has-seen-work.md) |
 | Street lamps, traffic lights, signs, sidewalks, queues at red | [Graphics](agents/GRAPHICS.md) | [Streets](systems/client.md#streets), [build a model](../assets/README.md#buildings), decisions on [streets](adr/0062-streets-with-lights-and-kerbs.md) and [what they are paved with](adr/0079-ground-that-somebody-poured.md) |
-| Vehicle models and ambient traffic | [Graphics](agents/GRAPHICS.md) | [Build and add a vehicle](../assets/README.md#vehicles), [ambient life](systems/client.md#ambient-life), [decision](adr/0032-traffic-of-own-vehicles.md) |
-| Models of people, how they walk and what they wear | [Graphics](agents/GRAPHICS.md) | [Build and add a person](../assets/README.md#people), [ambient life](systems/client.md#ambient-life), [decision](adr/0044-people-of-our-own.md) |
+| Vehicle models and ambient traffic | [Graphics](agents/GRAPHICS.md) | [Build and add a vehicle](../assets/README.md#vehicles), [ambient life](systems/client.md#ambient-life), decisions on [models](adr/0032-traffic-of-own-vehicles.md), [who drives when](adr/0086-people-drive-for-a-reason.md) and [trips](adr/0092-trips-from-door-to-door.md) |
+| Models of people, how they walk and what they wear | [Graphics](agents/GRAPHICS.md) | [Build and add a person](../assets/README.md#people), [ambient life](systems/client.md#ambient-life), decisions on [models and motion](adr/0089-people-from-measured-bodies.md), [the first models](adr/0044-people-of-our-own.md), [who is out when](adr/0088-people-with-hours-of-their-own.md) and [what they do](adr/0094-people-with-something-to-do.md) |
 | Time of day, weather, seasons, lamps at night | [Graphics](agents/GRAPHICS.md) | [Hours and weather](systems/client.md#hours-and-weather), [decision](adr/0047-hours-weather-and-seasons.md) |
 | Paved and mown ground in towns, hedges, signs of shops, wires, where screens stand | [Graphics](agents/GRAPHICS.md) | [Ground in a town](systems/client.md#ground-in-a-town), [large buildings](systems/client.md#large-buildings), [paint a sign](../assets/README.md#signs-of-shops), decisions on [the city](adr/0066-the-look-of-a-city.md) and [plain ground](adr/0079-ground-that-somebody-poured.md) |
 | Ground, cliffs, stones, grass and contour lines | [Graphics](agents/GRAPHICS.md) | [Natural land](systems/client.md#natural-land), [make a layer](../assets/README.md#ground), [decision](adr/0064-land-that-looks-like-land.md) |
@@ -148,3 +148,8 @@ write permissions live in the [ownership contract](contracts/STATE_OWNERSHIP.md)
 - [0080 • Colourful tritone bordered SVG icons](adr/0080-colourful-svg-icons.md)
 - [0081 • Houses that people earn](adr/0081-houses-that-people-earn.md)
 - [0082 • A sea of many waves](adr/0082-a-sea-of-many-waves.md)
+- [0086 • People drive for a reason](adr/0086-people-drive-for-a-reason.md)
+- [0088 • People with hours of their own](adr/0088-people-with-hours-of-their-own.md)
+- [0089 • People from measured bodies](adr/0089-people-from-measured-bodies.md)
+- [0092 • Trips from door to door](adr/0092-trips-from-door-to-door.md)
+- [0094 • People with something to do](adr/0094-people-with-something-to-do.md)

@@ -66,9 +66,9 @@ companies with their own styles, also awaiting review. Offices and blocks of fla
 are now [made by the client](adr/0042-buildings-made-by-the-client.md) in
 30 forms, some of them [one screen all over](adr/0046-whole-screen-towers-and-richer-buildings.md), and
 [ahead of the view](adr/0043-buildings-made-ahead.md), also awaiting review, and [video plays](adr/0041-video-walls-and-unusual-towers.md) on screens in
-the centre, also awaiting review. Streets carry 36 kinds of
+the centre, also awaiting review. Streets carry 51 kinds of
 [our own vehicles](adr/0032-traffic-of-own-vehicles.md), different in each country, and 16 kinds of
-[our own people](adr/0044-people-of-our-own.md),
+[our own people](adr/0089-people-from-measured-bodies.md),
 also awaiting review. The town has [hours, weather and seasons](adr/0047-hours-weather-and-seasons.md),
 which change the picture and not the simulation, also awaiting review. The client draws its own
 [interface](systems/client.md#interface) and no longer uses egui, also
@@ -156,6 +156,11 @@ one had a pattern before. Awaiting review.
 walls, plans and fences that go together freely. Views are at protocol 19 and saves at ruleset 16. Awaiting review.
 [Seas and rivers](adr/0082-a-sea-of-many-waves.md) have thousands of waves, foam where they break, and the bank in their mirror.
 Awaiting review.
+[People on the streets](adr/0088-people-with-hours-of-their-own.md) differ by country, hour, season and weather, as presentation only.
+Their [bodies and their walk](adr/0089-people-from-measured-bodies.md) come from measured shapes and recordings. [They sit, wait, talk, look into shops, sweep and build](adr/0094-people-with-something-to-do.md).
+Awaiting review.
+[Vehicles](adr/0086-people-drive-for-a-reason.md) follow the homes, jobs, building sites and clinics of a town, and the hour, as
+presentation only. They go [from door to door](adr/0092-trips-from-door-to-door.md): out of the drive, round the corner, to work and home again. There are [51 models](../assets/README.md#vehicles) of them, with cars from about 1995 to 2020. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

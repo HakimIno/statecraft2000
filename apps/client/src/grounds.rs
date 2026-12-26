@@ -6,11 +6,11 @@
 use crate::{
     buildings::site::Ground,
     companies::Look,
-    flora,
+    crowd, flora,
     land::chunk_origin,
     models::{Catalog, Country, Item, Model},
     roads::{Plot, Roads},
-    scene::{self, ChunkView, Detail, Drawing, Inputs, Instance, Layer, Trees, VisualKey},
+    scene::{self, ChunkView, Detail, Drawing, Inputs, Trees, VisualKey},
     traffic,
     woods::Lot,
 };
@@ -195,16 +195,7 @@ pub fn stand(
                 };
                 part.parked.push(car);
             }
-            Item::Person(pose) if near => out.push(Instance {
-                center: at,
-                half: [0.4, 1.0, 0.4],
-                turn: 0.0,
-                key: VisualKey::Person {
-                    pose,
-                    turn: (turn / std::f32::consts::TAU * 256.0).round() as i32 as u8,
-                },
-                layer: Layer::Opaque,
-            }),
+            Item::Person(pose) if near => out.push(crowd::stand(pose, at, turn, country)),
             _ => {}
         }
     }
@@ -217,7 +208,7 @@ mod tests {
         camera::Camera,
         land::LandCache,
         models::CATALOG,
-        scene::{Scene, ViewParams},
+        scene::{Instance, Scene, ViewParams},
         terrain,
     };
     use game_core::NationId;

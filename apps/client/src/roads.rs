@@ -34,7 +34,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
 };
-pub use streams::{Flow, Hop, Passage};
+pub use streams::{Flow, Hop, Joint, Passage};
 pub use surface::{Patch, Shape, nearest};
 
 /// East and south in metres.
@@ -543,7 +543,7 @@ impl Roads {
         zones && self.net.is_same(land.net()) && self.plots.is_same(land.plots())
     }
 
-    /// What every stream meets that meets anything.
+    /// Every stream, and what it meets.
     pub fn flows(&self) -> impl Iterator<Item = &Arc<Flow>> {
         self.groups.iter().flat_map(|g| &g.flows)
     }
@@ -1119,6 +1119,27 @@ mod tests {
             for end in ends {
                 assert!(poles.iter().any(|p| distance(p.at, end) < 0.1), "{end:?}");
             }
+        }
+    }
+
+    #[test]
+    fn people_stay_where_nothing_else_stands() {
+        let mut roads = Roads::default();
+        roads.refresh(&town());
+        let of = |what| furniture(&roads, what);
+        let (groups, sweepers) = (of(Furniture::Group), of(Furniture::Sweeper));
+        assert!(groups.len() > 100, "{}", groups.len());
+        assert!(sweepers.len() > 20, "{}", sweepers.len());
+        let solid = [Street::Bench, Street::Shelter, Street::Lamp, Street::Bin];
+        let solid = solid.into_iter().map(Furniture::Street);
+        let mut others: Vec<Post> = solid
+            .chain([Furniture::Tree, Furniture::Pole])
+            .flat_map(of)
+            .collect();
+        others.retain(|p| !p.middle);
+        for p in groups.iter().chain(&sweepers) {
+            let near = others.iter().find(|o| distance(o.at, p.at) < 1.0);
+            assert!(near.is_none(), "{p:?} {near:?}");
         }
     }
 

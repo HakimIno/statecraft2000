@@ -109,7 +109,7 @@ pub fn furnish(out: &mut Vec<Instance>, catalog: Option<&Catalog>, country: Coun
             return;
         }
         Furniture::Tree if post.paved => Model::TreePit,
-        Furniture::Tree => return,
+        Furniture::Tree | Furniture::Group | Furniture::Sweeper => return,
     };
     let show = if post.what == Furniture::Street(Street::Signal) {
         post.own as u8

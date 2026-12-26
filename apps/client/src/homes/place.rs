@@ -10,7 +10,7 @@ use crate::{
     bridgework,
     buildings::{self, Shape},
     camera::{Vec3, cross, normalize, sub},
-    city, flora,
+    city, crowd, flora,
     models::{Country, Item, Mark, Part},
     paving::{Paving, Wear},
     roads::Plot,
@@ -21,10 +21,7 @@ use crate::{
     terrain, traffic,
 };
 use game_core::grid::Cell;
-use std::{
-    f32::consts::{PI, TAU},
-    sync::Arc,
-};
+use std::{f32::consts::PI, sync::Arc};
 
 /// How far the ground may cover the plinth on the side of the hill, short of the
 /// floor.
@@ -315,16 +312,7 @@ fn furnish(out: &mut Drawing, plot: Plot, (country, cell, i): (Country, Cell, u3
             out.instances.push(tree);
         }
         Item::Plant(grown) => out.instances.push(grown.stand(at, heading)),
-        Item::Person(pose) => out.instances.push(Instance {
-            center: at,
-            half: [0.4, 1.0, 0.4],
-            turn: 0.0,
-            key: VisualKey::Person {
-                pose,
-                turn: (heading / TAU * 256.0).round() as i32 as u8,
-            },
-            layer: Layer::Opaque,
-        }),
+        Item::Person(pose) => out.instances.push(crowd::stand(pose, at, heading, country)),
         _ => {}
     }
 }
