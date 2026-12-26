@@ -6,6 +6,7 @@ use crate::{
     companies::{self, Paint},
     grounds,
     models::{Catalog, Country, Model},
+    paving::Paving,
     roads::{Class, Passage, Patch, Plot, Road, Roads},
     scene::{self, Aabb, ChunkView, Detail, Drawing, Scene, Trees, VisualKey},
     street, terrain,
@@ -85,9 +86,14 @@ impl Picture {
             Self::Building(model) => {
                 let look = companies::typical(model);
                 scene::building(&mut instances, catalog, look, [x, z], true);
-                // The plinth would show as a line under the building.
-                instances.retain(|i| i.key != VisualKey::Foundation);
+                // The plinth would show as a line under the building. It is the ground
+                // of one that stands on that of its lot.
+                let bare = catalog.design(model).sunk < 0.0;
+                instances.retain(|i| bare || i.key != VisualKey::Foundation);
                 for i in &mut instances {
+                    if i.key == VisualKey::Foundation {
+                        i.key = VisualKey::Terrace(Paving::default());
+                    }
                     i.center[1] += ground;
                 }
             }

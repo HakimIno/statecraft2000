@@ -40,6 +40,37 @@ pub struct Paving {
     /// A number below 16 that tells it from the next.
     pub own: u8,
     pub wear: Wear,
+    /// Which sides end on land that is not paved with it, where soil and grass come
+    /// over them: a sum of [`Self::EAST`], [`Self::WEST`] and [`Self::BEHIND`].
+    pub open: u8,
+}
+
+/// The ground within the walls of a garden: a lawn that somebody keeps, and beds of soil
+/// along the walls.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct Garden {
+    /// Plain, good or fine, from 1 to 3.
+    pub care: u8,
+    /// Mown along the street instead of toward it.
+    pub along: bool,
+    /// Which sides have a bed: a sum of [`Paving::EAST`], [`Paving::WEST`],
+    /// [`Paving::BEHIND`] and [`Self::FRONT`].
+    pub beds: u8,
+}
+
+impl Garden {
+    pub const FRONT: u8 = 8;
+
+    /// Metres from the edge of the lot to the end of the beds, by how well the garden is
+    /// kept. Matches `BEDS` in `boxes.wgsl`.
+    pub fn bed(care: u8) -> f32 {
+        [0.75, 1.05, 1.30][usize::from(care.clamp(1, 3) - 1)]
+    }
+
+    /// All of it in one number, as the shader has it.
+    pub fn code(self) -> u16 {
+        u16::from(self.care) | u16::from(self.along) << 2 | u16::from(self.beds) << 3
+    }
 }
 
 /// Metres of a quarter, where streets of a kind were paved in the same years.
@@ -66,6 +97,10 @@ fn shares(kind: RoadKind, country: Country) -> [u32; 2] {
 }
 
 impl Paving {
+    pub const EAST: u8 = 1;
+    pub const WEST: u8 = 2;
+    pub const BEHIND: u8 = 4;
+
     /// From a stable number, whose lowest bits choose the finish.
     fn new(toss: u32, [poured, tar, blocks]: [u32; 3]) -> Self {
         let finish = match toss % 100 {
@@ -80,6 +115,7 @@ impl Paving {
             age: [0, 1, 1, 2, 2, 2, 3, 3][(toss >> 12) as usize % 8],
             own: (toss >> 16) as u8 % 16,
             wear: Wear::Even,
+            open: 0,
         }
     }
 
@@ -113,14 +149,29 @@ impl Paving {
         Self::new(flora::hash([at[0], 0.0, at[1]]), [100, 0, 0]).worn(Wear::Strip)
     }
 
+    /// The strip along the walls of a house that keeps rain off them: stones or
+    /// concrete, never lawn.
+    pub fn foot(country: Country, [x, z]: V2) -> Self {
+        let poured = match country {
+            Country::China => 85,
+            Country::Japan => 40,
+            Country::Korea => 65,
+            Country::Singapore => 100,
+        };
+        let own = Self::new(flora::hash([x, 1.0, z]), [poured, 0, 0]).worn(Wear::Strip);
+        // It runs around the house, so it is one that the shader draws no joints on.
+        let plain = [0, 1, 6, 7, 11, 12][usize::from(own.own) % 6];
+        Self { own: plain, ..own }
+    }
+
     pub fn worn(self, wear: Wear) -> Self {
         Self { wear, ..self }
     }
 
-    /// All of it in one number below 1024, as the shader has it.
+    /// All of it in one number below 8192, as the shader has it.
     pub fn code(self) -> u16 {
         let own = u16::from(self.age) << 2 | u16::from(self.own) << 4;
-        self.finish as u16 | own | (self.wear as u16) << 8
+        self.finish as u16 | own | (self.wear as u16) << 8 | u16::from(self.open) << 10
     }
 }
 
@@ -216,13 +267,26 @@ mod tests {
         ] {
             assert_eq!(number(name), wear as u16);
         }
+        for (name, side) in [
+            ("EAST", Paving::EAST),
+            ("WEST", Paving::WEST),
+            ("BEHIND", Paving::BEHIND),
+            ("AHEAD", Garden::FRONT),
+        ] {
+            assert_eq!(number(name), u16::from(side));
+        }
+        let beds = [1, 2, 3]
+            .map(|care| format!("{:.2}", Garden::bed(care)))
+            .join(", ");
+        assert!(wgsl.contains(&format!("const BEDS: vec3<f32> = vec3({beds});")));
         let most = Paving {
             finish: Finish::Gravel,
             age: 3,
             own: 15,
             wear: Wear::Tracks,
+            open: Paving::EAST | Paving::WEST | Paving::BEHIND,
         };
-        assert_eq!(most.code(), 1023);
+        assert_eq!(most.code(), 8191);
         assert_eq!(Paving::default().code(), 0);
     }
 }

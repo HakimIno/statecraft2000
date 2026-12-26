@@ -878,7 +878,8 @@ pub struct Design {
     /// The origin of its file from the middle of its bounds, across the ground. What
     /// stands beside a road stands there on its pole.
     pub foot: [f32; 2],
-    /// Height zero of its file, in metres above its lowest point.
+    /// Height zero of its file, in metres above the ground that it stands on. That is its
+    /// lowest point, or the top of the yard that it was drawn with.
     pub sunk: f32,
 }
 
@@ -918,6 +919,21 @@ impl Design {
                 height: self.eaves(k),
             }))
             .chain(top)
+    }
+
+    /// Where its walls stand on the ground: from the west and the north to the east and
+    /// the south of its middle.
+    pub fn walls(&self) -> [f32; 4] {
+        let low = self.meshes[0].far.iter().filter(|b| {
+            let foot = b.center[1] - b.half[1];
+            b.part == Part::Wall && foot < 1.0
+        });
+        low.map(|b| {
+            let [[x, _, z], [w, _, d]] = [b.center, b.half];
+            [x - w, z - d, x + w, z + d]
+        })
+        .reduce(|[a, b, c, d], [e, f, g, h]| [a.min(e), b.min(f), c.max(g), d.max(h)])
+        .unwrap_or([0.0; 4])
     }
 
     /// The plain blocks of a building this tall, measured from the ground. One
@@ -1159,6 +1175,7 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
     if meshes.iter().any(|m| m.indices.is_empty()) || meshes[0].far.is_empty() {
         return Err("no visible triangles or no distant blocks".into());
     }
+    let yard = take_yard(&mut meshes[0]);
     for (mesh, (min, max)) in meshes.iter_mut().zip(&mut bounds) {
         order_parts(mesh);
         overlaps::part(&mut mesh.vertices, &mesh.indices);
@@ -1178,8 +1195,13 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
             high[a] = high[a].max(max[a]);
         }
     }
-    // The ground floor stands on its lowest point.
-    let sunk = bounds[0].0[1];
+    // The ground floor stands on its lowest point, or on the ground of its lot in
+    // place of its yard.
+    let sunk = yard.unwrap_or(bounds[0].0[1]);
+    let stack = stack.map(|s| Stack {
+        ground: s.ground - yard.unwrap_or(0.0),
+        ..s
+    });
     bounds[0].0[1] -= sunk;
     bounds[0].1[1] -= sunk;
     let middle = [(low[0] + high[0]) * 0.5, sunk, (low[2] + high[2]) * 0.5];
@@ -1196,6 +1218,12 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
         }
         for block in &mut mesh.far {
             block.center = sub(block.center, middle);
+            // What stood in the yard ends at the ground.
+            let below = (block.half[1] - block.center[1]).max(0.0);
+            if piece == 0 && yard.is_some() {
+                block.center[1] += below * 0.5;
+                block.half[1] -= below * 0.5;
+            }
         }
         mesh.half = [
             (high[0] - low[0]) * 0.5,
@@ -1211,6 +1239,36 @@ fn read(bytes: &[u8]) -> Result<Design, String> {
         foot: [-middle[0], -middle[2]],
         sunk: -sunk,
     })
+}
+
+/// A design is drawn on a paved yard that ends short of its lot. In a town the ground
+/// of the lot takes its place, or each building would stand on a mat of its own. Takes
+/// the yard out and says how high it was. Open ground fills its lot, and keeps it.
+fn take_yard(mesh: &mut ModelMesh) -> Option<f32> {
+    let paving = MATERIALS.iter().position(|m| *m == "paving")? as u8;
+    let corners = |t: &[u16; 3]| t.map(|i| mesh.vertices[usize::from(i)]);
+    let paved = |t: &[u16; 3]| corners(t).iter().all(|v| v.finish[..2] == [paving, PLAIN]);
+    let span = |t: &[u16; 3], a: usize| {
+        let along = corners(t).map(|v| v.position[a]);
+        let low = along.into_iter().fold(f32::INFINITY, f32::min);
+        [low, along.into_iter().fold(f32::NEG_INFINITY, f32::max)]
+    };
+    let triangles = mesh.indices.as_chunks::<3>().0;
+    let top = triangles.iter().filter(|t| paved(t)).find_map(|t| {
+        let [x, y, z] = [0, 1, 2].map(|a| span(t, a));
+        let [wide, deep] = [x, z].map(|[low, high]| high - low);
+        let flat = y[1] - y[0] < 1e-3 && (0.02..0.16).contains(&y[1]);
+        (flat && (12.0..15.95).contains(&wide) && deep >= 12.0).then_some([x, [0.0, y[1]], z])
+    })?;
+    // Its corners are those of one box.
+    let within = |t: &[u16; 3]| {
+        let near = |v: f32, [a, b]: [f32; 2]| (v - a).abs() < 2e-3 || (v - b).abs() < 2e-3;
+        let mut all = corners(t).into_iter();
+        all.all(|v| (0..3).all(|a| near(v.position[a], top[a])))
+    };
+    let kept = triangles.iter().filter(|t| !(paved(t) && within(t)));
+    mesh.indices = kept.flatten().copied().collect();
+    Some(top[1][1])
 }
 
 /// Put the triangles of large parts first, so that the beginning of the list
@@ -1423,6 +1481,53 @@ mod tests {
                 assert!(top <= height + 0.05, "{model:?} {block:?}");
             }
         }
+    }
+
+    /// A town lays the ground of a lot in one piece, so no building brings a mat.
+    #[test]
+    fn no_building_stands_on_a_yard_of_its_own() {
+        let catalog = Catalog::load().unwrap();
+        let paving = MATERIALS.iter().position(|m| *m == "paving").unwrap() as u8;
+        // The widest level face of paving that lies on the ground, in metres.
+        let widest = |model| {
+            let mesh = &catalog.design(model).meshes[0];
+            let corners = |t: &[u16; 3]| t.map(|i| mesh.vertices[usize::from(i)]);
+            let flat = mesh.indices.as_chunks::<3>().0.iter().map(corners);
+            flat.filter(|t| t.iter().all(|v| v.finish[0] == paving && v.normal[1] > 120))
+                .filter(|t| t[0].position[1] + mesh.rise < 0.2)
+                .map(|t| {
+                    let along = [0, 2].map(|a| {
+                        let at = t.map(|v| v.position[a]);
+                        let reach = |a: f32, b: f32| (a - b).abs();
+                        reach(at[0], at[1]).max(reach(at[1], at[2]))
+                    });
+                    along[0].min(along[1])
+                })
+                .fold(0.0, f32::max)
+        };
+        use Model::*;
+        for model in [
+            ChinaShop,
+            JapanShop,
+            KoreaShop,
+            SingaporeShop,
+            JapanHall,
+            Clinic,
+        ] {
+            assert!(widest(model) < 4.0, "{model:?} {}", widest(model));
+            let design = catalog.design(model);
+            assert!(
+                (-0.15..=-0.04).contains(&design.sunk),
+                "{model:?} {}",
+                design.sunk
+            );
+            let [x0, z0, x1, z1] = design.walls();
+            assert!(x1 - x0 > 6.0 && z1 - z0 > 5.0, "{model:?} has no walls");
+            assert!(x0 >= -8.0 && z0 >= -8.0 && x1 <= 8.0 && z1 <= 8.0);
+        }
+        // A car park is ground and nothing else.
+        assert!(widest(CarPark) > 15.0);
+        assert!(catalog.design(CarPark).sunk.abs() < 1e-3);
     }
 
     #[test]

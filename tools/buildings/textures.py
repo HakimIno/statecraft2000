@@ -477,104 +477,111 @@ def clapboard():
 
 
 def tiles():
-    """Realistic overlapping curved clay / kawara / terracotta roof tiles at 1024 px:
-    10 x 8 barrel-and-pan S-tiles with smooth curved wave normal relief, rounded
-    drip-lip overlap shadows and natural subtle kiln variation (no noisy stripes)."""
+    """Clay tiles, 10 by 8, each a roll beside a shallow pan. The lower edge of a tile
+    hangs further down on its roll, so the shadow of a course is a row of scallops. The
+    kiln and the years gave each tile a shade of its own."""
     cols, rows = 10, 8
     w, h = SIDE / cols, SIDE / rows
     col = np.floor(X / w).astype(int)
-    row = np.floor(Y / h).astype(int)
-    u = (X - col * w) / w  # across tile
-    v = (Y - row * h) / h  # downslope (0 = top tucked under upper course, 1 = bottom drip edge)
+    u = (X - col * w) / w
+    roll = np.where(u < 0.44, np.sin(np.pi * np.clip(u / 0.44, 0, 1)) ** 0.82, 0.0)
+    pan = np.where(u >= 0.44, -np.sin(np.pi * np.clip((u - 0.44) / 0.56, 0, 1)), 0.0)
     rng = np.random.default_rng(61)
-    tone, warm, age = rng.random((3, rows, cols))[:, row, col]
-    clay_grain = spectrum(62, 50, 440, 0.4)
-    weather = spectrum(63, 2, 16, 1.0)
-    # Smooth S-tile cross-section: raised semi-cylindrical barrel + shallow concave pan.
-    barrel_u = np.clip(u / 0.44, 0.0, 1.0)
-    pan_u = np.clip((u - 0.44) / 0.56, 0.0, 1.0)
-    barrel = np.where(u < 0.44, np.sin(np.pi * barrel_u) ** 0.82, 0.0)
-    pan = np.where(u >= 0.44, -0.34 * np.sin(np.pi * pan_u), 0.0)
-    profile = barrel + pan
-    # Crisp bottom course lap step + subtle curved barrel drip lip.
-    lap = step(0.0, 0.09, v)
-    lip = step(0.86, 0.98, v)
-    under_lap = 0.28 + 0.72 * step(0.0, 0.16, v)
-    trough_shade = 0.74 + 0.26 * step(-0.30, 0.45, profile)
-    val = (0.86 + 0.18 * (tone - 0.5) + 0.09 * (weather - 0.5) + 0.07 * (clay_grain - 0.5))
-    val = val * under_lap * trough_shade * (1.0 + 0.07 * lip * (0.4 + 0.6 * barrel))
-    val = np.where((age > 0.88) & (pan < -0.10), val * 0.82, val)
-    height = (0.048 * barrel + 0.014 * pan + 0.024 * v * lap + 0.005 * lip + 0.0012 * clay_grain)
-    # Fired ceramic/kawara sheen on exposed crowns, matte in shadowed valleys.
-    rough = 0.52 + 0.22 * (1 - np.clip(barrel, 0, 1)) + 0.10 * clay_grain + 0.12 * (1 - lap)
-    warmth = 0.10 * (warm - 0.5) + 0.04 * (weather - 0.5)
-    return hue(val, warmth), height, rough, 1.0
+    # `block_variation` in boxes.wgsl repeats the scallops. No edge is quite level.
+    y = Y / h - 0.11 * roll
+    y = y - 0.03 * (rng.random((rows, cols))[np.round(y).astype(int) % rows, col] - 0.5)
+    row = np.floor(y).astype(int)
+    v = y - row  # downslope: 0 below the edge of the tile above, 1 at its own edge
+    tone, warm, age, lean = rng.random((4, rows, cols))[:, row % rows, col]
+    grain, weather = spectrum(62, 50, 440, 0.4), spectrum(63, 2, 16, 1.0)
+    dirt = drips(64, high=60, long=14)
+    lip = step(0.90, 0.97, v)
+    shadow = 0.24 + 0.76 * step(0.0, 0.17, v)
+    trough = 0.70 + 0.30 * step(-0.95, 0.25, roll + pan)
+    val = 0.84 + 0.30 * (tone - 0.5) + 0.13 * (weather - 0.5) + 0.10 * (grain - 0.5)
+    val = val * shadow * trough * (1 + 0.12 * lip) * (1 - 0.16 * dirt * step(0.0, 0.6, v))
+    val = np.where(age > 0.91, val * 0.80, val)
+    height = 0.046 * roll + 0.007 * pan + 0.026 * v * step(0.0, 0.05, v) + 0.0014 * grain
+    height = height + 0.005 * (lean - 0.5) * (u - 0.5)
+    rough = 0.58 + 0.16 * (1 - roll) + 0.12 * grain + 0.10 * (1 - shadow)
+    return hue(val, 0.10 * (warm - 0.5) + 0.04 * (weather - 0.5)), height, rough, 1.0
 
 
 def shingle():
-    """Modern architectural flat roof shingles / Japanese slate-fiber tiles
-    (ColoBest) at 1024 px: staggered tabs with sharp horizontal shadow lines,
-    keyway slots, mineral granule texture and subtle tonal depth."""
+    """Flat shingles of fibre cement, 8 by 12 in running bond, with a dark edge below each
+    course and narrow slots. Some lie a little lower than their neighbours."""
     px = SIDE / 512.0
     cols, rows = 8, 12
-    edge, (tone, warm, dark, tilt), across, down = bond(cols, rows, 351, offset=0.5)
-    granule = spectrum(352, 90, 490, 0.2)
+    _, (tone, warm, dark, tilt), across, down = bond(cols, rows, 351, offset=0.5)
+    granule, cloud = spectrum(352, 90, 490, 0.2), spectrum(354, 2, 14, 1.0)
     streak = drips(353, high=80, long=12)
-    # Crisp shadow along top of course (under overhanging course above) & vertical keyways.
-    lap = step(0.0, 0.10, down)
-    shadow = 0.34 + 0.66 * step(0.0, 0.18, down)
-    side_px = np.minimum(across, 1.0 - across) * (SIDE / cols)
-    keyway = step(1.0 * px, 2.5 * px, side_px)
-    bevel = step(2.0 * px, 5.0 * px, side_px)
-    val = (0.84 + 0.24 * (tone - 0.5) + 0.10 * (granule - 0.5) - 0.09 * streak)
-    val = np.where(dark > 0.86, val * 0.86, val)
-    val = val * shadow * (0.48 + 0.44 * keyway + 0.08 * bevel) * (0.94 + 0.08 * down)
-    height = 0.011 * down * lap + 0.004 * keyway + 0.0015 * bevel + 0.0014 * granule + 0.0015 * (tilt - 0.5) * across
-    rough = 0.68 + 0.14 * granule + 0.14 * (1 - lap)
+    down = down - 0.05 * tilt
+    lap = step(0.0, 0.08, down)
+    shadow = 0.30 + 0.70 * step(0.0, 0.15, down)
+    side = np.minimum(across, 1.0 - across) * (SIDE / cols)
+    slot = step(0.5 * px, 1.7 * px, side)
+    edge = step(0.93, 0.99, down)
+    val = 0.84 + 0.30 * (tone - 0.5) + 0.12 * (granule - 0.5) + 0.12 * (cloud - 0.5) - 0.12 * streak
+    val = np.where(dark > 0.88, val * 0.82, val)
+    val = val * shadow * (0.62 + 0.38 * slot) * (1 + 0.08 * edge)
+    height = 0.012 * down * lap + 0.003 * slot + 0.0016 * granule + 0.002 * (tilt - 0.5) * across
+    rough = 0.72 + 0.14 * granule + 0.10 * (1 - lap)
     return hue(val, 0.07 * (warm - 0.5)), height, rough, 1.0
 
 
 def slate():
-    """Natural cleft roof slate at 1024 px: layered horizontal rock cleavage,
-    slightly hand-dressed edges, crisp overlap shadows and subtle mineral glint."""
+    """Slates split by hand: courses of 20 cm whose stones are all of another width, with
+    chipped lower edges and a grey, blue or brownish shade of their own."""
     px = SIDE / 512.0
-    cols, rows = 8, 10
-    edge, (tone, warm, dark, tilt), across, down = bond(cols, rows, 71)
+    rows, most = 10, 9
+    h = SIDE / rows
+    rng = np.random.default_rng(71)
+    chips = spectrum(74, 20, 160, 0.7)
+    y = Y / h
+    row = np.floor(y).astype(int) % rows
+    # Where the stones of each course begin, and which of them each texel is in.
+    across, wide = np.zeros((SIDE, SIDE)), np.ones((SIDE, SIDE))
+    index = np.zeros((SIDE, SIDE), int)
+    for r in range(rows):
+        widths = rng.uniform(0.7, 1.35, most)
+        cuts = np.concatenate([[0], np.cumsum(widths) / widths.sum()]) * SIDE
+        x = (X[0] + rng.uniform(0, SIDE)) % SIDE
+        i = np.clip(np.searchsorted(cuts, x, side="right") - 1, 0, most - 1)
+        here = np.floor(Y[:, 0] / h).astype(int) == r
+        across[here], wide[here], index[here] = x - cuts[i], (cuts[i + 1] - cuts[i]), r * most + i
+    tone, warm, dark, drop = rng.random((4, rows * most))[:, index]
     cleft = spectrum(72, 24, 340, 0.65, (0.6, 2.4))
-    fine = spectrum(73, 100, 480, 0.25)
-    wobble = 0.025 * (cleft - 0.5)
-    lap = step(0.0, 0.09, down + wobble)
-    side = step(0.8 * px, 2.4 * px, np.minimum(across, 1 - across) * (SIDE / cols))
-    value = (0.80 + 0.30 * (tone - 0.5) + 0.16 * (cleft - 0.5) + 0.07 * (fine - 0.5))
-    value = value * (0.36 + 0.64 * lap) * (0.56 + 0.44 * side)
-    value = np.where(dark > 0.86, value * 0.82, value)
-    height = 0.012 * down * lap + 0.004 * side + 0.003 * (tilt - 0.5) * across + 0.0018 * cleft + 0.0007 * fine
-    rough = 0.52 + 0.18 * cleft + 0.08 * fine
-    return hue(value, 0.06 * (warm - 0.5)), height, rough, 1.0
+    fine, cloud = spectrum(73, 100, 480, 0.25), spectrum(75, 2, 12, 1.0)
+    down = y - np.floor(y) - 0.09 * drop - 0.05 * (chips - 0.5)
+    lap = step(0.0, 0.07, down)
+    shadow = 0.28 + 0.72 * step(0.0, 0.16, down)
+    gap = step(0.5 * px, 1.8 * px, np.minimum(across, wide - across) + 1.2 * px * (chips - 0.5))
+    value = 0.80 + 0.36 * (tone - 0.5) + 0.20 * (cleft - 0.5) + 0.08 * (fine - 0.5) + 0.12 * (cloud - 0.5)
+    value = np.where(dark > 0.88, value * 0.80, value) * shadow * (0.52 + 0.48 * gap)
+    height = 0.013 * down * lap + 0.004 * gap + 0.003 * (tone - 0.5) * across / wide + 0.0024 * cleft + 0.0007 * fine
+    rough = 0.54 + 0.18 * cleft + 0.08 * fine + 0.10 * (1 - lap)
+    return hue(value, 0.11 * (warm - 0.5)), height, rough, 1.0
 
 
 def seam():
-    """Architectural standing-seam zinc/galvalume roofing at 1024 px: crisp
-    folded double-lock ribs, subtle brushed metal grain and faint cross-laps."""
+    """Sheets of coated metal, half a metre wide, with a folded seam between them. They run
+    from eave to ridge in one piece, swell a little and catch some dust."""
     px = SIDE / 512.0
     w = SIDE / 4
-    sheet = np.floor(X / w).astype(int)
-    u = X / w - sheet
+    u = X / w - np.floor(X / w)
     pan = np.floor((X + w / 2) / w).astype(int) % 4
-    dist = np.abs(u - 0.5)
-    rib_core = 1 - step(0.012, 0.024, dist)
-    rib_flank = (1 - step(0.024, 0.048, dist)) * (1 - rib_core)
-    lap = np.abs((Y - np.array([0.12, 0.62, 0.37, 0.87])[pan] * SIDE + SIDE / 2) % SIDE - SIDE / 2)
-    cross = (1 - step(0.8 * px, 2.4 * px, lap)) * (1 - rib_core)
-    bulge = spectrum(81, 1, 8, 1.1)
-    brushed = spectrum(83, 40, 420, 0.4, (1.0, 12.0))
-    runs = drips(82, high=90, long=16)
+    off = np.abs(u - 0.5)
+    rib = 1 - step(0.018, 0.030, off)
+    beside = (1 - step(0.030, 0.085, off)) * (1 - rib)
+    swell = spectrum(81, 1, 7, 1.1, (3.0, 1.0))
+    brushed = spectrum(83, 40, 420, 0.4, (12.0, 1.0))
+    cloud = spectrum(85, 1, 6, 1.1)
+    runs = drips(82, high=90, long=20)
     tone = np.random.default_rng(84).random(4)[pan]
-    shade = 1 - 0.34 * rib_flank
-    v = (0.88 + 0.10 * (tone - 0.5) + 0.08 * (bulge - 0.5) + 0.05 * (brushed - 0.5) - 0.09 * runs)
-    v = v * shade * (1 - 0.35 * cross) + 0.10 * rib_core
-    height = 0.028 * rib_core + 0.008 * rib_flank + 0.005 * bulge - 0.0025 * cross + 0.0003 * brushed
-    rough = 0.30 + 0.10 * brushed + 0.18 * runs
+    v = 0.88 + 0.07 * (tone - 0.5) + 0.07 * (cloud - 0.5) + 0.03 * (brushed - 0.5) - 0.05 * runs
+    v = v * (1 - 0.30 * beside) + 0.08 * rib
+    height = 0.022 * rib + 0.004 * beside + 0.006 * swell + 0.0002 * brushed
+    rough = 0.36 + 0.08 * brushed + 0.16 * runs + 0.06 * cloud
     return grey(v), height, rough, 1.0
 
 
