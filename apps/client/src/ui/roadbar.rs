@@ -113,7 +113,10 @@ pub fn tabs(ui: &mut Ui, r: Rect, open: RoadGroup) -> Option<RoadGroup> {
         let hit = ui.hit(id(("roads", group)), tab, true);
         let lit = f32::from(u8::from(group == open));
         let lit = ui.ease(id(("roads", group, "lit")), 0.0, lit, 18.0);
-        ui.pill(tab.grow(-1.0), 5.0, theme::HOVER.fade(hit.warm.max(lit)));
+        let active = hit.warm.max(lit);
+        if active > 0.01 {
+            ui.pill(tab.grow(-1.0), 6.0, theme::HOVER.fade(active));
+        }
         let ink = theme::MUTED.mix(theme::WHITE, hit.warm.max(lit));
         let (x, y, style) = (tab.cx(), tab.cy(), theme::LABEL);
         ui.line(Align::Centre, x, y, style, ink, group_name(group));

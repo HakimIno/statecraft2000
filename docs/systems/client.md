@@ -125,19 +125,19 @@ under any keyboard layout.
 
 ## Start screen and saves
 
-[The menu](../../apps/client/src/menu.rs) offers a new game, the three slots, the language and the size of the interface
-([ADR 0020](../adr/0020-game-frame.md#15b--start-screen-speed-saves-and-server-seats)). Behind it lies the drawn map.
+[The title screen](../../apps/client/src/ui/screens.rs) shows a city by a canal with the name **Eastopia** in the sky.
+The lower-left menu offers New Game, Load Game, Settings and Quit Game. Move the pointer or use the arrow keys and press Enter.
+Load Game shows the three slots. Settings changes the language and interface size immediately. Both pages use a single glass card
+over the softened [city illustration](../../assets/runtime/ui/menu_bg.png) ([ADR 0091](../adr/0091-obsidian-glass-interface-and-full-screen-menus.md)).
 
-**New game** opens a [page](../../apps/client/src/ui/setup.rs) on which the player sets one up
-([ADR 0055](../adr/0055-maps-made-for-a-new-game.md)):
+**New game** opens a [three-column setup page](../../apps/client/src/ui/setup.rs) ([ADR 0055](../adr/0055-maps-made-for-a-new-game.md)):
 
-- The form of the map and its riches, each with a line that says what one gains and loses.
-- A row for each country with its number, colour and style of buildings. It is played by the player, by an AI governor or not
-  at all, and has one of five [strengths](resources.md#riches-and-strengths). Who takes another seat leaves the old one to an AI
-  governor. The player cannot leave, and the drawn map needs all four.
-- The number of the map, typed or by chance. The same number brings the same map back.
-- The map from above in the colours of the countries, with the place where each town may lie, and the size and riches of the player's
-  land.
+- The left column shows five map choices with their advantages and drawbacks.
+- The centre column shows resources and a row for each country with its number, colour and building style. Each country has one of
+  five [strengths](resources.md#riches-and-strengths) and a seat for the player, an AI governor or nobody. Taking another seat leaves
+  the old one to an AI governor. The player cannot leave, and the drawn map needs all four.
+- The right column shows the map and possible starting sites, the map number and the size and riches of the player's land.
+  Type a number or pick one at random. The same number and choices bring the same map back.
 
 [`NewGame`](../../apps/client/src/newgame.rs) holds the choices. `Maker` makes the [map](worldgen.md) on a thread of its own a
 moment after the last change, and stops one that nobody wants any more. A bar shows how far it is. Start can be pressed before it
@@ -166,7 +166,9 @@ is damaged or from another version, and its hint adds the technical reason.
 ## Interface
 
 [The interface](../../apps/client/src/ui.rs) is our own
-([ADR 0028](../adr/0028-own-interface.md)). It reads the home nation's
+([ADR 0028](../adr/0028-own-interface.md), styled as etched obsidian glass with
+platinum-white primary controls in
+[ADR 0091](../adr/0091-obsidian-glass-interface-and-full-screen-menus.md)). It reads the home nation's
 [summaries](../../apps/client/src/governor.rs) and returns `Action` intents. It
 does not check policy rules itself. The simulation decides and the receipt
 says why.
@@ -213,7 +215,7 @@ key in [lang/en.toml](../../apps/client/lang/en.toml) and
 fail on a missing or unused key, a character the font lacks, and text that runs
 into other text or out of its panel.
 
-The player picks the language on the start screen or in the game menu. The choice
+The player picks the language in Settings or in the game menu. The choice
 is stored in `settings.toml` beside the save slots. `--lang en|th` overrides it
 without storing it. Captures and `--profile` are in English unless `--lang` says
 otherwise. Logs are always in English.
@@ -222,7 +224,7 @@ otherwise. Logs are always in English.
 
 The layout is drawn for 1600 × 900 points and needs 1280 × 720. Text shrinks by up to a tenth in
 smaller windows, and by more only when the layout would not fit. In larger ones it grows half as fast as
-the window. The player picks small, medium or large on the start screen or in the game menu, which is
+the window. The player picks small, medium or large in Settings or in the game menu, which is
 [stored](../../apps/client/src/settings.rs) beside the language. Captures are always medium. The
 interface asks for another frame only while something moves.
 

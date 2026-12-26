@@ -171,6 +171,9 @@ Their [bodies and their walk](adr/0089-people-from-measured-bodies.md) come from
 Awaiting review.
 [Vehicles](adr/0086-people-drive-for-a-reason.md) follow the homes, jobs, building sites and clinics of a town, and the hour, as
 presentation only. They go [from door to door](adr/0092-trips-from-door-to-door.md): out of the drive, round the corner, to work and home again. There are [51 models](../assets/README.md#vehicles) of them, with cars from about 1995 to 2020. Awaiting review.
+[The interface](adr/0091-obsidian-glass-interface-and-full-screen-menus.md) uses borderless obsidian glass and platinum-white primary controls.
+**Eastopia** opens on a daylight city illustration with a menu at lower left. Settings and load use centred cards, and the new-game
+page shows map choices, country settings and the preview side by side. Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

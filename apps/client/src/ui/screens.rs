@@ -1,93 +1,253 @@
-//! Full sheets over the map: the start screen, the game menu and the report
-//! at the end of the term.
+//! Full-screen frontend screens (Eastopia title screen, game setup) and
+//! centred overlays over a live game (pause menu and end-of-term report).
 use super::{
     Action, MenuInput, Panel,
-    kit::{Align, Rect, Size, Ui, id},
+    kit::{Align, CORNER, Rect, Size, Ui, id},
     setup,
-    sheet::{self, Column, Head, MARGIN},
-    theme,
+    sheet::{self, Column, Head},
+    theme::{self, Style},
     words::{goal_name, place, score_name, slot_text},
 };
 use crate::{
     format::{date, grouped, long_date, signed},
     lang::{self, Lang, t},
-    models::Country,
-    portraits::Picture,
+    menu::MenuPage,
     saves::Slot,
 };
 use game_core::NationId;
 use simulation::{NationResult, points};
 use std::hash::Hash;
 
-/// Points the start screen covers on the left.
-const START: f32 = 348.0;
 /// Rank and badge before a nation's name in the report.
 const RANKED: f32 = 42.0;
-/// Buttons side by side.
-const BUTTON: f32 = 24.0;
+/// Standard side-by-side button height.
+const BUTTON: f32 = 26.0;
 
-/// The same in physical pixels, for the camera.
-pub fn start_cover(window: [u32; 2], window_scale: f32, size: Size) -> f32 {
-    START * super::kit::fitted(window.map(|v| v as f32), window_scale, size)
+/// The full-screen menus have no inset into the 3D view.
+pub fn start_cover(_window: [u32; 2], _window_scale: f32, _size: Size) -> f32 {
+    0.0
 }
 
-/// New game, load and quit, beside the chosen nation's town.
 pub fn start_screen(ui: &mut Ui, input: &MenuInput) -> Vec<Action> {
     if let Some(setup) = &input.setup {
         return setup::page(ui, setup);
     }
     let mut out = Vec::new();
     let window = ui.window();
-    let (edge, head) = (12.0, 84.0);
-    let h = sheet::height(ui, "start", head).min(window.h - 2.0 * edge);
-    let r = Rect::new(edge, (window.h - h) / 2.0, START - 2.0 * edge, h);
-    ui.layer("start", r, |ui| {
-        ui.panel(r, sheet::CORNER);
-        let (x, right) = (r.x + MARGIN, r.right() - MARGIN);
-        ui.line(
-            Align::Left,
-            x,
-            r.y + 27.0,
-            theme::DISPLAY,
-            theme::WHITE,
-            "Statecraft 2000",
-        );
-        ui.paragraph(
-            Align::Left,
-            x,
-            r.y + 43.0,
-            right - x - 74.0,
-            theme::LABEL,
-            theme::MUTED,
-            t!("start.about"),
-        );
-        let place = Rect::new(right - 68.0, r.y + 8.0, 68.0, 68.0);
-        let own = Country::of(input.chosen).style();
-        ui.picture(Picture::Building(own.hall), place, false);
-        sheet::body(ui, "start", r, head, |c| {
-            if c.button("new game", t!("start.new_game"), true, true) {
-                out.push(Action::Plan);
+    ui.layer("start", window, |ui| match input.page {
+        MenuPage::Main => {
+            ui.backdrop(window, 0.0, 0.0);
+            title(ui, window);
+            main_menu(ui, window, &mut out);
+        }
+        MenuPage::Load | MenuPage::Settings => {
+            ui.backdrop(window, 3.0, 0.30);
+            let page = Rect::around(window.cx(), window.cy() - 28.0, 640.0, 300.0);
+            ui.glow(page, 16.0, 20.0, theme::SHADOW);
+            ui.menu_glass(page, 16.0, theme::PANEL, 0.85);
+            let inner = page.grow(-32.0);
+            let heading = if input.page == MenuPage::Load {
+                t!("start.load_heading")
+            } else {
+                t!("start.settings")
+            };
+            ui.line(
+                Align::Left,
+                inner.x,
+                inner.y + 10.0,
+                theme::DISPLAY,
+                theme::WHITE,
+                heading,
+            );
+            ui.fill(
+                Rect::new(inner.x, inner.y + 36.0, inner.w, 1.0),
+                theme::LINE,
+            );
+            if input.page == MenuPage::Load {
+                load_page(ui, inner, input, &mut out);
+            } else {
+                settings_page(ui, inner, &mut out);
             }
-            c.heading(t!("start.load_heading"));
-            for (i, slot) in input.slots.iter().enumerate() {
-                let loadable = matches!(slot, Slot::Saved { .. });
-                if slot_row(c, i + 1, slot, ("Load", t!("start.load")), loadable) {
-                    out.push(Action::Load(i + 1));
-                }
+            let back = Rect::around(page.cx(), page.bottom() + 48.0, 184.0, 42.0);
+            if ui.button("back", back, t!("start.back"), true, false) {
+                out.push(Action::Leave);
             }
-            if let Some(m) = &input.message {
-                c.note(theme::BAD, m);
-            }
-            languages(c, &mut out);
-            sizes(c, &mut out);
-            c.gap(5.0);
-            c.note(theme::MUTED, t!("start.controls"));
-            if c.button("quit", t!("start.quit"), true, false) {
-                out.push(Action::Quit);
-            }
-        });
+        }
+        MenuPage::Setup => unreachable!("the setup page has its own layout"),
     });
     out
+}
+
+/// The city seal sits in the clear sky above the wordmark.
+fn title(ui: &mut Ui, window: Rect) {
+    let x = window.cx();
+    let y = window.h * 0.22;
+    let roof = y - 48.0;
+    ui.disc(x + 19.0, roof - 32.0, 24.0, theme::GOLD);
+    for (left, width, height) in [
+        (-53.0, 12.0, 16.0),
+        (-37.0, 15.0, 34.0),
+        (-18.0, 18.0, 58.0),
+        (4.0, 16.0, 41.0),
+        (24.0, 14.0, 25.0),
+        (42.0, 11.0, 13.0),
+    ] {
+        let x = x + left;
+        let top = roof - height;
+        ui.fill(Rect::new(x, top, width, height), theme::WHITE);
+        ui.triangle(
+            [[x, top], [x + width, top], [x + width, top - 0.5 * width]],
+            theme::WHITE,
+        );
+    }
+    ui.fill(Rect::new(x - 62.0, roof + 4.0, 124.0, 3.0), theme::WHITE);
+    ui.line(Align::Centre, x, y, theme::HERO, theme::WHITE, "EASTOPIA");
+    let era = Style {
+        size: 16.0,
+        tracking: 0.2,
+        ..theme::HEADING
+    };
+    let cy = y + 55.0;
+    let w = ui.line(Align::Centre, x, cy, era, theme::WHITE, t!("start.era"));
+    let offset = w * 0.5 + 17.0;
+    for left in [x - offset - 44.0, x + offset] {
+        ui.fill(Rect::new(left, cy, 44.0, 1.5), theme::WHITE.fade(0.85));
+    }
+}
+
+fn main_menu(ui: &mut Ui, window: Rect, out: &mut Vec<Action>) {
+    ui.menu_navigation();
+    let choices = [
+        ("new game", t!("start.new_game"), Action::Plan),
+        ("load game", t!("start.load_heading"), Action::BrowseSaves),
+        ("settings", t!("start.settings"), Action::Settings),
+        ("quit", t!("start.quit"), Action::Quit),
+    ];
+    let x = window.w * 0.045;
+    let step = 47.0;
+    let top = window.bottom() - window.h * 0.055 - step * choices.len() as f32;
+    for (i, (name, label, action)) in choices.into_iter().enumerate() {
+        let row = Rect::new(x - 18.0, top + step * i as f32, 240.0, step);
+        let hit = ui.menu_item(id(name), row, i == 0);
+        let cy = row.cy();
+        if hit.warm > 0.0 {
+            ui.triangle(
+                [[x - 16.0, cy - 6.0], [x - 16.0, cy + 6.0], [x - 7.0, cy]],
+                theme::GOLD.fade(hit.warm),
+            );
+        }
+        let ink = theme::WHITE.mix(theme::GOLD, hit.warm);
+        ui.line(Align::Left, x + 5.0 * hit.warm, cy, theme::MENU, ink, label);
+        if hit.clicked {
+            out.push(action);
+        }
+    }
+}
+
+fn load_page(ui: &mut Ui, r: Rect, input: &MenuInput, out: &mut Vec<Action>) {
+    for (i, slot) in input.slots.iter().enumerate() {
+        let row = Rect::new(r.x, r.y + 54.0 + 54.0 * i as f32, r.w, 46.0);
+        let hit = ui.hit(id(("Load", i + 1)), row, matches!(slot, Slot::Saved { .. }));
+        let color = match slot {
+            Slot::Empty => theme::MUTED,
+            Slot::Saved { .. } => theme::WHITE.mix(theme::GOLD, hit.warm),
+            Slot::Unreadable(e) => {
+                ui.hint(row, format!("{}\n{e}", t!("slot.damaged")));
+                theme::BAD
+            }
+        };
+        ui.pill(row, CORNER, theme::BUTTON.mix(theme::BUTTON_LIT, hit.warm));
+        ui.line(
+            Align::Left,
+            row.x + 14.0,
+            row.cy(),
+            theme::TITLE,
+            color,
+            &slot_text(i + 1, slot),
+        );
+        if hit.clicked {
+            out.push(Action::Load(i + 1));
+        }
+    }
+    if let Some(message) = &input.message {
+        ui.paragraph(
+            Align::Left,
+            r.x,
+            r.y + 217.0,
+            r.w,
+            theme::BODY,
+            theme::BAD,
+            message,
+        );
+    }
+}
+
+fn settings_page(ui: &mut Ui, r: Rect, out: &mut Vec<Action>) {
+    let langs = Lang::ALL.map(|l| (l, l.name()));
+    let sizes = [
+        (Size::Small, t!("size.small")),
+        (Size::Medium, t!("size.medium")),
+        (Size::Large, t!("size.large")),
+    ];
+    let row = |cy| Rect::new(r.right() - 302.0, cy - 22.0, 302.0, 44.0);
+    let language = row(r.y + 93.0);
+    let size = row(r.y + 183.0);
+    for (label, control) in [(t!("start.language"), language), (t!("size.heading"), size)] {
+        ui.line(
+            Align::Left,
+            r.x,
+            control.cy(),
+            theme::TITLE,
+            theme::WHITE,
+            label,
+        );
+    }
+    ui.fill(Rect::new(r.x, r.y + 138.0, r.w, 1.0), theme::LINE);
+    if let Some(picked) = seg_strip(ui, "language", language, &langs, lang::current()) {
+        out.push(Action::Speak(picked));
+    }
+    if let Some(picked) = seg_strip(ui, "size", size, &sizes, ui.size()) {
+        out.push(Action::Resize(picked));
+    }
+}
+
+/// Borderless recessed segmented pill selector across `r`.
+fn seg_strip<T: Copy + Hash + PartialEq>(
+    ui: &mut Ui,
+    name: &str,
+    r: Rect,
+    all: &[(T, &str)],
+    chosen: T,
+) -> Option<T> {
+    const INSET: f32 = 3.0;
+    ui.pill(r, 8.0, theme::WELL);
+    let each = (r.w - 2.0 * INSET) / all.len() as f32;
+    let mut picked = None;
+    for (i, &(value, label)) in all.iter().enumerate() {
+        let seg = Rect::new(
+            r.x + INSET + i as f32 * each,
+            r.y + INSET,
+            each,
+            r.h - 2.0 * INSET,
+        );
+        let on = value == chosen;
+        let hit = ui.hit(id((name, value)), seg, true);
+        if on {
+            ui.pill(seg, 6.0, theme::MAIN);
+        } else if hit.warm > 0.01 {
+            ui.pill(seg, 6.0, theme::HOVER.fade(hit.warm));
+        }
+        let ink = if on {
+            theme::INK
+        } else {
+            theme::MUTED.mix(theme::WHITE, hit.warm)
+        };
+        ui.line(Align::Centre, seg.cx(), seg.cy(), theme::LABEL, ink, label);
+        if hit.clicked && !on {
+            picked = Some(value);
+        }
+    }
+    picked
 }
 
 /// Each language by its own name, side by side.
@@ -129,11 +289,11 @@ fn side_by_side<T: Copy + Hash + PartialEq>(
             picked = Some(value);
         }
     }
-    c.gap(BUTTON + 5.0);
+    c.gap(BUTTON + 6.0);
     picked
 }
 
-/// One save slot with a button on its right, by its name and what it says.
+/// One save slot with a button on its right, used in the in-game pause menu.
 fn slot_row(
     c: &mut Column,
     number: usize,
@@ -141,7 +301,7 @@ fn slot_row(
     (name, label): (&str, &str),
     enabled: bool,
 ) -> bool {
-    let cy = c.y + 12.0;
+    let cy = c.y + 13.0;
     let color = match slot {
         Slot::Empty => theme::MUTED,
         Slot::Saved { .. } => theme::WHITE,
@@ -153,8 +313,8 @@ fn slot_row(
         let why = format!("{}\n{e}", t!("slot.damaged"));
         c.ui.hint(Rect::new(c.x, c.y, w, BUTTON), why);
     }
-    let r = Rect::new(c.right() - 72.0, c.y + 1.0, 72.0, 22.0);
-    c.gap(26.0);
+    let r = Rect::new(c.right() - 72.0, c.y + 1.0, 72.0, 24.0);
+    c.gap(29.0);
     c.ui.button((name, number), r, label, enabled, false)
 }
 
@@ -195,7 +355,7 @@ impl Panel {
         out: &mut Vec<Action>,
     ) {
         let text = [t!("menu.paused"), t!("menu.note")];
-        centred(ui, "game menu", nation, text, 300.0, |c| {
+        centred(ui, "game menu", nation, text, 320.0, |c| {
             if c.button("resume", t!("menu.resume"), true, true) {
                 self.menu = false;
                 out.push(Action::TogglePause);
@@ -236,7 +396,7 @@ impl Panel {
             "report",
             player.or(first),
             [&title, &note],
-            700.0,
+            720.0,
             |c| {
                 const EDGES: [f32; 7] = [0.4, 0.5, 0.6, 0.7, 0.81, 0.91, 1.0];
                 c.x += RANKED;
@@ -262,10 +422,10 @@ impl Panel {
                     let row = Rect::new(c.x - 6.0, c.y, c.w + 12.0, 24.0);
                     let hit = c.ui.hit(id(("result", n.id.get())), row, true);
                     let color = theme::nation(n.id);
-                    c.ui.pill(row, 6.0, theme::WELL);
-                    c.ui.pill(row, 6.0, theme::HOVER.fade(hit.warm));
+                    c.ui.pill(row, CORNER, theme::WELL);
+                    c.ui.pill(row, CORNER, theme::HOVER.fade(hit.warm));
                     if open {
-                        c.ui.pill(row, 6.0, theme::MAIN);
+                        c.ui.pill(row, CORNER, theme::MAIN);
                     }
                     let [rank, number] = [n.score.rank, n.id.get()].map(|v| v.to_string());
                     let (x, cy) = (c.x, row.cy());
@@ -340,7 +500,6 @@ fn result_row(c: &mut Column, edges: &[f32], n: &NationResult, you: bool, open: 
     let mut row = vec![(name.as_str(), color)];
     row.extend(cells.iter().map(|t| (t.as_str(), plain)));
     row[1].1 = color;
-    // On the green of the chosen row only ink stays readable.
     if !open {
         row[7].1 = theme::trend(moved);
     }

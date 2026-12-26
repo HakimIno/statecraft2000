@@ -1,6 +1,9 @@
 //! Keys that do one thing when they go down.
 use super::App;
-use crate::{menu::Menu, pacer};
+use crate::{
+    menu::{Menu, MenuPage},
+    pacer,
+};
 use winit::keyboard::KeyCode;
 
 impl App {
@@ -79,7 +82,10 @@ impl App {
             }
             KeyCode::Escape
                 if self.live.is_none()
-                    && self.menu.as_ref().is_some_and(|m| m.game().is_some()) =>
+                    && self
+                        .menu
+                        .as_ref()
+                        .is_some_and(|m| m.page() != MenuPage::Main) =>
             {
                 self.set_up(Menu::leave);
             }

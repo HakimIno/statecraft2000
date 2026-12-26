@@ -64,15 +64,19 @@ impl App {
                 println!("{text}");
             }
             let params = self.review.params();
+            if self.menu.is_some() && self.live.is_none() {
+                gfx.window.set_title("Eastopia");
+                gfx.window.request_redraw();
+                return;
+            }
             let mode = match &self.live {
-                None if self.menu.is_some() => "start screen".to_string(),
                 Some(live) if live.paused() => "paused".to_string(),
                 Some(_) if self.follow => "live, following".to_string(),
                 Some(_) => "live".to_string(),
                 None => format!("snapshot {}/{}", self.review.index() + 1, self.review.len()),
             };
             gfx.window.set_title(&format!(
-                "Statecraft 2000 — {mode} | {} chunks, {} boxes, {:?} detail | {text}",
+                "Eastopia — {mode} | {} chunks, {} boxes, {:?} detail | {text}",
                 params.chunks.len(),
                 self.review.scene().instances.len(),
                 params.detail,
@@ -121,10 +125,32 @@ impl App {
             }
         };
         let view = frame.texture.create_view(&Default::default());
-        gfx.renderer.render(&gfx.device, &gfx.queue, &view, camera);
-
         let data = PanelData::new(review.snapshot(), live.as_ref());
         let start = menu.as_ref().filter(|_| live.is_none()).map(menu_input);
+        if start.is_some() {
+            // Menu screens draw the full-screen city illustration.
+            let mut encoder = gfx.device.create_command_encoder(&Default::default());
+            encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("menu clear"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            gfx.queue.submit([encoder.finish()]);
+        } else {
+            gfx.renderer.render(&gfx.device, &gfx.queue, &view, camera);
+        }
+
         let now = Instant::now();
         let mut seconds = 0.0;
         if let Some(previous) = last_draw.replace(now) {
@@ -168,7 +194,11 @@ impl App {
             .paint(&gfx.device, &gfx.queue, &frame.texture, &mut gfx.ui);
         gfx.window.pre_present_notify();
         gfx.queue.present(frame);
-        debug.draw_calls = gfx.renderer.draw_calls(camera) + draws;
+        debug.draw_calls = if start.is_some() {
+            draws
+        } else {
+            gfx.renderer.draw_calls(camera) + draws
+        };
         // The start screen covers the left of the map. The town stays centred
         // in the rest.
         let cover = start.map_or(0.0, |_| ui::start_cover(size, scale, gfx.ui.size()));
