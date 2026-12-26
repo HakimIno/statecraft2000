@@ -10,17 +10,16 @@
 together = []
 
 [start]
-about = "Govern one nation from the start of 2000 to the start of 2021."
-new_game = "New game"
-load_heading = "Load"
-load = "Load"
-controls = "Move with WASD or the arrows, turn with Q and E, tilt with Page Up and Page Down, zoom with the wheel. Drag to pan; drag with the right button to turn."
+era = "2000 – 2021"
+new_game = "New Game"
+load_heading = "Load Game"
+settings = "Settings"
+back = "Back"
 language = "Language · ภาษา"
-quit = "Quit"
+quit = "Quit Game"
 
 [setup]
 title = "New game"
-note = "Choose who plays, and on what kind of map."
 leave = "Main menu"
 form = "Map"
 riches = "Resources"
@@ -52,7 +51,7 @@ inland_note = "All lie around one sea. Harbours are close, but there is one way 
 peninsulas = "Peninsulas"
 peninsulas_note = "Land reaches into the sea. Much coast, but narrow ground."
 drawn = "Four Seas"
-drawn_note = "A drawn map, always with four countries. The number only moves what is in the ground."
+drawn_note = "Four fixed countries. The map number changes resource locations."
 
 [riches]
 balanced = "Balanced"

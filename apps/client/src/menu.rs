@@ -12,6 +12,14 @@ use simulation::{Simulation, Snapshot};
 use std::{path::PathBuf, time::Instant};
 use worldgen::World;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MenuPage {
+    Main,
+    Setup,
+    Load,
+    Settings,
+}
+
 pub struct Menu {
     saves: PathBuf,
     /// The scenario at tick zero, drawn behind the start screen.
@@ -21,8 +29,7 @@ pub struct Menu {
     chosen: NationId,
     /// What the player set up last. It stays when they leave the page.
     game: Option<NewGame>,
-    /// The page on which a new game is set up is open.
-    planning: bool,
+    page: MenuPage,
     maker: Maker,
     /// The player wants to start as soon as the map is there.
     eager: bool,
@@ -55,7 +62,7 @@ impl Menu {
             made: None,
             chosen,
             game: None,
-            planning: false,
+            page: MenuPage::Main,
             maker: Maker::default(),
             eager: false,
             slots: Vec::new(),
@@ -68,7 +75,7 @@ impl Menu {
 
     /// What a new game would begin on.
     fn world(&self) -> &World {
-        let made = self.made.as_ref().filter(|_| self.planning);
+        let made = self.made.as_ref().filter(|_| self.page == MenuPage::Setup);
         made.map_or(&self.home, |m| &m.world)
     }
 
@@ -99,15 +106,29 @@ impl Menu {
         town(self.opening(), nation)
     }
 
+    pub fn page(&self) -> MenuPage {
+        self.page
+    }
+
+    pub fn browse_saves(&mut self) {
+        self.refresh();
+        self.fault = None;
+        self.page = MenuPage::Load;
+    }
+
+    pub fn settings(&mut self) {
+        self.page = MenuPage::Settings;
+    }
+
     /// The game that is being set up, while its page is open.
     pub fn game(&self) -> Option<&NewGame> {
-        self.game.as_ref().filter(|_| self.planning)
+        self.game.as_ref().filter(|_| self.page == MenuPage::Setup)
     }
 
     /// Open the page of a new game. The first map has this number.
     pub fn plan(&mut self, seed: u64) {
         let game = self.game.get_or_insert_with(|| NewGame::new(seed));
-        self.planning = true;
+        self.page = MenuPage::Setup;
         self.fault = None;
         self.maker.want(game, Instant::now());
         self.settle();
@@ -117,7 +138,7 @@ impl Menu {
     pub fn plan_as(&mut self, game: NewGame) -> Result<(), String> {
         self.made = Some(game.make()?);
         self.game = Some(game);
-        self.planning = true;
+        self.page = MenuPage::Setup;
         self.settle();
         Ok(())
     }
@@ -127,7 +148,8 @@ impl Menu {
         if let Some(first) = first_governed(&self.home.opening) {
             self.chosen = first;
         }
-        self.planning = false;
+        self.page = MenuPage::Main;
+        self.fault = None;
         self.eager = false;
         self.maker.stop();
         self.refresh();
@@ -291,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn the_start_screen_looks_at_a_town_and_lists_three_empty_slots() {
+    fn a_new_menu_has_a_home_town_and_three_empty_slots() {
         let dir = tempfile::tempdir().unwrap();
         let menu = menu(dir.path());
         // Each town lies inside its district from the scenario.

@@ -120,8 +120,8 @@ impl Group {
     /// Returns whether it was clicked. `open` tells that its page shows.
     fn show(&self, ui: &mut Ui, r: Rect, open: bool) -> bool {
         let hit = ui.hit(id(("figures", self.page)), r, true);
-        ui.panel(r, CORNER);
-        ui.pill(r, CORNER, theme::HOVER.fade(0.6 * hit.warm));
+        ui.panel(r, 12.0);
+        ui.pill(r, 12.0, theme::HOVER.fade(0.6 * hit.warm));
         let title = self.title.to_uppercase();
         let (cx, style) = (r.cx(), theme::HEADING);
         ui.line(Align::Centre, cx, r.y + 10.0, style, theme::MUTED, &title);
@@ -709,8 +709,8 @@ impl Panel {
         let area = Rect::new(right - w, EDGE, w, BAR);
         ui.layer("sky", area, |ui| {
             let hit = ui.hit(id("sky"), area, true);
-            ui.panel(area, CORNER);
-            ui.pill(area, CORNER, theme::HOVER.fade(0.6 * hit.warm));
+            ui.panel(area, 12.0);
+            ui.pill(area, 12.0, theme::HOVER.fade(0.6 * hit.warm));
             let clear = sky.weather == Weather::Clear;
             let icon = if clear && sky.night {
                 Icon::Moon
@@ -868,7 +868,7 @@ impl Panel {
             let text = t!("clock.paused");
             let w = ui.width(theme::LABEL, text) + 28.0;
             let r = Rect::around(cx, y, w, 24.0);
-            ui.panel(r, CORNER);
+            ui.panel(r, 12.0);
             ui.line(Align::Centre, cx, y, theme::LABEL, theme::CAUTION, text);
             y += 30.0;
         }
@@ -886,7 +886,7 @@ impl Panel {
             let alpha = (n.age * 6.0).min(1.0) * ((NOTICE - n.age) * 2.0).min(1.0);
             let w = ui.width(theme::BODY, &n.text) + 40.0;
             let r = Rect::around(cx, y, w, 26.0);
-            ui.faint_panel(r, CORNER, alpha);
+            ui.faint_panel(r, 13.0, alpha);
             ui.disc(r.x + 15.0, y, 3.5, n.color.fade(alpha));
             let ink = theme::WHITE.fade(alpha);
             ui.line(Align::Left, r.x + 27.0, y, theme::BODY, ink, &n.text);
@@ -1000,7 +1000,7 @@ fn nation_card(ui: &mut Ui, s: &NationSummary) {
         .max(ui.width(theme::SMALL, &standing));
     let area = Rect::new(EDGE, EDGE, 38.0 + text + 12.0, BAR);
     ui.layer("nation", area, |ui| {
-        ui.panel(area, CORNER);
+        ui.panel(area, 12.0);
         let (x, cy) = (area.x + 38.0, area.cy());
         ui.badge(area.x + 20.0, cy, 12.0, theme::nation(s.nation), &number);
         let y = if own.is_some() { cy - 6.5 } else { cy };
@@ -1021,7 +1021,7 @@ fn nation_card(ui: &mut Ui, s: &NationSummary) {
 fn menu_button(ui: &mut Ui) -> bool {
     let r = Rect::new(ui.window().w - EDGE - BAR, EDGE, BAR, BAR);
     ui.layer("menu", r, |ui| {
-        ui.panel(r, CORNER);
+        ui.panel(r, 12.0);
         dock_button(ui, id("menu"), r, Icon::Menu, Look::Plain, t!("menu.open"))
     })
 }
@@ -1035,7 +1035,7 @@ enum Look {
     Chosen,
 }
 
-/// A colourful bordered icon button that highlights in mint when chosen.
+/// A colourful bordered icon button that highlights in platinum white when chosen.
 fn dock_button(ui: &mut Ui, id: u64, r: Rect, icon: Icon, look: Look, hint: &str) -> bool {
     let hit = ui.hit(id, r, true);
     let chosen = f32::from(u8::from(look == Look::Chosen));
@@ -1043,8 +1043,12 @@ fn dock_button(ui: &mut Ui, id: u64, r: Rect, icon: Icon, look: Look, hint: &str
     if look == Look::Open {
         ui.pill(r, CORNER, theme::HOVER);
     }
-    ui.pill(r, CORNER, theme::HOVER.fade(hit.warm));
-    ui.pill(r, CORNER, theme::MAIN.map(|p| p.fade(lit)));
+    if hit.warm > 0.01 {
+        ui.pill(r, CORNER, theme::HOVER.fade(hit.warm));
+    }
+    if lit > 0.01 {
+        ui.pill(r, CORNER, theme::MAIN.map(|p| p.fade(lit)));
+    }
     let size = (r.h * 0.78).min(24.0) + 1.5 * hit.warm;
     ui.icon(icon, r.cx(), r.cy(), size);
     ui.hint(r, hint);
@@ -1218,7 +1222,7 @@ fn demand_levels(ui: &mut Ui, r: Rect, demand: &[ZoneDemand]) {
     for (i, z) in demand.iter().enumerate() {
         let x = left + i as f32 * PITCH;
         let trough = Rect::around(x, r.cy(), WIDE, tall);
-        ui.pill(trough, 2.0, theme::HOVER);
+        ui.pill(trough, 3.0, theme::WELL);
         let share = ui.ease(id(("demand", i)), 0.0, level(z), 5.0);
         // An empty level still shows whose it is.
         let h = (tall * share).max(2.0);
@@ -1669,8 +1673,13 @@ impl Tile<'_> {
         let r = Rect::around(x, y, TILE[0], TILE[1]);
         let hit = ui.hit(id, r, !self.locked);
         let lit = ui.ease(id ^ 1, 0.0, f32::from(u8::from(self.on)), 18.0);
-        ui.pill(r, CORNER, theme::HOVER.fade(hit.warm));
-        ui.pill(r, CORNER, theme::MAIN.map(|p| p.fade(lit)));
+        ui.pill(r, CORNER, theme::WELL.fade(0.45));
+        if hit.warm > 0.01 {
+            ui.pill(r, CORNER, theme::HOVER.fade(hit.warm));
+        }
+        if lit > 0.01 {
+            ui.pill(r, CORNER, theme::MAIN.map(|p| p.fade(lit)));
+        }
         let middle = r.y + 20.0;
         if let Some(color) = self.zone {
             // A plate in the colour that the map shows.
@@ -1858,7 +1867,7 @@ fn map_label(ui: &mut Ui, l: &MapLabel) {
     let second = score.as_ref().map_or(0.0, |t| ui.width(theme::SMALL, t));
     let w = ui.width(theme::NAME, &name).max(second) + 46.0;
     let r = Rect::around(x, y, w, 32.0);
-    ui.panel(r, CORNER);
+    ui.panel(r, 11.0);
     let color = if l.player {
         theme::FIGURES
     } else {
