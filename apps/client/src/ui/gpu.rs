@@ -3,6 +3,7 @@
 //! and holds the pictures that the scene renderer took.
 use super::{
     blur::{self, Blur},
+    icons::{self, Icon},
     kit::{Shape, Ui},
     text::ATLAS_SIDE,
 };
@@ -14,6 +15,8 @@ pub struct Painter {
     screen: wgpu::Buffer,
     atlas: wgpu::Texture,
     portraits: wgpu::TextureView,
+    icons: wgpu::TextureView,
+    icon_sampler: wgpu::Sampler,
     blur: Blur,
     bind_group: wgpu::BindGroup,
     shapes: wgpu::Buffer,
@@ -43,6 +46,7 @@ fn target_view(texture: &wgpu::Texture) -> wgpu::TextureView {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bind(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -51,6 +55,8 @@ fn bind(
     behind: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
     portraits: &wgpu::TextureView,
+    icons: &wgpu::TextureView,
+    icon_sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
     let atlas = atlas.create_view(&Default::default());
     let resources = [
@@ -59,6 +65,8 @@ fn bind(
         wgpu::BindingResource::TextureView(behind),
         wgpu::BindingResource::Sampler(sampler),
         wgpu::BindingResource::TextureView(portraits),
+        wgpu::BindingResource::TextureView(icons),
+        wgpu::BindingResource::Sampler(icon_sampler),
     ];
     let mut entries = Vec::new();
     for (binding, resource) in (0..).zip(resources) {
@@ -71,10 +79,61 @@ fn bind(
     })
 }
 
+fn upload_icons(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("interface icons"),
+        size: wgpu::Extent3d {
+            width: icons::SIDE,
+            height: icons::SIDE,
+            depth_or_array_layers: Icon::COUNT,
+        },
+        mip_level_count: icons::MIP_LEVELS,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (layer, mut pixels) in icons::decode_layers().into_iter().enumerate() {
+        let mut side = icons::SIDE;
+        for mip in 0..icons::MIP_LEVELS {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: mip,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer as u32,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(side * 4),
+                    rows_per_image: Some(side),
+                },
+                wgpu::Extent3d {
+                    width: side,
+                    height: side,
+                    depth_or_array_layers: 1,
+                },
+            );
+            if mip + 1 < icons::MIP_LEVELS {
+                pixels = icons::downsample(&pixels, side);
+                side /= 2;
+            }
+        }
+    }
+    texture.create_view(&Default::default())
+}
+
 impl Painter {
     /// `target` is the format of the texture, not of its view.
     pub fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         target: wgpu::TextureFormat,
         portraits: &wgpu::Texture,
     ) -> Self {
@@ -143,6 +202,22 @@ impl Painter {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: blur::SAMPLER,
+                    count: None,
+                },
             ],
         });
         let blur = Blur::new(device, view_format(target));
@@ -151,6 +226,14 @@ impl Painter {
         let empty = Blur::texture(device, view_format(target), [1, 1]);
         let behind = empty.create_view(&Default::default());
         let portraits = portraits.create_view(&Default::default());
+        let icons = upload_icons(device, queue);
+        let icon_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("interface icons"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         let bind_group = bind(
             device,
             &layout,
@@ -159,6 +242,8 @@ impl Painter {
             &behind,
             &blur.sampler,
             &portraits,
+            &icons,
+            &icon_sampler,
         );
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("interface"),
@@ -207,6 +292,8 @@ impl Painter {
             screen,
             atlas,
             portraits,
+            icons,
+            icon_sampler,
             blur,
             bind_group,
             shapes: shape_buffer(device, capacity),
@@ -273,6 +360,8 @@ impl Painter {
                     &behind,
                     &self.blur.sampler,
                     &self.portraits,
+                    &self.icons,
+                    &self.icon_sampler,
                 );
             }
             draws += self.blur.run(&mut encoder, target);

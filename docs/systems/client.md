@@ -198,7 +198,7 @@ beside a slider can be typed.
 | [kit](../../apps/client/src/ui/kit.rs) | Drawing calls, pointer layers, focus, easing, buttons, sliders, fields, scrolling |
 | [gpu](../../apps/client/src/ui/gpu.rs), [ui.wgsl](../../apps/client/src/ui/ui.wgsl), [blur](../../apps/client/src/ui/blur.rs) | The single instanced draw and its shapes, and the blurred scene behind panels |
 | [portraits](../../apps/client/src/portraits.rs) | Pictures of buildings, a road and a building site, rendered once at startup |
-| [text](../../apps/client/src/ui/text.rs), [icons](../../apps/client/src/ui/icons.rs) | Shaping, glyph atlas, pictograms |
+| [text](../../apps/client/src/ui/text.rs), [icons](../../apps/client/src/ui/icons.rs) | Shaping, glyph atlas, colourful SVG icon layers ([ADR 0080](../adr/0080-colourful-svg-icons.md)) |
 | [lang](../../apps/client/src/lang.rs) | The language files, the current language and the stored choice |
 | [theme](../../apps/client/src/ui/theme.rs), [words](../../apps/client/src/ui/words.rs) | Colours and type styles, wording of facts and requests |
 | [hud](../../apps/client/src/ui/hud.rs), [pages](../../apps/client/src/ui/pages.rs), [screens](../../apps/client/src/ui/screens.rs), [sheet](../../apps/client/src/ui/sheet.rs) | What lies on the map, the pages, start screen with menu and report, and their shared panel and column layout |
@@ -398,6 +398,7 @@ lots and each other.
 
 | Pass | What it makes | Where |
 | --- | --- | --- |
+| Waves | How the water leans at this moment, on three squares that repeat | [waves.rs](../../apps/client/src/render/waves.rs), [waves.wgsl](../../apps/client/src/render/waves.wgsl) |
 | Shadows | Three squares around the view, each coarser and wider | [shadows.rs](../../apps/client/src/shadows.rs) |
 | Depth | What lies in front, at 4× MSAA, with leaves cut out | [frame.rs](../../apps/client/src/render/frame.rs) |
 | From above | Heights and colours of the town around the view, in two squares, drawn only when the scene or the view has changed enough. Only at `High` | [relief.rs](../../apps/client/src/render/relief.rs), [uplift.wgsl](../../apps/client/src/render/uplift.wgsl) |
@@ -613,10 +614,18 @@ with its road. Only a scaffold may stand about a metre over its edge.
 ### Water
 
 One [shader](../../apps/client/src/render/water.wgsl) draws the sea, rivers and lakes, inside the map and
-outside. A slow swell moves the sheet itself. On it run thirteen lengths of wave, from
-280 m to under a metre, each at the speed that it has in deep water. Waves smaller than
-a pixel only roughen the reflection. Whitecaps follow the gusts. By the coast lines of surf
-roll in, break and wash up the sand. Shallow water shows its bed and threads of light.
+outside. A slow swell moves the sheet itself. On it run thousands of waves of 0.17 to 140 m, each
+at the speed that it has in deep water. [waves.rs](../../apps/client/src/render/waves.rs) adds them up
+for every frame ([ADR 0082](../adr/0082-a-sea-of-many-waves.md)). Waves smaller than
+a pixel only roughen the reflection. Whitecaps stand where crests crowd together. By the coast lines of surf
+roll in, break and wash up the sand. Shallow water shows its bed and threads of light. At `High` water mirrors
+what stands on its bank.
+
+- **Reads:** the spectrum that `begin` makes at the start, and the seconds of the weather clock. **Writes:** the
+  texture `waves`: how the water leans, the mean square of that, and how far crests crowd together. Its last layer
+  holds the nets of foam and the light on a shallow bottom, and never changes.
+- **Cadence:** each frame, also on pause. The same second always gives the same sea.
+- **Both sides know** the squares, their turns and the wind. A test compares them.
 
 [Terrain](../../apps/client/src/terrain.rs) works out a way for each point of the relief: up the beach by
 the open sea, and downstream in a river. The current follows the banks, and runs faster

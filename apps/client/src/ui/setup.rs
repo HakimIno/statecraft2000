@@ -306,12 +306,8 @@ fn country(c: &mut Column, input: &SetupInput, place: Place, out: &mut Vec<Actio
         } else {
             ui.pill(tile, 6.0, theme::WELL);
         }
-        let ink = if plays {
-            theme::on_face(on)
-        } else {
-            theme::DIM
-        };
-        ui.icon(icon, tile.cx(), tile.cy(), 16.0, ink);
+        let alpha = if plays { 1.0 } else { 0.42 };
+        ui.icon_toned(icon, tile.cx(), tile.cy(), 20.0, !plays, alpha);
         ui.hint(tile, format!("{name}\n{note}"));
         if hit.clicked && !on {
             out.push(Action::Change(Change::Strength(own, strength)));

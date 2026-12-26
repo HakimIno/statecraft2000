@@ -696,7 +696,10 @@ mod tests {
         );
         let again = scene::build(&restored, &mut a, &near(), None);
         assert!(shows(&keys(&again), Model::ChinaBay));
-        assert!(!again.towers.is_empty());
+        assert!(
+            again.towers.is_empty(),
+            "the low block needs no tower crane"
+        );
     }
 
     #[test]
@@ -756,8 +759,9 @@ mod tests {
                 )
             })
             .count();
-        // The foot, the storeys, the nets, the floor inside their rim and the mast.
-        assert_eq!(structure, 5);
+        // The exposed block and one band of hoarding at ground level.
+        assert_eq!(structure, 2);
+        assert!(scene.towers.is_empty());
         assert!(near_count > 100, "{near_count}");
     }
 

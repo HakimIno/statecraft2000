@@ -152,6 +152,8 @@ park has tar and paint that have been driven on. Awaiting review.
 as flyovers with two clicks. Saves are at ruleset 15. Awaiting review.
 [Most sidewalks, drives and courts are plain concrete or tar](adr/0079-ground-that-somebody-poured.md) with light wear, where every
 one had a pattern before. Awaiting review.
+[Seas and rivers](adr/0082-a-sea-of-many-waves.md) have thousands of waves, foam where they break, and the bank in their mirror.
+Awaiting review.
 All 13 steps of the first complete game have now been built or started; step 16
 (art and feel) is still open.
 

@@ -14,6 +14,7 @@ mod screens;
 mod ships;
 pub mod timing;
 mod traffic;
+mod waves;
 use crate::{
     atlas::{Chart, MapLayer},
     buildings::{self, skin::Skin},
@@ -47,6 +48,7 @@ use ships::{Ships, WAKES, Wake};
 use std::{collections::HashMap, sync::Arc};
 use timing::Timing;
 use traffic::Traffic;
+use waves::Waves;
 use wgpu::util::DeviceExt;
 
 /// What one percent of glass adds to the number of a clip. Matches `boxes.wgsl`.
@@ -834,6 +836,7 @@ pub struct Renderer {
     blades: Vec<std::ops::Range<u32>>,
     materials: wgpu::BindGroup,
     screens: Screens,
+    waves: Waves,
     shadow_solid: wgpu::RenderPipeline,
     shadow_plant: wgpu::RenderPipeline,
     shadow_wood: wgpu::RenderPipeline,
@@ -1031,11 +1034,12 @@ impl Renderer {
         let shadows = Shadows::new(device, quality.shadow_size());
         let frame = Frame::new(device, &layout, format, quality);
         let screens = Screens::new(device);
+        let waves = Waves::new(device, queue);
         let Materials {
             layout: surface_layout,
             group: materials,
             afar: distant,
-        } = materials::upload(device, queue, &screens, quality);
+        } = materials::upload(device, queue, &screens, &waves.view, quality);
         let depth_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("caster"),
             bind_group_layouts: &[
@@ -1292,6 +1296,7 @@ impl Renderer {
             shadows,
             materials,
             screens,
+            waves,
             cube: Mesh::new(device, cube()),
             grid: Mesh::new(device, grid()),
             plants,
@@ -1383,6 +1388,7 @@ impl Renderer {
             + self.relief.bytes()
             + materials::BYTES
             + self.screens.bytes()
+            + self.waves.bytes()
     }
 
     fn bind(
@@ -1862,6 +1868,8 @@ impl Renderer {
         queue.write_buffer(&self.visible, 0, bytemuck::cast_slice(&self.shown.boxes));
         let mut encoder = device.create_command_encoder(&Default::default());
         self.screens.play(queue, &mut encoder, self.clock);
+        self.waves
+            .roll(queue, &mut encoder, self.weather, &self.timing);
         if look.dark() {
             let moving = [self.traffic.lamps(), self.ships.lamps()].concat();
             let globals = &self.bind_group;

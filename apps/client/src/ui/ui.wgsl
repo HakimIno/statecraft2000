@@ -9,6 +9,8 @@ struct Screen { size: vec2f, pad: vec2f }
 @group(0) @binding(2) var backdrop: texture_2d<f32>;
 @group(0) @binding(3) var smooth_sampler: sampler;
 @group(0) @binding(4) var portraits: texture_2d_array<f32>;
+@group(0) @binding(5) var icons: texture_2d_array<f32>;
+@group(0) @binding(6) var icon_sampler: sampler;
 
 struct Shape {
     @location(0) rect: vec4f,
@@ -35,6 +37,7 @@ const PICTURE = 3u;
 const RIBBON = 4u;
 const CURVE = 5u;
 const TRIANGLE = 6u;
+const ICON = 7u;
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 
 @vertex
@@ -43,7 +46,7 @@ fn vs(@builtin(vertex_index) i: u32, s: Shape) -> Varying {
     let kind = s.paint.w;
     // Room for antialiasing and soft shadows.
     var pad = 1.0;
-    if kind == SPRITE || kind == PICTURE { pad = 0.0; }
+    if kind == SPRITE || kind == PICTURE || kind == ICON { pad = 0.0; }
     if kind == BOX { pad += s.a.z; }
     let p = mix(s.rect.xy - pad, s.rect.zw + pad, corner);
     var out: Varying;
@@ -180,6 +183,23 @@ fn fs(in: Varying) -> @location(0) vec4f {
             let inside = min(segment_side(p, a, b) * turn,
                 min(segment_side(p, b, c) * turn, segment_side(p, c, a) * turn));
             return shaded(-inside, first, 0.0);
+        }
+        case ICON: {
+            // Premultiplied sRGB icon layers with analytical trilinear mip
+            // selection and 4-tap supersampling for crisp edges at any size.
+            let size = max(in.rect.zw - in.rect.xy, vec2f(1.0));
+            let uv = (p - in.rect.xy) / size;
+            let lod = max(log2(128.0 / max(size.x, size.y)) - 0.5, 0.0);
+            let d = vec2f(0.25) / size;
+            let layer = i32(in.a.x);
+            var c = textureSampleLevel(icons, icon_sampler, uv + vec2f(-d.x, -d.y), layer, lod);
+            c += textureSampleLevel(icons, icon_sampler, uv + vec2f(d.x, -d.y), layer, lod);
+            c += textureSampleLevel(icons, icon_sampler, uv + vec2f(-d.x, d.y), layer, lod);
+            c += textureSampleLevel(icons, icon_sampler, uv + vec2f(d.x, d.y), layer, lod);
+            c *= 0.25;
+            let grey = vec3f(dot(c.rgb, LUMA));
+            let rgb = mix(c.rgb, grey, in.a.y);
+            return vec4f(rgb, c.a) * first.a;
         }
         default: { return vec4f(0.0); }
     }

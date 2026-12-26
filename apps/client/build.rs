@@ -8,7 +8,7 @@ use material_maps::{MATERIALS, side_of};
 use std::{env, fs, path::PathBuf};
 
 /// Check the 29-byte PNG IHDR header without decoding the image.
-fn check_png(path: &str, expected_side: u32) {
+fn check_png_rect(path: &str, expected_width: u32, expected_height: u32) {
     println!("cargo:rerun-if-changed={path}");
     let head = fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     assert!(
@@ -21,9 +21,13 @@ fn check_png(path: &str, expected_side: u32) {
     let color_type = head[25];
     assert_eq!(
         (width, height, bit_depth, color_type),
-        (expected_side, expected_side, 8, 6),
-        "{path}: expected {expected_side}x{expected_side} 8-bit RGBA"
+        (expected_width, expected_height, 8, 6),
+        "{path}: expected {expected_width}x{expected_height} 8-bit RGBA"
     );
+}
+
+fn check_png(path: &str, expected_side: u32) {
+    check_png_rect(path, expected_side, expected_side);
 }
 
 fn textures() -> String {
@@ -65,6 +69,7 @@ fn reels() -> String {
 
 fn main() {
     println!("cargo:rerun-if-changed=src/material_maps.rs");
+    check_png_rect("../../assets/runtime/icons/icons.png", 1024, 1152);
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(dir.join("textures.rs"), textures()).unwrap();
     fs::write(dir.join("reels.rs"), reels()).unwrap();

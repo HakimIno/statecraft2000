@@ -56,8 +56,8 @@ fn remembered(at: vec2<f32>, size: vec2<f32>, keen: f32) -> vec3<f32> {
     return max(total.rgb/total.w, vec3(0.));
 }
 
-// Alpha above one marks what moves by itself: 1.25 for traffic and people, 1.1
-// for video.
+// Alpha above one marks what moves by itself: 1.25 for traffic and people, 1.17 for
+// water, 1.1 for video.
 fn moving(alpha: f32) -> f32 { return clamp((alpha - 1.)*4., 0., 1.); }
 
 // Alpha of the past: how much moved by itself in thirds, before the point, and

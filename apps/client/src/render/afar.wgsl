@@ -7,9 +7,9 @@ struct Card {
     rows: array<vec4<f32>, RISES>,  // by height of the eye: half its width, lower and upper end
 };
 // Shares of leaf, petal and wood, half of what they are, and how much is covered.
-@group(2) @binding(10) var afar_tones: texture_2d_array<f32>;
-// Where it faces to the east and south, how near it is and how open to the sky.
-@group(2) @binding(11) var afar_shape: texture_2d_array<f32>;
+// After all of these layers comes a second one for each: where it faces to the east
+// and south, how near it is and how open to the sky.
+@group(2) @binding(10) var afar_pictures: texture_2d_array<f32>;
 @group(2) @binding(12) var<storage, read> afar_cards: array<Card>;
 
 const SIDES: u32 = 8u;
@@ -149,7 +149,7 @@ fn card(v: ModelIn, way: vec3<f32>, sharp: f32) -> AfarOut {
         slides[k] = vec2(step_.x/(2.*row.x), -step_.y/tall)*own.size.z;
     }
     let world = v.center + turned(at*scale, turn);
-    let texel = (ends.y - ends.x)*scale.y*f32(RISES)/f32(textureDimensions(afar_tones).y);
+    let texel = (ends.y - ends.x)*scale.y*f32(RISES)/f32(textureDimensions(afar_pictures).y);
     let bare = bareness(v);
     let dress = dressed(v, bare);
     return AfarOut(vec4(0.), world, vec4(places[0], places[1]), vec4(places[2], places[3]),
@@ -190,12 +190,14 @@ struct Seen {
     shape: vec4<f32>,
 };
 
+fn shape_of(layer: u32) -> u32 { return layer + textureNumLayers(afar_pictures)/2u; }
+
 // How near a plant is around a place of its picture. Only the texels that it covers
 // count, or a thin trunk would be missed wherever the first look falls beside it.
 fn nearness(uv: vec2<f32>, layer: u32, level: f32) -> f32 {
-    let cover = textureSampleLevel(afar_tones, material_filter, uv, layer, level).a;
+    let cover = textureSampleLevel(afar_pictures, material_filter, uv, layer, level).a;
     // An empty texel holds the middle, which is 128 of 255.
-    let sum = textureSampleLevel(afar_shape, material_filter, uv, layer, level).z*2. - 1.004;
+    let sum = textureSampleLevel(afar_pictures, material_filter, uv, shape_of(layer), level).z*2. - 1.004;
     return clamp(sum/max(cover, 0.05), -1., 1.);
 }
 
@@ -218,8 +220,8 @@ fn seen(i: AfarOut, whole: bool) -> Seen {
         let place = still + slide*nearness(first, layer, i.look.w + 1.5);
         if any(abs(place - 0.5) > vec2(0.5)) { continue; }
         let uv = (corner + clamp(place, vec2(0.012), vec2(0.988)))*grid;
-        out.tones += share*textureSampleLevel(afar_tones, material_filter, uv, layer, i.look.w);
-        if whole { out.shape += share*(textureSampleLevel(afar_shape, material_filter, uv, layer, i.look.w) - vec4(0.5, 0.5, 0.5, 0.)); }
+        out.tones += share*textureSampleLevel(afar_pictures, material_filter, uv, layer, i.look.w);
+        if whole { out.shape += share*(textureSampleLevel(afar_pictures, material_filter, uv, shape_of(layer), i.look.w) - vec4(0.5, 0.5, 0.5, 0.)); }
     }
     return out;
 }

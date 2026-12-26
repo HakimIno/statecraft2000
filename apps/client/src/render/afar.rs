@@ -121,25 +121,22 @@ pub fn hold(device: &Device, quality: Quality) -> Afar {
             Card::of(PLANTS.shape(plant), own.unwrap_or(i) as u32)
         })
         .collect();
-    let array = |label| {
-        device.create_texture(&TextureDescriptor {
-            label: Some(label),
-            size: Extent3d {
-                width: SIDES * side,
-                height: RISES * side,
-                depth_or_array_layers: all.len() as u32,
-            },
-            mip_level_count: LEVELS,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: TONES,
-            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        })
-    };
+    let pictures = device.create_texture(&TextureDescriptor {
+        label: Some("plants in the distance"),
+        size: Extent3d {
+            width: SIDES * side,
+            height: RISES * side,
+            depth_or_array_layers: 2 * all.len() as u32,
+        },
+        mip_level_count: LEVELS,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TONES,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
     Afar {
-        tones: array("plants in the distance"),
-        shape: array("shape of plants in the distance"),
+        pictures,
         cards: device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("sizes of plants in the distance"),
             contents: bytemuck::cast_slice(&cards),
@@ -149,11 +146,10 @@ pub fn hold(device: &Device, quality: Quality) -> Afar {
 }
 
 pub fn bytes(afar: &Afar) -> u64 {
-    let texels = |t: &Texture| {
-        let of = |l| u64::from(t.width() >> l) * u64::from(t.height() >> l);
-        (0..t.mip_level_count()).map(of).sum::<u64>() * u64::from(t.depth_or_array_layers())
-    };
-    4 * (texels(&afar.tones) + texels(&afar.shape)) + afar.cards.size()
+    let t = &afar.pictures;
+    let of = |l| u64::from(t.width() >> l) * u64::from(t.height() >> l);
+    let texels = (0..t.mip_level_count()).map(of).sum::<u64>();
+    4 * texels * u64::from(t.depth_or_array_layers()) + afar.cards.size()
 }
 
 /// One picture of a plant, as the shader takes it.
@@ -212,7 +208,7 @@ pub fn portray(
     (vertices, indices): (&Buffer, &Buffer),
     afar: &Afar,
 ) {
-    let (width, height) = (afar.tones.width() * FINE, afar.tones.height() * FINE);
+    let (width, height) = (afar.pictures.width() * FINE, afar.pictures.height() * FINE);
     let large = |label, format| {
         let texture = device.create_texture(&TextureDescriptor {
             label: Some(label),
@@ -341,11 +337,13 @@ pub fn portray(
         b: 0.5,
         a: 0.0,
     };
-    let pages = [&afar.tones, &afar.shape].map(|texture| {
+    let all = layers();
+    // The shapes follow the tones.
+    let pages = [0, all.len() as u32].map(|before| {
         move |layer: u32, level: u32| {
-            texture.create_view(&TextureViewDescriptor {
+            afar.pictures.create_view(&TextureViewDescriptor {
                 dimension: Some(TextureViewDimension::D2),
-                base_array_layer: layer,
+                base_array_layer: before + layer,
                 array_layer_count: Some(1),
                 base_mip_level: level,
                 mip_level_count: Some(1),
@@ -353,7 +351,6 @@ pub fn portray(
             })
         }
     });
-    let all = layers();
     for (i, (plant, bare)) in all.into_iter().enumerate() {
         let shape = PLANTS.shape(plant);
         if shape.levels[0].is_empty() {

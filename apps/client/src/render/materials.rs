@@ -175,8 +175,8 @@ fn decode_signs() -> Vec<u8> {
 
 /// Pictures of plants for the distance, which [`afar`] takes with the rest of these.
 pub struct Afar {
-    pub tones: Texture,
-    pub shape: Texture,
+    /// The tones of all layers, then their shapes.
+    pub pictures: Texture,
     pub cards: Buffer,
 }
 
@@ -186,7 +186,13 @@ pub struct Materials {
     pub afar: Afar,
 }
 
-pub fn upload(device: &Device, queue: &Queue, screens: &Screens, quality: Quality) -> Materials {
+pub fn upload(
+    device: &Device,
+    queue: &Queue,
+    screens: &Screens,
+    waves: &TextureView,
+    quality: Quality,
+) -> Materials {
     let (([lo_color, lo_surface], [hi_color, hi_surface]), [land_color, land_surface], signs) =
         std::thread::scope(|scope| {
             let land = scope.spawn(decode_land);
@@ -294,7 +300,7 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens, quality: Qualit
     });
     let [wide, tall] = screens.views();
     let afar = afar::hold(device, quality);
-    let distant = [&afar.tones, &afar.shape].map(|t| t.create_view(&Default::default()));
+    let distant = afar.pictures.create_view(&Default::default());
     let binding = |binding, ty| BindGroupLayoutEntry {
         binding,
         // Rock stands out as far as its picture says.
@@ -378,11 +384,11 @@ pub fn upload(device: &Device, queue: &Queue, screens: &Screens, quality: Qualit
             },
             BindGroupEntry {
                 binding: 10,
-                resource: BindingResource::TextureView(&distant[0]),
+                resource: BindingResource::TextureView(&distant),
             },
             BindGroupEntry {
                 binding: 11,
-                resource: BindingResource::TextureView(&distant[1]),
+                resource: BindingResource::TextureView(waves),
             },
             BindGroupEntry {
                 binding: 12,

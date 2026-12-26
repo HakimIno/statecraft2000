@@ -170,7 +170,7 @@ impl Button<'_> {
         let hit = ui.hit(key, r, true);
         ui.face(r, 5.0, hit, self.on);
         let ink = theme::on_face(self.on);
-        ui.icon(self.icon, r.cx(), r.y + 14.0, 17.0, ink);
+        ui.icon(self.icon, r.cx(), r.y + 13.0, 21.0);
         let y = r.bottom() - 9.0;
         ui.line(Align::Centre, r.cx(), y, theme::SMALL, ink, self.name);
         ui.hint(r, self.hint.as_str());
