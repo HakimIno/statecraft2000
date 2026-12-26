@@ -29,9 +29,10 @@ def designs():
     import bikes
     import cars
     import cranes
+    import services
     import trucks
 
-    return {f.__name__: f for m in (cars, trucks, bikes, cranes) for f in m.DESIGNS}
+    return {f.__name__: f for m in (cars, trucks, services, bikes, cranes) for f in m.DESIGNS}
 
 
 def photograph(bpy, things, path, size):

@@ -5,14 +5,16 @@ use super::{HomeBlueprint, hash_cell, kit::Mat};
 use crate::{companies::Paint, models::Country};
 use game_core::grid::Cell;
 
-/// Four choices of four each. They follow from the place, so a house keeps its own as
-/// its people make it better.
+/// Choices of four each. They follow from the place, so a house keeps its own as its
+/// people make it better.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Style {
     pub roof: u8,
     pub walls: u8,
     pub plan: u8,
     pub yard: u8,
+    /// How soon its people buy a car: two of four have one from the beginning.
+    pub car: u8,
 }
 
 impl Style {
@@ -40,7 +42,13 @@ impl Style {
             walls: walls as u8,
             plan: (hash_cell(x, z, 7) % 4) as u8,
             yard: (hash_cell(x, z, 11) % 4) as u8,
+            car: (hash_cell(x, z, 13) % 4) as u8,
         }
+    }
+
+    /// The level from which the household has a car, and a garage for it.
+    pub fn car_from(self) -> u8 {
+        [1, 1, 2, 3][usize::from(self.car % 4)]
     }
 
     /// The drive lies to the right of the house.
@@ -121,16 +129,6 @@ impl HomeBlueprint {
     }
 }
 
-/// Bricks as they are burnt in each country. Paint never has these colours.
-const BRICKS: [&[u32]; 4] = [
-    &[0x7F7D78, 0x8B8882, 0x72706C, 0x8C7468],
-    &[0x7A5B4D, 0x8E7F70, 0x66584F, 0x99806A],
-    &[0x8A5343, 0x75594D, 0x9C8573, 0xA89A88, 0x6A564E],
-    &[0x8C5A48, 0xA08873, 0x9A6A55],
-];
-/// Glazed tiles and sawn stone.
-const FACINGS: &[u32] = &[0xD0CFC8, 0xBFC2C0, 0xCEC4B0, 0xB4B8B6, 0xC9B9A2];
-
 /// What people paint their walls with, plain houses first and then fine ones. The next
 /// house takes the next colour, so warm, cool, light and dark ones take turns.
 fn walls(country: Country, fine: bool) -> &'static [u32] {
@@ -167,30 +165,23 @@ fn walls(country: Country, fine: bool) -> &'static [u32] {
 }
 
 fn roof_colours(country: Country) -> &'static [u32] {
+    // Fired clay, slate and coated metal. In the sun they look a good deal lighter.
     match country {
-        Country::China => &[0x454C52, 0x545A5F, 0x62453A, 0x3C444A, 0x6A6D6C, 0x4A5650],
-        Country::Japan => &[0x424B52, 0x535B60, 0x614438, 0x3A4550, 0x475347, 0x6B5A4C],
-        Country::Korea => &[0x42494F, 0x505E53, 0x625046, 0x3A424A, 0x714A3C, 0x5A6470],
-        Country::Singapore => &[0x865645, 0x7D4E3F, 0x4C5358, 0x704538, 0x8F654E, 0x5E6260],
+        Country::China => &[0x35393C, 0x44484A, 0x5A3B30, 0x2E3438, 0x51504C, 0x38433E],
+        Country::Japan => &[0x33383D, 0x40464A, 0x523A31, 0x2D353D, 0x3A4240, 0x54483E],
+        Country::Korea => &[0x34393E, 0x3E4643, 0x57443A, 0x2F363C, 0x623E32, 0x474E55],
+        Country::Singapore => &[0x7A4736, 0x6E4032, 0x3C4246, 0x643A2E, 0x855641, 0x4B4E4C],
     }
 }
 
-/// The colours of a house: bricks for a wall of bricks, and render or siding for
-/// others.
+/// The colours of a house: its paint, its roof, and its door and gate.
 pub fn paint_of(b: HomeBlueprint, cell: Cell) -> Paint {
     let (x, z) = cell.coordinates();
     let pick = |slice: &[u32], salt: u32| slice[hash_cell(x, z, salt) as usize % slice.len()];
     const ACCENTS: &[u32] = &[
         0x345C5C, 0x6E332C, 0x314A6B, 0x3C5A3E, 0x886239, 0x3E464B, 0x7D4A34,
     ];
-    let of = b.made().1.wall_main.layer;
-    let colours = if of == Mat::BRICK.layer {
-        BRICKS[b.country as usize]
-    } else if of == Mat::FACING.layer {
-        FACINGS
-    } else {
-        walls(b.country, grade(b.level) == 3)
-    };
+    let colours = walls(b.country, grade(b.level) == 3);
     let next = Style::along(cell);
     Paint {
         wall: colours[next as usize % colours.len()],
@@ -203,6 +194,7 @@ pub fn paint_of(b: HomeBlueprint, cell: Cell) -> Paint {
 /// The materials of a house, or those of a yard.
 pub struct StyleMats {
     pub wall_main: Mat,
+    /// The ground floor of a house with more than one.
     pub wall_lower: Mat,
     pub roof: Mat,
     pub plinth: Mat,
@@ -218,219 +210,144 @@ pub struct StyleMats {
     pub fence_slat: Option<Mat>,
     /// The posts of the gate.
     pub pier: Mat,
+    /// The leaves of the gates and the door of the garage.
+    pub gate: Mat,
     pub shutter: Option<Mat>,
-    pub quoins: bool,
+}
+
+/// Cement render in a colour of its own, beside the paint of the house.
+const fn render(hex: u32) -> Mat {
+    Mat::PLASTER.rgb(hex)
 }
 
 /// Materials by country, by how good the house is and by one of four ways to build a
 /// wall. For a yard the last is one of four ways to fence it.
+///
+/// Everything that a mason builds is rendered. No picture with joints lies on a wall:
+/// from the street they all look like bare bricks.
 pub fn mats_for(country: Country, grade: u8, variant: u8, roof: Mat) -> StyleMats {
     let level = grade;
     let dark = Mat::METAL.rgb(0x2F3438);
-    let white_trim = Mat::CAST.rgb(0xBEBAB0);
-    let stone_trim = Mat::STONE.rgb(0x989288);
+    let white = Mat::SMOOTH.rgb(0xB9B5AA);
+    // Boards along an edge are painted. Planks across them would look like bricks.
+    let board = |hex: u32| Mat::SMOOTH.rgb(hex);
     let poured = Mat::SLAB.rgb(0x8E8B83);
+    let wall = Mat::PLASTER.wall();
+    let cap = Mat::SLAB.rgb(0x9C9990);
+    // Below, better houses are darker, where the street throws up its dirt.
+    let lower = |own: [u32; 2]| match (level, variant) {
+        (1, _) | (2, 0 | 2) => wall,
+        (2, _) => render(own[0]),
+        (_, 0 | 1) => render(own[1]),
+        _ => wall,
+    };
     match country {
         Country::China => {
-            let grey_brick = Mat::BRICK.rgb(0x7C7A75);
             let red_wood = Mat::WOOD.rgb(0x6B3A2E);
             let dark_wood = Mat::WOOD.rgb(0x5E3E2A);
-            // Mostly cement plaster render, with occasional glazed white tile villas.
-            let wall_main = match (level, variant) {
-                (2 | 3, 2) => Mat::FACING.wall(),
-                _ => Mat::PLASTER.wall(),
-            };
-            let wall_lower = match (level, variant) {
-                (1, 1 | 3) => grey_brick,
-                (2, 1) => Mat::ASHLAR.rgb(0x96938B),
-                (3, 0) => Mat::GRANITE.rgb(0x88857E),
-                (3, 1) => Mat::TRAVERTINE.rgb(0xCBBFA9),
-                _ => wall_main,
-            };
             StyleMats {
-                wall_main,
-                wall_lower,
+                wall_main: wall,
+                wall_lower: lower([0x96938B, 0x88857E]),
                 roof,
-                plinth: if level <= 2 {
-                    poured
-                } else {
-                    Mat::GRANITE.rgb(0x76746E)
-                },
-                trim: if level == 3 { stone_trim } else { dark_wood },
-                eave: dark_wood,
+                plinth: poured,
+                trim: if level == 3 { white } else { poured },
+                eave: board(0x50382A),
                 frame: if level == 1 || variant == 0 {
-                    red_wood
+                    board(0x6B3A2E)
                 } else {
                     dark
                 },
                 wood: if variant == 0 { red_wood } else { dark_wood },
-                fence_base: if level == 1 && variant % 2 == 1 {
-                    grey_brick
-                } else {
-                    Mat::PLASTER.wall()
-                },
                 wing: None,
-                pier: if level == 1 {
-                    grey_brick
-                } else if variant == 2 {
-                    Mat::FACING.rgb(0x7A3A30)
+                fence_base: if level == 1 { render(0xB4AFA4) } else { wall },
+                fence_cap: if variant == 0 { Mat::TILES.roof() } else { cap },
+                fence_slat: (level == 2 && variant == 2).then_some(Mat::SLAT.rgb(0x634430)),
+                pier: wall,
+                gate: if variant.is_multiple_of(2) {
+                    Mat::SMOOTH.rgb(0x6E3029)
                 } else {
-                    Mat::PLASTER.wall()
+                    dark
                 },
-                fence_cap: if variant == 0 {
-                    Mat::TILES.roof()
-                } else {
-                    Mat::SLAB.rgb(0x9C9990)
-                },
-                fence_slat: if level == 2 && variant == 2 {
-                    Some(Mat::SLAT.rgb(0x634430))
-                } else {
-                    None
-                },
-                shutter: if variant == 1 && level >= 2 {
-                    Some(dark_wood)
-                } else {
-                    None
-                },
-                quoins: false,
+                shutter: (variant == 1 && level >= 2).then_some(dark_wood),
             }
         }
         Country::Japan => {
             let hinoki = Mat::WOOD.rgb(0x8C6C50);
             let cedar = Mat::WOOD.rgb(0x5E4636);
-            // Textured mortar/plaster render alongside ceramic siding boards.
-            let wall_main = match (level, variant) {
-                (1 | 2, 0) | (_, 2) => Mat::CERAMIC.wall(),
-                (3, 1) => Mat::PAINTED.wall(),
-                _ => Mat::PLASTER.wall(),
-            };
-            let wall_lower = match (level, variant) {
-                (2, 3) => Mat::CERAMIC.rgb(0x7C776E),
-                (3, 1) => Mat::CONCRETE.rgb(0xA9A69E),
-                (3, 2) => Mat::CERAMIC.rgb(0x5A5B5C),
-                _ => wall_main,
-            };
-            let blocks = Mat {
-                metres: 1.6,
-                ..Mat::ASHLAR.rgb(0xA2A098)
-            };
             StyleMats {
-                wall_main,
-                wall_lower,
+                wall_main: wall,
+                wall_lower: lower([0x8A857B, 0x5E6062]),
                 roof,
                 plinth: Mat::SLAB.rgb(0x8D8B84),
-                trim: if variant == 1 && level >= 2 {
-                    dark
-                } else {
-                    cedar
-                },
-                eave: if variant == 0 { cedar } else { dark },
-                frame: if variant == 0 { cedar } else { dark },
+                trim: Mat::SLAB.rgb(0x9A978F),
+                eave: if variant == 0 { board(0x4E3C30) } else { dark },
+                frame: if variant == 0 { board(0x5E4636) } else { dark },
                 wood: hinoki,
-                wing: None,
-                pier: blocks,
-                fence_base: if variant == 1 {
-                    Mat::PLASTER.wall()
-                } else {
-                    blocks
-                },
+                wing: (level >= 2 && variant == 3).then_some(cedar),
+                fence_base: if variant == 1 { wall } else { render(0xA9A79F) },
                 fence_cap: Mat::SLAB.rgb(0x9A978F),
                 fence_slat: (variant >= 2).then_some(Mat::SLAT.rgb(0x524840)),
+                pier: render(0xA9A79F),
+                gate: if variant == 0 { board(0x5E4636) } else { dark },
                 shutter: None,
-                quoins: false,
             }
         }
         Country::Korea => {
             let pine = Mat::WOOD.rgb(0x7A5C45);
-            // Cement plaster render alongside classic red-brick and sawn granite wings.
-            let brick = Mat::BRICK.rgb(0x8B604D);
-            let wall_main = match (level, variant) {
-                (1, 0 | 1) | (2, 1) => Mat::BRICK.wall(),
-                (2 | 3, 3) | (3, 1) => Mat::ASHLAR.wall(),
-                _ => Mat::PLASTER.wall(),
-            };
-            let wall_lower = match (level, variant) {
-                (2 | 3, 2) => Mat::BRICK.rgb(0x5A4F4A),
-                (3, 0) => Mat::ASHLAR.rgb(0xA6A39B),
-                _ => wall_main,
-            };
             let wing = match (level, variant) {
-                (2, 0 | 3) | (3, 1 | 3) => Some(brick),
-                (2, 1) => Some(Mat::ASHLAR.rgb(0xC2BFB6)),
+                (2, 0 | 3) => Some(render(0x9A8775)),
+                (3, 1 | 3) => Some(render(0x6E6A66)),
                 _ => None,
             };
-            let ashlar = Mat::ASHLAR.rgb(0xB4B1A8);
             StyleMats {
-                wall_main,
-                wall_lower,
+                wall_main: wall,
+                wall_lower: lower([0x8E8A82, 0xA6A39B]),
                 roof,
-                plinth: if level <= 2 {
-                    poured
-                } else {
-                    Mat::GRANITE.rgb(0x827F78)
-                },
-                trim: if variant == 1 && level == 2 {
-                    white_trim
-                } else {
-                    stone_trim
-                },
+                plinth: poured,
+                trim: white,
                 eave: Mat::METAL.rgb(0x3E4347),
                 frame: if variant == 1 && level == 2 {
-                    white_trim
+                    white
                 } else {
                     dark
                 },
                 wood: pine,
                 wing,
-                pier: if level == 1 { brick } else { ashlar },
-                fence_base: if level == 1 || variant == 2 {
-                    Mat::PLASTER.wall()
+                fence_base: if variant.is_multiple_of(2) {
+                    wall
                 } else {
-                    ashlar
+                    render(0xB4B1A8)
                 },
                 fence_cap: Mat::SLAB.rgb(0x9C9890),
                 fence_slat: (level == 2 && variant == 2).then_some(Mat::SLAT.rgb(0x745842)),
+                pier: render(0xB4B1A8),
+                gate: dark,
                 shutter: None,
-                quoins: false,
             }
         }
         Country::Singapore => {
             let teak = Mat::WOOD.rgb(0x74533B);
             let green_shut = Mat::WOOD.rgb(0x365546);
-            let wall_main = if level == 3 && variant == 2 {
-                Mat::PAINTED.wall()
-            } else {
-                Mat::PLASTER.wall()
-            };
-            let wall_lower = if level == 3 && variant == 2 {
-                Mat::STONE.rgb(0x989082)
-            } else {
-                wall_main
-            };
             StyleMats {
-                wall_main,
-                wall_lower,
+                wall_main: wall,
+                wall_lower: lower([0xA8A294, 0x989082]),
                 roof,
-                plinth: if level <= 2 {
-                    Mat::SLAB.rgb(0x908B80)
-                } else {
-                    Mat::STONE.rgb(0x948D80)
-                },
-                trim: white_trim,
-                eave: if variant == 0 { white_trim } else { dark },
-                frame: if variant == 0 { teak } else { dark },
+                plinth: Mat::SLAB.rgb(0x908B80),
+                trim: white,
+                eave: if variant == 0 { white } else { dark },
+                frame: if variant == 0 { board(0x74533B) } else { dark },
                 wood: teak,
                 wing: None,
-                pier: Mat::PLASTER.wall(),
-                fence_base: Mat::PLASTER.wall(),
+                fence_base: wall,
                 fence_cap: Mat::SLAB.rgb(0xACA89E),
                 fence_slat: (level >= 2).then_some(Mat::METAL.rgb(0x464B4E)),
-                shutter: if variant == 0 || level == 1 {
-                    Some(green_shut)
+                pier: wall,
+                gate: if variant.is_multiple_of(2) {
+                    Mat::SMOOTH.rgb(0x8F9496)
                 } else {
-                    None
+                    dark
                 },
-                quoins: variant == 0 && level >= 2,
+                shutter: (variant == 0 || level == 1).then_some(green_shut),
             }
         }
     }

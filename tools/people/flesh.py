@@ -1,24 +1,19 @@
-"""Bodies and clothes for Blender's Python module, in metres.
+"""Soft shapes and nets for Blender's Python module, in metres.
 
 Blender space: people face -Y, X runs to their left and Z up from the ground.
-The glTF exporter turns the front into the client's +Z.
+The files turn the front into the client's +Z.
 
-Everything is a `field`: a function that tells for many points how far each one
-lies outside a shape. Fields flow into each other, so a shoulder has no seam.
-`Person.wear` turns a field into a skin of about as many triangles as asked, and
-notes for every corner how it follows the joints.
+A `field` is a function that tells for many points how far each one lies outside
+a shape. Fields flow into each other without a seam. `skin` turns one into a net.
 """
 import math
 
 import bpy  # Provides mathutils, so it comes first.
 import numpy as np
-from mathutils import Vector
-from mathutils.bvhtree import BVHTree
 
 # Surface classes, which are the names of the materials. The client gives each
 # person a colour for all but `own`.
 CLASSES = ("own", "skin", "hair", "top", "bottom")
-BODY, LEFT_LEG, RIGHT_LEG, LEFT_ARM, RIGHT_ARM = range(5)
 
 
 # Fields
@@ -280,10 +275,13 @@ def skin(field, low, high, size):
     return settle(field, points, 1), np.concatenate(faces)
 
 
-def thinned(points, faces, wanted):
-    """Fewer triangles, more of them where it bends."""
+def thinned(points, faces, wanted, carry=None):
+    """Fewer triangles, more of them where it bends. `carry` is a second place of
+    each corner, which the corners that are left keep."""
     mesh = bpy.data.meshes.new("raw")
     mesh.from_pydata(points.tolist(), [], faces.tolist())
+    if carry is not None:
+        mesh.attributes.new("carry", "FLOAT_VECTOR", "POINT").data.foreach_set("vector", carry.astype(np.float32).ravel())
     thing = bpy.data.objects.new("raw", mesh)
     bpy.context.scene.collection.objects.link(thing)
     made = sum(len(f) - 2 for f in faces.tolist())
@@ -297,305 +295,19 @@ def thinned(points, faces, wanted):
     out.vertices.foreach_get("co", p)
     t = np.empty(len(out.loop_triangles) * 3, int)
     out.loop_triangles.foreach_get("vertices", t)
+    held = np.empty(len(out.vertices) * 3)
+    if carry is not None:
+        out.attributes["carry"].data.foreach_get("vector", held)
     thing.to_mesh_clear()
     bpy.data.objects.remove(thing)
     bpy.data.meshes.remove(mesh)
+    if carry is not None:
+        return p.reshape(-1, 3), t.reshape(-1, 3), held.reshape(-1, 3)
     return p.reshape(-1, 3), t.reshape(-1, 3)
-
-
-class Piece:
-    def __init__(self, field, finish, box, cover, hides):
-        self.field, self.finish, self.box, self.cover, self.hides = field, finish, box, cover, hides
 
 
 def linear(colour):
     return np.array([((colour >> s & 255) / 255) ** 2.2 for s in (16, 8, 0)])
-
-
-class Person:
-    """Someone in the making. `body` is a `Figure`."""
-
-    def __init__(self, name, body, fine=True):
-        self.name, self.body, self.fine = name, body, fine
-        self.pieces, self.jobs = [], []
-
-    def wear(self, field, finish, box, count, colour=0xFFFFFF, size=0.009, follow=None, cover=True, hides=0.004, hidden=True, far=None, apart=None):
-        """Put on a piece of `count` triangles, or of `far` in the distance.
-
-        `finish` is a surface class. `colour`, or a function of the points that
-        gives linear colours, multiplies what the client picks for it. `follow`
-        tells the limb and the place along it for points that do not simply
-        follow the body. What lies deeper than `hides` in a piece that covers is
-        left out of all other pieces. `apart` is the same piece with the arms
-        away from the body and its box, for a piece that has sleeves."""
-        piece = Piece(field, finish, box, cover, hides)
-        self.pieces.append(piece)
-        far = max(12, round(count * 0.11)) if far is None else far
-        self.jobs.append((piece, count if self.fine else far, colour, size if self.fine else max(size, min(0.012, 1.6 * size)), follow, hidden, apart))
-
-    def make(self):
-        parts = []
-        rough = []
-        for piece, count, colour, size, follow, hidden, apart in self.jobs:
-            if count == 0:
-                continue
-            field, (low, high) = apart or (piece.field, piece.box)
-            points, faces = skin(field, low, high, size)
-            if not len(faces):
-                raise ValueError(f"{self.name}: an empty {piece.finish}")
-            follow = follow or self.body.follow
-            # Where a point is once the arms hang down.
-            hung = (lambda p, n=None: self.body.lowered(p, *follow(p), n)) if apart else (lambda p, n=None: (p, n))
-            if hidden:
-                rest = hung(points)[0]
-                lost = np.zeros(len(points), bool)
-                for other in self.pieces:
-                    if other is not piece and other.cover:
-                        a, b = (np.array(v) for v in other.box)
-                        near = ((rest > a) & (rest < b)).all(axis=1)
-                        if near.any():
-                            lost[near] |= other.field(rest[near]) < -other.hides
-                faces = faces[~lost[faces].all(axis=1)]
-                used = np.unique(faces)
-                points, faces = points[used], np.searchsorted(used, faces)
-                if not len(faces):
-                    raise ValueError(f"{self.name}: a hidden {piece.finish}")
-            rough.append((hung(points)[0], faces))
-            p, t = thinned(points, faces, count)
-            p = settle(field, p, 2, 0.006)
-            n = slope(field, p, 0.003)
-            n /= np.maximum(np.linalg.norm(n, axis=1), 1e-9)[:, None]
-            tint = colour(p) if callable(colour) else np.tile(linear(colour), (len(p), 1))
-            limb, along = follow(p)
-            p, n = hung(p, n)
-            parts.append((piece.finish, p, t, n, tint, limb, along))
-        return parts, rough
-
-    def object(self, label):
-        parts, rough = self.make()
-        open_at = openness(rough)
-        points = np.concatenate([p for _, p, *_ in parts])
-        normals = np.concatenate([n for _, _, _, n, *_ in parts])
-        starts = np.cumsum([0] + [len(p) for _, p, *_ in parts])
-        faces = np.concatenate([t + s for (_, _, t, *_), s in zip(parts, starts)])
-        mesh = bpy.data.meshes.new(f"{self.name} {label}")
-        mesh.from_pydata(points.tolist(), [], faces.tolist())
-        kinds = [k for k in CLASSES if any(part[0] == k for part in parts)]
-        for k in kinds:
-            mesh.materials.append(material(k))
-        mesh.polygons.foreach_set("material_index", np.concatenate([np.full(len(part[2]), kinds.index(part[0])) for part in parts]))
-        mesh.polygons.foreach_set("use_smooth", np.ones(len(faces), bool))
-        mesh.normals_split_custom_set_from_vertices(normals.tolist())
-        shade = np.column_stack([np.concatenate([part[4] for part in parts]), open_at(points, normals)])
-        mesh.color_attributes.new("Colour", "FLOAT_COLOR", "POINT").data.foreach_set("color", shade.astype(np.float32).ravel())
-        # The limb, and how far down its joints a corner hangs. The exporter
-        # turns the second number over.
-        limbs = np.column_stack([np.concatenate([part[5] for part in parts]) / 8, 1 - np.concatenate([part[6] for part in parts]) / 4])
-        corners = np.empty(len(mesh.loops), int)
-        mesh.loops.foreach_get("vertex_index", corners)
-        mesh.uv_layers.new(name="Joints").data.foreach_set("uv", limbs[corners].astype(np.float32).ravel())
-        out = bpy.data.objects.new(label, mesh)
-        bpy.context.scene.collection.objects.link(out)
-        return out
-
-
-def openness(rough):
-    """How open points are to the sky around them, by casting rays."""
-    starts = np.cumsum([0] + [len(p) for p, _ in rough])
-    points = np.concatenate([p for p, _ in rough])
-    faces = np.concatenate([f + s for (_, f), s in zip(rough, starts)])
-    tree = BVHTree.FromPolygons(points.tolist(), faces.tolist())
-    count, golden = 40, math.pi * (3 - math.sqrt(5))
-    rays = []
-    for k in range(count):
-        t = (k + 0.5) / count
-        r, a = math.sqrt(t), golden * k
-        rays.append(Vector((r * math.cos(a), r * math.sin(a), math.sqrt(1 - t))))
-
-    def at(p, n):
-        out = np.empty(len(p))
-        for i, (place, normal) in enumerate(zip(p, n)):
-            normal = Vector(normal)
-            turn, start = normal.to_track_quat("Z", "Y"), Vector(place) + normal * 0.008
-            free = 0.0
-            for ray in rays:
-                d = turn @ ray
-                hit = tree.ray_cast(start, d, 0.5)[3]
-                if hit is not None:
-                    free += 0.5 * hit / 0.5
-                elif d.z < 0 and start.z / -d.z < 1.0:
-                    free += 0.5 + 0.4 * start.z / -d.z
-                else:
-                    free += 1
-            out[i] = 0.2 + 0.8 * free / count
-        return out
-
-    return at
-
-
-# Bodies
-
-# How far the arms are away from the body while sleeves are made, in radians.
-APART = 0.62
-
-
-class Figure:
-    """A body and its joints. Heights are for someone who stands."""
-
-    def __init__(self, top=1.76, sex="man", stout=0.0, **own):
-        man = dict(
-            # Joints: height, distance from the middle and depth.
-            hip=(0.920, 0.088, 0.005), knee=(0.500, 0.094, -0.006), ankle=(0.085, 0.098, 0.018),
-            shoulder=(1.398, 0.168, 0.012), elbow=(1.125, 0.200, 0.024), wrist=(0.880, 0.212, -0.014),
-            # Half width, half depth and depth of the trunk by height.
-            trunk=((0.80, 0.150, 0.098, 0.010), (0.90, 0.168, 0.112, 0.014), (0.98, 0.158, 0.106, 0.008), (1.08, 0.142, 0.096, 0.002),
-                   (1.20, 0.154, 0.106, 0.000), (1.30, 0.166, 0.112, 0.002), (1.38, 0.160, 0.096, 0.010), (1.435, 0.118, 0.076, 0.018), (1.48, 0.068, 0.060, 0.020), (1.51, 0.054, 0.056, 0.020)),
-            leg=(0.076, 0.074, 0.055, 0.055, 0.038), arm=(0.050, 0.045, 0.037, 0.038, 0.026),
-            neck=0.054, head=1.0, chin=1.532, jaw=1.0, bust=0.0, foot=1.0, hand=1.0, tall=1.76,
-        )
-        woman = dict(
-            hip=(0.862, 0.082, 0.006), knee=(0.468, 0.078, -0.004), ankle=(0.080, 0.076, 0.016),
-            shoulder=(1.300, 0.134, 0.012), elbow=(1.050, 0.166, 0.024), wrist=(0.824, 0.184, -0.014),
-            trunk=((0.75, 0.148, 0.100, 0.016), (0.84, 0.162, 0.112, 0.020), (0.92, 0.150, 0.102, 0.012), (1.02, 0.114, 0.082, 0.002),
-                   (1.10, 0.120, 0.085, 0.000), (1.20, 0.134, 0.092, 0.002), (1.285, 0.132, 0.080, 0.010), (1.335, 0.094, 0.062, 0.018), (1.375, 0.052, 0.050, 0.020), (1.40, 0.043, 0.045, 0.020)),
-            leg=(0.076, 0.070, 0.048, 0.047, 0.031), arm=(0.040, 0.035, 0.029, 0.030, 0.021),
-            neck=0.043, head=0.955, chin=1.425, jaw=0.88, bust=1.0, foot=0.89, hand=0.88, tall=1.643,
-        )
-        child = dict(
-            hip=(0.620, 0.062, 0.004), knee=(0.338, 0.064, -0.003), ankle=(0.066, 0.064, 0.012),
-            shoulder=(0.938, 0.108, 0.010), elbow=(0.756, 0.136, 0.017), wrist=(0.592, 0.148, -0.010),
-            trunk=((0.54, 0.104, 0.080, 0.010), (0.61, 0.112, 0.088, 0.010), (0.68, 0.108, 0.086, 0.004), (0.75, 0.104, 0.082, 0.000),
-                   (0.83, 0.106, 0.082, 0.002), (0.90, 0.107, 0.076, 0.006), (0.935, 0.098, 0.066, 0.010), (0.97, 0.066, 0.050, 0.014), (1.00, 0.040, 0.040, 0.016)),
-            leg=(0.060, 0.053, 0.039, 0.038, 0.028), arm=(0.036, 0.031, 0.026, 0.026, 0.019),
-            neck=0.036, head=0.90, chin=1.022, jaw=0.86, bust=0.0, foot=0.70, hand=0.70, tall=1.232,
-        )
-        d = {**{"man": man, "woman": woman, "child": child}[sex], **own}
-        # Everything in the length of the wanted body.
-        s = top / d["tall"]
-        self.scale, self.top, self.sex = s, top, sex
-        for joint in ("hip", "knee", "ankle", "shoulder", "elbow", "wrist"):
-            z, x, y = (v * s for v in d[joint])
-            setattr(self, joint, np.array([x, y, z]))
-        swell = lambda z: stout * math.exp(-(((z / d["tall"]) - 0.60) / 0.10) ** 2)
-        self.rows = [(z * s, (a + 0.6 * swell(z)) * s, (b + swell(z)) * s, (y - 0.45 * swell(z)) * s) for z, a, b, y in d["trunk"]]
-        self.leg_radii = [r * s for r in d["leg"]]
-        self.arm_radii = [r * s for r in d["arm"]]
-        self.neck_radius, self.head_size, self.jaw = d["neck"] * s, d["head"] * s, d["jaw"]
-        self.chin, self.bust = d["chin"] * s, d["bust"]
-        self.foot_size, self.hand_size = d["foot"] * s, d["hand"] * s
-        self.trunk_, self.arm_, self.leg_ = self.trunk(), self.arm(), self.leg()
-        self.away_ = self.apart(self.arm(0.0, 2.0, pair=False))
-
-    # The heights of clothes are shares of the way between joints, so they fit
-    # every body.
-
-    def at(self, name, down=0.0):
-        """A height: a joint, `down` metres below it on a grown man."""
-        return getattr(self, name)[2] - down * self.scale
-
-    def trunk(self, grow=0.0, low=None, high=None, power=2.35):
-        grow = grow if callable(grow) else (lambda z, g=grow: g)
-        rows = [(z, a + grow(z), b + grow(z), y) for z, a, b, y in self.rows]
-        f = loft(rows, power, 0.012)
-        if self.bust:
-            s, z = self.scale, self.shoulder[2] - 0.115 * self.scale
-            bust = mirrored(ball((0.062 * s, -0.064 * s, z), (0.056 * s + grow(z), 0.052 * s + grow(z), 0.056 * s + grow(z))))
-            f = blend(0.045 * s, f, bust)
-        cuts = ([above(low)] if low is not None else []) + ([below(high)] if high is not None else [])
-        return both(0.008, f, *cuts) if cuts else f
-
-    def arm(self, grow=0.0, to=1.0, pair=True):
-        """Both arms. `to` counts joints: 1 ends at the elbow, 2 at the wrist."""
-        a, b, c = self.shoulder, self.elbow, self.wrist
-        r = self.arm_radii
-        g = grow if isinstance(grow, (tuple, list)) else (grow,) * 5
-        r = [x + y for x, y in zip(r, g)]
-        points = [a, a + (b - a) * 0.45, b, b + (c - b) * 0.35, c]
-        marks = [0, 0.45, 1, 1.35, 2]
-        if to < 2:
-            k = max(i for i, m in enumerate(marks) if m < to)
-            t = (to - marks[k]) / (marks[k + 1] - marks[k])
-            points = points[: k + 1] + [points[k] + (points[k + 1] - points[k]) * t]
-            r = r[: k + 1] + [r[k] + (r[k + 1] - r[k]) * t]
-        f = chain(points, r, 0.012 * self.scale)
-        end, way = points[-1], points[-1] - points[-2]
-        way = way / np.linalg.norm(way)
-        # A sleeve ends flat.
-        f = both(0.006, f, lambda p: (p - end) @ way)
-        return mirrored(f) if pair else f
-
-    def turned(self, p, by):
-        """Points on the left turned about the shoulder, away from the body."""
-        x, z = p[:, 0] - self.shoulder[0], p[:, 2] - self.shoulder[2]
-        s, c = np.sin(by), np.cos(by)
-        return np.column_stack([self.shoulder[0] + x * c - z * s, p[:, 1], self.shoulder[2] + x * s + z * c])
-
-    def apart(self, arm):
-        """One arm on its own, or a sleeve, as both arms away from the body."""
-        return mirrored(lambda p: arm(self.turned(p, -APART)))
-
-    def lowered(self, p, limb, along, n=None):
-        """Points and normals of a piece with the arms away, once they hang."""
-        by = -APART * np.clip(along, 0, 1) * (limb >= LEFT_ARM)
-        side = np.where(limb == RIGHT_ARM, -1.0, 1.0)[:, None] ** np.array([1, 0, 0])
-        if n is not None:
-            n = (self.turned(n * side + self.shoulder, by) - self.shoulder) * side
-        return self.turned(p * side, by) * side, n
-
-    def leg(self, grow=0.0, low=None):
-        a, b, c = self.hip, self.knee, self.ankle
-        g = grow if isinstance(grow, (tuple, list)) else (grow,) * 5
-        r = [x + y for x, y in zip(self.leg_radii, g)]
-        calf = b + (c - b) * 0.32 + np.array([0, 0.014 * self.scale, 0])
-        foot = c + np.array([0, 0, -0.06 * self.scale])
-        f = chain([a, a + (b - a) * 0.35, b, calf, c, foot], [*r, r[4]], 0.02 * self.scale)
-        f = both(0.006, f, above(low)) if low is not None else f
-        return mirrored(f)
-
-    # How the parts move
-
-    def follow(self, p, apart=False):
-        """The limb of each point, and how far down its joints it hangs: up to 1
-        with the first joint, then the second, then the last. `apart` is for a
-        piece that is made with the arms away from the body."""
-        s, z = self.scale, p[:, 2]
-        left = p[:, 0] > 0
-        arm, leg = (self.away_ if apart else self.arm_)(p), self.leg_(p)
-        rest = np.minimum(self.trunk_(p), leg)
-        share = step(-0.012 * s, 0.026 * s, rest - arm) * (z > self.wrist[2] - 0.3 * s)
-        share = np.where(z > self.shoulder[2] + 0.10 * s, 0, share)
-        e = self.elbow[2]
-        down = self.turned(np.abs(p) * [1, 0, 0] + p * [0, 1, 1], -APART)[:, 2] if apart else z
-        arms = np.where(share >= 0.999, 1 + step(e + 0.05 * s, e - 0.05 * s, down), share)
-        h, k, a = self.hip[2], self.knee[2], self.ankle[2]
-        middle = 0.35 + 0.65 * step(0, 0.05 * s, np.abs(p[:, 0]))
-        middle = np.where(z < h - 0.16 * s, 1, middle)
-        top = step(h + 0.07 * s, h - 0.09 * s, z) * middle
-        legs = np.where(top >= 0.999, 1 + step(k + 0.065 * s, k - 0.065 * s, z) + step(a + 0.035 * s, a - 0.015 * s, z), top)
-        # Whatever hangs less from an arm than from a leg belongs to the leg.
-        is_arm = share > np.minimum(top, 0.5)
-        limb = np.where(is_arm, np.where(left, LEFT_ARM, RIGHT_ARM), np.where(top > 0, np.where(left, LEFT_LEG, RIGHT_LEG), BODY))
-        return limb, np.where(is_arm, arms, legs)
-
-    def hang(self, hem, most=0.6, apart=False):
-        """A skirt: its hem swings `most` as far as the thighs. The arms in
-        front of it keep to themselves."""
-        s, top = self.scale, self.hip[2] + 0.05 * self.scale
-
-        def f(p):
-            limb, along = self.follow(p, apart)
-            share = most * step(top, min(hem, top - 0.2 * s), p[:, 2]) * step(0, 0.10 * s, np.abs(p[:, 0]))
-            skirt = p[:, 2] < top
-            arms = limb >= LEFT_ARM
-            own = np.where(p[:, 0] > 0, LEFT_LEG, RIGHT_LEG)
-            return np.where(skirt & ~arms, own, limb), np.where(skirt & ~arms, share, along)
-
-        return f
-
-    @staticmethod
-    def fixed(limb, along=0.0):
-        """All of it follows one place on a limb."""
-        return lambda p: (np.full(len(p), limb), np.full(len(p), float(along)))
 
 
 # What previews paint the classes with.

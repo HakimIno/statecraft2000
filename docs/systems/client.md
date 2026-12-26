@@ -125,19 +125,19 @@ under any keyboard layout.
 
 ## Start screen and saves
 
-[The menu](../../apps/client/src/menu.rs) offers a new game, the three slots, the language and the size of the interface
-([ADR 0020](../adr/0020-game-frame.md#15b--start-screen-speed-saves-and-server-seats)). Behind it lies the drawn map.
+[The title screen](../../apps/client/src/ui/screens.rs) shows a city by a canal with the name **Eastopia** in the sky.
+The lower-left menu offers New Game, Load Game, Settings and Quit Game. Move the pointer or use the arrow keys and press Enter.
+Load Game shows the three slots. Settings changes the language and interface size immediately. Both pages use a single glass card
+over the softened [city illustration](../../assets/runtime/ui/menu_bg.png) ([ADR 0091](../adr/0091-obsidian-glass-interface-and-full-screen-menus.md)).
 
-**New game** opens a [page](../../apps/client/src/ui/setup.rs) on which the player sets one up
-([ADR 0055](../adr/0055-maps-made-for-a-new-game.md)):
+**New game** opens a [three-column setup page](../../apps/client/src/ui/setup.rs) ([ADR 0055](../adr/0055-maps-made-for-a-new-game.md)):
 
-- The form of the map and its riches, each with a line that says what one gains and loses.
-- A row for each country with its number, colour and style of buildings. It is played by the player, by an AI governor or not
-  at all, and has one of five [strengths](resources.md#riches-and-strengths). Who takes another seat leaves the old one to an AI
-  governor. The player cannot leave, and the drawn map needs all four.
-- The number of the map, typed or by chance. The same number brings the same map back.
-- The map from above in the colours of the countries, with the place where each town may lie, and the size and riches of the player's
-  land.
+- The left column shows five map choices with their advantages and drawbacks.
+- The centre column shows resources and a row for each country with its number, colour and building style. Each country has one of
+  five [strengths](resources.md#riches-and-strengths) and a seat for the player, an AI governor or nobody. Taking another seat leaves
+  the old one to an AI governor. The player cannot leave, and the drawn map needs all four.
+- The right column shows the map and possible starting sites, the map number and the size and riches of the player's land.
+  Type a number or pick one at random. The same number and choices bring the same map back.
 
 [`NewGame`](../../apps/client/src/newgame.rs) holds the choices. `Maker` makes the [map](worldgen.md) on a thread of its own a
 moment after the last change, and stops one that nobody wants any more. A bar shows how far it is. Start can be pressed before it
@@ -166,7 +166,9 @@ is damaged or from another version, and its hint adds the technical reason.
 ## Interface
 
 [The interface](../../apps/client/src/ui.rs) is our own
-([ADR 0028](../adr/0028-own-interface.md)). It reads the home nation's
+([ADR 0028](../adr/0028-own-interface.md), styled as etched obsidian glass with
+platinum-white primary controls in
+[ADR 0091](../adr/0091-obsidian-glass-interface-and-full-screen-menus.md)). It reads the home nation's
 [summaries](../../apps/client/src/governor.rs) and returns `Action` intents. It
 does not check policy rules itself. The simulation decides and the receipt
 says why.
@@ -213,7 +215,7 @@ key in [lang/en.toml](../../apps/client/lang/en.toml) and
 fail on a missing or unused key, a character the font lacks, and text that runs
 into other text or out of its panel.
 
-The player picks the language on the start screen or in the game menu. The choice
+The player picks the language in Settings or in the game menu. The choice
 is stored in `settings.toml` beside the save slots. `--lang en|th` overrides it
 without storing it. Captures and `--profile` are in English unless `--lang` says
 otherwise. Logs are always in English.
@@ -222,7 +224,7 @@ otherwise. Logs are always in English.
 
 The layout is drawn for 1600 × 900 points and needs 1280 × 720. Text shrinks by up to a tenth in
 smaller windows, and by more only when the layout would not fit. In larger ones it grows half as fast as
-the window. The player picks small, medium or large on the start screen or in the game menu, which is
+the window. The player picks small, medium or large in Settings or in the game menu, which is
 [stored](../../apps/client/src/settings.rs) beside the language. Captures are always medium. The
 interface asks for another frame only while something moves.
 
@@ -304,7 +306,7 @@ cells are road. The client works out the rest in this order:
 | [net](../../apps/client/src/roads/net.rs) | Middle lines. Each cell moves its middle until the line through many cells is smooth |
 | [surface](../../apps/client/src/roads/surface.rs) | Legs, rounded kerbs and turning places, listed for every cell they touch |
 | [lights](../../apps/client/src/roads/lights.rs) | Which junctions have traffic lights, and who waits at the others |
-| [posts](../../apps/client/src/roads/posts.rs) | Where lamps, signs, trees and benches stand |
+| [posts](../../apps/client/src/roads/posts.rs) | Where lamps, signs, trees and benches stand, and where people talk or sweep |
 | [streams](../../apps/client/src/roads/streams.rs) | Who follows whom, for cars and walkers, and where they stop and cross |
 | [plots](../../apps/client/src/roads.rs) | Where the lots of the [simulation](land-use.md#squares-and-lots) lie, which way they face and how their sides lean |
 | [bridges](../../apps/client/src/roads/bridges.rs) | How high a road over water lies, from shore to shore |
@@ -382,8 +384,14 @@ each side ([ADR 0066](../adr/0066-the-look-of-a-city.md)). Presentation only.
 | Around a place | The ground |
 | --- | --- |
 | Towers: homes of more than 7 households, work of more than 20 jobs | Plain concrete of many years with closed trenches (`court_course`), up to a line of stones |
-| Houses | Mown lawn that is dry in places, pale straw in winter. Its picture lies there once more, larger the farther one looks (`grass_from_afar`) |
+| Houses | Mown lawn that is dry in places, a little pale in winter. Its picture lies there once more, larger the farther one looks (`grass_from_afar`) |
+| Within the walls of a garden | A greener lawn that people keep, with beds of soil along the walls (`garden`) |
 | Neither | Wild, as [natural land](#natural-land) says |
+
+**The ground of a lot** is one piece up to its edges ([ADR 0083](../adr/0083-one-ground-for-each-lot.md)). A design loses the yard that
+it was drawn with when it is loaded (`take_yard` in [models.rs](../../apps/client/src/models.rs)) and stands on that ground. Only where
+the lot falls by more than 3 cm does a slab carry the building, with the same ground on top. Beside gardens soil and grass come over the
+edges. A strip of concrete or stones keeps the lawn off the walls of a house.
 
 A chunk is worked out again when something is finished or torn down in it or next to it. The shader reads all cells
 from one buffer, eight bits for each. On paved cells nothing grows but what
@@ -414,6 +422,8 @@ Glass, wet ground, water and paint of cars mirror what a ray finds in the height
 ([ADR 0071](../adr/0071-the-town-in-its-glass.md)). `Light` keeps a made-up skyline and the light of the sky.
 
 Before the first frame, [afar.rs](../../apps/client/src/render/afar.rs) takes the [pictures of plants](#plants) for the distance.
+The pipelines of the scene are made side by side then, since the driver may have to
+[compile their shaders](#the-first-start).
 
 [Culling](../../apps/client/src/render/cull.rs) picks instances for the eye and for each shadow
 square, and for each how many of its parts to draw. Long grass is only drawn for the eye.
@@ -492,35 +502,71 @@ In winter every other card of twigs goes, and the rest show bare ones from the s
 
 ## Ambient life
 
-At near detail every road cell holds slots for two vehicles and two walkers, one
-each way ([city](../../apps/client/src/city.rs)). Streams of traffic are traced
+At near detail every road cell holds slots for two walkers, one
+each way ([city](../../apps/client/src/city.rs)). Streams are traced
 along the roads over the whole map and follow the same curves. At a junction a stream
 stays on its road. A slot carries how
 its stream crosses the cell and its place in the stream, so one cell hands each
-mover on to the next. Streets get busier with the number of structures in the
-chunk. Where a stream ends, movers shrink out of sight.
+walker on to the next. Sidewalks get busier with the number of structures in the
+chunk. Where a stream ends, walkers shrink out of sight.
 
-In a stream with [traffic lights](#streets) they wait at red. [Queues](../../apps/client/src/queues.rs) work out for 30 s at a
-time where each of them stands and when, from the clock alone. Vehicles stop behind the line, 2.2 m from
-each other, and start one after another. People stand at the kerb, and walk round the corner to cross on the stripes.
-How busy such a stream is follows from the structures along all of it. Callers at a harbour set out early enough to reach its gate in
-their second.
+**Vehicles go from door to door** ([ADR 0092](../adr/0092-trips-from-door-to-door.md)). They do not belong to a stream. Each is on a trip of its own,
+turns at junctions and drives in at the other end:
 
-There are 37 [vehicle models](../../assets/README.md#vehicles)
+- [Trips](../../apps/client/src/trips.rs) say who has a reason to drive ([ADR 0086](../adr/0086-people-drive-for-a-reason.md)): the households, workers,
+  building crews and clinics of every lot (`Town`), and how many work on the road at an hour. To change that, edit `Around::wants` or
+  the hours in `Reason::day`.
+- [Journeys](../../apps/client/src/journeys/mod.rs) hold where every car is: at home, away or on the road. `day` says when its owner goes
+  where, `errand` what those do who work on the road. `ROOM` and `DRIVERS` say how many there are.
+- [Map](../../apps/client/src/journeys/map.rs) knows the ways, the turns between them, the shortest way to a place and how to get into a lot.
+- [Drive](../../apps/client/src/journeys/drive.rs) moves everyone in steps of 0.2 s: behind whoever is ahead, at [lights](#streets), for those
+  who may go first, for people on the stripes, and out of a drive only into a gap.
+
+The renderer keeps all this as a state. Nothing of it is saved or reaches the simulation. After a jump of the clock everyone is
+placed anew by the hour. In a capture, clocks at most 2 s apart follow each other as in a film.
+
+[Queues](../../apps/client/src/queues.rs) work out for 30 s at a time where people wait for a light, from the clock alone. They stand at the kerb, and
+walk round the corner to cross on the stripes. How many people walk along such a stream follows from the structures along all of it.
+
+There are 51 [vehicle models](../../assets/README.md#vehicles)
 ([ADR 0032](../adr/0032-traffic-of-own-vehicles.md)). The owner of the land decides
 what drives there: each country has its own mix, colours, taxis and buses, and Japan
-and Singapore keep to the left. [Traffic](../../apps/client/src/traffic.rs) picks a
-vehicle from its stream and place, and the
+and Singapore keep to the left. [Traffic](../../apps/client/src/traffic.rs) picks the
+vehicle for each owner and reason, and the
 [renderer](../../apps/client/src/render/traffic.rs) puts those in view on the road for
 each frame. Up close `cabin_behind` in [boxes.wgsl](../../apps/client/src/boxes.wgsl) draws the seats, dashboard and far windows behind the
 glass of each ([ADR 0077](../adr/0077-rooms-behind-the-glass.md)).
 
 There are 16 [models of people](../../assets/README.md#people)
-([ADR 0044](../adr/0044-people-of-our-own.md)). [Crowd](../../apps/client/src/crowd.rs)
-picks a person, their size and their colours from a stream and a place in it, as traffic
-does, and works out how their joints bend. A foot on the ground stays where it is. The
-[renderer](../../apps/client/src/render/crowd.rs) puts those in view on the sidewalk, and the
-shader bends the limbs. Beyond 0.22 m per pixel nobody is drawn.
+([ADR 0089](../adr/0089-people-from-measured-bodies.md)). [Crowd](../../apps/client/src/crowd.rs)
+gives everyone a number from a stream and a place in it,
+and says which recording they are in and how far: walk, run, dance, or one of three ways to stand,
+which they change now and then. A step is as long as the recording says, so a foot on the ground stays where it is.
+[People](../../apps/client/src/people.rs) works out every bone at every moment of every recording once, into one table on the graphics
+card. The [renderer](../../apps/client/src/render/crowd.rs) sends 52 bytes for each person in view, and `posed` in
+[boxes.wgsl](../../apps/client/src/boxes.wgsl) looks the bones up. Up to 0.012 m per pixel people are drawn in detail, up to 0.030
+plainer, then plainest, and beyond 0.22 nobody is.
+
+Who is out depends on the country, the hour and the weather ([ADR 0088](../adr/0088-people-with-hours-of-their-own.md)):
+
+- [Habits](../../apps/client/src/crowd/habits.rs) hold how busy the sidewalks of each country are at every hour, who lives there,
+  when each kind of person is out and at how many degrees they dress like that. A storm keeps six of ten inside.
+- [Clothes](../../apps/client/src/crowd/clothes.rs) hold the colours of each design, and those that a country has of its own.
+- [Faces](../../apps/client/src/crowd/faces.rs) remember those in view, so nobody changes clothes or disappears while one looks. Who stays
+  in view for two to four hours of the day may then come or go, within about a second.
+
+Some stay where they have [something to do](../adr/0094-people-with-something-to-do.md), which is a `Pose` of an instance in the scene:
+
+- [Places](../../apps/client/src/crowd/places.rs) seats people on benches, lines them up at bus stops as each country does, and puts groups
+  and sweepers where [posts](../../apps/client/src/roads/posts.rs) left room. `aside` leads those who walk round them.
+- `browsers` in [mason](../../apps/client/src/buildings/mason.rs) puts people before shop windows, and
+  [crew](../../apps/client/src/construction/crew.rs) puts builders on [sites](#building-sites).
+- `Country::stays` in habits says which share of these places is taken at an hour. `Staying` in crowd says who it is and which recording
+  they are in. A new thing to do needs a `Pose`, its hours there and its recording.
+- What they hold is a model in `things.glb`, drawn with the bones of its owner.
+
+The renderer takes the hour with the light, in `set_sky`. Without `--sky` a capture shows a usual late morning. Vehicles
+take the same hour.
 
 ### Callers at a harbour
 
@@ -528,8 +574,8 @@ Cars, taxis and buses [call](../../apps/client/src/calls.rs) at the terminal of 
 12 callers their second of coming and of leaving, and what they come for. Who each of them is follows from the
 nation and a number. Some never come. Lorries go [when there is work](#lorries-and-the-crane).
 
-- On the street, `Port` puts them into the [streams](../../apps/client/src/roads/streams.rs) that begin or end at a gate, in
-  place of other traffic.
+- On the street, `Port` marks the [streams](../../apps/client/src/roads/streams.rs) that begin or end at a gate. Callers set out along one early
+  enough to be at the gate in their second. Whoever leaves goes on to some place in the town.
 - On the quay, [`Rounds`](../../apps/client/src/harbour/rounds.rs) has the way for each: to a bay and out of it again, or round the
   loop. [`Leg`](../../apps/client/src/harbour/line.rs) gives the speed along it, slower in bends, with stops
   at barriers. The arms open for whoever comes.
@@ -570,7 +616,7 @@ The renderer holds it, it is never saved, and the simulation never reads it.
 
 A ferry, a freighter and fishing boats [sail](../../apps/client/src/ships.rs) from every harbour
 ([ADR 0056](../adr/0056-ships-that-sail.md)). A line has a berth, a way over the sea and hours. Where each of its ships is
-follows from the clock of the town alone, as with traffic.
+follows from the clock of the town alone.
 
 - `SeaChart` holds how deep the sea is in squares of 64 m. The way out starts along the quay, bends out to sea over water of
   at least 1.1 m, and takes the cheapest way from there to the edge of the map and 1.5 km beyond. A ship comes in on the
@@ -863,31 +909,53 @@ workplaces of more than 20 jobs are [made by the client](#large-buildings).
 Homes of up to seven households are made by [homes](../../apps/client/src/homes/mod.rs) from a
 short description and kept in `buildings::Library` beside large buildings
 ([ADR 0065](../adr/0065-modular-homes-and-organic-evolution.md),
-[ADR 0067](../adr/0067-houses-that-stand-on-their-land.md)). Presentation only.
+[ADR 0067](../adr/0067-houses-that-stand-on-their-land.md),
+[ADR 0084](../adr/0084-rendered-houses-with-garages.md),
+[ADR 0085](../adr/0085-gardens-that-people-keep.md),
+[ADR 0087](../adr/0087-parts-of-a-house-that-keep-clear.md),
+[ADR 0090](../adr/0090-roofs-with-rolls-seams-and-gutters.md)). Presentation only.
 
 - **Follows from:** country, level (1 to 5), row or detached, size of the lot (`8×16`, `16×16`,
   `16×24` or `24×24` m) and a style by the cell. Up to four households have a house of their own, more live in a
   row. Built homes take the level from `StructureState::Completed { level, .. }`, and those of an opening town
   from the value of their land.
-- **A style is four choices of four each** ([style](../../apps/client/src/homes/style.rs),
-  [ADR 0081](../adr/0081-houses-that-people-earn.md)): roof, walls, plan (side of the drive, deep or broad) and yard
-  (fence, steps, planting). They do not depend on each other. Of lots beside or behind each other, fewer than one in
+- **A style is five choices of four each** ([style](../../apps/client/src/homes/style.rs),
+  [ADR 0081](../adr/0081-houses-that-people-earn.md)): roof, walls, plan (side of the drive, deep or broad), yard
+  (fence, steps, planting) and how soon its people buy a car. They do not depend on each other. Of lots beside or behind each other, fewer than one in
   ten share a roof and none share roof, walls and colour. A house keeps its style through all levels.
 
 | Level | Detached | In a row |
 | --- | --- | --- |
 | 1 | Cottage of one storey, low wall | Two low storeys, plain fronts |
 | 2 | Front room and attic, or two small storeys | Balconies on every other house |
-| 3 | Two storeys, balcony, front room, carport | Rooms in the roof, or oriels |
+| 3 | Two storeys, front room with a terrace or tiles, or a balcony | Rooms in the roof, or oriels |
 | 4 | Broader, fine materials, a wing as high as the house or a terrace | Three storeys |
-| 5 | Villa with a pool or pond, double drive on broad lots | Higher floors, dormers or a roof terrace |
+| 5 | Villa with a pool or pond, garage for two cars on broad lots | Higher floors, dormers or a roof terrace |
 
 | Part | What it does |
 | --- | --- |
-| [Kit](../../apps/client/src/homes/kit.rs) | Walls with openings, roofs, porches, balconies. Lays textures by place, so courses run on |
-| [Ground](../../apps/client/src/homes/ground.rs) | The yard as a list: lengths of wall, gates, carports, ponds, paved ways, entries, trees and shrubs |
+| [Kit](../../apps/client/src/homes/kit.rs) | Walls with openings, flat roofs, porches, balconies, railings, decks. Lays textures by place, so courses run on |
+| [Roof](../../apps/client/src/homes/roof.rs) | Pitched roofs: slopes with rolls of tiles or seams of metal, ridges, hips, verges and gutters |
+| [Garage](../../apps/client/src/homes/garage.rs) | The room for a car beside a house, its door and what lies on it |
+| [Ground](../../apps/client/src/homes/ground.rs) | The yard as a list: lengths of wall, gates, ponds, tables, washing, vegetables, paved ways, entries, trees and shrubs |
 | [Place](../../apps/client/src/homes/place.rs) | Puts the house level on the land and each thing of the yard on the ground below it. Adds steps, garage ramps and, where the ground falls more than 1.2 m, a base |
 
+- **Walls are rendered:** masonry uses only `smooth`, `plaster` and `slab`, and the shader keeps them smooth in low sun. Pictures with joints
+  look like bricks from the street.
+- **One wall between two gardens:** it stands on the border. `Home::border` says who builds it, the one whose cell comes first, as high
+  as the higher of both. So a chunk also depends on the houses on lots beside it (`Inputs::next`).
+- **Cars:** half of the households have one from level 1, the others from level 2 or 3, on slim lots none before level 2. It stands in the
+  garage, or before its shut door. The ends of a row have a roof on posts. Without a car there is no drive. Street furniture moves aside
+  for drives and paths (`Clear` in [city](../../apps/client/src/city.rs)).
+- **Gardens:** within its walls a lot has the ground `VisualKey::Garden`. The level says how well the lawn is kept, how wide the beds along
+  the walls are and how much grows there. Behind the house stand washing, vegetables, or a table. Each thing stands clear of walls, decks,
+  ways and the others (`Grounds::clear`), or is left out.
+- **Parts keep clear of each other:** what stands out from a wall is noted with `HomeKit::claim`, and a test looks for two that meet. A new
+  part has to call it. A front room decides what is on the wall behind it, and a tall door upstairs always has a floor before it.
+- **Decks** lie as high as the floor of the house, of weathered boards (`Mat::PLANKS`), with a step to the garden and pots, better ones with chairs or
+  a pergola. Terraces have the same boards.
+- **Roofs:** the picture shades the rolls of tiles, so these keep the normal of their slope. A tile hangs further down on its roll in
+  `textures.py`, and `block_variation` in the shader repeats that.
 - **Weather:** a wall says what it stands under (`Ledge` in the kit), and `aged` in
   [boxes.wgsl](../../apps/client/src/boxes.wgsl) lets dirt run down from there. `blocks` there lists how many bricks
   or slabs a picture holds, and has to follow `textures.py`.
@@ -896,8 +964,10 @@ short description and kept in `buildings::Library` beside large buildings
 - **Holds always:** a paved way leads from each door to the street, no car stands on it, and nothing
   but the house is raised above the ground.
 - **Checks:** tests in `homes/mod.rs` make every level, style, country and lot, and check that each level is larger than the one before.
-  Tests in `homes/style.rs` compare neighbours. `--forms --capture DIR` draws all levels side by side. Tests in `homes/place.rs` put homes of
-  all countries on flat land and on hills.
+  Tests in `homes/style.rs` compare neighbours. `--houses --capture DIR` draws all levels in rows whose lots touch, with
+  their cars. Tests in `homes/place.rs` put homes of
+  all countries on flat land and on hills, look for one wall on each border, and check that the kept lawn ends at the wall. A test in `scene.rs` looks for trees in cars and for
+  shelters before drives in the opening town.
 
 ### Large buildings
 
@@ -1093,6 +1163,8 @@ traffic: up through an opening in the floor, a quarter round and down beside it.
 past the buildings and other masts in view, and gives it a boom that rises where a jib has none. Its mast stands over
 the coming roof from the start, and climbs only above 60 m, by 30 m at a time. A test plays the scenario and checks that
 every crane works and that no load leaves its site.
+[Builders](../../apps/client/src/construction/crew.rs) work in the yards and on the floor that is being built, near by only. They keep out
+of the opening, away from where the crane sets down its loads, and off the materials.
 From 2 m per pixel cranes are left out. Nets are [cloth](#cloth-and-clocks) that is tied to every pipe, so they only
 swell between them.
 
@@ -1214,7 +1286,9 @@ machine and settings below but with 270 frames. The runs of each kind agree with
 | Close-up, no vehicles in it | 45 / 45 | 35.03 / 38.75 | 34.97 / 38.73 |
 | Term centre, 256 vehicles | 79 / 129 | 44.48 / 51.31 | 44.66 / 51.23 |
 
-Vehicles cost about 0.2 ms, which is within the noise. Their models take about 4 MiB of GPU memory.
+Vehicles cost about 0.2 ms, which is within the noise. Their models take about 4 MiB of GPU memory, and the 14 added on 26 December 2026 about 3 MiB more by the size of
+their buffers. Trips from door to door take 0.3 ms of the processor for a picture on top, with all 600 vehicles of the term town in view
+([ADR 0092](../adr/0092-trips-from-door-to-door.md)).
 
 ### People
 
@@ -1228,7 +1302,9 @@ p50, even in the term town, where nobody is drawn.
 | Term centre, 143 people | 754 / 829 | 28.9, 29.3 | 27.2, 30.8 |
 | Term town, nobody | 673 / 673 | 31.0, 29.9 | 27.7, 34.8 |
 
-What people cost is less than the noise. Their models take about 2 MiB of GPU memory.
+What people cost is less than the noise. Their models took about 2 MiB of GPU memory. Those of
+[ADR 0089](../adr/0089-people-from-measured-bodies.md#results) take about 10 MiB by the size of their buffers, half of it the table of
+recordings, and are measured there against the old ones.
 
 ### Large buildings, measured
 
@@ -1449,6 +1525,28 @@ Most of a frame is the cost of its pixels. The border view takes 3.9 ms at 400 �
 
 [Scenes made beside the frame](../adr/0072-scenes-made-beside-the-frame.md) came later. The last column of `--pan` counts frames in
 which a chunk at the edge of the view was not there yet.
+
+### The first start
+
+The driver compiles the shaders of every pipeline and keeps the result on disk. After an update of the game that changes a
+shader, or of the driver, it compiles all of them again. On 26 December 2026 `378813c` and the same with its
+pipelines side by side each had a shader cache of its own, empty and then filled, on an RTX 5060 Laptop with other programs at work.
+Seconds from start until the game of `term_2000.toml` can be played, and until the term town is captured:
+
+| | Game, cache empty | Game, cache filled | Capture, cache empty | Capture, cache filled |
+| --- | ---: | ---: | ---: | ---: |
+| One pipeline after another | 22.1, 26.3, 39.1 | 3.4, 4.6, 5.7, 6.0 | 41.8, 62.9 | 6.9, 8.2 |
+| Side by side | 10.7, 12.2, 12.4, 17.8 | 3.3, 3.3, 4.2, 5.5 | 19.9, 24.9 | 6.4, 9.7 |
+
+Two versions of the ground's shader took 9.1 and 5.1 s, ships 5.8, buildings 4.2 and boxes 1.2. All others together took 5. The
+scene itself takes 1.5 s, 0.15 of them for the houses. So the longest shader sets the time now, and only a simpler one would
+shorten it. The processor has as much to do as before, and the client needs 2.0 GB at most in place of 1.7 while it compiles.
+
+Whoever compares the time of captures has to give each client a cache of its own and leave out its first run:
+
+```sh
+__GL_SHADER_DISK_CACHE_PATH=target/my-cache target/release/client --capture DIR
+```
 
 ### A growing town
 
@@ -1734,10 +1832,9 @@ colours, and [mouse tests](../../apps/client/src/app/tests.rs) draw roads by pre
 releasing without a window. [Bridge tests](../../apps/client/src/roads/bridges.rs) check that both ends
 meet the ground, that the road clears the water, that no car jumps between two cells and
 that every point is painted once, also at a crossing in the air. The
-[traffic tests](../../apps/client/src/traffic.rs) follow every vehicle on the roads of
-`term_2000.toml` from one frame to the next. The
-[queue tests](../../apps/client/src/queues.rs) follow everyone in its streams with lights for half a minute: nobody passes a line on red, touches
-whoever is ahead or jumps between two calculations, and callers reach the gate of a harbour on time. Others
+[journey tests](../../apps/client/src/journeys/tests.rs) follow every vehicle in the towns of
+`term_2000.toml` for a minute of the rush: nobody passes a line at red, touches anyone or jumps, all get where they wanted to go, and callers
+reach the gate of a harbour on time. The [queue tests](../../apps/client/src/queues.rs) follow the people who wait for a light. Others
 compare the lights in the shader with those of the vehicles, and look for a light beside every line. The [review tests](../../apps/client/src/review.rs) compare scenes of the thread with those
 made in the frame, and let the thread stop. The [mason tests](../../apps/client/src/buildings/mason.rs) check that worn edges keep the
 outline of a building and that beds are filled.

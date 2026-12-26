@@ -6,10 +6,12 @@ use crate::{
     companies::{self, Paint},
     grounds,
     models::{Catalog, Country, Model},
+    paving::Paving,
     roads::{Class, Passage, Patch, Plot, Road, Roads},
     scene::{self, Aabb, ChunkView, Detail, Drawing, Scene, Trees, VisualKey},
     street, terrain,
-    traffic::Slot,
+    traffic::{self, Driven},
+    trips::Reason,
     vehicles::Vehicle,
 };
 use game_core::{
@@ -91,15 +93,20 @@ impl Picture {
         let [x, z] = terrain::level_near(PLACE);
         let ground = terrain::height(x, z);
         let mut instances = Vec::new();
-        let mut traffic = Vec::new();
+        let mut parked = Vec::new();
         let (mut roads, mut shapes, mut bounds) = (Vec::new(), Vec::new(), Vec::new());
         match self {
             Self::Building(model) => {
                 let look = companies::typical(model);
                 scene::building(&mut instances, catalog, look, [x, z], true);
-                // The plinth would show as a line under the building.
-                instances.retain(|i| i.key != VisualKey::Foundation);
+                // The plinth would show as a line under the building. It is the ground
+                // of one that stands on that of its lot.
+                let bare = catalog.design(model).sunk < 0.0;
+                instances.retain(|i| bare || i.key != VisualKey::Foundation);
                 for i in &mut instances {
+                    if i.key == VisualKey::Foundation {
+                        i.key = VisualKey::Terrace(Paving::default());
+                    }
                     i.center[1] += ground;
                 }
             }
@@ -154,7 +161,7 @@ impl Picture {
                 }
                 let own = whole.local(cell(column).chunk_address().0);
                 let here = own.passages.iter().filter(|(c, _)| *c == cell(column));
-                traffic.extend(here.map(|&(_, p)| passing(p)));
+                parked.extend(here.filter_map(|(_, p)| passing(p)));
             }
             Self::Garden => {
                 let pad = Plot::pad([x, z], 0.0);
@@ -194,9 +201,10 @@ impl Picture {
             plan_spans: Vec::new(),
             shapes,
             walkers: Vec::new(),
-            traffic,
             streams: Default::default(),
-            parked: Vec::new(),
+            places: Default::default(),
+            near: Vec::new(),
+            parked,
             callers: Vec::new(),
             yards: Default::default(),
             ships: Default::default(),
@@ -211,28 +219,26 @@ impl Picture {
 }
 
 /// Someone who shows well what drives here: a bus one way and a taxi the other.
-fn passing(mut passage: Passage) -> Slot {
-    let wanted = if passage.hop.line[0][0] < passage.hop.line[2][0] {
-        Vehicle::KoreaBus
+fn passing(passage: &Passage) -> Option<Driven> {
+    let hop = &passage.hop;
+    let reason = if hop.line[0][0] < hop.line[2][0] {
+        Reason::Bus
     } else {
-        Vehicle::KoreaTaxi
+        Reason::Taxi
     };
+    let wanted = [Vehicle::KoreaBus, Vehicle::KoreaTaxi];
+    let who = |k| traffic::own(Country::Korea, reason, traffic::scramble(k));
+    let who = (1..200).map(who).find(|w| wanted.contains(&w.0))?;
+    let axle = |t: f32| {
+        let ([x, z], way) = hop.course(t);
+        let aside = hop.row(t).at[0];
+        terrain::point(x - way[1] * aside, z + way[0] * aside)
+    };
+    // One stands in the middle of the picture, whichever cell of the three this is.
     let [x, _] = terrain::level_near(PLACE);
-    let slot = |passage| Slot {
-        passage,
-        country: Country::Korea,
-        busy: 256,
-        row: 0,
-    };
-    passage.hop.start = (0..4000)
-        .map(|k| k as f32 * 8.0)
-        .find(|&start| {
-            passage.hop.start = start;
-            let there = slot(passage).at(0.0, |_| 2.0);
-            there.is_some_and(|d| d.vehicle == wanted && (d.position[0] - x).abs() < 4.0)
-        })
-        .unwrap_or_default();
-    slot(passage)
+    let middle = (hop.course(0.0).0[0] + hop.course(1.0).0[0]) * 0.5;
+    let shown = hop.lanes > 0 && (middle - x).abs() < hop.length * 0.5;
+    shown.then(|| traffic::stand(who, [axle(0.65), axle(0.35)], false, 1.0))
 }
 
 /// One quarter of a map of [`MAP_SIDE`] points a side, as the texture holds it.

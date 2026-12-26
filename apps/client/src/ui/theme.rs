@@ -1,7 +1,8 @@
-//! The look of the interface: black panels that let the blurred city through,
-//! white text, ribbons for how things stand, pictures of the real buildings,
-//! paper for explanations, and mint green for what is chosen or can be
-//! pressed. Nothing is outlined. Every colour and text style lives here.
+//! The look of the interface: borderless etched dark obsidian glass surfaces
+//! with soft frosted corner sheen and tonal depth over the blurred city,
+//! luminous platinum-white primary controls with deep obsidian ink, cool slate
+//! secondary text, and restrained semantic accents. Every colour and text style
+//! lives here.
 use super::text::Face;
 
 /// sRGB with straight alpha, `0xRRGGBBAA`.
@@ -41,50 +42,52 @@ impl From<Color> for [Color; 2] {
     }
 }
 
-/// The tint of panels over the blurred map.
-pub const PANEL: [Color; 2] = [Color(0x0d0d_12b8), Color(0x0707_0ac4)];
-/// Fields and lists let into a panel.
-pub const WELL: Color = Color(0x0000_0059);
+/// Smoked obsidian tint of panels over the blurred map or studio canvas.
+pub const PANEL: [Color; 2] = [Color(0x1317_20e3), Color(0x090b_10eb)];
+/// Borderless elevated dark surfaces inside menus and setup screens.
+pub const CARD: [Color; 2] = [Color(0x161a_25d8), Color(0x0f12_1be0)];
+/// Fields, meters and inset wells let into a panel.
+pub const WELL: Color = Color(0x0709_0eb8);
 /// What a level has yet to fill.
-pub const TRACK: Color = Color(0xffff_ff2b);
+pub const TRACK: Color = Color(0xdce6_ff24);
 /// The pointer on a tile or a row.
-pub const HOVER: Color = Color(0xffff_ff24);
-/// Lines beside a heading.
-pub const LINE: Color = Color(0xffff_ff38);
-/// Plain buttons, at rest and under the pointer.
-pub const BUTTON: Color = Color::rgb(0x3a3a44);
-pub const BUTTON_LIT: Color = Color::rgb(0x4e4e5a);
-/// The one accent: levels, and results that are good.
-const MINT: Color = Color::rgb(0x80de98);
-/// The main button and what is chosen. It is too bright for white, so text
-/// and pictograms on it are in [`INK`].
-pub const MAIN: [Color; 2] = [Color::rgb(0x88e4a0), Color::rgb(0x76d68f)];
-pub const MAIN_LIT: [Color; 2] = [Color::rgb(0xa2efb6), Color::rgb(0x90e5a7)];
-pub const LEVEL: Color = MINT;
-/// The player's own, costs and what is new.
-pub const FIGURES: Color = Color::rgb(0xb8f0c7);
-pub const WHITE: Color = Color::rgb(0xffffff);
+pub const HOVER: Color = Color(0xeef4_ff1f);
+/// Subtle hairlines beside a heading or between bar groups.
+pub const LINE: Color = Color(0xdce6_ff1c);
+/// Plain borderless obsidian buttons, at rest and under the pointer.
+pub const BUTTON: Color = Color::rgb(0x1d222e);
+pub const BUTTON_LIT: Color = Color::rgb(0x2a3244);
+/// Cool emerald accent for progress bars and positive results.
+const EMERALD: Color = Color::rgb(0x6ee7b7);
+/// The main button and what is chosen: luminous platinum white with deep
+/// obsidian [`INK`].
+pub const MAIN: [Color; 2] = [Color::rgb(0xf4f7fb), Color::rgb(0xdce2ed)];
+pub const MAIN_LIT: [Color; 2] = [Color::rgb(0xffffff), Color::rgb(0xeef3fa)];
+pub const LEVEL: Color = EMERALD;
+/// Highlighted values, costs and the player's own rows.
+pub const FIGURES: Color = Color::rgb(0xb8e3ff);
+pub const WHITE: Color = Color::rgb(0xf5f7fb);
 /// Labels and secondary text.
-pub const MUTED: Color = Color::rgb(0xc6c6cc);
+pub const MUTED: Color = Color::rgb(0xaab3c2);
 /// What cannot be used now.
-pub const DIM: Color = Color(0xc6c6_cc80);
-/// Over a map out of reach, and what panels cast on it.
-pub const BACKDROP: Color = Color(0x0606_0999);
-pub const SHADOW: Color = Color(0x0000_0059);
-/// Explanations under the pointer.
-pub const PAPER: [Color; 2] = [Color::rgb(0xf7f7f7), Color::rgb(0xe4e4e4)];
-/// Text on paper and on the main colour.
-pub const INK: Color = Color::rgb(0x1e1d2a);
-pub const GOOD: Color = MINT;
-pub const BAD: Color = Color::rgb(0xff8d85);
-pub const CAUTION: Color = Color::rgb(0xffc45c);
-/// Ribbons, for text in white.
-pub const RIBBON: [Color; 2] = [Color::rgb(0x237c49), Color::rgb(0x1a673b)];
-pub const RIBBON_BAD: [Color; 2] = [Color::rgb(0xb93a35), Color::rgb(0x982a28)];
-pub const RIBBON_CAUTION: [Color; 2] = [Color::rgb(0x9a5b0c), Color::rgb(0x7f4906)];
+pub const DIM: Color = Color(0xaab3_c278);
+/// Over a map out of reach, and soft ambient elevation shadow.
+pub const BACKDROP: Color = Color(0x0405_09cc);
+pub const SHADOW: Color = Color(0x0000_009c);
+/// Elevated dark obsidian glass card for tooltips under the pointer.
+pub const PAPER: [Color; 2] = [Color::rgb(0x151a24), Color::rgb(0x0d1018)];
+/// Deep obsidian ink on platinum-white active controls.
+pub const INK: Color = Color::rgb(0x0b0d13);
+pub const GOOD: Color = EMERALD;
+pub const BAD: Color = Color::rgb(0xff8088);
+pub const CAUTION: Color = Color::rgb(0xffc95c);
+/// Status banners inside panels, carrying crisp white text.
+pub const RIBBON: [Color; 2] = [Color::rgb(0x16533e), Color::rgb(0x0f3d2e)];
+pub const RIBBON_BAD: [Color; 2] = [Color::rgb(0x882630), Color::rgb(0x681c24)];
+pub const RIBBON_CAUTION: [Color; 2] = [Color::rgb(0x824d12), Color::rgb(0x63390b)];
 /// How far a bar that carries white text is darkened.
-const DEEP: f32 = 0.52;
-/// The zones of the map, brighter on a panel.
+const DEEP: f32 = 0.56;
+/// The zones of the map, luminous on obsidian panels.
 pub const HOMES: Color = Color::rgb(0x6fdc84);
 pub const SHOPS: Color = Color::rgb(0x86c2ff);
 pub const INDUSTRY: Color = Color::rgb(0xffd057);
@@ -92,8 +95,8 @@ pub const INDUSTRY: Color = Color::rgb(0xffd057);
 /// The colours the nations go by: on badges, labels and people moving.
 const NATIONS: [Color; 4] = [
     Color::rgb(0xc7304f),
-    Color::rgb(0x3f7f0c),
-    Color::rgb(0xb65400),
+    Color::rgb(0x367d18),
+    Color::rgb(0xb85508),
     Color::rgb(0x7a45c4),
 ];
 
@@ -104,7 +107,7 @@ pub fn on_face(main: bool) -> Color {
 
 /// A colour as the fill of a bar with white text on it.
 pub fn deep(color: Color) -> Color {
-    color.mix(Color::rgb(0x0a0a0c), DEEP)
+    color.mix(Color::rgb(0x080a0f), DEEP)
 }
 
 /// Nations count from 1.
@@ -132,13 +135,17 @@ const fn style(face: Face, size: f32, tracking: f32, leading: f32) -> Style {
     }
 }
 
-/// The game's name on the start screen.
-pub const DISPLAY: Style = style(Face::Title, 24.0, -0.01, 1.1);
-pub const TITLE: Style = style(Face::Title, 16.0, 0.0, 1.2);
+/// Large game wordmark on the full-screen start screen.
+pub const HERO: Style = style(Face::Title, 76.0, 0.095, 1.06);
+pub const MENU: Style = style(Face::Strong, 21.0, 0.0, 1.2);
+pub const GOLD: Color = Color::rgb(0xffdc89);
+/// Screen titles on menus and setup pages.
+pub const DISPLAY: Style = style(Face::Title, 22.0, -0.015, 1.12);
+pub const TITLE: Style = style(Face::Title, 16.0, -0.005, 1.2);
 /// Names on the map, and buttons.
 pub const NAME: Style = style(Face::Title, 12.5, 0.0, 1.2);
 /// Set in capitals.
-pub const HEADING: Style = style(Face::Title, 10.5, 0.05, 1.3);
+pub const HEADING: Style = style(Face::Title, 10.5, 0.06, 1.3);
 pub const LABEL: Style = style(Face::Strong, 12.0, 0.0, 1.3);
 pub const SMALL: Style = style(Face::Strong, 10.5, 0.0, 1.35);
 pub const FIGURE: Style = style(Face::Title, 12.5, 0.0, 1.2);
@@ -219,9 +226,13 @@ mod tests {
             let ratio = contrast(WHITE, ground);
             assert!(ratio >= 4.5, "{ground:?} {ratio}");
         }
-        for ground in [MAIN, MAIN_LIT, PAPER].concat() {
+        for ground in [MAIN, MAIN_LIT].concat() {
             let ratio = contrast(INK, ground);
             assert!(ratio >= 7.0, "{ground:?} {ratio}");
+        }
+        for ground in PAPER {
+            let ratio = contrast(WHITE, ground);
+            assert!(ratio >= 7.0, "tooltip {ground:?} {ratio}");
         }
     }
 

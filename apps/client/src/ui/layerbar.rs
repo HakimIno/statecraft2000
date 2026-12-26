@@ -4,7 +4,7 @@ use super::{
     Action, ShownMap,
     hud::{CARD, EDGE, GAP, PITCH, TILE, TRAY, Tile},
     icons::Icon,
-    kit::{Align, CORNER, Rect, Ui, id},
+    kit::{Align, Rect, Ui, id},
     sheet::{self, MARGIN},
     theme::{self, Color},
 };
@@ -329,7 +329,7 @@ pub fn strip(ui: &mut Ui, map: &ShownMap, bottom: f32) {
     let named = ui.width(theme::LABEL, text) + 25.0;
     let w = named + RUN + 3.0 * MARGIN;
     let r = Rect::new(ui.window().cx() - w / 2.0, bottom - 26.0, w, 26.0);
-    ui.panel(r, CORNER);
+    ui.panel(r, 12.0);
     let (x, cy) = (r.x + MARGIN, r.cy());
     ui.icon(icon(layer), x + 8.0, cy, 17.0);
     ui.line(Align::Left, x + 22.0, cy, theme::LABEL, theme::WHITE, text);

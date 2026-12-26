@@ -2,6 +2,7 @@
 //! lot of its own. Round a larger building stands a scaffold, laid out in bays, that
 //! rises with the frame and comes down once the building is finished behind it.
 //! Presentation only: all of it follows from the tick and the project.
+mod crew;
 mod tower;
 
 use crate::{
@@ -405,6 +406,9 @@ impl Site<'_> {
         if self.near() || self.view.trees == Trees::All {
             let place = (self.country, self.view);
             grounds::stand(part, self.catalog, model, pad, relief, place);
+            if self.near() {
+                self.yard_crew(part, model, pad, relief.1);
+            }
             return;
         }
         let out = &mut part.instances;
@@ -505,6 +509,8 @@ impl Site<'_> {
         scene::turn(&mut out[start..], plot);
         if self.works.step >= STANDS {
             self.finished(out);
+        } else if self.near() {
+            self.floor_crew(part);
         }
     }
 
@@ -512,8 +518,7 @@ impl Site<'_> {
     /// the work goes on.
     fn frame(&self, out: &mut Vec<Instance>, [w, d]: [f32; 2]) {
         let concrete = plain(self.style.wall);
-        // Bare walls come in whole bays, with room for the scaffold round them.
-        let [w, d] = [w, d].map(|s| ((2.0 * s - 1.0) / BAY).floor() * BAY / 2.0);
+        let [w, d] = frame_of([w, d]);
         let risen = self.risen();
         let top = f32::from(risen) * STOREY;
         let core = self.behind().is_none();
@@ -583,13 +588,8 @@ impl Site<'_> {
         free: impl Fn(f32, f32) -> bool,
     ) {
         let mesh = self.catalog.mesh(self.style.column, 0);
-        let along = |half: f32| {
-            let half = half - 0.6;
-            let parts = (2.0 * half / 5.6).ceil().max(1.0) as u32;
-            (0..=parts).map(move |k| (2.0 * k as f32 / parts as f32 - 1.0) * half)
-        };
-        for z in along(d) {
-            for x in along(w).filter(|&x| free(x, z)) {
+        for z in rows(d) {
+            for x in rows(w).filter(|&x| free(x, z)) {
                 let at = [x, y + mesh.rise, z];
                 out.push(standing(self.style.column, 0, 0, at, mesh.half, 0.0));
             }
@@ -600,11 +600,11 @@ impl Site<'_> {
         let rust = plain(0x7A4632);
         let beam = [y + 2.86, y + 3.28];
         // The rows at the back are further than those in front.
-        for z in along(d).filter(|&z| z < d * 0.4) {
+        for z in rows(d).filter(|&z| z < d * 0.4) {
             out.push(solid([0.0, z], [w - 0.6, 0.1], beam, rust));
         }
-        let end = along(d).filter(|&z| z < d * 0.4).fold(-d, f32::max);
-        for x in along(w) {
+        let end = rows(d).filter(|&z| z < d * 0.4).fold(-d, f32::max);
+        for x in rows(w) {
             let (a, b) = (0.6 - d, end);
             out.push(solid([x, (a + b) / 2.0], [0.1, (b - a) / 2.0], beam, rust));
         }
@@ -772,6 +772,16 @@ impl Site<'_> {
         (self.left() > 3.4).then(|| [-w * 0.4, -back - 1.75])
     }
 
+    /// Metres from the middle of a floor to the opening behind it, and to where loads
+    /// are left beside it.
+    fn aside(&self) -> f32 {
+        if self.country == Country::Singapore {
+            3.2
+        } else {
+            3.0
+        }
+    }
+
     /// Metres of the lot behind the scaffold.
     fn left(&self) -> f32 {
         let lot = self.plan.lot;
@@ -847,12 +857,7 @@ impl Site<'_> {
             let [x, z] = plot.place([x, z]);
             [x, floor.1 + top + 0.02, z]
         };
-        // Behind the middle and beside it, where nothing else lies.
-        let out = if self.country == Country::Singapore {
-            3.2
-        } else {
-            3.0
-        };
+        let out = self.aside();
         part.towers.push(Tower {
             at: [
                 x,
@@ -933,11 +938,28 @@ fn deck([w, d]: [f32; 2]) -> Option<[f32; 2]> {
     (w > 5.9 && d > 5.9).then_some([w - 4.1, d - 2.9])
 }
 
+/// Half the size of the bare building within a scaffold. It comes in whole bays, with
+/// room for the scaffold round it.
+fn frame_of(half: [f32; 2]) -> [f32; 2] {
+    half.map(|s| ((2.0 * s - 1.0) / BAY).floor() * BAY / 2.0)
+}
+
+/// Where columns stand along a side of so many metres from its middle.
+fn rows(half: f32) -> impl Iterator<Item = f32> {
+    let half = half - 0.6;
+    let parts = (2.0 * half / 5.6).ceil().max(1.0) as u32;
+    (0..=parts).map(move |k| (2.0 * k as f32 / parts as f32 - 1.0) * half)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        camera::Camera, land::LandCache, models::CATALOG, scene::ViewParams, terrain,
+        camera::Camera,
+        land::LandCache,
+        models::{CATALOG, Pose},
+        scene::ViewParams,
+        terrain,
         vehicles::Vehicle,
     };
     use game_core::NationId;
@@ -1080,6 +1102,71 @@ mod tests {
             }
         }
         assert!(seen > 40, "{seen}");
+    }
+
+    #[test]
+    fn builders_stand_at_their_work_and_not_in_each_other() {
+        let (_, land, all) = sites(400);
+        let (mut working, mut on_floors) = (0, 0);
+        let mut seen = BTreeSet::new();
+        for (s, works) in &all {
+            let plan = Plan::of(&land.roads, CATALOG.as_ref().unwrap(), &works.becomes).unwrap();
+            if !seen.insert((s.owner, plan.storeys(), plan.low)) {
+                continue;
+            }
+            for step in 0..STEPS {
+                let works = Works { step, ..*works };
+                let away = drawn(&land, s, works, Detail::Far);
+                let person = |i: &&Instance| matches!(i.key, VisualKey::Person { .. });
+                assert!(!away.instances.iter().any(|i| person(&i)), "seen from afar");
+                let out = drawn(&land, s, works, Detail::Near).instances;
+                let crew: Vec<_> = out.iter().filter(person).collect();
+                let far = |a: &Instance, b: &Instance| {
+                    (a.center[0] - b.center[0]).hypot(a.center[2] - b.center[2])
+                };
+                for (k, a) in crew.iter().enumerate() {
+                    let level = |b: &&&Instance| (a.center[1] - b.center[1]).abs() < 1.0;
+                    for b in crew[k + 1..].iter().filter(level) {
+                        assert!(far(a, b) > 0.6, "{works:?}");
+                    }
+                    // Out of the opening, and not where loads come down.
+                    for tower in drawn(&land, s, works, Detail::Near).towers {
+                        let into = |place: [f32; 3], [wide, long]: [f32; 2]| {
+                            let [x, _, z] = [0, 1, 2].map(|k| place[k] - tower.middle[k]);
+                            let far = x.hypot(z);
+                            let [u, v] = [a.center[0] - place[0], a.center[2] - place[2]];
+                            let across = (u * x + v * z) / far;
+                            let along = (u * z - v * x) / far;
+                            across.abs() < wide && along.abs() < long
+                        };
+                        assert!(!into(tower.from, [0.95, 3.5]), "{works:?}");
+                        assert!(!into(tower.to, [0.75, 3.2]), "{works:?}");
+                    }
+                    let VisualKey::Person { pose, .. } = a.key else {
+                        unreachable!()
+                    };
+                    if pose != Pose::Hammer {
+                        continue;
+                    }
+                    // The wood lies within reach, on the same floor.
+                    let trestle = out.iter().any(|i| {
+                        let own = matches!(
+                            i.key,
+                            VisualKey::Building {
+                                model: Model::WorksTrestle,
+                                ..
+                            }
+                        );
+                        let low = i.center[1] - i.half[1] - a.center[1];
+                        own && far(a, i) < 0.65 && low.abs() < 0.12
+                    });
+                    assert!(trestle, "{works:?}");
+                    working += 1;
+                    on_floors += usize::from(!plan.low);
+                }
+            }
+        }
+        assert!(working > 20 && on_floors > 5, "{working} {on_floors}");
     }
 
     #[test]

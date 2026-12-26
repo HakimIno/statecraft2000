@@ -32,7 +32,7 @@ use std::{
     sync::Arc,
 };
 
-pub use work::{Work, Yards};
+pub use work::{Haul, Work, Yards};
 
 type V2 = [f32; 2];
 

@@ -42,10 +42,30 @@ designs! {
     Mpv "mpv",
     Coupe "coupe",
     Pickup "pickup",
+    // From the nineties, and still about.
+    SaloonOld "saloon_old",
+    HatchOld "hatch_old",
+    /// A long, low saloon of the last years.
+    Fastback "fastback",
+    /// The smallest car of those who have no [`Vehicle::Kei`].
+    CityCar "city_car",
+    Hybrid "hybrid",
+    FamilySuv "family_suv",
+    Electric "electric",
     // Work and service.
     Van "van",
     Minibus "minibus",
+    /// With a high roof and a letter on its side.
+    PostVan "post_van",
+    Coach "coach",
     BoxTruck "box_truck",
+    FridgeTruck "fridge_truck",
+    /// For fuel.
+    Tanker "tanker",
+    /// It lifts pipes and bricks off its own deck.
+    CraneTruck "crane_truck",
+    /// It carries a car that broke down.
+    TowTruck "tow_truck",
     Dump "dump",
     Mixer "mixer",
     /// It has a bare frame for a sea container, to a harbour or from there.
@@ -65,8 +85,9 @@ designs! {
     Trike "trike",
     ChinaTaxi "taxi_china",
     ChinaBus "bus_china",
-    // Japan: tiny cars and trucks, square taxis.
+    // Japan: tiny cars, vans and trucks, square taxis.
     Kei "kei",
+    KeiVan "kei_van",
     KeiTruck "kei_truck",
     JapanTaxi "taxi_japan",
     JapanBus "bus_japan",
@@ -111,6 +132,12 @@ impl Vehicle {
             self,
             Self::Scooter | Self::Motorbike | Self::Courier | Self::Bicycle | Self::Trike
         )
+    }
+
+    /// It may use the lanes for buses.
+    pub fn is_bus(self) -> bool {
+        use Vehicle::*;
+        matches!(self, ChinaBus | JapanBus | KoreaBus | DoubleDecker)
     }
 }
 

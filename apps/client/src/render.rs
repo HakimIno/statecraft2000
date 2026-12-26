@@ -27,7 +27,7 @@ use crate::{
     roads::Shape,
     scene::{Face, Flat, Layer, Scene, VisualKey},
     shadows::{self, CASCADES, Cascade, Shadows},
-    sky::Look,
+    sky::{Look, Moment, Sky},
     terrain,
 };
 use bytemuck::{Pod, Zeroable};
@@ -45,7 +45,7 @@ use meadow::Meadow;
 use relief::{Laid, Relief, Tools};
 use screens::Screens;
 use ships::{Ships, WAKES, Wake};
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, thread};
 use timing::Timing;
 use traffic::Traffic;
 use waves::Waves;
@@ -72,6 +72,8 @@ const CONCRETE_BOX: u32 = 22;
 /// A model that bends along a piece of road: stretched to its width, or beside it.
 const BENT: u32 = 23;
 const BESIDE: u32 = 24;
+/// The lawn and the beds within the walls of a garden.
+const GARDEN: u32 = 25;
 /// The squares of a zone, each with a firm edge.
 const LOT: u32 = 20;
 /// The road lies this far above the ground.
@@ -277,6 +279,16 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
                     ..
                 },
             ) => [f32::from(own.code()), 0.0, 0.0, 1.0],
+            (
+                _,
+                VisualKey::Garden(own)
+                | VisualKey::Wedge {
+                    ground: Flat::Garden(own),
+                    ..
+                },
+            ) => [f32::from(own.code()), 0.0, 0.0, 1.0],
+            // One more, since zero stands for no paving of a lot.
+            (_, VisualKey::Terrace(own)) => [f32::from(own.code()) + 1.0, 0.0, 0.0, 1.0],
             (_, VisualKey::Plant { plant, leaf, petal }) => {
                 let autumn = f32::from(plant.autumn());
                 [leaf as f32, petal as f32, autumn, 1.0]
@@ -294,8 +306,9 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
             VisualKey::Paving(_) => 7,
             VisualKey::Lamp => LANTERN,
             VisualKey::Limestone => CONCRETE_BOX,
-            VisualKey::Foundation => FORECOURT,
+            VisualKey::Foundation | VisualKey::Terrace(_) => FORECOURT,
             VisualKey::Lawn => 14,
+            VisualKey::Garden(_) => GARDEN,
             VisualKey::ContactShadow => 13,
             VisualKey::Lot { .. } => LOT,
             VisualKey::Apartment => 5,
@@ -317,7 +330,7 @@ pub fn gpu_instances(scene: &Scene, palette: &Palette) -> (Vec<GpuBox>, Batches)
     let group = |i: &crate::scene::Instance| match i.key.upright() {
         VisualKey::Building { .. } | VisualKey::Made { .. } | VisualKey::Bent { .. } => MODELS,
         VisualKey::Land { .. } | VisualKey::Water | VisualKey::Selection => 2,
-        VisualKey::Lawn => 4,
+        VisualKey::Lawn | VisualKey::Garden(_) => 4,
         VisualKey::Meadow { .. } => 1,
         VisualKey::Paving(_) => 6,
         VisualKey::ContactShadow | VisualKey::Lot { .. } => 9,
@@ -882,6 +895,7 @@ pub struct Renderer {
     facts: wgpu::Buffer,
     /// How close buildings stand in each cell, and what it holds.
     towns: wgpu::Buffer,
+    poses: wgpu::Buffer,
     town: Option<Arc<Vec<u8>>>,
     /// The map whose ground is in `heights`.
     ground: u32,
@@ -1010,6 +1024,16 @@ impl Renderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let shapes = Self::shape_buffer(device, 1024);
@@ -1026,10 +1050,11 @@ impl Renderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let poses = Crowd::poses(device);
         let bind_group = Self::bind(
             device,
             &layout,
-            [&globals, &heights, &shapes, &facts, &towns],
+            [&globals, &heights, &shapes, &facts, &towns, &poses],
         );
         let shadows = Shadows::new(device, quality.shadow_size());
         let frame = Frame::new(device, &layout, format, quality);
@@ -1061,9 +1086,10 @@ impl Renderer {
         let vertex_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
         let model_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 7 => Unorm8x4, 8 => Float32x2, 9 => Uint8x4];
         let instance_attrs = wgpu::vertex_attr_array![2 => Float32x3, 3 => Float32, 4 => Float32x3, 5 => Float32x4, 6 => Uint32];
+        let (maker, shaders, lit) = (device.clone(), shader.clone(), pipeline_layout.clone());
         // Without a fragment shader a pipeline draws depth: the sun's with a
         // caster, and otherwise the eye's.
-        let pipeline = |vs: &str, fs: Option<&str>, overlay: bool| {
+        let compile = move |vs: &str, fs: Option<&str>, overlay: bool| {
             let sun = vs.contains("caster") || vs == "vs_canopy";
             // Some fragment shaders only cut a mesh to shape.
             let cut = [
@@ -1114,11 +1140,11 @@ impl Renderer {
                 }),
                 write_mask: wgpu::ColorWrites::ALL,
             })];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            maker.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(if overlay { "overlay" } else { "opaque" }),
-                layout: Some(if sun { &depth_layout } else { &pipeline_layout }),
+                layout: Some(if sun { &depth_layout } else { &lit }),
                 vertex: wgpu::VertexState {
-                    module: &shader,
+                    module: &shaders,
                     entry_point: Some(vs),
                     compilation_options: Default::default(),
                     buffers: &buffers,
@@ -1147,7 +1173,7 @@ impl Renderer {
                     ..Default::default()
                 },
                 fragment: fs.map(|fs| wgpu::FragmentState {
-                    module: &shader,
+                    module: &shaders,
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
                     targets: if colour { targets } else { &[] },
@@ -1241,51 +1267,95 @@ impl Renderer {
             (&plants.vertices, &plants.indices),
             &distant,
         );
+        // The driver compiles the shaders of a pipeline in the call that creates it, unless it
+        // finds them on disk. After an update of the game or the driver it finds none, and one
+        // after another they take half a minute or more.
+        let both = compile.clone();
+        let pipeline = |vs: &'static str, fs: Option<&'static str>| {
+            let compile = compile.clone();
+            thread::spawn(move || compile(vs, fs, false))
+        };
+        let crag_pipeline = pipeline("vs_crag", Some("fs_ground"));
+        // The driver knows the shader of the second one from the first.
+        let flat =
+            thread::spawn(move || [true, false].map(|o| both("vs_ground", Some("fs_ground"), o)));
+        let ship_pipeline = pipeline("vs_model_afloat", Some("fs_afloat"));
+        let model_pipeline = pipeline("vs_model", Some("fs_model"));
+        let opaque_pipeline = pipeline("vs_main", Some("fs_main"));
+        let depth_box = pipeline("vs_main", None);
+        let depth_plant = pipeline("vs_plant", Some("fs_cut_plant"));
+        let depth_wood = pipeline("vs_plant", None);
+        let depth_afar = pipeline("vs_afar", Some("fs_cut_afar"));
+        let shadow_afar = pipeline("vs_afar_caster", Some("fs_afar_caster"));
+        let afar_pipeline = pipeline("vs_afar", Some("fs_afar"));
+        let depth_meadow = pipeline("vs_meadow", None);
+        let meadow_pipeline = pipeline("vs_meadow", Some("fs_meadow"));
+        let depth_person = pipeline("vs_person", None);
+        let person_pipeline = pipeline("vs_person", Some("fs_person"));
+        let shadow_person = pipeline("vs_person_caster", None);
+        let depth_terrain = pipeline("vs_ground", Some("fs_cut"));
+        let shadow_crag = pipeline("vs_crag_caster", None);
+        let depth_crag = pipeline("vs_crag", None);
+        let depth_model = pipeline("vs_model", None);
+        let depth_vehicle = pipeline("vs_vehicle", None);
+        let plant_pipeline = pipeline("vs_plant", Some("fs_plant"));
+        let shadow_solid = pipeline("vs_caster", None);
+        let shadow_plant = pipeline("vs_canopy", Some("fs_canopy"));
+        let shadow_wood = pipeline("vs_canopy", None);
+        let shadow_model = pipeline("vs_model_caster", None);
+        let vehicle_pipeline = pipeline("vs_vehicle", Some("fs_vehicle"));
+        let shadow_vehicle = pipeline("vs_vehicle_caster", None);
+        let shadow_ship = pipeline("vs_model_afloat_caster", None);
+        let depth_ship = pipeline("vs_model_afloat", None);
+        fn done<T>(work: thread::JoinHandle<T>) -> T {
+            work.join().expect("pipelines are made")
+        }
+        let [overlay_pipeline, terrain_pipeline] = done(flat);
         Self {
             format,
             frame,
             timing: Timing::new(device, queue),
-            depth_box: pipeline("vs_main", None, false),
-            depth_plant: pipeline("vs_plant", Some("fs_cut_plant"), false),
-            depth_wood: pipeline("vs_plant", None, false),
-            depth_afar: pipeline("vs_afar", Some("fs_cut_afar"), false),
-            shadow_afar: pipeline("vs_afar_caster", Some("fs_afar_caster"), false),
-            afar_pipeline: pipeline("vs_afar", Some("fs_afar"), false),
+            depth_box: done(depth_box),
+            depth_plant: done(depth_plant),
+            depth_wood: done(depth_wood),
+            depth_afar: done(depth_afar),
+            shadow_afar: done(shadow_afar),
+            afar_pipeline: done(afar_pipeline),
             afar_bytes: afar::bytes(&distant),
             card,
-            depth_meadow: pipeline("vs_meadow", None, false),
-            meadow_pipeline: pipeline("vs_meadow", Some("fs_meadow"), false),
+            depth_meadow: done(depth_meadow),
+            meadow_pipeline: done(meadow_pipeline),
             blades: grass.levels.to_vec(),
             meadow: Mesh::new(device, (grass.vertices, grass.indices)),
-            depth_person: pipeline("vs_person", None, false),
-            person_pipeline: pipeline("vs_person", Some("fs_person"), false),
-            shadow_person: pipeline("vs_person_caster", None, false),
-            depth_terrain: pipeline("vs_ground", Some("fs_cut"), false),
-            crag_pipeline: pipeline("vs_crag", Some("fs_ground"), false),
-            shadow_crag: pipeline("vs_crag_caster", None, false),
-            depth_crag: pipeline("vs_crag", None, false),
+            depth_person: done(depth_person),
+            person_pipeline: done(person_pipeline),
+            shadow_person: done(shadow_person),
+            depth_terrain: done(depth_terrain),
+            crag_pipeline: done(crag_pipeline),
+            shadow_crag: done(shadow_crag),
+            depth_crag: done(depth_crag),
             crags: Crags::new(device),
-            depth_model: pipeline("vs_model", None, false),
-            depth_vehicle: pipeline("vs_vehicle", None, false),
+            depth_model: done(depth_model),
+            depth_vehicle: done(depth_vehicle),
             sky_pipeline,
             fall: Fall::new(device, &shader, &pipeline_layout, quality),
             lamps,
             relief,
             look: Look::studio(),
-            opaque_pipeline: pipeline("vs_main", Some("fs_main"), false),
-            overlay_pipeline: pipeline("vs_ground", Some("fs_ground"), true),
-            terrain_pipeline: pipeline("vs_ground", Some("fs_ground"), false),
-            plant_pipeline: pipeline("vs_plant", Some("fs_plant"), false),
-            shadow_solid: pipeline("vs_caster", None, false),
-            shadow_plant: pipeline("vs_canopy", Some("fs_canopy"), false),
-            shadow_wood: pipeline("vs_canopy", None, false),
-            model_pipeline: pipeline("vs_model", Some("fs_model"), false),
-            shadow_model: pipeline("vs_model_caster", None, false),
-            vehicle_pipeline: pipeline("vs_vehicle", Some("fs_vehicle"), false),
-            shadow_vehicle: pipeline("vs_vehicle_caster", None, false),
-            ship_pipeline: pipeline("vs_model_afloat", Some("fs_afloat"), false),
-            shadow_ship: pipeline("vs_model_afloat_caster", None, false),
-            depth_ship: pipeline("vs_model_afloat", None, false),
+            opaque_pipeline: done(opaque_pipeline),
+            overlay_pipeline,
+            terrain_pipeline,
+            plant_pipeline: done(plant_pipeline),
+            shadow_solid: done(shadow_solid),
+            shadow_plant: done(shadow_plant),
+            shadow_wood: done(shadow_wood),
+            model_pipeline: done(model_pipeline),
+            shadow_model: done(shadow_model),
+            vehicle_pipeline: done(vehicle_pipeline),
+            shadow_vehicle: done(shadow_vehicle),
+            ship_pipeline: done(ship_pipeline),
+            shadow_ship: done(shadow_ship),
+            depth_ship: done(depth_ship),
             traffic: Traffic::new(device),
             crowd: Crowd::new(device),
             ships: Ships::new(device),
@@ -1306,6 +1376,7 @@ impl Renderer {
             paved: Vec::new(),
             facts,
             towns,
+            poses,
             town: None,
             ground: terrain::turn(),
             chart: None,
@@ -1340,8 +1411,19 @@ impl Renderer {
         (self.clock, self.weather) = (town, weather);
     }
 
-    pub fn set_look(&mut self, look: Look) {
-        self.look = look;
+    /// The light and the hour that people go by. Without a sky it is the late morning of
+    /// the studio.
+    pub fn set_sky(&mut self, sky: Option<&Sky>, clock: f32) {
+        self.look = sky.map_or_else(Look::studio, |s| s.look(clock));
+        let now = sky.map_or_else(Moment::studio, Sky::moment);
+        self.traffic.set_moment(&now);
+        self.crowd.set_moment(now);
+    }
+
+    /// The next picture does not follow the last one, so nobody has to stay in it.
+    pub fn cut(&mut self) {
+        self.traffic.cut();
+        self.crowd.cut();
     }
 
     /// Of the last frame.
@@ -1394,7 +1476,7 @@ impl Renderer {
     fn bind(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
-        buffers: [&wgpu::Buffer; 5],
+        buffers: [&wgpu::Buffer; 6],
     ) -> wgpu::BindGroup {
         let mut binding = 0..;
         let entries = buffers.map(|b| wgpu::BindGroupEntry {
@@ -1484,6 +1566,7 @@ impl Renderer {
                 &self.shapes,
                 &self.facts,
                 &self.towns,
+                &self.poses,
             ];
             self.bind_group = Self::bind(device, &self.layout, buffers);
         }
@@ -1514,14 +1597,7 @@ impl Renderer {
         self.solids = solids;
         self.batches = batches;
         let painted = palette.resolve(VisualKey::Vehicle) != FALLBACK;
-        self.traffic.upload(
-            (&scene.traffic, &scene.streams),
-            &scene.parked,
-            &scene.callers,
-            (&scene.yards, &scene.ships, self.clock),
-            &scene.towers,
-            painted,
-        );
+        self.traffic.upload(scene, self.clock, painted);
         self.ships.upload(&scene.ships, painted);
         let painted = palette.resolve(VisualKey::Walker) != FALLBACK;
         let staying = scene.instances.iter().filter_map(crate::crowd::staying);
@@ -1574,7 +1650,7 @@ impl Renderer {
         self.solids = Solids::default();
         self.total = 0;
         self.traffic
-            .upload((&[], &[]), &[], &[], (&[], &[], 0.0), &[], true);
+            .upload(&Scene::of(Vec::new(), Vec::new()), 0.0, true);
         self.crowd.upload(&[], &[], std::iter::empty(), true);
         self.ships.upload(&Arc::default(), true);
         texture
@@ -1864,7 +1940,8 @@ impl Renderer {
         self.shadows.write(queue, &cascades);
         self.traffic
             .drive(device, queue, camera, [self.clock, self.weather]);
-        self.crowd.walk(device, queue, camera, self.clock);
+        self.crowd
+            .walk(device, queue, camera, [self.clock, self.weather]);
         self.crags.look(camera);
         self.timing.begin();
         self.shown.find(&self.solids, camera, &cascades, toward);

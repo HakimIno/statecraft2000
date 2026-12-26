@@ -32,7 +32,7 @@ pub fn menu_input(menu: &Menu) -> ui::MenuInput<'_> {
             facts: menu.made().map(|m| &m.facts[..]),
             failed: menu.no_map().is_some(),
         }),
-        chosen: menu.chosen(),
+        page: menu.page(),
         slots: menu.slots(),
         message: menu.message(),
     }

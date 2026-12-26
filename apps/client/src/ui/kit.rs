@@ -26,7 +26,7 @@ const LEAST: [f32; 2] = [1280.0, 720.0];
 /// Points scrolled per wheel line.
 const WHEEL: f32 = 40.0;
 /// Corners of buttons and tiles.
-pub const CORNER: f32 = 6.0;
+pub const CORNER: f32 = 8.0;
 /// Seconds of rest before a hint shows.
 const HINT_DELAY: f32 = 0.3;
 
@@ -126,21 +126,21 @@ pub struct Shape {
     clip: [f32; 4],
     a: [f32; 4],
     b: [f32; 4],
-    /// Two fills, nothing and the kind.
+    /// Two fills, optional border colour and the kind.
     paint: [u32; 4],
 }
 
 #[derive(Clone, Copy)]
 #[repr(u32)]
 enum Kind {
-    Box,
-    Sprite,
-    Panel,
-    Picture,
-    Ribbon,
-    Curve,
-    Triangle,
-    Icon,
+    Box = 0,
+    Sprite = 1,
+    Panel = 2,
+    Picture = 3,
+    Curve = 4,
+    Triangle = 5,
+    Icon = 6,
+    Backdrop = 7,
 }
 
 impl Shape {
@@ -178,6 +178,7 @@ pub struct Hit {
 struct Input {
     /// In points. None while the pointer is outside the window.
     pointer: Option<[f32; 2]>,
+    moved: bool,
     pressed: bool,
     released: bool,
     wheel: f32,
@@ -217,6 +218,8 @@ pub struct Ui {
     /// The button went down on the interface, so its release belongs to it.
     captured: bool,
     focus: Option<Id>,
+    /// On title menus the arrows move between controls and Esc goes back.
+    menu_keys: bool,
     /// Focus just moved by keyboard: scroll it into view.
     focus_moved: bool,
     /// Controls of this frame in order, with the part that shows.
@@ -255,6 +258,7 @@ impl Default for Ui {
             active: None,
             captured: false,
             focus: None,
+            menu_keys: false,
             focus_moved: false,
             stops: Vec::new(),
             out_of_view: 0.0,
@@ -296,6 +300,7 @@ impl Ui {
         // An idle interface starts easing from now, not from its last frame.
         self.seconds = if self.moving { seconds.min(0.1) } else { 0.0 };
         let pointer = self.next.pointer;
+        self.next.moved = pointer != self.input.pointer;
         self.input = std::mem::take(&mut self.next);
         self.next.pointer = pointer;
         self.shapes.clear();
@@ -305,6 +310,7 @@ impl Ui {
         self.layer = 0;
         self.layers.clear();
         self.stops.clear();
+        self.menu_keys = false;
         self.touched.clear();
         self.hint = None;
         self.moving = false;
@@ -479,6 +485,13 @@ impl Ui {
     fn key(&mut self, key: &Key, text: Option<&str>) -> bool {
         match key {
             Key::Named(NamedKey::Tab) => self.next.tab += 1,
+            Key::Named(NamedKey::ArrowDown | NamedKey::ArrowRight) if self.menu_keys => {
+                self.next.tab += 1
+            }
+            Key::Named(NamedKey::ArrowUp | NamedKey::ArrowLeft) if self.menu_keys => {
+                self.next.tab -= 1
+            }
+            Key::Named(NamedKey::Escape) if self.menu_keys => return false,
             Key::Named(NamedKey::Enter) if self.edit.is_some() || self.focus.is_some() => {
                 self.next.enter = true;
             }
@@ -517,6 +530,13 @@ impl Ui {
         });
     }
 
+    /// Full-bleed city illustration for the menu
+    /// screens, with optional blur (`0.0` sharp .. `3.0` soft) and darkening.
+    pub fn backdrop(&mut self, r: Rect, blur: f32, dim: f32) {
+        let a = [self.scale, blur, dim, 0.0];
+        self.push(Kind::Backdrop, r, a, [0.0; 4], [Color::CLEAR; 2]);
+    }
+
     pub fn fill(&mut self, r: Rect, color: Color) {
         self.pill(r, 0.0, color);
     }
@@ -525,6 +545,14 @@ impl Ui {
     pub fn pill(&mut self, r: Rect, radius: f32, fill: impl Into<[Color; 2]>) {
         let a = [radius * self.scale, 0.0, 0.0, 0.0];
         self.push(Kind::Box, r, a, [0.0; 4], fill.into());
+    }
+
+    /// A borderless frosted obsidian glass surface over the menu key art, with
+    /// creamy live blur and soft frosted corner sheen.
+    pub fn menu_glass(&mut self, r: Rect, radius: f32, fill: impl Into<[Color; 2]>, frost: f32) {
+        let a = [radius * self.scale, 0.0, 0.0, self.scale];
+        let b = [frost, 0.0, 1.0, 0.0];
+        self.push(Kind::Box, r, a, b, fill.into());
     }
 
     /// A soft light or shadow the shape of a rounded rectangle.
@@ -540,9 +568,9 @@ impl Ui {
 
     /// A panel that comes or goes.
     pub fn faint_panel(&mut self, r: Rect, radius: f32, alpha: f32) {
-        let low = Rect::new(r.x, r.y + 3.0, r.w, r.h);
-        self.glow(low, radius, 9.0, theme::SHADOW.fade(alpha));
-        let a = [radius * self.scale, alpha, 0.0, 0.0];
+        let low = Rect::new(r.x, r.y + 4.0, r.w, r.h);
+        self.glow(low, radius, 12.0, theme::SHADOW.fade(alpha));
+        let a = [radius * self.scale, alpha, 0.0, self.scale];
         self.push(Kind::Panel, r, a, [0.0; 4], theme::PANEL);
     }
 
@@ -556,24 +584,12 @@ impl Ui {
         self.push(Kind::Picture, r, a, [0.0; 4], [paint; 2]);
     }
 
-    /// A band of cloth with folded ends, for how something stands.
+    /// A sleek borderless status banner with a soft accent bar on the left.
     pub fn ribbon(&mut self, r: Rect, paint: [Color; 2]) {
-        const END: f32 = 15.0;
-        const FOLD: f32 = 6.0;
-        const DROP: f32 = 3.0;
-        let shade = |k: f32| paint.map(|c| c.mix(Color::rgb(0x000000), k));
-        for (x, side) in [(r.x, 1.0), (r.right() - END, -1.0)] {
-            let tail = Rect::new(x, r.y + DROP, END, r.h);
-            let a = [5.0 * self.scale, side, 0.0, 0.0];
-            self.push(Kind::Ribbon, tail, a, [0.0; 4], shade(0.38));
-        }
-        let front = Rect::new(r.x + END - FOLD, r.y, r.w - 2.0 * (END - FOLD), r.h);
-        for (x, inner) in [(front.x, FOLD), (front.right(), -FOLD)] {
-            let y = front.bottom() - 0.5;
-            let corners = [[x, y], [x + inner, y], [x + inner, y + DROP + 0.5]];
-            self.triangle(corners, shade(0.68)[1]);
-        }
-        self.pill(front, 1.5, paint);
+        let accent = paint[0].mix(theme::WHITE, 0.38);
+        self.pill(r, 8.0, paint);
+        let bar = Rect::new(r.x + 2.0, r.y + 3.0, 3.0, (r.h - 6.0).max(2.0));
+        self.pill(bar, 1.5, accent);
     }
 
     /// A nation's badge: a disc of its colour with a mark.
@@ -770,8 +786,27 @@ impl Ui {
         *v
     }
 
+    pub fn menu_navigation(&mut self) {
+        self.menu_keys = true;
+    }
+
+    /// A title menu row paints its own selection instead of the focus glow.
+    /// A stationary pointer must not compete with the keyboard.
+    pub fn menu_item(&mut self, id: Id, r: Rect, first: bool) -> Hit {
+        if (first && self.focus.is_none())
+            || ((self.input.moved || self.input.pressed) && self.pointer_in(r))
+        {
+            self.focus = Some(id);
+        }
+        self.track(id, r, true, true)
+    }
+
     /// Track the pointer and the keyboard over a control.
     pub fn hit(&mut self, id: Id, r: Rect, enabled: bool) -> Hit {
+        self.track(id, r, enabled, false)
+    }
+
+    fn track(&mut self, id: Id, r: Rect, enabled: bool, menu_item: bool) -> Hit {
         let over = self.pointer_in(r);
         if !enabled {
             return Hit::default();
@@ -782,7 +817,7 @@ impl Ui {
         }
         let held = self.active == Some(id);
         let focused = self.focus == Some(id);
-        if focused {
+        if focused && !menu_item {
             if self.focus_moved {
                 let (below, above) = (r.bottom() - self.clip.bottom(), self.clip.y - r.y);
                 self.out_of_view = if below > 0.0 {
@@ -794,7 +829,7 @@ impl Ui {
             self.glow(r.grow(2.0), CORNER, 4.0, theme::FIGURES);
         }
         let warm = f32::from(u8::from(
-            (over && (held || self.active.is_none())) || focused,
+            (!menu_item && over && (held || self.active.is_none())) || focused,
         ));
         Hit {
             held,
@@ -843,15 +878,23 @@ impl Ui {
             r.y - h - 8.0
         };
         let sheet = Rect::new(x, y, w, h);
-        let low = Rect::new(x, y + 3.0, w, h);
-        self.glow(low, 5.0, 9.0, theme::SHADOW);
-        self.pill(sheet, 5.0, theme::PAPER);
-        self.paragraph(Align::Left, x + 10.0, y + 6.0, w, style, theme::INK, &text);
+        let low = Rect::new(x, y + 4.0, w, h);
+        self.glow(low, 10.0, 14.0, theme::SHADOW);
+        self.pill(sheet, 10.0, theme::PAPER);
+        self.paragraph(
+            Align::Left,
+            x + 10.0,
+            y + 6.0,
+            w,
+            style,
+            theme::WHITE,
+            &text,
+        );
     }
 
-    /// The face of a button, green for the main one and for what is switched
-    /// on: what it says is then in ink. It lights under the pointer and sinks
-    /// a little when held.
+    /// The face of a button: luminous platinum white for the main choice and
+    /// active toggles (with deep obsidian ink), smooth borderless obsidian
+    /// otherwise.
     pub fn face(&mut self, r: Rect, radius: f32, hit: Hit, main: bool) {
         let (rest, lit) = if main {
             (theme::MAIN, theme::MAIN_LIT)
@@ -1010,8 +1053,9 @@ impl Ui {
                 self.edit = Some(e);
             }
         }
-        self.pill(r, 6.0, theme::WELL);
-        self.pill(r, 6.0, theme::HOVER.fade(hit.warm));
+        self.pill(r, 7.0, theme::WELL);
+        let glow = if editing { 0.9 } else { hit.warm * 0.8 };
+        self.pill(r, 7.0, theme::HOVER.fade(glow));
         let right = r.right() - 8.0;
         let fresh = editing && self.edit.as_ref().is_some_and(|e| e.fresh);
         if fresh {

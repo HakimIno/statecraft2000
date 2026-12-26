@@ -174,9 +174,7 @@ pub fn run(
                     review.set_view(ViewParams::from_camera(&camera));
                 }
                 renderer.set_clocks(clock, if creeping { 2.0 } else { clock });
-                if let Some(sky) = &sky {
-                    renderer.set_look(sky.look(clock));
-                }
+                renderer.set_sky(sky.as_ref(), clock);
                 last = render::capture_next(&device, &queue, &mut renderer, &camera, |_| {})?;
                 let mut sum = 0.0;
                 for (place, rgba) in places.iter_mut().zip(last.chunks(4)) {
@@ -205,9 +203,7 @@ pub fn run(
             let mut draw = |camera: &Camera, clock: f32| {
                 review.set_view(ViewParams::from_camera(camera));
                 renderer.set_clocks(clock, clock);
-                if let Some(sky) = &sky {
-                    renderer.set_look(sky.look(clock));
-                }
+                renderer.set_sky(sky.as_ref(), clock);
                 render::capture_next(&device, &queue, &mut renderer, camera, |_| {})
             };
             let picture = rush(&mut draw, &mut camera, (start, way))?;

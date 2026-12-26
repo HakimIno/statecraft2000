@@ -66,9 +66,9 @@ companies with their own styles, also awaiting review. Offices and blocks of fla
 are now [made by the client](adr/0042-buildings-made-by-the-client.md) in
 30 forms, some of them [one screen all over](adr/0046-whole-screen-towers-and-richer-buildings.md), and
 [ahead of the view](adr/0043-buildings-made-ahead.md), also awaiting review, and [video plays](adr/0041-video-walls-and-unusual-towers.md) on screens in
-the centre, also awaiting review. Streets carry 36 kinds of
+the centre, also awaiting review. Streets carry 51 kinds of
 [our own vehicles](adr/0032-traffic-of-own-vehicles.md), different in each country, and 16 kinds of
-[our own people](adr/0044-people-of-our-own.md),
+[our own people](adr/0089-people-from-measured-bodies.md),
 also awaiting review. The town has [hours, weather and seasons](adr/0047-hours-weather-and-seasons.md),
 which change the picture and not the simulation, also awaiting review. The client draws its own
 [interface](systems/client.md#interface) and no longer uses egui, also
@@ -156,6 +156,24 @@ one had a pattern before. Awaiting review.
 walls, plans and fences that go together freely. Views are at protocol 19 and saves at ruleset 16. Awaiting review.
 [Seas and rivers](adr/0082-a-sea-of-many-waves.md) have thousands of waves, foam where they break, and the bank in their mirror.
 Awaiting review.
+[Each lot has one ground](adr/0083-one-ground-for-each-lot.md) up to its edges, where grass comes over them, in place of a mat under
+every shop, and a strip keeps the lawn off the walls of houses. Awaiting review.
+[Houses are rendered](adr/0084-rendered-houses-with-garages.md) without a pattern of bricks, share one wall between two gardens, and have a
+garage if their people have a car. Awaiting review.
+[Gardens are kept](adr/0085-gardens-that-people-keep.md): a green lawn, planted beds along the walls, and washing, vegetables or a table
+behind the house. Awaiting review.
+[Parts of a house keep clear of each other](adr/0087-parts-of-a-house-that-keep-clear.md), such as balconies, terraces and roofs, and decks are
+of weathered boards with a step, pots and chairs. Awaiting review.
+[Pitched roofs of houses](adr/0090-roofs-with-rolls-seams-and-gutters.md) have rolls of tiles or seams of metal that stand out, round caps,
+gutters and new pictures. Awaiting review.
+[People on the streets](adr/0088-people-with-hours-of-their-own.md) differ by country, hour, season and weather, as presentation only.
+Their [bodies and their walk](adr/0089-people-from-measured-bodies.md) come from measured shapes and recordings. [They sit, wait, talk, look into shops, sweep and build](adr/0094-people-with-something-to-do.md).
+Awaiting review.
+[Vehicles](adr/0086-people-drive-for-a-reason.md) follow the homes, jobs, building sites and clinics of a town, and the hour, as
+presentation only. They go [from door to door](adr/0092-trips-from-door-to-door.md): out of the drive, round the corner, to work and home again. There are [51 models](../assets/README.md#vehicles) of them, with cars from about 1995 to 2020. Awaiting review.
+[The interface](adr/0091-obsidian-glass-interface-and-full-screen-menus.md) uses borderless obsidian glass and platinum-white primary controls.
+**Eastopia** opens on a daylight city illustration with a menu at lower left. Settings and load use centred cards, and the new-game
+page shows map choices, country settings and the preview side by side. Awaiting review.
 [Large stores](adr/0095-large-stores-by-trade-and-by-choice.md) go up by themselves on the ground of several lots, and governors place
 eight kinds of them by hand. [Shops have forms of their own](adr/0093-shopping-streets-in-order.md) that fill their lots, with boards in
 columns and few screens that change together. Views are at protocol 20 and saves at ruleset 17. AI mayors place no stores yet. Awaiting review.

@@ -8,28 +8,21 @@ use crate::{
     scene::{ChunkView, Drawing, Trees},
     terrain,
 };
-use simulation::{Structure, StructureState};
+use simulation::Structure;
 
 pub struct Yard {
     lot: Plot,
     /// Metres from the front of the lot that the building takes.
     used: f32,
-    /// The building fills the width of the lot.
-    wide: bool,
     country: Country,
 }
 
 impl Yard {
     /// Behind a building at the road which is `used` metres deep.
     pub fn of(s: &Structure, lot: Plot, used: f32) -> Self {
-        let work = matches!(
-            s.state,
-            StructureState::Firm { .. } | StructureState::Workplace { .. }
-        );
         Self {
             lot,
             used,
-            wide: work,
             country: Country::of(s.owner),
         }
     }
@@ -40,7 +33,6 @@ impl Yard {
         Some(Self {
             lot,
             used: site.ground.size[1] + 1.4,
-            wide: true,
             country: site.blueprint.country,
         })
     }
@@ -60,13 +52,6 @@ impl Yard {
         };
         // Whole numbers of metres tell the places of a lot apart.
         let seed = |k: u32| flora::hash([self.lot.at[0], k as f32, self.lot.at[1]]) ^ (k * 0x9e37);
-        if !self.wide && w > 20.0 && all {
-            for (k, side) in [-1.0, 1.0].into_iter().enumerate() {
-                let own = seed(k as u32);
-                let z = d / 2.0 - 3.0 - (own & 7) as f32;
-                tree(side * (w / 2.0 - 2.2), z, own);
-            }
-        }
         if left < 13.0 {
             let count = if left < 4.0 { 0.0 } else { (w / 7.5).floor() };
             for k in (0..count as u32).filter(|k| all || k % 2 == 0) {

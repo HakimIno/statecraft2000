@@ -31,7 +31,7 @@ pub struct Gfx {
 impl Gfx {
     pub fn new(event_loop: &ActiveEventLoop, size: (u32, u32)) -> Result<Self, Box<dyn Error>> {
         let attributes = Window::default_attributes()
-            .with_title("Statecraft 2000")
+            .with_title("Eastopia")
             .with_inner_size(LogicalSize::new(size.0 as f64 / 1.25, size.1 as f64 / 1.25));
         let window = Arc::new(event_loop.create_window(attributes)?);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());

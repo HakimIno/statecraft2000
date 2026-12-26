@@ -70,6 +70,7 @@ fn reels() -> String {
 fn main() {
     println!("cargo:rerun-if-changed=src/material_maps.rs");
     check_png_rect("../../assets/runtime/icons/icons.png", 1024, 1152);
+    check_png_rect("../../assets/runtime/ui/menu_bg.png", 1672, 941);
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(dir.join("textures.rs"), textures()).unwrap();
     fs::write(dir.join("reels.rs"), reels()).unwrap();

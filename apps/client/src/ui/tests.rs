@@ -754,10 +754,34 @@ fn click(ui: &mut Ui, menu: &Menu, control: Id) -> Vec<Action> {
 }
 
 #[test]
+fn the_title_menu_follows_the_keyboard_with_a_stationary_pointer() {
+    use winit::keyboard::NamedKey;
+
+    let dir = tempfile::tempdir().unwrap();
+    let menu = Menu::new(simulation::NEW_CITY_SCENARIO, dir.path().to_path_buf()).unwrap();
+    let mut ui = Ui::default();
+    start(&mut ui, &menu);
+    let first = ui.find(id("new game")).unwrap();
+    assert!(first.y > ui.window().cy());
+    ui.aim([first.cx(), first.cy()]);
+    start(&mut ui, &menu);
+    assert!(ui.named(NamedKey::ArrowDown));
+    start(&mut ui, &menu);
+    assert!(ui.named(NamedKey::Enter));
+    assert_eq!(start(&mut ui, &menu), [Action::BrowseSaves]);
+    assert!(ui.named(NamedKey::ArrowUp));
+    start(&mut ui, &menu);
+    assert!(ui.named(NamedKey::Enter));
+    assert_eq!(start(&mut ui, &menu), [Action::Plan]);
+}
+
+#[test]
 fn the_start_screen_offers_a_new_game_and_saved_ones() {
     let dir = tempfile::tempdir().unwrap();
     let mut menu = Menu::new(simulation::TERM_SCENARIO, dir.path().to_path_buf()).unwrap();
     let mut ui = Ui::default();
+    assert_eq!(click(&mut ui, &menu, id("settings")), [Action::Settings]);
+    menu.settings();
     for lang in Lang::ALL.into_iter().rev() {
         let chosen = click(&mut ui, &menu, id(("language", lang)));
         assert_eq!(ui.crowded(), [""; 0], "{}", lang::current().code());
@@ -777,12 +801,22 @@ fn the_start_screen_offers_a_new_game_and_saved_ones() {
         menu.resize(size).unwrap();
         assert_eq!(menu.size(), size, "it holds next time");
     }
+    assert_eq!(click(&mut ui, &menu, id("back")), [Action::Leave]);
+    menu.leave();
     assert_eq!(click(&mut ui, &menu, id("new game")), [Action::Plan]);
+    assert_eq!(
+        click(&mut ui, &menu, id("load game")),
+        [Action::BrowseSaves]
+    );
+    menu.browse_saves();
+    start(&mut ui, &menu);
     assert_eq!(ui.find(id(("Load", 1_usize))), None, "nothing to load");
     let live = menu.new_game();
     menu.save(&live, 1).unwrap();
     let load = click(&mut ui, &menu, id(("Load", 1_usize)));
     assert_eq!(load, [Action::Load(1)]);
+    assert_eq!(click(&mut ui, &menu, id("back")), [Action::Leave]);
+    menu.leave();
     assert_eq!(click(&mut ui, &menu, id("quit")), [Action::Quit]);
 }
 
@@ -843,7 +877,10 @@ fn a_new_game_is_set_up_and_starts_when_its_map_is_there() {
                 start(&mut ui, &menu);
                 assert_eq!(ui.crowded(), [""; 0], "{} {form:?} {size:?}", lang.code());
                 let sheet = ui.sheets()[0];
+                let form = ui.find(id(("form", 0_usize))).unwrap();
+                let seed = ui.find(id("seed")).unwrap();
                 let last = ui.find(id(("seat", 4_u32, Seat::You))).unwrap();
+                assert!(form.right() < last.x && last.right() < seed.x);
                 assert!(
                     last.bottom() + 40.0 < sheet.bottom(),
                     "{last:?} in {sheet:?}"

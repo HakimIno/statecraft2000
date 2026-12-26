@@ -242,9 +242,7 @@ pub fn run(
             // Traffic, wind and video walls move, as in play.
             let seconds = i as f32 * FRAME_STEP.as_secs_f32();
             renderer.set_clocks(seconds, seconds);
-            if let Some(sky) = &sky {
-                renderer.set_look(sky.look(seconds));
-            }
+            renderer.set_sky(sky.as_ref(), seconds);
             renderer.render(&device, &queue, &target, &camera);
             let data = PanelData::new(review.snapshot(), Some(&live));
             let input = data.input(
