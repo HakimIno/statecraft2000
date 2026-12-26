@@ -27,7 +27,7 @@ use crate::{
     roads::Shape,
     scene::{Face, Flat, Layer, Scene, VisualKey},
     shadows::{self, CASCADES, Cascade, Shadows},
-    sky::Look,
+    sky::{Look, Moment, Sky},
     terrain,
 };
 use bytemuck::{Pod, Zeroable};
@@ -895,6 +895,7 @@ pub struct Renderer {
     facts: wgpu::Buffer,
     /// How close buildings stand in each cell, and what it holds.
     towns: wgpu::Buffer,
+    poses: wgpu::Buffer,
     town: Option<Arc<Vec<u8>>>,
     /// The map whose ground is in `heights`.
     ground: u32,
@@ -1023,6 +1024,16 @@ impl Renderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let shapes = Self::shape_buffer(device, 1024);
@@ -1039,10 +1050,11 @@ impl Renderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let poses = Crowd::poses(device);
         let bind_group = Self::bind(
             device,
             &layout,
-            [&globals, &heights, &shapes, &facts, &towns],
+            [&globals, &heights, &shapes, &facts, &towns, &poses],
         );
         let shadows = Shadows::new(device, quality.shadow_size());
         let frame = Frame::new(device, &layout, format, quality);
@@ -1319,6 +1331,7 @@ impl Renderer {
             paved: Vec::new(),
             facts,
             towns,
+            poses,
             town: None,
             ground: terrain::turn(),
             chart: None,
@@ -1353,8 +1366,19 @@ impl Renderer {
         (self.clock, self.weather) = (town, weather);
     }
 
-    pub fn set_look(&mut self, look: Look) {
-        self.look = look;
+    /// The light and the hour that people go by. Without a sky it is the late morning of
+    /// the studio.
+    pub fn set_sky(&mut self, sky: Option<&Sky>, clock: f32) {
+        self.look = sky.map_or_else(Look::studio, |s| s.look(clock));
+        let now = sky.map_or_else(Moment::studio, Sky::moment);
+        self.traffic.set_moment(&now);
+        self.crowd.set_moment(now);
+    }
+
+    /// The next picture does not follow the last one, so nobody has to stay in it.
+    pub fn cut(&mut self) {
+        self.traffic.cut();
+        self.crowd.cut();
     }
 
     /// Of the last frame.
@@ -1407,7 +1431,7 @@ impl Renderer {
     fn bind(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
-        buffers: [&wgpu::Buffer; 5],
+        buffers: [&wgpu::Buffer; 6],
     ) -> wgpu::BindGroup {
         let mut binding = 0..;
         let entries = buffers.map(|b| wgpu::BindGroupEntry {
@@ -1497,6 +1521,7 @@ impl Renderer {
                 &self.shapes,
                 &self.facts,
                 &self.towns,
+                &self.poses,
             ];
             self.bind_group = Self::bind(device, &self.layout, buffers);
         }
@@ -1527,14 +1552,7 @@ impl Renderer {
         self.solids = solids;
         self.batches = batches;
         let painted = palette.resolve(VisualKey::Vehicle) != FALLBACK;
-        self.traffic.upload(
-            (&scene.traffic, &scene.streams),
-            &scene.parked,
-            &scene.callers,
-            (&scene.yards, &scene.ships, self.clock),
-            &scene.towers,
-            painted,
-        );
+        self.traffic.upload(scene, self.clock, painted);
         self.ships.upload(&scene.ships, painted);
         let painted = palette.resolve(VisualKey::Walker) != FALLBACK;
         let staying = scene.instances.iter().filter_map(crate::crowd::staying);
@@ -1587,7 +1605,7 @@ impl Renderer {
         self.solids = Solids::default();
         self.total = 0;
         self.traffic
-            .upload((&[], &[]), &[], &[], (&[], &[], 0.0), &[], true);
+            .upload(&Scene::of(Vec::new(), Vec::new()), 0.0, true);
         self.crowd.upload(&[], &[], std::iter::empty(), true);
         self.ships.upload(&Arc::default(), true);
         texture
@@ -1870,7 +1888,8 @@ impl Renderer {
         self.shadows.write(queue, &cascades);
         self.traffic
             .drive(device, queue, camera, [self.clock, self.weather]);
-        self.crowd.walk(device, queue, camera, self.clock);
+        self.crowd
+            .walk(device, queue, camera, [self.clock, self.weather]);
         self.crags.look(camera);
         self.timing.begin();
         self.shown.find(&self.solids, camera, &cascades, toward);

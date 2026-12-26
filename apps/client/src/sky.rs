@@ -223,6 +223,27 @@ impl Place {
     }
 }
 
+/// What people on the street go by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moment {
+    /// From 0 to 24.
+    pub hour: f32,
+    pub degrees: f32,
+    /// How hard it rains or snows, from 0 to 1.
+    pub falling: f32,
+}
+
+impl Moment {
+    /// The late morning of [`Look::studio`].
+    pub fn studio() -> Self {
+        Self {
+            hour: 10.5,
+            degrees: 18.0,
+            falling: 0.0,
+        }
+    }
+}
+
 /// For the interface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Report {
@@ -348,6 +369,14 @@ impl Sky {
         }
         self.wet = self.wet.clamp(0.0, 1.0);
         self.white = self.white.clamp(0.0, 1.0);
+    }
+
+    pub fn moment(&self) -> Moment {
+        Moment {
+            hour: self.hour(),
+            degrees: self.degrees(),
+            falling: self.air.rain.max(0.6 * self.air.snow),
+        }
     }
 
     pub fn report(&self) -> Report {

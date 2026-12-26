@@ -47,11 +47,6 @@ impl Light {
             clock + CYCLE - since
         }
     }
-
-    /// The last such moment up to `clock`.
-    pub fn last(self, clock: f64, open: f64) -> f64 {
-        clock - (self.since(clock) - open).max(0.0)
-    }
 }
 
 /// How a strand meets the junction at one of its ends.
@@ -199,15 +194,13 @@ mod tests {
     }
 
     #[test]
-    fn the_next_and_the_last_green_lie_on_both_sides_of_a_moment() {
+    fn the_next_green_comes_within_a_cycle() {
         let light = Light::new(33);
         for k in 0..2_000 {
             let clock = f64::from(k) * 0.11 - 40.0;
-            let (next, last) = (light.next(clock, 10.0), light.last(clock, 10.0));
-            assert!(last <= clock && clock <= next && next - last < CYCLE);
-            for at in [next + 1e-6, last - 1e-6] {
-                assert!(light.since(at) <= 10.0 + 1e-3, "{at}");
-            }
+            let next = light.next(clock, 10.0);
+            assert!(clock <= next && next - clock < CYCLE - 10.0 + 1e-3);
+            assert!(light.since(next + 1e-6) <= 10.0 + 1e-3, "{next}");
         }
     }
 }

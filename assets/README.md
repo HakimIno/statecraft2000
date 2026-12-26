@@ -20,7 +20,7 @@ The client embeds them. Do not edit them by hand: the next build overwrites them
 | [blocks.py](../tools/buildings/blocks.py), [works.py](../tools/buildings/works.py) | Flats, offices, works, clinics and hospitals found everywhere |
 | [harbour.py](../tools/buildings/harbour.py) | The harbour: a terminal for each country, the quay in pieces, the ways for cars and the bays, the yard with its lanes and hut, both gates, gardens, cranes, containers |
 | [quayside.py](../tools/buildings/quayside.py) | The breakwater, the lighthouse, the jetty, and what lies about on a quay, from crates to a forklift. [weather.py](../tools/buildings/weather.py) has worn finishes and parts for it |
-| [construction.py](../tools/buildings/construction.py) | Building sites of each country: houses in three stages, scaffolds in bays, masts of cranes, yards and signs |
+| [construction.py](../tools/buildings/construction.py) | Building sites of each country: houses in three stages, scaffolds in bays, masts of cranes, yards, signs and the trestle of the builders |
 | [ships.py](../tools/buildings/ships.py) | A ferry, a freighter and a fishing boat. They float at height zero with the bow toward +X, and `.accent` is the colour of the owner. Hulls and all that stands on a deck come from [shipyard.py](../tools/buildings/shipyard.py) |
 | [viaduct.py](../tools/buildings/viaduct.py) | What carries a raised road: girders, piers, parapets and walls of ramps, in pieces of 4 m along Y that the client bends |
 | [skyline.py](../tools/buildings/skyline.py) | Towers of unusual shape and buildings with video walls |
@@ -122,7 +122,7 @@ function and add it to `CLIPS`.
 
 ## Vehicles
 
-Graphics owns the 37 vehicles in [runtime/vehicles](runtime/vehicles/), and what moves among them: the barrier arm,
+Graphics owns the 51 vehicles in [runtime/vehicles](runtime/vehicles/), and what moves among them: the barrier arm,
 the container, the trolley, spreader and ropes of a crane, and what turns on the cranes of building sites. Our own [scripts](../tools/vehicles) make them
 ([ADR 0032](../docs/adr/0032-traffic-of-own-vehicles.md)). The client embeds them. Do
 not edit them by hand: the next build overwrites them.
@@ -131,6 +131,7 @@ not edit them by hand: the next build overwrites them.
 | --- | --- |
 | [cars.py](../tools/vehicles/cars.py) | Cars, vans, taxis, minibus, ambulance and police |
 | [trucks.py](../tools/vehicles/trucks.py) | Trucks, a lorry for containers, fire engine and buses, the arm of a barrier, a container, and the moving parts of a crane |
+| [services.py](../tools/vehicles/services.py) | Tanker, refrigerated truck, tow truck, truck with a crane, post van, the small van of Japanese craftsmen, and a coach |
 | [cranes.py](../tools/vehicles/cranes.py) | The upper parts of tower cranes, their hook and rope, the loads, and the opening in a floor that they come up through |
 | [bikes.py](../tools/vehicles/bikes.py) | Two-wheelers and the cargo tricycle, with riders |
 | [shell.py](../tools/vehicles/shell.py) | The shared kit: bodies, wheels, windows and surfaces |
@@ -153,10 +154,13 @@ a second scene.
 how many rows there are and how wide the room is. This goes into the colour of the glass, so a viewer and the
 previews show green or odd windows. `m.badge` lays a lamp, a gap or a handle on the bent skin of a body, and `m.plate` makes a number plate.
 
+A car with a bonnet is a `Spec` in cars.py: its lengths, the line of its bonnet and roof, and which lamps, grille and wheels it has.
+
 To add one, write a function and add it to its file's `DESIGNS`. Then add a line to
 `designs!` in [vehicles.rs](../apps/client/src/vehicles.rs), and in
-[traffic.rs](../apps/client/src/traffic.rs) its share in each country and its colours.
-A test fails if no country uses it.
+[traffic.rs](../apps/client/src/traffic.rs) its share in each country and its colours. Say what it is for in `Reason::of`
+in [trips.rs](../apps/client/src/trips.rs): its share counts among those with the same reason. A private car also goes into `private`, and
+into `private_compact` if it fits a carport, 4.55 m long and 1.75 m wide. A test fails if no country uses it.
 
 The crane in a harbour, the freighter, the lorry and the container fit together by the measures in
 [crane.rs](../apps/client/src/harbour/crane.rs) and [ships.rs](../apps/client/src/ships.rs)
@@ -168,14 +172,20 @@ of scaffolds by those in [construction.rs](../apps/client/src/construction.rs) a
 ## People
 
 Graphics owns the 16 people in [runtime/people](runtime/people/), made by our
-own [scripts](../tools/people) ([ADR 0044](../docs/adr/0044-people-of-our-own.md)). The client embeds them. Do
+own [scripts](../tools/people) ([ADR 0089](../docs/adr/0089-people-from-measured-bodies.md)). The client embeds them. Do
 not edit them by hand: the next build overwrites them.
 
 | File | Holds |
 | --- | --- |
 | [people.py](../tools/people/people.py) | The designs |
 | [wardrobe.py](../tools/people/wardrobe.py) | Faces, hair, hands, clothes, shoes and bags |
-| [flesh.py](../tools/people/flesh.py) | The shared kit: soft shapes, bodies, meshes and joints |
+| [tailor.py](../tools/people/tailor.py) | How clothes are cut and fall, and what each corner hangs on |
+| [bodies.py](../tools/people/bodies.py) | Bodies and faces of every age and build, and their bones |
+| [motion.py](../tools/people/motion.py) | How they walk, run, stand, sit, talk, work and dance, each in a manner of their own |
+| [things.py](../tools/people/things.py) | The broom, the hammer and the cup in their hands, in `things.glb` |
+| [flesh.py](../tools/people/flesh.py) | Soft shapes and meshes |
+| [glb.py](../tools/people/glb.py) | The file |
+| [source](../tools/people/source) | What bodies and motion are made from |
 
 They use the same environment as the buildings.
 
@@ -183,16 +193,28 @@ They use the same environment as the buildings.
 tools/buildings/.venv/bin/python tools/people/build.py
 tools/buildings/.venv/bin/python tools/people/build.py clerk dress --preview previews
 tools/buildings/.venv/bin/python tools/people/build.py clerk --face --preview previews
+tools/buildings/.venv/bin/python tools/people/build.py --moves
 ```
 
-The first line builds everyone in about a minute, the second two designs with pictures of each,
-and the third shows the face from close by. `--far` shows the plain model for the distance. The build
+The first line builds everyone in two to three minutes, the second two designs with pictures of each,
+and the third shows the face from close by. `--level 1` and `--level 2` show the plainer models. The last keeps the
+models and only makes their motion anew, in seconds. The build
 fails if a model has too many triangles. Pictures show skin, hair, tops and trousers in one
 sample colour each. The client picks the real ones.
 
+The files in `source` were taken by [gather.py](../tools/people/gather.py) from other work, and the build needs nothing else:
+
+| File | From | Terms |
+| --- | --- | --- |
+| `bodies.npz` | The base body, shape targets, bones and weights of [MakeHuman](https://static.makehumancommunity.org/), out of its Blender add-on MPFB | CC0 |
+| `recordings.npz` | Walks 07_01, run 16_35, people who stand 82_08, 77_02, 40_10 and 40_11, sit 14_31 and 13_05, talk 19_08, sweep 13_24, hammer 62_07 and drink 14_37 of the CMU Graphics Lab Motion Capture Database, as BVH files | Free for research and commercial projects |
+
+> The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
+
 To add someone, write a function and add it to `DESIGNS`. Then add a line to `designs!` in
-[people.rs](../apps/client/src/people.rs), and in [crowd.rs](../apps/client/src/crowd.rs) how
-often they come and their colours. A test fails if nobody or a colour is never seen.
+[people.rs](../apps/client/src/people.rs). How often they come in each country, and at which hours and degrees, goes into
+[habits.rs](../apps/client/src/crowd/habits.rs), and their colours into [clothes.rs](../apps/client/src/crowd/clothes.rs). A test fails if
+nobody or a colour is never seen.
 
 ## Plants
 

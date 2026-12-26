@@ -1235,6 +1235,29 @@ def works_deck(m):
     m.far.append(("wall", 0.1, 1.515, 1.0, 0.5, 0.1, 0.6))
 
 
+@sized(1.9, 0.6)
+def works_trestle(m):
+    """Planks on two trestles, as high as `BENCH` in tools/people/motion.py, where
+    someone nails wood together."""
+    for x in (-0.58, 0.58):
+        m.box(x, 0, 0.49, 0.09, 0.56, 0.07, PINE)
+        for way in (-1, 1):
+            for lean in (-1, 1):
+                m.tube([(x + 0.13 * lean, 0.25 * way, 0), (x + 0.02 * lean, 0.18 * way, 0.50)], 0.022, PINE, 4)
+        m.box(x, 0, 0.16, 0.05, 0.40, 0.05, PINE)
+    for k, colour in enumerate((0xCBA266, 0xDDB883, 0xD2A96F)):
+        m.box(0.02 * (k - 1), -0.17 + 0.17 * k, 0.56, 1.80, 0.16, 0.035, Finish("wood", colour))
+    # What is being nailed, and what waits.
+    m.box(-0.05, -0.10, 0.595, 1.30, 0.09, 0.024, WALNUT)
+    m.box(0.30, 0.13, 0.595, 0.80, 0.07, 0.05, PINE)
+    m.box(-0.62, 0.12, 0.595, 0.20, 0.14, 0.07, Finish("smooth", 0x2F6DB5))
+    for k in range(4):
+        m.tube([(-0.5 + 0.28 * k, -0.10, 0.60), (-0.5 + 0.28 * k, -0.10, 0.645)], 0.004, RUST, 4)
+    for k in range(3):
+        m.box(0.05 * k, 0.02 + 0.10 * k, 0.21 + 0.045 * k, 1.35 - 0.2 * k, 0.09, 0.045, Finish("wood", (0xCBA266, 0xD8B27A, 0xDDB883)[k]))
+    m.far.append(("wall", 0, 0, 1.3, 0.3, 0.2, 0.55))
+
+
 COUNTRIES = ("china", "japan", "korea", "singapore")
-DESIGNS = [d for c in COUNTRIES for d in (*houses(c), yards(c), signs(c))] + [works_column, works_girder, works_deck]
+DESIGNS = [d for c in COUNTRIES for d in (*houses(c), yards(c), signs(c))] + [works_column, works_girder, works_deck, works_trestle]
 STACKS = [d for c in COUNTRIES for d in (bays(c, 3.0), bays(c, 1.5), bends(c), masts(c))] + [korea_shell, singapore_shell]

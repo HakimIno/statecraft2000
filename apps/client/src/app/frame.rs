@@ -37,7 +37,7 @@ impl App {
         }
         if let Some(gfx) = &mut self.gfx {
             gfx.renderer.set_clocks(self.clock, self.weather);
-            gfx.renderer.set_look(self.sky.look(self.weather));
+            gfx.renderer.set_sky(Some(&self.sky), self.weather);
         }
     }
 

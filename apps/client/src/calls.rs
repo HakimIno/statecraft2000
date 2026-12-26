@@ -1,8 +1,8 @@
 //! Who calls at the terminal of a harbour by road, and when. A timetable gives every
 //! caller the second in which it comes to the gate and the second in which it leaves,
-//! so the [street](crate::traffic) and the [quay](crate::harbour) show the same
-//! vehicle on both sides of the gate. Presentation only, and like all traffic without
-//! a state: everything follows from the presentation clock.
+//! so the [street](crate::journeys) and the [quay](crate::harbour) show the same
+//! vehicle on both sides of the gate. Presentation only: the timetable follows from the
+//! presentation clock.
 //!
 //! The lorries of the yard belong to the harbour. They have a gate of their own and
 //! no timetable: they [go when there is work](crate::harbour::Work).
@@ -17,6 +17,7 @@ use game_core::NationId;
 /// starts again after a whole number of these.
 pub const DAY: f64 = 150.0;
 const DAYS: i64 = 24;
+pub const ROUND: f64 = DAYS as f64 * DAY;
 
 /// What a caller comes for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,10 +54,8 @@ impl Side {
     pub const BOTH: [Self; 2] = [Self::Town, Self::Yard];
 }
 
-/// Metres per second at the gate. On the street everyone goes faster, and gains
-/// or loses the difference in the seconds next to the gate.
+/// Metres per second at the gate. On the street everyone goes faster.
 pub const AT_GATE: f64 = 5.0;
-const RAMP: f64 = 4.0;
 
 /// Seconds between coming and leaving for each place, and which order of the bays
 /// goes with them, so that nobody on the quay runs into anybody else. Found by the
@@ -156,83 +155,19 @@ impl Gate {
     }
 }
 
-/// A stream of the street that comes from the gate of a harbour or leads to it.
+/// What a stream of the street that comes from the gate of a harbour or leads to it has to
+/// do with that.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Port {
     pub gate: Gate,
     /// It comes from there.
     pub leaves: bool,
-    /// Metres from the gate to where the piece of road begins, along the stream.
-    pub far: f32,
 }
 
-/// How far from the gate someone is so many seconds before or after passing it.
-fn far(seconds: f64) -> f64 {
-    let ramp = seconds.min(RAMP);
-    let push = (traffic::SPEED - AT_GATE) / RAMP;
-    AT_GATE * ramp + push * ramp * ramp / 2.0 + (seconds - ramp) * traffic::SPEED
-}
-
-/// Metres that someone who leaves is behind one who passed the gate as fast as
-/// everyone goes on the street.
-pub const LOST: f64 = (traffic::SPEED - AT_GATE) * RAMP / 2.0;
-
-/// What is still missing of that some seconds after passing it.
-pub fn ahead(seconds: f64) -> f64 {
-    let seconds = seconds.clamp(0.0, RAMP);
-    far(seconds) + LOST - traffic::SPEED * seconds
-}
-
-/// The seconds for so many metres.
-fn seconds(metres: f64) -> f64 {
-    let push = (traffic::SPEED - AT_GATE) / RAMP;
-    let ramp = far(RAMP);
-    if metres > ramp {
-        return RAMP + (metres - ramp) / traffic::SPEED;
-    }
-    (((AT_GATE * AT_GATE + 2.0 * push * metres).sqrt()) - AT_GATE) / push
-}
-
-impl Port {
-    /// Where someone is on a piece of road of some length, in metres from where it
-    /// begins, who left the gate so many seconds ago or comes to it so many later.
-    pub fn into(&self, seconds: f64, length: f32) -> Option<f32> {
-        let from = f64::from(self.far);
-        let into = if self.leaves {
-            far(seconds) - from
-        } else {
-            from - far(seconds)
-        };
-        let here = seconds >= 0.0 && (0.0..f64::from(length)).contains(&into);
-        here.then_some(into as f32)
-    }
-
-    /// Who is on a piece of road of some length now on the way to the terminal or
-    /// from there, and how many metres from where it begins.
-    pub fn passing(&self, clock: f32, length: f32) -> Option<(i64, f32)> {
-        if self.gate.side == Side::Yard {
-            return None;
-        }
-        let clock = f64::from(clock);
-        let [from, long] = [self.far, length].map(f64::from);
-        let stays = self.gate.plan().stays;
-        (0..stays.len()).find_map(|place| {
-            // Of all with this place only one can be so near to this piece.
-            let (day, gone) = if self.leaves {
-                let ago = clock - comes(place) - stays[place];
-                let day = ((ago - seconds(from)) / DAY).floor();
-                (day, ago - day * DAY)
-            } else {
-                let until = comes(place) - clock;
-                let last = seconds((from - long).max(0.0));
-                let day = ((last - until) / DAY).ceil();
-                (day, until + day * DAY)
-            };
-            let number = day as i64 * stays.len() as i64 + place as i64;
-            let into = self.into(gone, length)?;
-            self.gate.caller(number).map(|_| (number, into))
-        })
-    }
+/// Seconds until a moment comes, or below zero those since it was. Both are read from the
+/// clock of the town, which starts again after [`ROUND`].
+pub fn until(moment: f64, now: f64) -> f64 {
+    (moment - now + ROUND * 0.5).rem_euclid(ROUND) - ROUND * 0.5
 }
 
 #[cfg(test)]
@@ -240,28 +175,18 @@ pub mod tests {
     use super::*;
 
     #[test]
-    fn metres_and_seconds_from_the_gate_agree() {
-        for k in 0..400 {
-            let metres = f64::from(k) * 0.37;
-            assert!((far(seconds(metres)) - metres).abs() < 1e-9, "{metres}");
-        }
-        let days = DAYS as f64 * DAY;
-        assert_eq!(days, 3600.0, "the clock starts again unnoticed");
-    }
-
-    #[test]
-    fn who_goes_through_a_gate_is_the_same_on_both_sides() {
-        let kinds = DEPTHS
+    fn whoever_calls_is_inside_from_when_they_come_until_they_leave() {
+        assert_eq!(ROUND, 3600.0, "the clock starts again unnoticed");
+        assert_eq!([until(5.0, 3590.0), until(3590.0, 5.0)], [15.0, -15.0]);
+        for (depth, nation) in DEPTHS
             .into_iter()
-            .flat_map(|d| (1..=4).map(move |n| (d, n)));
-        let gates = kinds.flat_map(|(depth, nation)| {
-            NationId::new(nation).map(|nation| Gate {
-                nation,
+            .flat_map(|d| (1..=4).map(move |n| (d, n)))
+        {
+            let gate = Gate {
+                nation: NationId::new(nation).unwrap(),
                 depth,
                 side: Side::Town,
-            })
-        });
-        for gate in gates {
+            };
             let stays = gate.plan().stays;
             assert_eq!(stays.len(), ERRANDS.len());
             for (place, &stay) in stays.iter().enumerate() {
@@ -269,21 +194,11 @@ pub mod tests {
                 let come = 7.0 * DAY + comes(place);
                 let number = 7 * stays.len() as i64 + place as i64;
                 for (leaves, pass) in [(false, come), (true, come + stay)] {
-                    let port = |far| Port { gate, leaves, far };
-                    let now = |by: f64| (pass + by) as f32;
-                    let inside = |by: f64| gate.inside(now(by)).any(|c| c.number == number);
+                    let inside = |by: f64| {
+                        let mut all = gate.inside((pass + by) as f32);
+                        all.any(|c| c.number == number)
+                    };
                     assert_eq!([inside(-0.05), inside(0.05)], [leaves, !leaves]);
-                    // On the first or the last piece of road, 6 m from the gate.
-                    let (by, far) = if leaves { (1.1, 0.0) } else { (-1.1, 20.0) };
-                    let seen = port(far).passing(now(by), 20.0);
-                    let seen = seen.filter(|s| s.0 == number);
-                    assert_eq!(seen.is_some(), gate.caller(number).is_some());
-                    if let Some((_, into)) = seen {
-                        let gap = if leaves { into } else { 20.0 - into };
-                        assert!((5.5..6.2).contains(&gap), "{gap}");
-                    }
-                    let behind = port(far).passing(now(-by), 20.0);
-                    assert!(behind.is_none_or(|s| s.0 != number));
                 }
             }
         }

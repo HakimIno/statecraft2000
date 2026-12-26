@@ -17,6 +17,9 @@ struct Shape {
 @group(0) @binding(3) var<storage, read> facts: array<u32>;
 // How close buildings stand, four cells to a number. Matches `Town::cells`.
 @group(0) @binding(4) var<storage, read> towns: array<u32>;
+// Three rows of a matrix for each bone, by the moments of all recordings of people.
+@group(0) @binding(5) var<storage, read> poses: array<vec4<f32>>;
+const BONES = 22u;
 @group(2) @binding(0) var albedo_ao: texture_2d_array<f32>;
 @group(2) @binding(1) var normal_rm: texture_2d_array<f32>;
 @group(2) @binding(2) var material_filter: sampler;
@@ -2783,16 +2786,14 @@ fn fs_plant(i: PlantOut) -> @location(0) vec4<f32> {
 // the last. The client finds the angles. Matches `GpuPerson` and `people.rs`.
 struct PersonIn {
     @location(0) position: vec3<f32>,
-    @location(1) normal: vec4<f32>,
+    @location(1) normal: vec4<f32>,   // in the last, its class
     @location(7) shade: vec4<f32>,    // gamma-encoded rgb, openness
-    @location(9) finish: vec4<u32>,   // class, limb, place along it
+    @location(8) bones: vec4<u32>,
+    @location(9) shares: vec4<f32>,   // the largest first
     @location(2) place: vec4<f32>,    // xyz on the ground, w size
-    @location(3) look: vec4<f32>,     // xy forward, z twist, w height of the elbows
-    @location(4) legs: vec4<f32>,     // hip and knee, left and then right
-    @location(5) arms: vec4<f32>,     // shoulder and elbow
-    @location(6) ends: vec4<f32>,     // both feet, both arms to the side
-    @location(8) joints: vec4<f32>,   // heights of hip, knee, ankle and shoulder
-    @location(10) colors: vec4<f32>,  // 24-bit numbers
+    @location(3) look: vec4<f32>,     // xy forward, zw moments in the table of poses
+    @location(4) held: vec2<f32>,     // share of the second moment, how broad they are
+    @location(5) colors: vec4<f32>,   // 24-bit numbers
 };
 
 struct PersonOut {
@@ -2809,58 +2810,33 @@ struct Posed {
     normal: vec3<f32>,
 };
 
-// Turn about a joint from side to side. What hangs below swings forward.
-fn bent(q: Posed, height: f32, by: f32) -> Posed {
-    let s = sin(by);
-    let c = cos(by);
-    let p = q.pos - vec3(0., height, 0.);
-    let n = q.normal;
-    return Posed(vec3(p.x, height + p.y*c + p.z*s, p.z*c - p.y*s),
-                 vec3(n.x, n.y*c + n.z*s, n.z*c - n.y*s));
+// Rows of a matrix that takes a corner along with its bones at a moment.
+fn moved(v: PersonIn, moment: f32) -> mat3x4<f32> {
+    let row = u32(moment)*BONES;
+    let on = fract(moment);
+    var out = mat3x4<f32>();
+    for (var i = 0u; i < 4u; i++) {
+        let share = v.shares[i];
+        if share == 0. { break; }
+        let a = (row + v.bones[i])*3u;
+        let b = a + BONES*3u;
+        out += share*(mat3x4(poses[a], poses[a + 1u], poses[a + 2u])*(1. - on)
+                    + mat3x4(poses[b], poses[b + 1u], poses[b + 2u])*on);
+    }
+    return out;
 }
 
 fn posed(v: PersonIn) -> Posed {
-    let limb = v.finish.y;
-    let along = f32(v.finish.z)/85.;
-    let share = clamp(vec3(along, along - 1., along - 2.), vec3(0.), vec3(1.));
-    var q = Posed(v.position, v.normal.xyz);
-    let height = v.position.y;
-    // The left side is +X.
-    let left = limb == 1u || limb == 3u;
-    if limb == 1u || limb == 2u {
-        let leg = select(v.legs.zw, v.legs.xy, left);
-        q = bent(q, v.joints.z, select(v.ends.y, v.ends.x, left)*share.z);
-        q = bent(q, v.joints.y, -leg.y*share.y);
-        q = bent(q, v.joints.x, leg.x*share.x);
-    } else if limb > 2u {
-        let arm = select(v.arms.zw, v.arms.xy, left);
-        q = bent(q, v.look.w, arm.y*share.y);
-        q = bent(q, v.joints.w, arm.x*share.x);
-        let lift = select(v.ends.w, v.ends.z, left)*share.x;
-        if lift != 0. {
-            // To the side, about the middle of the shoulder.
-            let side = select(-1., 1., left);
-            let pivot = vec2(side*0.115*v.joints.w, v.joints.w);
-            let s = sin(lift)*side;
-            let c = cos(lift);
-            let p = q.pos.xy - pivot;
-            q.pos = vec3(pivot + vec2(p.x*c - p.y*s, p.x*s + p.y*c), q.pos.z);
-            q.normal = vec3(q.normal.x*c - q.normal.y*s, q.normal.x*s + q.normal.y*c, q.normal.z);
-        }
-    }
-    // The shoulders turn against the hips, and the head looks ahead.
-    let chest = smoothstep(v.joints.x, v.joints.w, height)
-        *(1. - smoothstep(v.joints.w + 0.02, v.joints.w + 0.12, height));
-    let by = v.look.z*select(chest, max(chest, share.x), limb > 2u);
-    let s = sin(by);
-    let c = cos(by);
-    q.pos = vec3(q.pos.x*c + q.pos.z*s, q.pos.y, q.pos.z*c - q.pos.x*s);
-    q.normal = vec3(q.normal.x*c + q.normal.z*s, q.normal.y, q.normal.z*c - q.normal.x*s);
+    var m = moved(v, v.look.z);
+    if v.held.x > 0. { m = m*(1. - v.held.x) + moved(v, v.look.w)*v.held.x; }
+    let wide = vec3(v.held.y, 1., 1.);
+    let pos = (vec4(v.position, 1.)*m)*wide;
+    let normal = normalize((vec4(v.normal.xyz, 0.)*m)/wide);
     // To the way they look.
     let ahead = vec3(v.look.x, 0., v.look.y);
     let aside = vec3(v.look.y, 0., -v.look.x);
-    return Posed(v.place.xyz + (aside*q.pos.x + vec3(0., q.pos.y, 0.) + ahead*q.pos.z)*v.place.w,
-                 aside*q.normal.x + vec3(0., q.normal.y, 0.) + ahead*q.normal.z);
+    return Posed(v.place.xyz + (aside*pos.x + vec3(0., pos.y, 0.) + ahead*pos.z)*v.place.w,
+                 aside*normal.x + vec3(0., normal.y, 0.) + ahead*normal.z);
 }
 
 @vertex
@@ -2870,7 +2846,7 @@ fn vs_person_caster(v: PersonIn) -> @builtin(position) vec4<f32> { return sun_cl
 fn vs_person(v: PersonIn) -> PersonOut {
     let q = posed(v);
     var color = pow(v.shade.rgb, vec3(2.2));
-    let worn = v.finish.x;
+    let worn = u32(v.normal.w*127. + 0.5);
     let own = v.colors[max(worn, 1u) - 1u];
     if worn > 0u {
         let c = u32(max(own, 0.));

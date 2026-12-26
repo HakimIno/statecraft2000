@@ -25,6 +25,9 @@ pub enum Furniture {
     /// The wires from a pole to the next. They run along the turn of the post, as
     /// many centimetres as its own number says.
     Wires,
+    /// Room on the sidewalk where some stop to talk, and where someone sweeps.
+    Group,
+    Sweeper,
 }
 
 /// Something that stands beside a road, or between its two ways.
@@ -373,6 +376,23 @@ impl Posts {
                 if style.roomy && clear(along, 9.0) && kerbs.take(side, along, 1.1) {
                     let off = at(along).2.border() - 0.34;
                     put(Furniture::Street(what), along, off, side, own);
+                }
+            }
+        }
+        // Where people stay for a while. They take what is left.
+        const STAY: f32 = 7.0;
+        for i in 0..(long / STAY) as u32 {
+            let along = (i as f32 + 0.5) * STAY;
+            for side in [-1.0, 1.0] {
+                let own = mixed(i + 12_000, side);
+                let what = match own % 16 {
+                    0..3 => Furniture::Group,
+                    3 => Furniture::Sweeper,
+                    _ => continue,
+                };
+                let roomy = style(along).is_some_and(|s| s.roomy);
+                if roomy && clear(along, 9.0) && kerbs.take(side, along, 1.3) {
+                    put(what, along, at(along).2.border() - 0.28, side, own);
                 }
             }
         }

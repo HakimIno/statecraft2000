@@ -245,10 +245,11 @@ def plain_faces(m, c, at, body):
     half, n, t = c.width / 2, body.nose, body.tail
     hz, tz = c.top[0][1] - 0.045, c.top[-1][1] - 0.07
     corner, wrap, end = body.side(at(0.52)), body.side(at(c.length - 0.34)), body.stations - 1.0
-    inner, high = {"sweep": (0.52, 0.10), "slim": (0.42, 0.07), "square": (0.56, 0.14), "round": (0.52, 0.16)}[c.lamps]
+    inner, high = {"sweep": (0.52, 0.10), "slim": (0.42, 0.07), "square": (0.56, 0.14), "round": (0.52, 0.16), "line": (0.60, 0.07)}[c.lamps]
     m.patch(body, (n(half * inner), corner), ((hz - high, hz - 0.02), (hz, hz + 0.05)), BOWL)
     m.patch(body, (n(half * (inner + 0.08)), n(half * 0.86)), (hz - high * 0.8, hz - 0.02), HEAD, 0.012)
-    m.patch(body, (0, n(half * (inner - 0.04))), (c.sill + 0.12, hz - 0.12) if c.grille == "mouth" else (hz - 0.13, hz), BLACK)
+    if c.grille != "closed":
+        m.patch(body, (0, n(half * (inner - 0.04))), (c.sill + 0.12, hz - 0.12) if c.grille == "mouth" else (hz - 0.13, hz), BLACK)
     low = 0.30 if c.tails == "tall" else 0.15
     m.patch(body, (wrap, end if c.tails == "strip" else t(half * (0.76 if c.tails == "tall" else 0.54))), (tz - low, tz), TAIL)
 
@@ -285,7 +286,7 @@ def headlamp(m, body, shape, kind):
         for t in (0.16, 0.84):
             m.trace(body, [between(inner, 0.10, t), between(inner, 0.90, t)], 0.006, CHROME, 0.013)
         return
-    unit(m, body, shape, SMOKED if kind == "slim" else BOWL)
+    unit(m, body, shape, SMOKED if kind in ("slim", "line") else BOWL)
     if kind == "sweep":
         lens(m, body, *at(0.24, 0.52), 0.034, HEAD, SMOKED)
         lens(m, body, *at(0.50, 0.55), 0.030, HEAD, SMOKED)
@@ -320,7 +321,7 @@ def front(m, c, at, body):
     corner, hz = body.metres(body.side(at(0.50))), low - 0.045
     arch = body.metres(body.side(at(c.axles[0] - c.radius * c.gap)))
     # Lamps.
-    foot = hz - {"sweep": 0.13, "slim": 0.10, "square": 0.16, "round": 0.20}[kind]
+    foot = hz - {"sweep": 0.13, "slim": 0.10, "square": 0.16, "round": 0.20, "line": 0.09}[kind]
     if kind == "round":
         for s in (1, -1):
             u = n(half * 0.68)
@@ -335,12 +336,17 @@ def front(m, c, at, body):
         shape = {
             "sweep": [(a(0.52), hz - 0.13), (corner - 0.03, hz - 0.030), (corner, hz + 0.055), (a(0.52) + 0.012, hz - 0.012)],
             "slim": [(a(0.44), hz - 0.095), (corner - 0.02, hz - 0.022), (corner, hz + 0.048), (a(0.44) + 0.012, hz - 0.008)],
+            "line": [(a(0.62), hz - 0.085), (corner - 0.02, hz - 0.030), (corner, hz + 0.030), (a(0.62) + 0.010, hz - 0.010)],
             "square": [(a(0.55), hz - 0.16), (corner - 0.10, hz - 0.15), (corner - 0.10, hz + 0.0), (a(0.55), hz)],
         }[kind]
         headlamp(m, body, shape, kind)
     # Grille, with a plain badge.
-    inner = {"sweep": 0.485, "slim": 0.405, "square": 0.52, "round": 0.46}[kind]
+    inner = {"sweep": 0.485, "slim": 0.405, "square": 0.52, "round": 0.46, "line": 0.58}[kind]
     badge = hz - 0.07
+    if kind == "line":
+        # The lamps meet in a thin line over the nose.
+        m.trace(body, [(0, hz - 0.028), (a(0.61), hz - 0.030)], 0.034, SHADE, 0.006)
+        m.trace(body, [(0, hz - 0.026), (a(0.63), hz - 0.028)], 0.012, HEAD, 0.012)
     if c.grille == "bar":
         grid(m, body, [(0, hz - 0.120, 0), (a(inner) - 0.015, hz - 0.116), (a(inner), hz - 0.012), (0, hz - 0.012, 0)], (0.26, 0.74), (), SLAT, 0.009)
         m.trace(body, [(0, hz - 0.066), (a(inner) - 0.012, hz - 0.064)], 0.020, CHROME, 0.019)
@@ -355,6 +361,10 @@ def front(m, c, at, body):
             m.badge(body, softened([(q - 0.030, hz - 0.165), (q + 0.030, hz - 0.165), (q + 0.030, hz - 0.018), (q - 0.030, hz - 0.018)], 0.02), SHADE, 0.012)
             m.trace(body, [(q + 0.038, hz - 0.160), (q + 0.038, hz - 0.022)], 0.008, CHROME, 0.013)
         badge = hz + 0.02
+    elif c.grille == "closed":
+        # Nothing to cool: a smooth nose, with a fold where a grille would be.
+        m.trace(body, [(0, hz - 0.135), (a(0.50), hz - 0.130), (a(0.66), hz - 0.105)], 0.008)
+        badge = hz - 0.085
     else:
         shape = [(0, sill + 0.10, 0), (a(0.42), sill + 0.10, 0.04), (a(0.54), hz - 0.13, 0.05), (0, hz - 0.115, 0)]
         grid(m, body, shape, (0.2, 0.4, 0.6, 0.8), (0.0, 0.22, 0.44, 0.66, 0.86), SMOKED, 0.008, SMOKED)
@@ -630,6 +640,92 @@ def pickup(m):
             m.box(s * (half - 0.09), at(4.33), 1.155, 0.05, 1.6, 0.035, TRIM)
         x = half - 0.14
         m.tube([(-x, at(3.62), 1.16), (-x + 0.08, at(3.62), 1.66), (x - 0.08, at(3.62), 1.66), (x, at(3.62), 1.16)], 0.03, STEEL, 5)
+
+
+SALOON_OLD = replace(
+    SEDAN, length=4.42, width=1.69, height=1.40, axles=(0.84, 3.40), radius=0.292,
+    top=((0, 0.70), (0.2, 0.77), (1.28, 0.87), (3.45, 0.91), (4.25, 0.92), (4.42, 0.89)),
+    base=(1.24, 3.86), roof=(1.86, 3.12), narrow=0.21, windows=((1.70, 2.46), (2.52, 3.26)), doors=(1.60, 2.49, 3.36),
+    nose=((0, 0.02), (0.3, 0.0), (0.7, 0.01), (0.88, 0.03), (1, 0.10)), tail=((0, 0.02), (0.3, 0.0), (0.88, 0.02), (1, 0.07)),
+    corner=(0.04, 0.17, 0.15), back=(0.03, 0.15, 0.13), side=tuple(SLAB_SIDE),
+    grille="bar", lamps="square", tails="block", wheel="steel", chrome=True,
+)
+
+
+def saloon_old(m):
+    """A square saloon of the nineties, on pressed steel wheels."""
+    car(m, SALOON_OLD)
+
+
+def fastback(m):
+    """A long, low saloon whose roof runs down to the tail in one line."""
+    car(m, replace(
+        SEDAN, length=4.88, width=1.85, height=1.43, axles=(0.90, 3.74), radius=0.345, sill=0.18,
+        top=((0, 0.70), (0.35, 0.82), (1.40, 0.95), (3.75, 1.03), (4.66, 1.06), (4.88, 1.01)),
+        base=(1.24, 4.62), roof=(2.20, 3.16), narrow=0.27, windows=((1.92, 2.80), (2.86, 3.88)), doors=(1.80, 2.83, 3.82),
+        nose=((0, 0.02), (0.3, 0.0), (0.6, 0.04), (0.85, 0.14), (1, 0.28)), corner=(0.13, 0.48, 0.48),
+        grille="mouth", lamps="slim", tails="strip", wheel="multi",
+    ))
+
+
+def city_car(m):
+    """The smallest car of most countries: short, tall and round."""
+    car(m, replace(
+        SEDAN, length=3.60, width=1.60, height=1.49, axles=(0.66, 3.05), radius=0.285,
+        top=((0, 0.72), (0.22, 0.84), (0.80, 0.97), (2.9, 1.03), (3.60, 1.02)),
+        base=(0.70, 3.55), roof=(1.50, 3.26), narrow=0.22, windows=((1.24, 2.04), (2.10, 2.86)), doors=(1.16, 2.07, 2.92),
+        tail=((0, 0.05), (0.3, 0.0), (0.7, 0.02), (1, 0.05)), corner=(0.13, 0.42, 0.36), back=(0.10, 0.30, 0.26),
+        grille="mouth", lamps="sweep", tails="tall", wheel="steel", spoiler=True,
+    ))
+
+
+def hatch_old(m):
+    """A small car of the nineties with two long doors."""
+    car(m, replace(
+        SEDAN, length=3.78, width=1.62, height=1.37, axles=(0.76, 3.08), radius=0.280,
+        top=((0, 0.66), (0.2, 0.74), (1.10, 0.86), (3.0, 0.90), (3.78, 0.90)),
+        base=(1.04, 3.70), roof=(1.66, 3.24), narrow=0.20, windows=((1.50, 2.52), (2.60, 3.30)), doors=(1.40, 2.56),
+        nose=((0, 0.02), (0.3, 0.0), (0.7, 0.01), (0.88, 0.04), (1, 0.12)), tail=((0, 0.03), (0.3, 0.0), (0.7, 0.01), (1, 0.04)),
+        corner=(0.05, 0.20, 0.18), back=(0.04, 0.18, 0.16), side=tuple(SLAB_SIDE),
+        grille="bar", lamps="square", tails="block", wheel="steel",
+    ))
+
+
+def hybrid(m):
+    """A hatchback that is one bow from its nose to its high, cut tail."""
+    car(m, replace(
+        SEDAN, length=4.46, width=1.75, height=1.49, axles=(0.86, 3.56), radius=0.31, sill=0.18,
+        top=((0, 0.68), (0.3, 0.82), (1.05, 0.98), (3.4, 1.06), (4.25, 1.10), (4.46, 1.07)),
+        base=(0.88, 4.40), roof=(2.10, 2.98), narrow=0.25, windows=((1.66, 2.60), (2.66, 3.64)), doors=(1.52, 2.63, 3.58),
+        nose=((0, 0.03), (0.3, 0.0), (0.6, 0.05), (0.85, 0.15), (1, 0.30)), tail=((0, 0.05), (0.3, 0.0), (0.7, 0.01), (1, 0.05)),
+        corner=(0.13, 0.46, 0.44), back=(0.09, 0.28, 0.26),
+        grille="closed", lamps="sweep", tails="tall", wheel="aero",
+    ))
+
+
+def family_suv(m):
+    """A big off-roader for the road, with three rows of seats."""
+    car(m, replace(
+        SEDAN, length=4.80, width=1.89, height=1.72, axles=(0.90, 3.70), radius=0.37, sill=0.27,
+        top=((0, 0.92), (0.25, 1.02), (1.30, 1.11), (3.8, 1.17), (4.80, 1.16)),
+        base=(1.18, 4.72), roof=(1.96, 4.34), narrow=0.22, windows=((1.74, 2.64), (2.70, 3.60), (3.70, 4.36)), doors=(1.64, 2.67, 3.62),
+        nose=((0, 0.04), (0.3, 0.0), (0.75, 0.02), (1, 0.14)), tail=((0, 0.05), (0.35, 0.0), (0.7, 0.02), (1, 0.06)),
+        corner=(0.08, 0.30, 0.28), back=(0.07, 0.24, 0.22),
+        grille="tall", lamps="slim", tails="strip", wheel="multi", clad=True, rails=True, chrome=True, spoiler=True,
+    ))
+
+
+def electric(m):
+    """A car of 2020 without an engine: long between its wheels, with a line of light at
+    either end and covers on its wheels."""
+    car(m, replace(
+        SEDAN, length=4.63, width=1.88, height=1.60, axles=(0.82, 3.78), radius=0.37, sill=0.22,
+        top=((0, 0.80), (0.28, 0.91), (1.05, 1.02), (3.6, 1.09), (4.63, 1.09)),
+        base=(0.96, 4.54), roof=(1.98, 3.74), narrow=0.25, windows=((1.64, 2.66), (2.72, 3.80)), doors=(1.52, 2.69, 3.72),
+        nose=((0, 0.03), (0.3, 0.0), (0.75, 0.03), (1, 0.16)), tail=((0, 0.05), (0.35, 0.0), (0.7, 0.02), (1, 0.06)),
+        corner=(0.09, 0.32, 0.30), back=(0.08, 0.24, 0.22),
+        grille="closed", lamps="line", tails="strip", wheel="aero", spoiler=True,
+    ))
 
 
 def bed(m, ys, half, z, lift, finish):
@@ -927,6 +1023,7 @@ def police(m):
 
 DESIGNS = [
     sedan, executive, hatch, wagon, crossover, suv, mpv, coupe, pickup,
+    saloon_old, fastback, city_car, hatch_old, hybrid, family_suv, electric,
     kei, microvan, van, ambulance, minibus,
     taxi_japan, taxi_korea, taxi_china, taxi_singapore, police,
 ]

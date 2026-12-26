@@ -591,6 +591,15 @@ class Model:
                 a = 2 * math.pi * k / 8
                 at_ = Vector(face(deep + 0.014)) + Vector((0, math.cos(a), math.sin(a))) * rim * 0.80
                 self.disc(at_, (s, 0, 0), rim * 0.085, SHADE, 6)
+        elif w.style == "aero":
+            # A smooth cover that leaves five slits to the brake.
+            self.lathe(face(deep), (s, 0, 0), [(rim * 0.95, -0.004), (rim * 0.86, 0.016), (rim * 0.30, 0.022), (0, 0.026)], Finish("chrome", 0x6E7479), steps)
+            for k in range(5):
+                a = 2 * math.pi * k / 5
+                way, side = Vector((0, math.cos(a), math.sin(a))), Vector((0, -math.sin(a), math.cos(a)))
+                c = Vector(face(deep + 0.026))
+                ring = [c + way * rim * r + side * rim * q for r, q in ((0.38, -0.05), (0.84, -0.17), (0.88, 0.02), (0.38, 0.05))]
+                self.quad(ring if s > 0 else ring[::-1], SHADE)
         else:
             # A truck's dished wheel with its ring of nuts.
             self.disc(face(deep - 0.02), (s, 0, 0), rim * 0.95, STEEL, steps)

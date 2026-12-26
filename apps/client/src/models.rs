@@ -312,6 +312,7 @@ designs! {
     WorksColumn "works_column",
     WorksGirder "works_girder",
     WorksDeck "works_deck",
+    WorksTrestle "works_trestle",
     // What stands beside roads, by country and in the order of [`Street`].
     ChinaLamp "china_lamp",
     ChinaLampTall "china_lamp_tall",
@@ -829,6 +830,28 @@ pub enum Pose {
     Dance,
     /// A child who hops about.
     Play,
+    /// On a seat.
+    Sit,
+    Talk(Talk),
+    /// Looks into a shop window.
+    Browse,
+    /// For a bus.
+    Wait,
+    Sweep,
+    /// A builder at a trestle, and one who looks on.
+    Hammer,
+    Watch,
+}
+
+/// Someone in a group that talks.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Talk {
+    /// A number that all of them share.
+    pub group: u16,
+    pub one: u8,
+    pub of: u8,
+    /// They are builders.
+    pub works: bool,
 }
 
 /// Something that the client draws itself in a design.

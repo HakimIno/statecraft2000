@@ -12,7 +12,7 @@ use super::{
     lorries::{FLEET, Lorries, Where},
 };
 use crate::{
-    calls::{Port, Side},
+    calls::{Gate, ROUND, Side},
     camera::Vec3,
     models::Model,
     roads::{self, Roads},
@@ -29,8 +29,6 @@ use game_core::{
 use simulation::Snapshot;
 use std::{collections::VecDeque, sync::Arc};
 
-/// Seconds after which the clock of the town starts again.
-const ROUND: f64 = 3600.0;
 /// Turns after which a lorry is back at the crane, and after which it may go again.
 const AWAY: f64 = 3.0;
 const AGAIN: f64 = FLEET as f64;
@@ -132,6 +130,21 @@ impl Trip {
     }
 }
 
+/// A lorry on the street between its harbour and somewhere in the town.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Haul {
+    /// The same number as long as it is out.
+    pub trip: u64,
+    pub gate: Gate,
+    /// It goes out, or it has to be back.
+    pub leaves: bool,
+    /// The second on the clock of the town in which it passes the gate.
+    pub moment: f64,
+    pub who: (Vehicle, Livery),
+    /// Its box.
+    pub colour: u32,
+}
+
 /// One harbour at work, as it is at some moment.
 #[derive(Clone, Debug)]
 pub struct Work {
@@ -185,10 +198,6 @@ impl Work {
     /// Whether these lorries drive in the same yard.
     pub fn is_of(&self, lorries: &Lorries) -> bool {
         self.lorries.lie_as(lorries)
-    }
-
-    pub fn lorries(&self) -> &Lorries {
-        &self.lorries
     }
 
     /// Hear how things are now: the streets, the ships, and how much there is to do.
@@ -335,17 +344,24 @@ impl Work {
         out
     }
 
-    /// Who is on a piece of the street before the gate, how far along, and its box.
-    pub fn passing(&self, port: &Port, length: f32) -> Option<((Vehicle, Livery), f32, u32)> {
-        self.trips.iter().find_map(|trip| {
-            let begins = if port.leaves { trip.out } else { trip.back() };
+    /// The lorries on the street: when each left through the gate, and when it comes back.
+    pub fn hauls(&self) -> impl Iterator<Item = Haul> {
+        let ways = self.trips.iter().flat_map(|t| [(t, true), (t, false)]);
+        ways.filter_map(|(trip, leaves)| {
+            let begins = if leaves { trip.out } else { trip.back() };
             let own = self.now() - begins;
-            let Where::Street(seconds) = self.lorries.whereabouts(trip.lorry, !port.leaves, own)
-            else {
+            let Where::Street(seconds) = self.lorries.whereabouts(trip.lorry, !leaves, own) else {
                 return None;
             };
-            let into = port.into(seconds, length)?;
-            Some((self.who(trip.lorry), into, trip.colour))
+            let moment = if leaves { -seconds } else { seconds };
+            Some(Haul {
+                trip: trip.out.to_bits(),
+                gate: self.lorries.gate(),
+                leaves,
+                moment: (f64::from(self.clock) + moment).rem_euclid(ROUND),
+                who: self.who(trip.lorry),
+                colour: trip.colour,
+            })
         })
     }
 
@@ -393,6 +409,7 @@ impl Work {
 mod tests {
     use super::*;
     use crate::{
+        calls,
         harbour::{
             crane::{BED, COMES, GIVES, LEGS, REST, Spot, TAKES_OTHER, TALL},
             lorries::UNDER,
@@ -407,6 +424,7 @@ mod tests {
         lots::Lots,
     };
     use simulation::Simulation;
+    use std::collections::HashMap;
 
     /// How much there is to do in a town, and the seconds from which on it is so.
     const DEMANDS: [(f32, usize); 9] = [
@@ -684,29 +702,27 @@ mod tests {
 
     #[test]
     fn who_leaves_the_yard_is_the_same_on_the_street() {
+        // The second in which each passes the gate, as long as it is on the street.
+        let seen = std::sync::Mutex::new(HashMap::new());
         each(0.5, |name, work, _| {
-            for leaves in [true, false] {
-                let gate = work.lorries.gate();
-                // The piece of road next to the gate.
-                let port = |far| Port { gate, leaves, far };
-                let seen = work.passing(&port(if leaves { 0.0 } else { 20.0 }), 20.0);
-                let Some((who, into, colour)) = seen else {
-                    continue;
-                };
-                let own = work.trips.iter().find(|t| {
-                    let gap = if leaves { into } else { 20.0 - into };
-                    let begins = if leaves { t.out } else { t.back() };
-                    let own = work
-                        .lorries
-                        .whereabouts(t.lorry, !leaves, work.now() - begins);
-                    let near = |s: f64| (s * 5.0 - f64::from(gap)).abs() < 5.0;
-                    work.who(t.lorry) == who && matches!(own, Where::Street(s) if near(s))
-                });
-                assert_eq!(own.map(|t| t.colour), Some(colour), "{name}");
-                let nose = MODELS.design(who.0).reach[2];
+            for haul in work.hauls() {
+                let until = calls::until(haul.moment, f64::from(work.clock));
+                assert_eq!(until <= 0.0, haul.leaves, "{name}: {until}");
+                let key = (name.to_owned(), haul.trip, haul.leaves);
+                let mut seen = seen.lock().unwrap();
+                let before = *seen.entry(key).or_insert(haul.moment);
+                assert!(calls::until(haul.moment, before).abs() < 1e-3, "{name}");
+                let trip = work.trips.iter().find(|t| t.out.to_bits() == haul.trip);
+                let trip = trip.expect("it is on a trip");
+                let own = (work.who(trip.lorry), trip.colour);
+                assert_eq!(own, (haul.who, haul.colour), "{name}");
+                let nose = MODELS.design(haul.who.0).reach[2];
                 assert!((nose - super::super::lorries::HALF).abs() < 0.3, "{nose}");
             }
         });
+        let seen = seen.into_inner().unwrap();
+        let out = seen.keys().filter(|k| k.2).count();
+        assert!(out > 100 && out < seen.len(), "{out} of {}", seen.len());
     }
 
     #[test]

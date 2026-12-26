@@ -8,8 +8,9 @@ use super::{
 use crate::{
     camera::{Vec3, cross, normalize, sub},
     flora::Grown,
-    models::{self, Block, Coat, Item, Mark, ModelMesh, ModelVertex, Part},
+    models::{self, Block, Coat, Item, Mark, ModelMesh, ModelVertex, Part, Pose},
     plants::Plant,
+    traffic::scramble,
 };
 
 /// Classes of surface that only buildings made here have.
@@ -564,6 +565,44 @@ impl Mason {
     pub fn wall(&mut self, o: &[Point], y0: f32, y1: f32, c: Cover) {
         let o = &outline::distinct(o);
         self.loft(o, &level(o, y0), &level(o, y1), c);
+        let shops = c.class == FACADE && usize::from(c.skin & 15) == Skin::Shops as usize;
+        if shops && y0 < 0.5 {
+            self.browsers(o);
+        }
+    }
+
+    /// Those who look into the windows of shops, on the side of the street.
+    fn browsers(&mut self, o: &[Point]) {
+        let bay = Skin::Shops.layout().bay;
+        for i in 0..o.len() {
+            let (a, b) = (o[i], o[(i + 1) % o.len()]);
+            let (long, out) = (outline::length(a, b), outline::outward(o, i));
+            if long < 3.4 || out[1] < 0.9 {
+                continue;
+            }
+            let bays = fitted(long, bay) as u32;
+            for k in 0..bays {
+                let own = scramble(u64::from(k) << 32 ^ (long * 100.0) as u64);
+                // Alone or as two, before about every third window.
+                let with: &[f32] = match own % 10 {
+                    0..2 => &[0.0],
+                    2 => &[-0.36, 0.38],
+                    _ => continue,
+                };
+                let middle = (k as f32 + 0.5) / bays as f32 * long;
+                let middle = middle + (own >> 8 & 255) as f32 / 255.0 - 0.5;
+                for by in with {
+                    let t = (middle + by) / long;
+                    let [x, z] = [0, 1].map(|c| a[c] + (b[c] - a[c]) * t + out[c] * 0.95);
+                    self.marks.push(Mark {
+                        item: Item::Person(Pose::Browse),
+                        at: [x, 0.0, z],
+                        turn: f32::atan2(-out[0], -out[1]) - by * 0.6,
+                        piece: 0,
+                    });
+                }
+            }
+        }
     }
 
     /// A flat ring between two outlines of the same corners.
@@ -1393,6 +1432,31 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn people_look_into_the_windows_of_shops_from_the_street() {
+        let plan = outline::rect(80.0, 18.0);
+        let marks = |y0: f32, skin| {
+            let mut m = Mason::default();
+            m.wall(&plan, y0, y0 + 4.0, Cover::PANEL.wall().skin(skin));
+            m.marks
+        };
+        let all = marks(0.0, Skin::Shops);
+        assert!((3..30).contains(&all.len()), "{}", all.len());
+        for mark in &all {
+            assert!(matches!(mark.item, Item::Person(Pose::Browse)));
+            // A step away from the glass, and looking at it.
+            assert!((0.8..1.2).contains(&(mark.at[2] - 9.0)), "{:?}", mark.at);
+            assert!(mark.at[0].abs() < 40.0 && mark.turn.cos() < -0.8);
+        }
+        for (i, a) in all.iter().enumerate() {
+            let apart = |b: &Mark| (a.at[0] - b.at[0]).abs();
+            assert!(all[i + 1..].iter().all(|b| apart(b) > 0.6));
+        }
+        assert!(marks(4.0, Skin::Shops).is_empty(), "nobody floats");
+        assert!(marks(0.0, Skin::Curtain).is_empty());
+    }
+
     use crate::material_maps::MATERIALS;
 
     #[test]

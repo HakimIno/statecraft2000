@@ -12,7 +12,7 @@ use crate::{
     render::{self, Quality, Renderer},
     review::{Plan, Review},
     scene::{self, ViewParams},
-    sky::{Look, Place, Sky, Weather},
+    sky::{Place, Sky, Weather},
     terrain,
     ui::{self, Painter, Ui},
 };
@@ -53,7 +53,7 @@ pub fn capture_start(
     ));
     review.set_view(ViewParams::from_camera(&camera));
     let place = Place::at(review.snapshot(), focus_cell(&camera));
-    renderer.set_look(Sky::evening(place).look(0.0));
+    renderer.set_sky(Some(&Sky::evening(place)), 0.0);
     renderer.upload(&device, &queue, review.scene(), &palette(no_assets));
     let input = menu_input(menu);
     let pixels = render::capture(&device, &queue, &mut renderer, &camera, |target| {
@@ -173,9 +173,15 @@ pub fn capture_all(
         let moments = skies
             .iter()
             .flat_map(|sky| shots.clocks.iter().map(move |&seconds| (sky, seconds)));
+        let mut film = None;
         for (moment, (sky, seconds)) in moments.enumerate() {
             renderer.set_clocks(seconds, seconds);
-            renderer.set_look(sky.as_ref().map_or_else(Look::studio, |s| s.look(seconds)));
+            renderer.set_sky(sky.as_ref(), seconds);
+            // Clocks that follow each other closely make a film.
+            if !film.is_some_and(|last: f32| (0.0..=2.0).contains(&(seconds - last))) {
+                renderer.cut();
+            }
+            film = (skies.len() == 1).then_some(seconds);
             let input = data.input(
                 &review,
                 live.as_ref(),
